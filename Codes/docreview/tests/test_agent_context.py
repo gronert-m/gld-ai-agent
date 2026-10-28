@@ -85,14 +85,41 @@ class FakeClient:
             usage=SimpleNamespace(input_tokens=10, output_tokens=2))
 
 
+def routed_year():
+    """The contract action of the year mismatch before 2026-10-27.
+
+    CHANGED (2026-10-27, check audit): the contract flags a year mismatch
+    now, and the file is filed under the folder year, so the year
+    conversation does not come in a run with the default contract. The
+    conversation stays in the code for a contract that routes the year to
+    a person. The tests of the conversation run with that action, so they
+    still test it. The owner: "checks flag, never block"."""
+    real = contracts_mod.Contracts.blocking_action
+
+    def action(self, code):
+        if code == "document_year_mismatch":
+            return "route_to_human_review"
+        return real(self, code)
+
+    return mock.patch.object(contracts_mod.Contracts, "blocking_action",
+                             action)
+
+
 class AgentCase(unittest.TestCase):
     """Run the real CLI on a copy of the clean fixture survey, with the
     agent command captured in place of a chat."""
+
+    # True for the tests of the year conversation (routed_year).
+    YEAR_ROUTED = False
 
     def setUp(self):
         self.contracts = contracts_mod.load_contracts()
         self.tmp = Path(tempfile.mkdtemp())
         ui.force_plain()
+        if self.YEAR_ROUTED:
+            patch = routed_year()
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -154,6 +181,8 @@ class AgentCase(unittest.TestCase):
 
 
 class TestYearQuestion(AgentCase):
+
+    YEAR_ROUTED = True
 
     def test_a_at_the_year_question_passes_that_file_and_its_finding(self):
         doc = self.survey()
@@ -229,6 +258,8 @@ class TestYearConversationSpawn(unittest.TestCase):
 
 class TestFirstOffer(AgentCase):
 
+    YEAR_ROUTED = True
+
     def test_the_first_offer_passes_the_held_rows(self):
         doc = self.survey()
         # Agent yes, year question Enter, rename no.
@@ -295,9 +326,13 @@ class TestFailureOffers(AgentCase):
             return real(steps, *args, **kwargs)
 
         with mock.patch.object(run_full.doc_check, "execute_plan", locked):
-            # Agent no, archive yes (it fails), agent yes.
+            # Agent no, archive yes (it fails), agent yes. CHANGED
+            # (2026-10-27, check audit): the duplicate name no longer stops
+            # the batch, so the rename of the annual report comes after,
+            # and it gets no.
             code, text, asked, launched = self.run_cli(
-                doc, self.responses(copy_of_q=True), ("no", "yes", "yes"))
+                doc, self.responses(copy_of_q=True),
+                ("no", "yes", "yes", "no"))
         self.assertIn("the archive folder is locked", text)
         self.assertIn("Spawn the doc-check agent?", asked[2])
         self.assertEqual(1, len(launched))
@@ -316,12 +351,15 @@ class TestHelpers(unittest.TestCase):
                 "evidence_summary": evidence, "certainty": certainty}
 
     def test_the_held_rows_are_bl_then_hr_and_never_af_or_wa(self):
+        # CHANGED (2026-10-27, check audit): the BL row had the code
+        # duplicate_proposed_filename, which holds only its file now (HR).
+        # readme_would_be_renamed still stops the batch (BL).
         contracts = contracts_mod.load_contracts()
         rows = [self.row("b.pdf", codes=["document_year_mismatch"],
                          evidence="It says 2001."),
                 self.row("a.pdf", action="auto_file"),
                 self.row("w.pdf", codes=["document_year_mismatch"]),
-                self.row("c.pdf", codes=["duplicate_proposed_filename"])]
+                self.row("c.pdf", codes=["readme_would_be_renamed"])]
         found = run_full.held_findings(SimpleNamespace(rows=rows),
                                        contracts, {"w.pdf": "accepted"})
         self.assertEqual(["c.pdf", "b.pdf"], [f["file"] for f in found])
@@ -377,6 +415,8 @@ class TestHelpers(unittest.TestCase):
 
 class TestYearCommandThroughTheChat(AgentCase):
     """The year command, run by the chat with a fake client."""
+
+    YEAR_ROUTED = True
 
     def chat(self, command: list[str], typed: list[str]):
         client = FakeClient()

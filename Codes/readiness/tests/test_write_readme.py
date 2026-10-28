@@ -348,11 +348,24 @@ class TestTheGuards(ReadmeCase):
         self.assertEqual("someone else wrote this\n", note.read_text())
         self.assertFalse((self.work / "readme.history.txt").exists())
 
-    def test_no_metadata_folder_means_no_write(self):
+    # CHANGED (2026-10-27, check audit): the test was
+    # test_no_metadata_folder_means_no_write, and the tool refused before
+    # the question. The panel says now that the run log will not record the
+    # note, a no writes nothing, and a yes writes the note and says that no
+    # log recorded it. The owner: "checks flag, never block".
+    def test_no_metadata_folder_is_a_flag_and_a_yes_writes(self):
         tools = SurveyTools(self.survey)
-        out = tools.write_readme("x", "create", confirm=self.boom)
-        self.assertIn("could not be recorded", out)
-        self.assertFalse((self.work / "readme.txt").exists())
+        panels: list[list[str]] = []
+        with mock.patch.object(survey_tools.ui, "confirm_panel",
+                               side_effect=lambda title, lines:
+                               panels.append(list(lines))):
+            out = tools.write_readme("x", "create", confirm=lambda _: "no")
+            self.assertIn("did not confirm", out)
+            self.assertFalse((self.work / "readme.txt").exists())
+            self.assertIn(survey_tools.NO_LOG_FLAG, panels[-1])
+            out = tools.write_readme("x", "create", confirm=lambda _: "yes")
+        self.assertTrue(out.endswith(survey_tools.NO_LOG_DONE), out)
+        self.assertTrue((self.work / "readme.txt").is_file())
 
     def test_an_unknown_mode_and_an_empty_text_are_refused(self):
         self.assertIn("give the mode", self.tools.write_readme(

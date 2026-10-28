@@ -20,6 +20,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -136,12 +137,29 @@ class TestPreconditions(RunDocCheckBase):
     """Every missing precondition is refused plainly, before any panel
     and before any child process."""
 
-    def test_refuses_without_a_metadata_folder(self):
+    # CHANGED (2026-10-27, check audit): the test was
+    # test_refuses_without_a_metadata_folder, and the tool refused before
+    # the count. With no metadata folder, the doc check now counts and asks
+    # as before. A no runs nothing and spends nothing, and the child gets
+    # no --metadata-dir (doc_check_command). The owner: "checks flag,
+    # never block".
+    def test_no_metadata_folder_still_counts_and_asks(self):
         tools = SurveyTools(self.survey, docs_dir=self.docs, doc_dir=self.doc)
         with mock.patch("subprocess.Popen", FakePopen):
-            out = tools.run_doc_check(confirm=boom)
-        self.assertIn("no metadata folder", out)
+            out = tools.run_doc_check(confirm=lambda _: "no")
+        self.assertIn("did not confirm", out)
         self.assertEqual(FakePopen.calls, [])
+
+    def test_the_child_command_has_no_metadata_dir_with_none(self):
+        count = SimpleNamespace(config_path=Path("live_config.yaml"),
+                                ceiling=0)
+        command = survey_tools.doc_check_command(count, self.doc, self.docs,
+                                                 None)
+        self.assertNotIn("--metadata-dir", command)
+        command = survey_tools.doc_check_command(count, self.doc, self.docs,
+                                                 self.meta)
+        self.assertEqual(str(self.meta),
+                         command[command.index("--metadata-dir") + 1])
 
     def test_refuses_without_a_docs_folder(self):
         tools = SurveyTools(self.survey, metadata_dir=self.meta,

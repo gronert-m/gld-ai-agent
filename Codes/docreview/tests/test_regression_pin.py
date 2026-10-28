@@ -144,15 +144,16 @@ class TestFixtureReadPathPin(unittest.TestCase):
             with self.subTest(file=name):
                 self.assertEqual(row_tuple(self.rows[name]), expected)
 
+    # CHANGED (2026-10-27, check audit): the batch halted on the two
+    # collision codes, and they were its batch conditions. The contract
+    # routes only the colliding files to a person now. The counts of the
+    # rows do not change: the three files still need a person.
     def test_counts_and_batch_conditions_are_unchanged(self):
         summary = self.result.summary
         self.assertEqual(summary["auto_file"], 3)
         self.assertEqual(summary["needs_human"], 10)
-        self.assertTrue(summary["halted"])
-        self.assertEqual(
-            summary["batch_conditions"],
-            ["duplicate_proposed_filename", "target_filename_exists"],
-        )
+        self.assertFalse(summary["halted"])
+        self.assertEqual(summary["batch_conditions"], [])
 
     def test_the_planted_trap_is_still_a_false_auto_file(self):
         # The trap only measures anything while the pipeline keeps filing it and
@@ -220,8 +221,10 @@ class TestFixtureReadPathPin(unittest.TestCase):
 
     def test_the_fixture_audit_keeps_its_old_shape(self):
         entries = self.result.render.audit_entries
-        # 13 files + the one batch-stop entry.
-        self.assertEqual(len(entries), 14)
+        # CHANGED (2026-10-27, check audit): 13 files and the one batch-stop
+        # entry. The collision no longer stops the batch, so no batch-stop
+        # entry is written. Each entry keeps its old shape.
+        self.assertEqual(len(entries), 13)
         for entry in entries:
             self.assertEqual(set(entry), AUDIT_KEYS)
             self.assertEqual(entry["mode"], "dry_run")
@@ -295,27 +298,39 @@ class TestCleanFixtureLiveFilingPin(unittest.TestCase):
         # The committed fixture never moved.
         self.assertEqual(committed_before, hash_tree(_support.CLEAN_SURVEY))
 
-    def test_live_run_moves_nothing_when_a_target_name_is_already_taken(self):
-        # Filing safety is untouchable: an occupied target is a batch stop, and
-        # a batch stop files nothing at all - not even the other file that was
-        # perfectly fine.
+    # CHANGED (2026-10-27, check audit): the test was
+    # test_live_run_moves_nothing_when_a_target_name_is_already_taken. An
+    # occupied target stopped the batch, and nothing at all was filed. The
+    # filing safety stays: the occupied target is never overwritten, and its
+    # file is not filed. Only that file waits now, and the other file that
+    # was fine is filed. The owner: "checks flag, never block".
+    def test_live_run_never_overwrites_an_occupied_target(self):
         with tempfile.TemporaryDirectory() as base:
             survey = _support.copy_clean_survey(Path(base))
             doc = survey / "Doc"
-            (doc / "Technical" / "GEO_2024_LFS_AR-Main.pdf").write_bytes(b"%PDF-1.4 squatter\n")
-            before = hash_tree(survey)
+            squatter = doc / "Technical" / "GEO_2024_LFS_AR-Main.pdf"
+            squatter.write_bytes(b"%PDF-1.4 squatter\n")
+            ar_hash = sha256_file(doc / "GEO_2024_LFS_annual_report.pdf")
 
             bundle = run_full.run_full(
                 doc, _support.CLEAN_RESPONSES, self.c, "PINSQUAT", TS, live=True,
             )
 
-            self.assertTrue(bundle["result"].summary["halted"])
-            self.assertIn("target_filename_exists", bundle["result"].summary["batch_conditions"])
-            self.assertTrue(bundle["filing"].halted)
-            self.assertEqual(bundle["filing"].filed_files, set())
-            self.assertEqual(before, hash_tree(survey))
-            for entry in bundle["audit_entries"]:
-                self.assertNotEqual(entry["action"], "filed")
+            self.assertFalse(bundle["result"].summary["halted"])
+            self.assertNotIn("target_filename_exists",
+                             bundle["result"].summary["batch_conditions"])
+            self.assertFalse(bundle["filing"].halted)
+            # The squatter keeps its bytes, and the annual report stays.
+            self.assertEqual(b"%PDF-1.4 squatter\n", squatter.read_bytes())
+            self.assertEqual(ar_hash, sha256_file(
+                doc / "GEO_2024_LFS_annual_report.pdf"))
+            filed = {entry["file"] for entry in bundle["audit_entries"]
+                     if entry["action"] == "filed"}
+            self.assertNotIn("GEO_2024_LFS_annual_report.pdf", filed)
+            # The questionnaire, which was fine, is filed.
+            self.assertIn("GEO_2024_LFS_household_questionnaire.pdf", filed)
+            self.assertTrue((doc / "Questionnaires"
+                             / "GEO_2024_LFS_Q-Household.pdf").is_file())
 
 
 if __name__ == "__main__":

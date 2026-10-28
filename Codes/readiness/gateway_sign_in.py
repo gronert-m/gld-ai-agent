@@ -23,8 +23,13 @@ The order of the answers:
 
 An App answer is checked at once. A missing AZURE_ value, a missing
 WB_AUTH_SCOPE, an unreadable credentials file or a missing azure-identity
-package stops the launch before any paid step. The text names each one and
-never shows a value.
+package gives a stop text before any paid step. The text names each one and
+never shows a value. CHANGED (2026-10-27, check audit): harmonization-
+readiness ended on that text. It now shows the text as a flag with
+SKIP_MODEL_STEPS, makes no model call, and runs the free steps. Without a
+sign-in, no model call happens anyway. The owner: "checks flag, never
+block". The caller decides what a stop text does: settle itself does not
+change.
 
 A credentials file inside a git folder or a OneDrive folder gets one
 warning line (wb_auth.credentials_warning), and the launch goes on. The
@@ -52,6 +57,12 @@ CHOICES = (wb_auth.APP, wb_auth.DESKTOP)
 MAX_TRIES = 3
 NO_ANSWER = ("The sign-in question got no a or d, so no model call was "
              "made.")
+# The sentence after a stop text of settle, when the launch goes on with
+# its free steps. Added 2026-10-27 (check audit).
+SKIP_MODEL_STEPS = ("The run skips the model steps and runs the free "
+                    "steps.")
+# The short reason of a skipped model step after such a stop.
+NOT_SIGNED_IN = "the gateway sign-in is not complete"
 
 
 def add_flag(parser) -> None:

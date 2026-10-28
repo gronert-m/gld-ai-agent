@@ -897,12 +897,30 @@ class TestTheReadinessLaunch(unittest.TestCase):
         order, _, _ = self.launch("--sign-in", "app")
         self.assertEqual("settle app", order[0])
 
-    def test_an_app_stop_ends_the_launch_before_any_step(self):
+    # CHANGED (2026-10-27, check audit): the test was
+    # test_an_app_stop_ends_the_launch_before_any_step, and the launch ended
+    # with exit code 1 before data-check. The stop is a flag now: the free
+    # steps run, and the model steps are skipped. The owner: "checks flag,
+    # never block". Without a sign-in, no model call happens anyway.
+    def test_an_app_stop_is_a_flag_and_the_free_steps_run(self):
         order, code, out = self.launch(settle=("app", "The App sign-in "
                                                "cannot start: X is missing."))
-        self.assertEqual(["settle None"], order)
-        self.assertEqual(1, code)
-        self.assertIn("The App sign-in cannot start: X is missing.", out)
+        self.assertEqual(["settle None", "step data-check"], order)
+        self.assertIsNone(code)
+        said = " ".join(out.split())
+        self.assertIn("The App sign-in cannot start: X is missing. "
+                      + gateway_sign_in.SKIP_MODEL_STEPS, said)
+        self.assertEqual(gateway_sign_in.NOT_SIGNED_IN,
+                         run_readiness.agent_offer_reason(False, None))
+        run_readiness._MODEL_OFF.clear()
+
+    # Added 2026-10-27 (check audit): the other direction. A sign-in that
+    # completes leaves the model steps on.
+    def test_a_sign_in_that_completes_leaves_the_model_steps_on(self):
+        order, _, out = self.launch()
+        self.assertEqual(["settle None", "step data-check"], order)
+        self.assertNotIn(gateway_sign_in.SKIP_MODEL_STEPS, " ".join(out.split()))
+        self.assertEqual({}, run_readiness._MODEL_OFF)
 
     def test_the_launches_with_no_model_call_do_not_ask(self):
         for flags, backend in ((("--no-docs", "--no-chat"), "wb_gateway"),

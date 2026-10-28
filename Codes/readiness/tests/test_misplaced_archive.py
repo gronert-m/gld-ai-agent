@@ -111,6 +111,24 @@ def convert_rule_for(where: str) -> str:
             f"{home_of(where)}. Nothing changed.")
 
 
+DECLINED = "the person at the keyboard did not confirm; nothing changed."
+
+
+def flag_of(refusal: str) -> str:
+    """The panel flag that took the place of a refusal.
+
+    Added 2026-10-27 (check audit): the tools refused a place by the
+    archive rule. They show the same sentences as a flag in the panel now,
+    ask "Are you sure you want to proceed?", and act on a yes. The owner's
+    rule of 2026-10-01: flag a file operation, and do not restrict it."""
+    said = refusal[len("refusing: "):] if refusal.startswith("refusing: ") \
+        else refusal
+    said = said.replace(" Nothing changed.", "").strip()
+    said = said.replace(survey_tools.NO_TOP_ARCHIVE,
+                        survey_tools.NEW_TOP_ARCHIVE_FLAG)
+    return said[:1].upper() + said[1:]
+
+
 def tree(root: Path) -> dict[str, bytes | None]:
     """Every file and folder below ``root``, with the bytes of each file."""
     found: dict[str, bytes | None] = {}
@@ -327,15 +345,34 @@ class SurveyCase(unittest.TestCase):
         self.tools = SurveyTools(self.container, metadata_dir=self.meta)
         self.asked: list[str] = []
         self.panels: list[str] = []
+        # Added 2026-10-27 (check audit): the lines of every panel.
+        self.panel_lines: list[str] = []
         panel = mock.patch.object(survey_tools.ui, "confirm_panel",
                                   side_effect=lambda action, lines:
-                                  self.panels.append(action))
+                                  (self.panels.append(action),
+                                   self.panel_lines.extend(lines)))
         panel.start()
         self.addCleanup(panel.stop)
 
     def yes(self, prompt: str) -> str:
         self.asked.append(prompt)
         return "yes"
+
+    def no(self, prompt: str) -> str:
+        self.asked.append(prompt)
+        return "no"
+
+    def assert_flag_text(self, out: str, refusal: str, before: dict) -> None:
+        """The decline of a call that answered no, with the panel flag of
+        ``refusal``. Added 2026-10-27 (check audit)."""
+        self.assertEqual(DECLINED, out)
+        self.assertIn(flag_of(refusal), self.panel_lines)
+        self.assertIn("Are you sure you want to proceed?", self.panel_lines)
+        self.assertEqual(before, tree(self.container))
+        self.assertNotIn(survey_tools.CHANGES_FILENAME, self.records())
+        self.asked.clear()
+        self.panels.clear()
+        self.panel_lines.clear()
 
     def records(self) -> list[str]:
         """The files the tools write when a change or a decline happens."""
@@ -346,13 +383,23 @@ class SurveyCase(unittest.TestCase):
         # CHANGED (2026-10-06, archive rule): the default tail was the one
         # constant RULE with <master>/Data/Archive. It is rule_for(where),
         # the tail with the Archive of the folder of ``where``.
+        # CHANGED (2026-10-27, check audit): the tool refused, asked nothing
+        # and showed no panel. It shows the refusal as a flag in the panel
+        # now, asks "Are you sure you want to proceed?", and acts on a yes.
+        # The calls of these tests answer no, so nothing changes, and the
+        # decline is the only record. The owner's rule of 2026-10-01: flag
+        # a file operation, and do not restrict it.
         rule = rule or rule_for(where)
-        self.assertEqual(f"refusing: {subject} would land in {where}. {rule}", out)
-        self.assertEqual([], self.asked)
-        self.assertEqual([], self.panels)
+        expected = flag_of(f"refusing: {subject} would land in {where}. "
+                           f"{rule}")
+        self.assertEqual(DECLINED, out)
+        self.assertIn(expected, self.panel_lines)
+        self.assertIn("Are you sure you want to proceed?", self.panel_lines)
         self.assertEqual(before, tree(self.container))
-        self.assertEqual([], self.records())
-
+        self.assertNotIn(survey_tools.CHANGES_FILENAME, self.records())
+        self.asked.clear()
+        self.panels.clear()
+        self.panel_lines.clear()
 
 class TestMoveIntoAMisplacedArchiveIsRefused(SurveyCase):
 
@@ -375,7 +422,7 @@ class TestMoveIntoAMisplacedArchiveIsRefused(SurveyCase):
                  f"{HARMONIZED}/Data/Stata/2022/archive")):
             with self.subTest(destination=destination):
                 before = tree(self.container)
-                out = self.tools.move_file(source, destination, confirm=self.yes)
+                out = self.tools.move_file(source, destination, confirm=self.no)
                 self.assert_refused(out, source, where, before)
 
     def test_capitals_in_the_folder_name_are_refused(self) -> None:
@@ -389,7 +436,7 @@ class TestMoveIntoAMisplacedArchiveIsRefused(SurveyCase):
         before = tree(self.container)
         out = self.tools.move_file(f"{MASTER}/Data/Stata/hh.dta",
                                    f"{MASTER}/Data/Stata/2022/ARCHIVE/q1",
-                                   confirm=self.yes)
+                                   confirm=self.no)
         self.assert_refused(out, f"{MASTER}/Data/Stata/hh.dta",
                             f"{MASTER}/Data/Stata/2022/ARCHIVE", before)
 
@@ -401,7 +448,7 @@ class TestMoveIntoAMisplacedArchiveIsRefused(SurveyCase):
         tools = SurveyTools(self.master, metadata_dir=self.meta)
         before = tree(self.container)
         out = tools.move_file("Data/Stata/hh.dta", "Data/Stata/2022/archive",
-                              confirm=self.yes)
+                              confirm=self.no)
         self.assert_refused(out, "Data/Stata/hh.dta", "Data/Stata/2022/archive",
                             before)
 
@@ -415,7 +462,7 @@ class TestMoveIntoAMisplacedArchiveIsRefused(SurveyCase):
                             f"{MASTER}/Data/Original/2024_delivery/old/ARCHIVE"):
             with self.subTest(destination=destination):
                 before = tree(self.container)
-                out = self.tools.move_file(source, destination, confirm=self.yes)
+                out = self.tools.move_file(source, destination, confirm=self.no)
                 self.assert_refused(out, source, destination, before)
 
     def test_a_data_archive_inside_stata_is_refused(self) -> None:
@@ -424,7 +471,7 @@ class TestMoveIntoAMisplacedArchiveIsRefused(SurveyCase):
         before = tree(self.container)
         destination = f"{MASTER}/Data/Stata/{MASTER}/Data/Archive"
         out = self.tools.move_file(f"{MASTER}/Data/Stata/hh.dta", destination,
-                                   confirm=self.yes)
+                                   confirm=self.no)
         self.assert_refused(out, f"{MASTER}/Data/Stata/hh.dta", destination, before)
 
 
@@ -491,7 +538,7 @@ class TestRenameInsideAMisplacedArchive(SurveyCase):
         # renames that one.
         before = tree(self.container)
         source = f"{MASTER}/Data/Stata/2022/archive/LFS_2021.dta"
-        out = self.tools.rename_file(source, "LFS_2021_old.dta", confirm=self.yes)
+        out = self.tools.rename_file(source, "LFS_2021_old.dta", confirm=self.no)
         self.assert_refused(out, f"{source}, renamed to LFS_2021_old.dta,",
                             f"{MASTER}/Data/Stata/2022/archive", before)
 
@@ -543,7 +590,7 @@ class TestCreateFolder(SurveyCase):
         # test_original_and_stata_archives_are_created creates it.
         before = tree(self.container)
         path = f"{MASTER}/Data/Original/2024_delivery/Archive"
-        out = self.tools.create_folder(path, confirm=self.yes)
+        out = self.tools.create_folder(path, confirm=self.no)
         self.assert_refused(out, f"the folder {path}", path, before)
 
     def test_original_and_stata_archives_are_created(self) -> None:
@@ -568,19 +615,28 @@ class TestCreateFolder(SurveyCase):
         # Two typed yes: the existing folder asks nothing.
         self.assertEqual(2, len(self.asked))
 
+    # CHANGED (2026-10-27, check audit): the refusal is a flag in the panel
+    # now, and a no changes nothing (assert_flag_text). The owner's rule of
+    # 2026-10-01: flag a file operation, and do not restrict it.
     def test_the_new_archives_belong_in_the_master_folder_only(self) -> None:
-        for inner in ("Data/Original/Archive", "Data/Stata/Archive"):
-            with self.subTest(inner=inner):
-                before = tree(self.container)
-                out = self.tools.create_folder(f"{HARMONIZED}/{inner}",
-                                               confirm=self.yes)
-                self.assertEqual(
-                    f"refusing: {inner} belongs in the master folder only, "
-                    "because the harmonized folder's Data holds outputs, not "
-                    f"deliveries. The convention place is {MASTER}/{inner}.",
-                    out)
-                self.assertEqual([], self.asked)
-                self.assertEqual(before, tree(self.container))
+        # The fixture already holds the harmonized Data/Stata/archive, so
+        # only Data/Original/Archive is a new folder. The old one answers
+        # that it exists, and nothing is asked.
+        inner = "Data/Original/Archive"
+        before = tree(self.container)
+        out = self.tools.create_folder(f"{HARMONIZED}/{inner}",
+                                       confirm=self.no)
+        self.assert_flag_text(
+            out,
+            f"refusing: {inner} belongs in the master folder only, "
+            "because the harmonized folder's Data holds outputs, not "
+            f"deliveries. The convention place is {MASTER}/{inner}.",
+            before)
+        out = self.tools.create_folder(f"{HARMONIZED}/Data/Stata/Archive",
+                                       confirm=self.no)
+        self.assertEqual(f"'{HARMONIZED}/Data/Stata/archive' already exists; "
+                         "nothing to do.", out)
+        self.assertEqual([], self.asked)
 
     def test_a_contract_path_below_a_misplaced_archive_is_refused(self) -> None:
         """Rooted at the master folder, the contract check alone reads the
@@ -594,16 +650,16 @@ class TestCreateFolder(SurveyCase):
         tools = SurveyTools(self.master, metadata_dir=self.meta)
         before = tree(self.container)
         path = f"Data/Stata/2022/archive/{MASTER}/Data/Archive"
-        out = tools.create_folder(path, confirm=self.yes)
+        out = tools.create_folder(path, confirm=self.no)
         self.assert_refused(out, f"the folder {path}", "Data/Stata/2022/archive",
                             before)
         path = f"Data/Stata/archive/{MASTER}/Data/Archive"
-        out = tools.create_folder(path, confirm=self.yes)
-        self.assertEqual(
+        out = tools.create_folder(path, confirm=self.no)
+        self.assert_flag_text(
+            out,
             f"refusing: the folder {path} puts {MASTER} inside a Data folder. "
             "A master or harmonized folder never sits inside Data or Doc. "
-            "Nothing changed.", out)
-        self.assertEqual(before, tree(self.container))
+            "Nothing changed.", before)
 
     def test_a_new_data_archive_is_refused(self) -> None:
         # CHANGED (2026-10-06, archive rule): this test was
@@ -611,16 +667,23 @@ class TestCreateFolder(SurveyCase):
         # owner, 2026-10-04: "It should not create the Archive in Data or Doc
         # top folders". A new Data/Archive is refused with the four places,
         # it asks nothing, and nothing changes.
+        # CHANGED (2026-10-27, check audit): the refusal is a flag in the
+        # panel now. A no changes nothing, and a yes makes the folder. The
+        # owner's rule of 2026-10-01: flag a file operation, and do not
+        # restrict it.
         (self.data / "Archive").rmdir()
         before = tree(self.container)
-        out = self.tools.create_folder(f"{MASTER}/Data/Archive", confirm=self.yes)
-        self.assertEqual(
+        out = self.tools.create_folder(f"{MASTER}/Data/Archive", confirm=self.no)
+        self.assert_flag_text(
+            out,
             f"refusing: the folder {MASTER}/Data/Archive is a new archive at "
             f"the top of Data. {RULE_SENTENCE} No tool creates a new "
-            "Data/Archive or Doc/Archive. Nothing changed.", out)
-        self.assertEqual([], self.asked)
-        self.assertEqual(before, tree(self.container))
+            "Data/Archive or Doc/Archive. Nothing changed.", before)
         self.assertFalse((self.data / "Archive").exists())
+        out = self.tools.create_folder(f"{MASTER}/Data/Archive",
+                                       confirm=self.yes)
+        self.assertTrue(out.startswith("created:"), out)
+        self.assertTrue((self.data / "Archive").is_dir())
 
     def test_a_survey_copy_nested_in_stata_or_original_is_refused(self) -> None:
         """Rooted at the master folder, a one-level shift once passed.
@@ -633,7 +696,7 @@ class TestCreateFolder(SurveyCase):
                      f"Data/Original/2024_delivery/{MASTER}/Data/Archive"):
             with self.subTest(path=path):
                 before = tree(self.container)
-                out = tools.create_folder(path, confirm=self.yes)
+                out = tools.create_folder(path, confirm=self.no)
                 self.assert_refused(out, f"the folder {path}", path, before)
 
     def test_a_master_folder_inside_data_or_doc_is_refused(self) -> None:
@@ -645,17 +708,16 @@ class TestCreateFolder(SurveyCase):
                              (f"data/stata/{MASTER}/Doc", "data")):
             with self.subTest(path=path):
                 before = tree(self.container)
-                out = tools.create_folder(path, confirm=self.yes)
+                # CHANGED (2026-10-27, check audit): the refusal is a flag
+                # in the panel now, and a no changes nothing.
+                out = tools.create_folder(path, confirm=self.no)
                 name = next(part for part in path.split("/")
                             if part in (MASTER, HARMONIZED))
-                self.assertEqual(
+                self.assert_flag_text(
+                    out,
                     f"refusing: the folder {path} puts {name} inside a {inside} "
                     "folder. A master or harmonized folder never sits inside "
-                    "Data or Doc. Nothing changed.", out)
-                self.assertEqual([], self.asked)
-                self.assertEqual([], self.panels)
-                self.assertEqual(before, tree(self.container))
-                self.assertEqual([], self.records())
+                    "Data or Doc. Nothing changed.", before)
 
     def test_contract_folders_are_still_created_from_every_root(self) -> None:
         """The other direction: the master, the survey and a folder of surveys."""
@@ -732,9 +794,12 @@ class TestConvertDocument(SurveyCase):
             with self.subTest(source=source):
                 before = tree(self.container)
                 with stubbed_converter():
-                    out = self.tools.convert_document(source, confirm=self.yes)
-                self.assert_refused(out, f"the original {source}", where, before,
-                                    rule=convert_rule_for(where))
+                    out = self.tools.convert_document(source, confirm=self.no)
+                # CHANGED (2026-10-27, check audit): the refusal told the
+                # person to convert by hand (convert_rule_for). The flag
+                # names the convention place, and a yes keeps the original
+                # in the Archive beside the file.
+                self.assert_refused(out, f"the original {source}", where, before)
         self.assertFalse((delivery / "Archive").exists())
         self.assertFalse((self.data / "Stata" / "Archive_2022" / "Archive").exists())
 
@@ -748,7 +813,7 @@ class TestConvertDocument(SurveyCase):
         before = tree(self.container)
         with stubbed_converter():
             out = self.tools.convert_document(
-                f"{MASTER}/Data/Stata/2022/archive/notes.doc", confirm=self.yes)
+                f"{MASTER}/Data/Stata/2022/archive/notes.doc", confirm=self.no)
         self.assert_refused(out, f"{MASTER}/Data/Stata/2022/archive/notes.docx",
                             f"{MASTER}/Data/Stata/2022/archive", before)
 
@@ -805,7 +870,7 @@ class TestPdfTools(SurveyCase):
     def test_a_split_inside_a_misplaced_archive_is_refused(self) -> None:
         before = tree(self.container)
         out = self.tools.split_pdf(f"{MASTER}/Data/Stata/2022/archive/a.pdf", "1",
-                                   "a_page1.pdf", confirm=self.yes)
+                                   "a_page1.pdf", confirm=self.no)
         self.assert_refused(out, f"{MASTER}/Data/Stata/2022/archive/a_page1.pdf",
                             f"{MASTER}/Data/Stata/2022/archive", before)
 
@@ -813,7 +878,7 @@ class TestPdfTools(SurveyCase):
         before = tree(self.container)
         out = self.tools.merge_pdfs([f"{MASTER}/Data/Stata/2022/archive/a.pdf",
                                      f"{MASTER}/Doc/b.pdf"], "ab.pdf",
-                                    confirm=self.yes)
+                                    confirm=self.no)
         self.assert_refused(out, f"{MASTER}/Data/Stata/2022/archive/ab.pdf",
                             f"{MASTER}/Data/Stata/2022/archive", before)
 
@@ -1047,15 +1112,22 @@ class TestThePromptCarriesTheRule(unittest.TestCase):
         # Data/Original/Archive and Data/Stata/Archive". The sentences say
         # "a misplaced archive folder" and name the two valid archives.
         text = " ".join(rc.SURVEY_ADDENDUM.split())
-        self.assertIn("refuse to put a file or a folder inside a misplaced "
-                      "archive folder in Data/Original or Data/Stata: any "
-                      "folder named archive there, at any depth, except "
-                      "Data/Original/Archive and Data/Stata/Archive "
-                      "themselves.", text)
+        # CHANGED (2026-10-27, check audit): the sentences said that the
+        # tools refuse these places. They flag them now, ask "Are you
+        # sure?", and act on a typed yes. The owner's rule of 2026-10-01:
+        # flag a file operation, and do not restrict it.
+        self.assertIn("flag a file or a folder that would go inside a "
+                      "misplaced archive folder in Data/Original or "
+                      "Data/Stata: any folder named archive there, at any "
+                      "depth, except Data/Original/Archive and "
+                      "Data/Stata/Archive themselves.", text)
         # CHANGED (2026-10-06, archive rule): added. The owner, 2026-10-04:
         # "It should not create the Archive in Data or Doc top folders".
-        self.assertIn("They also refuse to create a new Data/Archive or "
-                      "Doc/Archive.", text)
+        self.assertIn("They also flag a new Data/Archive or Doc/Archive",
+                      text)
+        self.assertIn("and the tool acts on a typed yes.", text)
+        self.assertNotIn("They also refuse to create a new Data/Archive",
+                         text)
         self.assertIn("It refuses an output_directory inside a misplaced "
                       "archive folder in Data/Original or Data/Stata, with no "
                       "question asked.", text)
@@ -1063,14 +1135,15 @@ class TestThePromptCarriesTheRule(unittest.TestCase):
         # Archive folder would be misplaced." The owner, 2026-10-04: "It
         # should not create the Archive in Data or Doc top folders". It also
         # names the refusal of a file directly in Data.
+        # CHANGED (2026-10-27, check audit): convert_document refused such a
+        # file. It flags it now and acts on a typed yes.
         self.assertIn("a file directly in Data/Original or Data/Stata keeps "
                       "it in Data/Original/Archive or Data/Stata/Archive. "
-                      "convert_document refuses a file in a subfolder of "
-                      "Data/Original or Data/Stata, because its Archive "
-                      "folder would be misplaced, and a file directly in "
-                      "Data, because no tool creates a new Data/Archive. A "
-                      "person converts that file by hand and moves the "
-                      "original to an archive.", text)
+                      "For a file in a subfolder of Data/Original or "
+                      "Data/Stata, or a file directly in Data, its Archive "
+                      "folder would be misplaced or a new Data/Archive: "
+                      "convert_document flags it and asks \"Are you sure?\", "
+                      "and it acts on a typed yes.", text)
         self.assertNotIn("convert_document refuses a file at any depth", text)
         system = " ".join(rc.SYSTEM.split())
         self.assertIn("never inside a misplaced archive folder in "

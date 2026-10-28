@@ -366,7 +366,12 @@ class TestRunFull(unittest.TestCase):
         self.assertTrue(self.target.is_file())
         self.assertIn("Classification_code: OUO\n",
                       self.target.read_text(encoding="utf-8"))
-        self.assertIn(f"{NAME} does not exist. A person writes it.", out)
+        # CHANGED (2026-10-27, check audit): the note ended "A person writes
+        # it. Nothing is filed until it is in Doc/Technical." It says where
+        # now, and that the doc check can file the other documents.
+        self.assertIn(f"{NAME} does not exist. A person writes it in "
+                      "Doc/Technical. The doc check can file the other "
+                      "documents without it.", out)
         self.assertIn("ReadMe in Doc/Technical. The filing goes on.", out)
         self.assertIn("Filing (live): 2 file(s) renamed and moved.", out)
         self.assertTrue((self.doc / "Technical"
@@ -383,16 +388,22 @@ class TestRunFull(unittest.TestCase):
                if entry["kind"] == "run"][-1]
         self.assertNotEqual("BLOCKED", run["state"])
 
-    def test_enter_keeps_the_message_and_files_nothing(self):
-        code, out, asked = self.run_cli([""])
+    # CHANGED (2026-10-27, check audit): the test was
+    # test_enter_keeps_the_message_and_files_nothing. A missing ReadMe
+    # stopped the batch, so Enter at the offer ended the run with nothing
+    # filed. The missing ReadMe is a flag now: Enter writes no ReadMe, and
+    # the agent offer and the two renames follow. The owner: "checks flag,
+    # never block".
+    def test_enter_keeps_the_message_and_files_the_rest(self):
+        code, out, asked = self.run_cli(["", "n", "y", "y"])
         self.assertFalse(self.target.exists())
-        self.assertIn(f"{NAME} does not exist. A person writes it.", out)
-        self.assertIn("not written. Nothing is filed until the ReadMe is "
-                      "there.", out)
-        self.assertIn("Filing: NOTHING moved (batch halted).", out)
-        self.assertEqual(1, len(asked))
-        self.assertTrue((self.doc / "GEO_2024_LFS_annual_report.pdf")
-                        .is_file())
+        self.assertIn(f"{NAME} does not exist. A person writes it in "
+                      "Doc/Technical.", out)
+        self.assertIn("not written. The missing ReadMe stays a flag.", out)
+        self.assertNotIn("batch halted", out)
+        self.assertEqual(4, len(asked))
+        self.assertTrue((self.doc / "Technical"
+                         / "GEO_2024_LFS_AR-Main.pdf").is_file())
 
     def test_the_vertical_screen_shows_the_mockup(self):
         # The answers: the ReadMe (yes, CONFIDENTIAL, other, a text, yes),
@@ -401,8 +412,11 @@ class TestRunFull(unittest.TestCase):
             ["y", "2", "3", "Invented text.", "y", "", "y", "y"],
             screen="blocks")
         self.assertEqual(0, code, out)
-        for said in ("No ReadMe. Write Where is this data from - ReadMe.txt "
-                     "and put it in Doc/Technical.",
+        # CHANGED (2026-10-27, check audit): the first line was the red
+        # line "No ReadMe. Write ... and put it in Doc/Technical." of a
+        # block that stopped the filing. The missing ReadMe is a flag line
+        # now.
+        for said in ("The provenance ReadMe is missing.",
                      "1. Classification", "[2] CONFIDENTIAL   (code CONF)",
                      "2. Data access", "[2] official website",
                      "3. Additional information (optional; Enter skips):",
@@ -418,10 +432,15 @@ class TestRunFull(unittest.TestCase):
         self.assertTrue((self.doc / "Questionnaires"
                          / "GEO_2024_LFS_Q-Household.pdf").is_file())
 
+    # CHANGED (2026-10-27, check audit): the batch halted on the missing
+    # ReadMe, so the closed keyboard met one question. The other questions
+    # come now, and a closed keyboard answers each of them with nothing.
     def test_a_closed_keyboard_writes_nothing(self):
-        code, out, asked = self.run_cli([EOFError])
+        code, out, asked = self.run_cli([EOFError] * 4)
         self.assertFalse(self.target.exists())
-        self.assertIn("Filing: NOTHING moved (batch halted).", out)
+        self.assertNotIn("batch halted", out)
+        self.assertTrue((self.doc / "GEO_2024_LFS_annual_report.pdf")
+                        .is_file())
 
     def test_no_ask_asks_nothing_and_writes_nothing(self):
         code, out, asked = self.run_cli([], extra=["--no-ask"])

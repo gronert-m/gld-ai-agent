@@ -5,8 +5,11 @@ The owner, 2026-10-01: "how does the agent know that i am ready to go? That
 should be the same mechanism for the harmonization-prep to know im ready for
 prep". The chat's assess_readiness, the harmonization-prep gate and the
 closing of harmonization-readiness now call one function. These tests prove
-both directions: a clean survey passes all three, and each open item stops
-all three with the same reasons.
+both directions: a clean survey passes all three, and each open item gives
+all three the same answer. CHANGED (2026-10-27, check audit): each open item
+stopped all three. Now no .dta and two copies of one dataset stop them, and
+every other open item is a flag that all three name, while prep goes on.
+The owner: "checks flag, never block".
 
 No model, no network and no Stata. data-check runs for real. The doc check
 runs in fixture mode with canned answers (--responses), so no model is
@@ -138,7 +141,10 @@ class Survey:
             return json.loads(self.tools().assess_readiness())
 
     def decide(self) -> readiness_rule.Readiness:
-        return readiness_rule.decide_readiness(self.meta, self.survey)
+        """The decision of harmonization-readiness, which writes the
+        readiness record (record=True, added 2026-10-27)."""
+        return readiness_rule.decide_readiness(self.meta, self.survey,
+                                               record=True)
 
     def prep(self) -> tuple[int, str]:
         """Check the prep gate in a partial run with no model backend."""
@@ -248,7 +254,13 @@ class TestTheCleanSurveyPasses(Case):
         s.put("notes.pdf")
         s.data_check()
         self.assertEqual("REVIEW", s.doc_check({"notes.pdf": NEEDS_A_PERSON}))
-        self.assertEqual("needs_human", s.decide().verdict)
+        # CHANGED (2026-10-27, check audit): the verdict was needs_human. A
+        # doc check of REVIEW is a flag now, and prep goes on. The owner:
+        # "checks flag, never block".
+        flagged = s.decide()
+        self.assertEqual("ready", flagged.verdict)
+        self.assertIn("doc-review's last recorded run was REVIEW, not clean "
+                      "(1 file(s) need a person)", flagged.flags)
         self.assertIn("waiver recorded",
                       s.waive(f"{SID}_V01_M/Doc/notes.pdf"))
         # The waiver is newer than the doc check, so the rule says so.
@@ -268,7 +280,12 @@ class TestTheCleanSurveyPasses(Case):
 
 
 class TestTheOwnerCase(Case):
-    """Stop: the case that made the chat say ready while prep refused."""
+    """Both: the case that made the chat say ready while prep refused.
+
+    CHANGED (2026-10-27, check audit): the case stopped the chat and prep
+    with the same reasons. The open items are flags now, so the chat and
+    prep give the same verdict (ready) and the same flags. The owner:
+    "checks flag, never block"."""
 
     def test_the_owner_case_gives_the_chat_and_prep_the_same_reasons(self):
         s = self.make()
@@ -276,16 +293,19 @@ class TestTheOwnerCase(Case):
             f"hhid,wage\n1,{SENTINEL}\n2,{SENTINEL}\n", encoding="utf-8")
         s.put("dup.pdf", "GEO_2024_LFS_occupation_codes.pdf")
         self.assertEqual("REVIEW", s.data_check())
-        self.assertEqual("BLOCKED", s.doc_check({"dup.pdf": DUPLICATE}))
+        # CHANGED (2026-10-27, check audit): a target name that a filed
+        # file has gave BLOCKED. Only dup.pdf waits for a person now.
+        self.assertEqual("REVIEW", s.doc_check({"dup.pdf": DUPLICATE}))
         s.waive(f"{SID}_V01_M/Data/Original/extra.csv")
         s.waive(f"{SID}_V01_M/Doc/dup.pdf")
         out = s.assess()
-        self.assertEqual("needs_human", out["verdict"])
-        unresolved = " | ".join(out["unresolved"])
+        self.assertEqual("ready", out["verdict"])
+        self.assertEqual([], out["unresolved"])
+        flags = " | ".join(out["flags"])
         self.assertIn("data-check's last recorded run was REVIEW, not clean "
-                      "(1 file(s) still need converting)", unresolved)
-        self.assertIn("doc-review's last recorded run was BLOCKED, not clean "
-                      "(target filename exists)", unresolved)
+                      "(1 file(s) still need converting)", flags)
+        self.assertIn("doc-review's last recorded run was REVIEW, not clean "
+                      "(1 file(s) need a person)", flags)
         # CHANGED (2026-10-15, data waiver): the data waiver was not counted
         # (WHY_DATA, "data-check does not read waivers", decision D1), and
         # prep then ran on this state. The owner, 2026-10-15: "the waived
@@ -316,49 +336,214 @@ class TestTheOwnerCase(Case):
             if reason:
                 self.assertNotIn(reason, saved)
         self.assertNotIn(SENTINEL, saved)
-        # data-check again: the archive keeps extra.csv out, and the doc
-        # block stops the chat and prep with the same reasons.
+        # data-check again: the archive keeps extra.csv out. CHANGED
+        # (2026-10-27, check audit): the doc item stopped the chat and prep
+        # with the same reasons. It is a flag of both now, and prep goes on.
         self.assertEqual("OK", s.data_check())
         out = s.assess()
-        self.assertEqual("needs_human", out["verdict"])
-        self.assertFalse(any("data-check" in reason
-                             for reason in out["unresolved"]))
+        self.assertEqual("ready", out["verdict"])
+        self.assertFalse(any("data-check" in flag for flag in out["flags"]))
+        self.assertTrue(any("doc-review" in flag for flag in out["flags"]))
+        self.assertIn(readiness_rule.STEP_REVIEW, out["next_steps"])
         code, screen = s.prep()
-        self.assertEqual(1, code)
-        self.assertIn("not run: " + "; ".join(out["unresolved"]) + ".", screen)
-        for step in out["next_steps"]:
-            self.assertIn(f"  - {step}", screen)
-        self.assertIn(readiness_rule.STEP_BLOCKED, out["next_steps"])
+        self.assertEqual(0, code, screen)
+        self.assertNotIn("not run:", screen)
         saved = (s.meta / "readiness_assessment.json").read_text()
         self.assertNotIn(SENTINEL, saved)
         self.assertNotIn(SENTINEL, screen)
 
 
-class TestEachOpenItemStops(Case):
-    """Stop: each open item stops the rule, the chat and prep."""
+class TestEachOpenItemIsAFlag(Case):
+    """Allow: each open item is a flag of the rule, the chat and prep.
+
+    CHANGED (2026-10-27, check audit): the class was TestEachOpenItemStops,
+    and each item stopped the rule (not_ready or needs_human), the chat and
+    prep. Each item is a flag now: the verdict is ready, the chat names the
+    flag, the readiness record keeps it, and prep goes on. The owner:
+    "checks flag, never block". The two stops that stay are in
+    TestTheStopsThatStay."""
+
+    def assert_flag(self, s: Survey, words: str) -> None:
+        result = s.decide()
+        self.assertEqual("ready", result.verdict, result.stops)
+        self.assertEqual([], result.stops)
+        self.assertTrue(any(words in flag for flag in result.flags),
+                        result.flags)
+        record = json.loads((s.meta / "readiness_assessment.json").read_text())
+        self.assertTrue(any(words in flag for flag in record["flags"]),
+                        record)
+        out = s.assess()
+        self.assertEqual("ready", out["verdict"])
+        self.assertEqual([], out["unresolved"])
+        self.assertTrue(any(words in flag for flag in out["flags"]), out)
+        code, screen = s.prep()
+        self.assertEqual(0, code, screen)
+        self.assertNotIn("not run:", screen)
+        self.assertNotIn("Nothing ran.", screen)
+
+    def test_the_doc_check_never_ran(self):
+        s = self.make()
+        s.data_check()
+        self.assert_flag(s, "the documents are not classified (doc-review's "
+                            "last recorded run was never run")
+
+    def test_the_data_check_never_ran(self):
+        # hh.dta is in Data/Stata, so the rule finds a .dta by its name.
+        s = self.make()
+        write_records(s.meta, doc={"state": "PROCEED"})
+        self.assert_flag(s, "data-check's last recorded run was never run")
+
+    # CHANGED (2026-10-27, check audit): the old record stopped prep with
+    # the same words. It is a flag now. The survey keeps one unread
+    # document at the top of Doc: its rerun needs a paid call, this run has
+    # no model route and offers no paid run, and prep goes on with the old
+    # record and the flag.
+    def test_a_doc_check_that_did_not_run_the_classifier(self):
+        s = self.make()
+        s.put("notes.pdf")
+        write_records(s.meta, data={"state": "OK"},
+                      doc={"state": "NOT RUN",
+                           "why": ["the classifier did not run"]})
+        self.assert_flag(s, "NOT RUN, not clean (the classifier did not run)")
+
+    # Added 2026-10-27 (check audit): with no live_config.yaml, the
+    # courtesy check of prep runs the doc check again from the classifier
+    # defaults. With nothing to classify, the rerun is free, and prep goes
+    # on with the fresh record. CHANGED (2026-10-27, check audit): the
+    # verdict before the rerun was not_ready. It is ready with the flag.
+    def test_a_stale_not_run_record_clears_with_no_live_config(self):
+        s = self.make()
+        self.assertFalse((s.docs / "live_config.yaml").exists())
+        write_records(s.meta, data={"state": "OK"},
+                      doc={"state": "NOT RUN",
+                           "why": ["the classifier did not run"]})
+        before = s.decide()
+        self.assertEqual("ready", before.verdict)
+        self.assertTrue(any("NOT RUN" in flag for flag in before.flags))
+        code, screen = s.prep()
+        self.assertEqual(0, code, screen)
+        self.assertIn("the doc check NOT RUN -> PROCEED", " ".join(
+            screen.split()))
+        self.assertTrue((s.docs / "live_config.yaml").is_file())
+        self.assertEqual("PROCEED",
+                         readiness_rule.last_check_state(s.meta, "doc"))
+        self.assertEqual([], s.decide().flags)
+
+    def test_a_revoked_waiver_that_the_doc_run_used(self):
+        s = self.make()
+        s.put("notes.pdf")
+        s.data_check()
+        s.waive(f"{SID}_V01_M/Doc/notes.pdf")
+        self.assertEqual("PROCEED", s.doc_check({"notes.pdf": NEEDS_A_PERSON}))
+        self.assertEqual("ready", s.decide().verdict)
+        with contextlib.redirect_stdout(io.StringIO()):
+            s.tools().revoke_waiver(f"{SID}_V01_M/Doc/notes.pdf",
+                                    confirm=lambda _: "yes")
+        self.assertTrue(s.decide().rerun_doc)
+        self.assert_flag(s, "the waivers changed after the last doc check: "
+                            "Doc/notes.pdf")
+
+    # CHANGED (2026-10-27, check audit): the waiver of a changed file was
+    # void (WHY_VOID), so the waivers changed and the rule gave
+    # needs_human. The waiver still counts now, with the flag "the file
+    # changed after your waiver". The owner's rule of 2026-10-17: a record
+    # follows its file, with a flag.
+    def test_a_waived_file_that_changed(self):
+        s = self.make()
+        notes = s.put("notes.pdf")
+        s.data_check()
+        s.waive(f"{SID}_V01_M/Doc/notes.pdf")
+        s.doc_check({"notes.pdf": NEEDS_A_PERSON})
+        with notes.open("ab") as handle:
+            handle.write(b"\n% one more line")
+        self.assert_flag(s, "the file changed after your waiver, and the "
+                            "waiver still counts: Doc/notes.pdf")
+        result = s.decide()
+        self.assertEqual(["Doc/notes.pdf"], result.waivers_used)
+        self.assertEqual([], result.waivers_not_counted)
+        self.assertFalse(any("the waivers changed" in reason
+                             for reason in result.reasons))
+
+    # CHANGED (2026-10-27, check audit): the doc check was BLOCKED by the
+    # missing ReadMe, and the rule gave needs_human. The other documents
+    # are filed now, the doc check gives PROCEED, and the missing ReadMe is
+    # a flag of the doc check and of the rule.
+    def test_a_missing_readme_with_every_row_auto_file(self):
+        s = self.make(readme=False)
+        s.put("ar.pdf")
+        s.data_check()
+        state = s.doc_check({"ar.pdf": answer("ar.pdf", "annual_report",
+                                              "Technical", "Main")})
+        self.assertEqual("PROCEED", state)
+        entry = readiness_rule.last_run(s.meta, "doc")
+        self.assertIn("readme_missing", entry["flag_codes"])
+        self.assert_flag(s, "doc check: The provenance ReadMe is missing.")
+
+    # CHANGED (2026-10-27, check audit): a corrupt store gave needs_human.
+    # It is a flag now. The guard of the store stays: the chat still
+    # refuses to write a waiver into a corrupt store, and the file keeps
+    # its bytes.
+    def test_a_corrupt_waiver_store(self):
+        s = self.make()
+        s.data_check()
+        s.doc_check()
+        (s.meta / "waivers.json").write_text('{"waivers": [', encoding="utf-8")
+        self.assert_flag(s, "waivers.json is corrupt")
+        self.assertIn(readiness_rule.STEP_REPAIR_STORE, s.decide().next_steps)
+        s.put("notes.pdf")
+        out = s.waive(f"{SID}_V01_M/Doc/notes.pdf")
+        self.assertTrue(out.startswith("refusing to write"), out)
+        self.assertEqual('{"waivers": [',
+                         (s.meta / "waivers.json").read_text())
+
+    def test_unfiled_documents_that_were_not_recorded(self):
+        s = self.make()
+        write_records(s.meta, data={"state": "OK"},
+                      doc={"state": "PROCEED", "unfiled": "unknown"})
+        self.assert_flag(s, "did not record its unfiled")
+
+    # Added 2026-10-27 (check audit): a data record of REVIEW for a cause
+    # that is not a second copy of a dataset is a flag.
+    def test_a_data_review_that_is_not_a_second_copy(self):
+        s = self.make()
+        write_records(s.meta,
+                      data={"state": "REVIEW",
+                            "stops": {"conversions_needed": 1}},
+                      doc={"state": "PROCEED"})
+        result = s.decide()
+        self.assertEqual("ready", result.verdict)
+        self.assertIn("data-check's last recorded run was REVIEW, not clean "
+                      "(1 file(s) still need converting)", result.flags)
+
+    # Added 2026-10-27 (check audit): the flags that data-check writes on
+    # its run entry reach the verdict and the record.
+    def test_the_flags_of_data_check_reach_the_record(self):
+        s = self.make()
+        (s.original / "notes.csv").write_text(
+            "Notes from the office about the round\n", encoding="utf-8")
+        self.assertEqual("OK", s.data_check())
+        write_records(s.meta, doc={"state": "PROCEED"})
+        self.assert_flag(s, "data-check: notes.csv: no reader opens it as a "
+                            "table, so it is not converted.")
+
+
+class TestTheStopsThatStay(Case):
+    """Stop: the two items that still stop the rule, the chat and prep.
+
+    Added 2026-10-27 (check audit), from TestEachOpenItemStops. No .dta in
+    Data/Stata keeps the guard of a Stata fault: prep has no dataset to
+    read. Two copies of one dataset wait for the owner's decision."""
 
     def assert_stops(self, s: Survey, verdict: str, words: str) -> None:
         result = s.decide()
         self.assertEqual(verdict, result.verdict, result.reasons)
-        self.assertTrue(any(words in reason for reason in result.reasons),
-                        result.reasons)
+        self.assertTrue(any(words in reason for reason in result.stops),
+                        result.stops)
         self.assertEqual(verdict, s.assess()["verdict"])
         code, screen = s.prep()
         self.assertEqual(1, code)
         self.assertIn("not run:", screen)
         self.assertIn(words, screen)
-
-    def test_the_doc_check_never_ran(self):
-        s = self.make()
-        s.data_check()
-        self.assert_stops(s, "not_ready",
-                          "doc-review's last recorded run was never run")
-
-    def test_the_data_check_never_ran(self):
-        s = self.make()
-        write_records(s.meta, doc={"state": "PROCEED"})
-        self.assert_stops(s, "not_ready",
-                          "data-check's last recorded run was never run")
 
     # CHANGED (2026-10-02, the courtesy check): the first survey now has
     # no dataset on the disk, so the NOTHING DELIVERED record is true.
@@ -380,70 +565,17 @@ class TestEachOpenItemStops(Case):
         self.assert_stops(s2, "not_ready",
                           "data-check's last recorded run found no .dta")
 
-    # CHANGED (2026-10-27, check audit): the survey had no document at the
-    # top of Doc. prep's courtesy check could not run the doc check again,
-    # because no live_config.yaml was in the docs folder, so the old NOT
-    # RUN record stopped prep. The rerun now builds the config from the
-    # classifier defaults (the owner: "checks flag, never block"), and on
-    # this survey it runs free and clears the old record. So the test puts
-    # one unread document at the top of Doc: its rerun needs a paid call,
-    # this run has no model route and offers no paid run, and the old
-    # record still stops prep with the same words. The next test shows the
-    # clear direction.
-    def test_a_doc_check_that_did_not_run_the_classifier(self):
+    # Added 2026-10-27 (check audit): with no data record, the rule looks
+    # for a .dta in Data/Stata by its name. With none, it stops.
+    def test_no_data_record_and_no_dta(self):
         s = self.make()
-        s.put("notes.pdf")
-        write_records(s.meta, data={"state": "OK"},
-                      doc={"state": "NOT RUN",
-                           "why": ["the classifier did not run"]})
-        self.assert_stops(s, "not_ready", "NOT RUN, not clean "
-                                          "(the classifier did not run)")
-
-    # Added 2026-10-27 (check audit): with no live_config.yaml, the
-    # courtesy check of prep runs the doc check again from the classifier
-    # defaults. With nothing to classify, the rerun is free, and prep goes
-    # on with the fresh record.
-    def test_a_stale_not_run_record_clears_with_no_live_config(self):
-        s = self.make()
-        self.assertFalse((s.docs / "live_config.yaml").exists())
-        write_records(s.meta, data={"state": "OK"},
-                      doc={"state": "NOT RUN",
-                           "why": ["the classifier did not run"]})
-        self.assertEqual("not_ready", s.decide().verdict)
-        code, screen = s.prep()
-        self.assertEqual(0, code, screen)
-        self.assertIn("the doc check NOT RUN -> PROCEED", " ".join(
-            screen.split()))
-        self.assertTrue((s.docs / "live_config.yaml").is_file())
-        self.assertEqual("PROCEED",
-                         readiness_rule.last_check_state(s.meta, "doc"))
-
-    def test_a_revoked_waiver_that_the_doc_run_used(self):
-        s = self.make()
-        s.put("notes.pdf")
-        s.data_check()
-        s.waive(f"{SID}_V01_M/Doc/notes.pdf")
-        self.assertEqual("PROCEED", s.doc_check({"notes.pdf": NEEDS_A_PERSON}))
-        self.assertEqual("ready", s.decide().verdict)
-        with contextlib.redirect_stdout(io.StringIO()):
-            s.tools().revoke_waiver(f"{SID}_V01_M/Doc/notes.pdf",
-                                    confirm=lambda _: "yes")
-        self.assert_stops(s, "needs_human",
-                          "the waivers changed after the last doc check: "
-                          "Doc/notes.pdf")
-
-    def test_a_waived_file_that_changed(self):
-        s = self.make()
-        notes = s.put("notes.pdf")
-        s.data_check()
-        s.waive(f"{SID}_V01_M/Doc/notes.pdf")
-        s.doc_check({"notes.pdf": NEEDS_A_PERSON})
-        with notes.open("ab") as handle:
-            handle.write(b"\n% one more line")
-        self.assert_stops(s, "needs_human", "the waivers changed")
-        self.assertIn({"target": "Doc/notes.pdf",
-                       "why": readiness_rule.WHY_VOID},
-                      s.decide().waivers_not_counted)
+        (s.stata / "hh.dta").unlink()
+        write_records(s.meta, doc={"state": "PROCEED"})
+        result = s.decide()
+        self.assertEqual("not_ready", result.verdict)
+        self.assertEqual(["data-check's last recorded run was never run, not "
+                          "clean Data/Stata holds no .dta."], result.stops)
+        self.assertIn(readiness_rule.STEP_NO_DTA, result.next_steps)
 
     # CHANGED (2026-10-02, the courtesy check): the two files are now a
     # real pair of alternate representations, codes with value labels and
@@ -495,30 +627,15 @@ class TestEachOpenItemStops(Case):
         self.assertEqual(1, len(result.caveats))
         self.assertIn("moved to Data/Stata/Archive", result.caveats[0])
 
-    def test_doc_blocked_by_a_missing_readme_with_every_row_auto_file(self):
-        s = self.make(readme=False)
-        s.put("ar.pdf")
-        s.data_check()
-        state = s.doc_check({"ar.pdf": answer("ar.pdf", "annual_report",
-                                              "Technical", "Main")})
-        self.assertEqual("BLOCKED", state)
-        self.assert_stops(s, "needs_human", "readme missing")
-
-    def test_a_corrupt_waiver_store(self):
+    # Added 2026-10-27 (check audit): a duplicate file group stops prep,
+    # until the owner decides (DATA-04 of the audit).
+    def test_a_duplicate_file_group(self):
         s = self.make()
-        s.data_check()
-        s.doc_check()
-        (s.meta / "waivers.json").write_text('{"waivers": [', encoding="utf-8")
-        self.assert_stops(s, "needs_human", "waivers.json is corrupt")
-        self.assertIn(readiness_rule.STEP_REPAIR_STORE, s.decide().next_steps)
-        self.assertEqual('{"waivers": [',
-                         (s.meta / "waivers.json").read_text())
-
-    def test_unfiled_documents_that_were_not_recorded(self):
-        s = self.make()
-        write_records(s.meta, data={"state": "OK"},
-                      doc={"state": "PROCEED", "unfiled": "unknown"})
-        self.assert_stops(s, "needs_human", "did not record its unfiled")
+        shutil.copyfile(s.stata / "hh.dta", s.stata / "hh_copy.dta")
+        self.assertEqual("REVIEW", s.data_check())
+        write_records(s.meta, doc={"state": "PROCEED"})
+        self.assert_stops(s, "needs_human",
+                          "1 duplicate file group(s) in the data folders")
 
 
 class TestAFolderOutsideThePattern(Case):
@@ -537,14 +654,24 @@ class TestAFolderOutsideThePattern(Case):
         tools = SurveyTools(odd, metadata_dir=meta)
         out = json.loads(tools.assess_readiness())
         self.assertEqual("not_ready", out["verdict"])
-        self.assertIn("data-check's last recorded run was never run, not "
-                      "clean", out["unresolved"])
+        # CHANGED (2026-10-27, check audit): "unresolved" holds the stops,
+        # and the stop of no data record now says that Data/Stata holds no
+        # .dta. The sentence still starts with the old words.
+        self.assertTrue(any(
+            stop.startswith("data-check's last recorded run was never run, "
+                            "not clean") for stop in out["unresolved"]),
+            out["unresolved"])
 
 
 class TestUnfiledDocuments(Case):
-    """Both: an unfiled document stops prep until it is filed."""
+    """Both: an unfiled document is a flag until it is filed.
 
-    def test_an_unfiled_document_stops_until_it_is_filed(self):
+    CHANGED (2026-10-27, check audit): the class said that an unfiled
+    document stops prep until it is filed. A typed no to a filing is a
+    decision, so the document is a flag now, and prep goes on. The owner:
+    "checks flag, never block"."""
+
+    def test_an_unfiled_document_is_a_flag_until_it_is_filed(self):
         s = self.make()
         s.put("hh questionnaire.pdf", "GEO_2024_LFS_household_questionnaire.pdf")
         s.data_check()
@@ -552,21 +679,23 @@ class TestUnfiledDocuments(Case):
         self.assertEqual("PROCEED", s.doc_check(responses))
         self.assertEqual(1, readiness_rule.last_run(s.meta, "doc")["unfiled"])
         result = s.decide()
-        self.assertEqual("needs_human", result.verdict)
+        self.assertEqual("ready", result.verdict)
         self.assertIn("1 document(s) are classified but not filed",
-                      result.reasons)
+                      result.flags)
         self.assertIn(readiness_rule.STEP_FILE, result.next_steps)
         code, _ = s.prep()
-        self.assertEqual(1, code)
+        self.assertEqual(0, code)
         with contextlib.redirect_stdout(io.StringIO()):
             filed = s.tools().apply_proposed_action(1, confirm=lambda _: "yes")
         self.assertNotIn("refus", filed.lower())
         self.assertTrue(any((s.doc / "Questionnaires").glob(f"{SID}_Q-*")))
         # The record still describes the run before the filing.
-        self.assertEqual("needs_human", s.decide().verdict)
+        self.assertIn("1 document(s) are classified but not filed",
+                      s.decide().flags)
         self.assertEqual("PROCEED", s.doc_check(responses))
         self.assertEqual(0, readiness_rule.last_run(s.meta, "doc")["unfiled"])
         self.assertEqual("ready", s.decide().verdict)
+        self.assertEqual([], s.decide().flags)
         code, _ = s.prep()
         self.assertEqual(0, code)
 
@@ -586,9 +715,12 @@ class TestWaiversInDocSubfolders(Case):
         s.put(self.NAME, folder=s.doc / "Technical")
         s.data_check()
         unread = answer(self.NAME, "unknown", None, None, certainty="review")
-        # With no waiver, the file needs a person and stops prep.
+        # With no waiver, the file needs a person. CHANGED (2026-10-27,
+        # check audit): that stopped prep. It is a flag now.
         self.assertEqual("REVIEW", s.doc_check({self.NAME: unread}))
-        self.assertEqual("needs_human", s.decide().verdict)
+        flagged = s.decide()
+        self.assertEqual("ready", flagged.verdict)
+        self.assertTrue(any("REVIEW" in flag for flag in flagged.flags))
         out = s.waive(f"{SID}_V01_M/Doc/Technical/{self.NAME}")
         self.assertIn("waiver recorded", out)
         self.assertEqual("PROCEED", s.doc_check({self.NAME: unread}))
@@ -596,6 +728,7 @@ class TestWaiversInDocSubfolders(Case):
                          readiness_rule.last_run(s.meta, "doc")["waived_files"])
         result = s.decide()
         self.assertEqual("ready", result.verdict, result.reasons)
+        self.assertEqual([], result.flags)
         self.assertEqual([f"Doc/Technical/{self.NAME}"], result.waivers_used)
         self.assertEqual([], result.waivers_not_counted)
         self.assertEqual("ready", s.assess()["verdict"])
@@ -644,9 +777,61 @@ class TestWaiversInDocSubfolders(Case):
         write_records(s.meta, data={"state": "OK"},
                       doc={"state": "PROCEED"})
         result = s.decide()
-        self.assertEqual("needs_human", result.verdict)
+        # CHANGED (2026-10-27, check audit): the verdict was needs_human. A
+        # change of the waivers is a flag now, and the courtesy check of
+        # prep runs the doc check again (rerun_doc).
+        self.assertEqual("ready", result.verdict)
+        self.assertTrue(result.rerun_doc)
         self.assertIn("the waivers changed after the last doc check: "
                       f"Doc/Technical/{self.NAME}", result.reasons)
+        self.assertIn("the waivers changed after the last doc check: "
+                      f"Doc/Technical/{self.NAME}", result.flags)
+
+
+class TestTheReadinessRecord(Case):
+    """Added 2026-10-27 (check audit): the decision of the chat and of
+    harmonization-readiness writes the readiness record with its flags, so
+    a later step can show them. Both directions: a flag reaches the record,
+    and a clean survey writes no flag. The default decision, which prep
+    and the courtesy check use, writes nothing."""
+
+    def test_the_record_holds_the_flags_and_no_data_value(self):
+        s = self.make()
+        (s.original / "extra.csv").write_text(
+            f"hhid,wage\n1,{SENTINEL}\n", encoding="utf-8")
+        s.data_check()
+        result = s.decide()
+        saved = (s.meta / "readiness_assessment.json").read_text()
+        record = json.loads(saved)
+        self.assertEqual(result.flags, record["flags"])
+        self.assertTrue(record["flags"])
+        self.assertEqual([], record["unresolved"])
+        self.assertEqual("ready", record["verdict"])
+        self.assertNotIn(SENTINEL, saved)
+
+    def test_a_clean_survey_writes_no_flag(self):
+        s = self.make()
+        s.data_check()
+        s.doc_check()
+        s.decide()
+        record = json.loads((s.meta / "readiness_assessment.json").read_text())
+        self.assertEqual([], record["flags"])
+        self.assertEqual("ready", record["verdict"])
+
+    def test_the_default_decision_writes_nothing(self):
+        s = self.make()
+        s.data_check()
+        readiness_rule.decide_readiness(s.meta, s.survey)
+        self.assertFalse((s.meta / "readiness_assessment.json").exists())
+
+    def test_the_prep_gate_writes_no_record(self):
+        s = self.make()
+        (s.original / "extra.csv").write_text("hhid,wage\n1,2\n",
+                                              encoding="utf-8")
+        s.data_check()
+        code, screen = s.prep()
+        self.assertEqual(0, code, screen)
+        self.assertFalse((s.meta / "readiness_assessment.json").exists())
 
 
 class TestTheClosingFollowsTheRule(unittest.TestCase):

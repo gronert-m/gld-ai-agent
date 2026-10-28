@@ -362,12 +362,18 @@ class TestYearMismatchDoesNotStopTheBatch(unittest.TestCase):
     def setUpClass(cls):
         cls.c = load_contracts()
 
-    def test_the_contract_says_route_to_human_not_block_batch(self):
+    # CHANGED (2026-10-27, check audit): the two tests below were
+    # test_the_contract_says_route_to_human_not_block_batch and
+    # test_one_wrong_year_routes_that_file_and_the_rest_still_files. The
+    # contract flags a year mismatch now: the file is filed under the folder
+    # year, and the row carries the flag for the screen. Nothing halts. The
+    # owner: "checks flag, never block".
+    def test_the_contract_says_flag_not_block_batch(self):
         self.assertEqual(
-            self.c.blocking_action("document_year_mismatch"), "route_to_human_review"
+            self.c.blocking_action("document_year_mismatch"), "flag"
         )
 
-    def test_one_wrong_year_routes_that_file_and_the_rest_still_files(self):
+    def test_one_wrong_year_is_a_flag_and_every_file_files(self):
         answers = clean_answers()
         answers["GEO_2024_LFS_household_questionnaire.pdf"]["document_year_stated"] = 2019
         answers["GEO_2024_LFS_annual_report.pdf"]["document_year_stated"] = 2024
@@ -392,19 +398,21 @@ class TestYearMismatchDoesNotStopTheBatch(unittest.TestCase):
             ])
 
             mismatched = rows["GEO_2024_LFS_household_questionnaire.pdf"]
-            self.assertIn("document_year_mismatch", mismatched["blocking_conditions"])
-            self.assertEqual(mismatched["recommended_action"], "needs_human")
+            self.assertNotIn("document_year_mismatch", mismatched["blocking_conditions"])
+            self.assertIn("document_year_mismatch", mismatched["flags"])
+            self.assertEqual(2019, mismatched["document_year_stated"])
+            self.assertEqual(mismatched["recommended_action"], "auto_file")
 
-            # ONE file, not the batch: nothing halted and the other one filed.
+            # Nothing halted, and both files filed.
             self.assertFalse(result.summary["halted"])
             self.assertNotIn("document_year_mismatch", result.summary["batch_conditions"])
             self.assertEqual(rows["GEO_2024_LFS_annual_report.pdf"]["recommended_action"],
                              "auto_file")
             self.assertTrue((doc / "Technical" / "GEO_2024_LFS_AR-Main.pdf").is_file())
 
-            # The wrong-round questionnaire stayed put, unnamed and unfiled.
-            self.assertTrue((doc / "GEO_2024_LFS_household_questionnaire.pdf").is_file())
-            self.assertFalse((doc / "Questionnaires" / "GEO_2024_LFS_Q-Household.pdf").exists())
+            # The questionnaire is filed under the year of the folder.
+            self.assertFalse((doc / "GEO_2024_LFS_household_questionnaire.pdf").exists())
+            self.assertTrue((doc / "Questionnaires" / "GEO_2024_LFS_Q-Household.pdf").is_file())
 
     def test_a_matching_year_raises_nothing(self):
         answers = clean_answers()
@@ -696,7 +704,14 @@ class TestAnInvalidAnswerStopsTheBatch(unittest.TestCase):
         obj = dict(clean_answers()[name], proposed_file_name="GEO_2024_LFS_Q-Household.pdf")
         return json.dumps(obj)
 
-    def test_an_answer_that_never_validates_halts_the_batch_and_files_nothing(self):
+    # CHANGED (2026-10-27, check audit): the test was
+    # test_an_answer_that_never_validates_halts_the_batch_and_files_nothing.
+    # schema_validation_failed stopped the batch. The code validates each
+    # file on its own, so only the file with the bad answer waits for a
+    # person now, and the file that was fine is filed. Nothing is
+    # fabricated: the bad file has no proposed name. The owner: "checks
+    # flag, never block".
+    def test_an_answer_that_never_validates_holds_only_its_file(self):
         bad = "GEO_2024_LFS_household_questionnaire.pdf"
         client = ScriptedClient(
             clean_answers(),
@@ -719,17 +734,18 @@ class TestAnInvalidAnswerStopsTheBatch(unittest.TestCase):
             self.assertIn("schema_validation_failed", row["blocking_conditions"])
             self.assertEqual(row["recommended_action"], "needs_human")
             self.assertEqual(row["proposed_filename"], "")
-            self.assertTrue(result.summary["halted"])
-            self.assertIn("schema_validation_failed", result.summary["batch_conditions"])
+            self.assertFalse(result.summary["halted"])
+            self.assertNotIn("schema_validation_failed", result.summary["batch_conditions"])
 
             # The repair cap was one extra call, and then it stopped.
             self.assertEqual(client.attempts[bad], config.retry.repair_total_calls)
             self.assertEqual(client.attempts["GEO_2024_LFS_annual_report.pdf"], 1)
 
-            # A halted batch files nothing, not even the file that was fine.
-            self.assertTrue(bundle["filing"].halted)
-            self.assertEqual(bundle["filing"].filed_files, set())
-            self.assertEqual(before, hash_tree(survey))
+            # The file that was fine is filed, and the bad one stays put.
+            self.assertFalse(bundle["filing"].halted)
+            self.assertNotEqual(before, hash_tree(survey))
+            self.assertTrue((doc / "Technical" / "GEO_2024_LFS_AR-Main.pdf").is_file())
+            self.assertTrue((doc / bad).is_file())
 
     def test_one_bad_reply_is_repaired_and_the_batch_carries_on(self):
         # A single malformed reply is a wobble, not a verdict: it costs one extra

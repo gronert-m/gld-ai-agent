@@ -139,26 +139,40 @@ class TestOnTheMessyFixture(unittest.TestCase):
     def tearDown(self):
         ui.force_plain()
 
-    def test_a_halted_batch_is_blocked_and_names_the_codes(self):
+    # CHANGED (2026-10-27, check audit): the three tests below were
+    # test_a_halted_batch_is_blocked_and_names_the_codes,
+    # test_nothing_is_filed_while_the_batch_is_blocked and
+    # test_the_files_that_halt_the_batch_are_marked_bl_and_listed_first. A
+    # duplicate proposed name and a target name that exists stopped the
+    # batch (BLOCKED, three BL rows, nothing filed). Only the files that
+    # collide wait for a person now (HR, with the code in their note), a
+    # flag names them, and the other files are filed. The owner: "checks
+    # flag, never block".
+    def test_a_collision_holds_its_files_and_names_the_codes(self):
         state, text = plain(self.result, self.contracts, _support.DOC_DIR)
-        self.assertEqual(state, "BLOCKED")
-        self.assertTrue(text.startswith("Doc check for GEO_2024_LFS: BLOCKED"))
+        self.assertEqual(state, "REVIEW")
+        self.assertTrue(text.startswith("Doc check for GEO_2024_LFS: REVIEW"))
         self.assertIn("duplicate proposed filename", text)
         self.assertIn("target filename exists", text)
+        self.assertIn("Flag: 3 file(s) wait, because another file has their "
+                      "proposed name:", " ".join(text.split()))
 
-    def test_nothing_is_filed_while_the_batch_is_blocked(self):
+    def test_the_other_files_are_not_held_by_the_collision(self):
         _, text = plain(self.result, self.contracts, _support.DOC_DIR)
-        self.assertIn("Nothing is filed while the batch is blocked.", text)
-        self.assertNotIn("Renames proposed", text)
+        self.assertNotIn("Nothing is filed while the batch is blocked.", text)
         self.assertNotIn("Type yes", text)
 
-    def test_the_files_that_halt_the_batch_are_marked_bl_and_listed_first(self):
+    def test_the_files_that_collide_are_marked_hr_and_none_bl(self):
         _, text = plain(self.result, self.contracts, _support.DOC_DIR)
         body = table_body(text)
-        blocking = [ln for ln in body if ln.split()[-2] == "BL"]
-        self.assertEqual(len(blocking), 3)
-        self.assertEqual(body[:3], blocking)
-        for line in blocking:
+        self.assertEqual([], [ln for ln in body if ln.split()[-2] == "BL"])
+        colliding = [ln for ln in body
+                     if ln.split()[0] in ("GEO_2024_LFS_isic_codes.pdf",
+                                          "GEO_2024_LFS_isic_codes_v2.pdf",
+                                          "GEO_2024_LFS_occupation_codes.pdf")]
+        self.assertEqual(3, len(colliding))
+        for line in colliding:
+            self.assertEqual("HR", line.split()[-2])
             self.assertRegex(line, r"\[\d+\]$")
 
     def test_every_unreadable_kind_gets_its_own_code(self):
@@ -497,8 +511,12 @@ class TestTheState(unittest.TestCase):
             intake.TECHNICAL: ["Where is this data from - ReadMe.txt"]})
         with redirect_stdout(buf):
             state = doc_check.terminal_report(man, [], summary(), self.contracts, doc, None)
-        self.assertEqual(state, "REVIEW")
-        self.assertIn("the folders do not follow the GLD structure", buf.getvalue())
+        # CHANGED (2026-10-27, check audit): the state was REVIEW, with the
+        # folders as its reason. The folders are a flag now, and they do not
+        # change the state. The owner: "checks flag, never block".
+        self.assertEqual(state, "PROCEED")
+        self.assertIn("Flag: The folders do not follow the GLD structure",
+                      buf.getvalue())
 
 
 class TestTheReadMe(unittest.TestCase):
@@ -562,8 +580,13 @@ class TestTheCodes(unittest.TestCase):
         odd = row("x.pdf", type="annual_report", destination="Doc/Questionnaires")
         self.assertEqual(doc_check.dest_code(odd["destination"]), "Q")
 
+    # CHANGED (2026-10-27, check audit): the code was
+    # duplicate_proposed_filename, whose action is route_to_human_review
+    # now. readme_would_be_renamed still stops the batch.
     def test_a_block_batch_code_beats_the_recommended_action(self):
-        blocked = row("x.pdf", blocking_conditions="duplicate_proposed_filename",
+        self.assertEqual(self.contracts.blocking_action("readme_would_be_renamed"),
+                         "block_batch")
+        blocked = row("x.pdf", blocking_conditions="readme_would_be_renamed",
                       recommended_action="auto_file")
         self.assertEqual(doc_check.row_action(blocked, self.contracts), "BL")
 
@@ -651,11 +674,19 @@ class TestTheProvenanceReadMe(unittest.TestCase):
         self.run_live(doc)
         self.assertTrue((doc / "Technical" / self.readme).is_file())
 
-    def test_only_a_readme_that_is_nowhere_blocks(self):
+    # CHANGED (2026-10-27, check audit): the test was
+    # test_only_a_readme_that_is_nowhere_blocks. A ReadMe that is nowhere
+    # stopped the filing of every document (BLOCKED). It is a flag now, and
+    # the other documents are filed. The owner: "checks flag, never block".
+    def test_a_readme_that_is_nowhere_is_a_flag_and_the_rest_is_filed(self):
         doc = self.survey("nowhere")
+        before = sorted(p.name for p in doc.iterdir() if p.is_file())
         _, text = self.run_live(doc)
-        self.assertIn("BLOCKED", text.splitlines()[0])
-        self.assertIn("readme missing", text)
+        self.assertNotIn("BLOCKED", text.splitlines()[0])
+        self.assertIn("Flag: The provenance ReadMe is missing.", text)
+        after = sorted(p.name for p in doc.iterdir() if p.is_file())
+        self.assertLess(len(after), len(before), text)
+        self.assertFalse((doc / "Technical" / self.readme).exists())
 
     def test_it_keeps_its_own_name(self):
         # The GFFS contract calls it "the one file that breaks the naming
@@ -1563,64 +1594,54 @@ class TestTheFilingSeam(unittest.TestCase):
         self.assertIn("Doc check for GEO_2024_LFS:", buf.getvalue())
         self.assertFalse((doc / "Technical" / "GEO_2024_LFS_AR-Main.pdf").exists())
 
-    def test_a_blocked_batch_is_asked_about_cleanup_and_never_renames(self):
-        """CONTRACT CHANGED, deliberately. A blocked batch used to be
-        asked nothing at all. It is now offered the disk actions it CAN
-        do, archiving its byte-identical duplicate pair here, because that
-        cleanup is how the block gets settled. What it must never be
-        offered is a rename, since filing while another halt stands would
-        refuse it, and a yes bought with a promise the run cannot keep
-        teaches people to stop reading the question.
-
-        This fixture is halted by target_filename_exists as well as the
-        duplicates, so the halt survives the cleanup and nothing may file.
+    def test_a_collision_holds_its_files_and_the_rest_is_filed(self):
+        """CHANGED (2026-10-27, check audit). The test was
+        test_a_blocked_batch_is_asked_about_cleanup_and_never_renames. A
+        duplicate proposed name and a target name that exists stopped the
+        batch, so the run offered only the cleanup of the duplicate pair
+        and filed nothing. The contract routes only the files that collide
+        to a person now. The run offers the cleanup and the renames of the
+        other files, files them after the yes, and overwrites nothing. The
+        owner: "checks flag, never block".
         """
         dest = self.tmp / "GEO_2024_LFS_V01_M"
         shutil.copytree(_support.SURVEY_ROOT, dest)
         doc = dest / "Doc"
+        technical = {p.name: p.read_bytes()
+                     for p in (doc / "Technical").iterdir() if p.is_file()}
         asked = []
         out = self.tmp / "out"
         argv = ["--doc-dir", str(doc), "--responses", str(_support.RESPONSES),
                 "--out", str(out), "--run-id", "SEAM", "--timestamp",
                 "1970-01-01T00:00:00Z"]
-        script = iter(("no", "yes"))
+
+        def answer(prompt=""):
+            asked.append(prompt)
+            return "no" if "Spawn the doc-check agent" in prompt else "yes"
+
         buf = io.StringIO()
-        with mock.patch("builtins.input",
-                        lambda prompt="": (asked.append(prompt),
-                                           next(script))[1]), \
-                redirect_stdout(buf):
+        with mock.patch("builtins.input", answer), redirect_stdout(buf):
             code = run_full.main(argv)
         self.assertEqual(code, 0)
         text = buf.getvalue()
-        self.assertIn("BLOCKED", text)
-        self.assertEqual(len(asked), 2)
+        self.assertNotIn("BLOCKED", text)
         self.assertIn("Spawn the doc-check agent? (y/n)", asked[0])
         self.assertIn("Do this? (y/n)", asked[1])
         plan_text = text.split("Proposed actions", 1)[-1]
         self.assertIn("holds the same bytes as", plan_text)
-        self.assertNotIn("Rename ", plan_text)
-        # Held means NO plan step touches it. The survey has 10 non-AF
-        # files, and the duplicate pair (the archived copy and its kept
-        # half) is covered by the plan, so 8 are held, not 10, and the
-        # line prints because 8 differs from the 7 the HR reason names.
-        self.assertIn("8 file(s) are on no proposed action and stay "
-                      "where they are.", text)
-        # The yes archived the duplicate copy and filed NOTHING.
-        # CHANGED (2026-10-06, archive rule): the archive was Doc/Archive.
-        # The owner, 2026-10-04: "It should not create the Archive in Data
-        # or Doc top folders". The spare of two unfiled copies goes to the
-        # Archive of the destination of the kept copy, Doc/Technical.
+        # The file whose target name exists stays where it is, and every
+        # file that was in Doc/Technical keeps its bytes.
+        self.assertTrue((doc / "GEO_2024_LFS_occupation_codes.pdf").is_file())
+        for name, data in technical.items():
+            self.assertEqual(data, (doc / "Technical" / name).read_bytes(),
+                             name)
         self.assertFalse((doc / "Archive").exists(), text)
-        archive = doc / "Technical" / "Archive"
-        self.assertTrue(archive.is_dir(), text)
-        self.assertEqual(["GEO_2024_LFS_isic_codes_v2.pdf"],
-                         sorted(p.name for p in archive.iterdir()))
         filed_into = [p.name for sub in ("Questionnaires", "Technical")
                       if (doc / sub).is_dir()
                       for p in (doc / sub).iterdir()
                       if p.name.startswith("GEO_2024_LFS_AR")
                       or p.name.startswith("GEO_2024_LFS_Q-")]
-        self.assertEqual([], filed_into, "a file was filed on a halted batch")
+        self.assertTrue(filed_into, "no file was filed beside the collision")
 
     def test_a_yes_to_the_agent_question_launches_the_chat(self):
         """The regression this pins: run_full called subprocess.run
@@ -1835,15 +1856,19 @@ class TestTheFilingSeam(unittest.TestCase):
         tools = survey_tools.SurveyTools(root, metadata_dir=metadata)
         tools.waive("Doc/empty.pdf", "known placeholder",
                     confirm=lambda prompt: "y")
-        # The file changes after the waiver, so the waiver dies with the
-        # old content and the finding comes back.
+        # The file changes after the waiver. CHANGED (2026-10-27, check
+        # audit): the waiver died with the old content, the finding came
+        # back, and the log recorded the file as waiting for a person. The
+        # waiver still counts now, the screen flags the change, and the log
+        # entry says that the waiver still counts. The owner's rule of
+        # 2026-10-17: a record follows its file, with a flag.
         (doc / "empty.pdf").write_bytes(b"new bytes the waiver never saw")
         code, text, _ = self.run_cli(
             doc, ["--metadata-dir", str(metadata)],
             answers=("no", "no", "no"))
         self.assertEqual(code, 0)
-        self.assertIn("The waiver for empty.pdf is void: the file changed.",
-                      text)
+        self.assertIn("empty.pdf changed after your waiver. The waiver still "
+                      "counts. It said: known placeholder", text)
         entries = [json.loads(line) for line
                    in (metadata / "doc_log.jsonl").read_text().splitlines()
                    if line.strip()]
@@ -1851,9 +1876,10 @@ class TestTheFilingSeam(unittest.TestCase):
         self.assertEqual(1, len(void))
         self.assertEqual("empty.pdf", void[0]["file"])
         self.assertEqual("known placeholder", void[0]["reason"])
-        # And the file is back to waiting for a person, logged as such.
-        self.assertIn("needs_human",
-                      [e.get("kind") for e in entries])
+        self.assertEqual(run_full.WAIVER_CHANGED_WHY, void[0]["why"])
+        # The file is not waiting for a person: the waiver covers it.
+        self.assertNotIn("empty.pdf", [e.get("file") for e in entries
+                                       if e.get("kind") == "needs_human"])
 
     def test_the_solutions_print_under_the_issues_not_below_the_table(self):
         """The user's words: issues first, then the recommended
@@ -1917,13 +1943,20 @@ class TestTheFilingSeam(unittest.TestCase):
                    .read_text().splitlines() if "kind" in line]
         self.assertIn("readme_moved", [e.get("kind") for e in entries])
 
-    def test_a_halt_never_takes_the_readme_move_off_the_plan(self):
+    def test_a_collision_never_takes_the_readme_move_off_the_plan(self):
         """The regression from the first halted real survey: the batch
         was blocked by target_filename_exists, the renames correctly
         came off the plan, and the ReadMe move silently left with them,
         so the person was offered nothing but conversions while the
         screen said the ReadMe sat in the wrong place. Its move needs no
-        judgment and no filing, so a halt must not touch it."""
+        judgment and no filing.
+
+        CHANGED (2026-10-27, check audit): the test was
+        test_a_halt_never_takes_the_readme_move_off_the_plan. A target name
+        that exists no longer stops the batch: only its file waits. The
+        ReadMe move stays on the plan beside the collision, and the
+        renames of the other files are on it too. The owner: "checks flag,
+        never block"."""
         dest = self.tmp / "GEO_2024_LFS_V01_M"
         shutil.copytree(_support.SURVEY_ROOT, dest)
         doc = dest / "Doc"
@@ -1934,23 +1967,20 @@ class TestTheFilingSeam(unittest.TestCase):
                 "--out", str(out), "--run-id", "SEAM", "--timestamp",
                 "1970-01-01T00:00:00Z"]
         asked: list[str] = []
-        script = iter(("no", "yes", "yes"))
+
+        def answer(prompt=""):
+            asked.append(prompt)
+            return "no" if "Spawn the doc-check agent" in prompt else "yes"
+
         buf = io.StringIO()
-        with mock.patch("builtins.input",
-                        lambda prompt="": (asked.append(prompt),
-                                           next(script))[1]), \
-                redirect_stdout(buf):
+        with mock.patch("builtins.input", answer), redirect_stdout(buf):
             code = run_full.main(argv)
         self.assertEqual(code, 0)
         text = buf.getvalue()
-        # Three prompts: the agent, the duplicate archive, the ReadMe
-        # move. No rename survives the halt, but the move does.
-        self.assertEqual(3, len(asked))
         plan_text = text.split("Proposed actions", 1)[-1]
-        self.assertNotIn("Rename ", plan_text)
         self.assertIn("Move Where is this data from - ReadMe.txt", plan_text)
         self.assertTrue((doc / "Technical" / readme).is_file())
-        self.assertIn("BLOCKED", text)
+        self.assertNotIn("BLOCKED", text)
 
     def test_a_failed_action_is_said_in_red_and_the_agent_is_offered_again(self):
         """The user's words: if the action cannot be done, say so in a red
@@ -1963,7 +1993,14 @@ class TestTheFilingSeam(unittest.TestCase):
         argv = ["--doc-dir", str(doc), "--responses", str(_support.RESPONSES),
                 "--out", str(out), "--run-id", "SEAM", "--timestamp",
                 "1970-01-01T00:00:00Z"]
-        script = iter(("no", "yes", "no"))
+
+        # CHANGED (2026-10-27, check audit): the script was three answers
+        # (no, yes, no). The batch no longer stops for the collision, so the
+        # plan holds more actions. Each agent offer gets no, and each action
+        # gets yes. The assertions about the failure are as before.
+        def answer(prompt=""):
+            asked.append(prompt)
+            return "no" if "Spawn the doc-check agent" in prompt else "yes"
 
         def broken(plan, doc_dir, log=None):
             return {"converted": [], "archived": [],
@@ -1971,16 +2008,14 @@ class TestTheFilingSeam(unittest.TestCase):
                                for step in plan]}
 
         buf = io.StringIO()
-        with mock.patch("builtins.input",
-                        lambda prompt="": (asked.append(prompt),
-                                           next(script))[1]), \
+        with mock.patch("builtins.input", answer), \
                 mock.patch.object(doc_check, "execute_plan", broken), \
                 redirect_stdout(buf):
             code = run_full.main(argv)
         self.assertEqual(code, 0)
         text = buf.getvalue()
         self.assertIn("action cannot be done: the disk said no", text)
-        self.assertEqual(3, len(asked))
+        self.assertIn("Do this? (y/n)", asked[1])
         self.assertIn("Spawn the doc-check agent? (y/n)", asked[2])
         self.assertFalse((doc / "Archive").exists(), "the failure moved a file")
 
@@ -2655,12 +2690,15 @@ class TestWaivedFindings(unittest.TestCase):
                 "blocking_conditions": "", "proposed_filename": ""}
 
     def test_a_changed_file_voids_the_waiver_and_says_so(self):
-        """Both halves. The waiver stops applying (load_waivers drops it)
-        AND the death is named (voided_waivers returns it), so the
-        returning finding does not look like a false alarm."""
+        """Both halves. CHANGED (2026-10-27, check audit): the waiver
+        stopped applying (load_waivers dropped it). It still applies now,
+        and the change is named (voided_waivers returns it), so the screen
+        and the verdict can flag it. The owner's rule of 2026-10-17: a
+        record follows its file, with a flag."""
         path = self.waive()
         self.file.write_bytes(b"%PDF-1.4 corrected content")
-        self.assertEqual({}, doc_check.load_waivers(path, self.doc))
+        self.assertIn("questionnaire_reused.pdf",
+                      doc_check.load_waivers(path, self.doc))
         voided = doc_check.voided_waivers(path, self.doc)
         self.assertIn("questionnaire_reused.pdf", voided)
         self.assertIn("questionnaire is reused",
@@ -2683,8 +2721,10 @@ class TestWaivedFindings(unittest.TestCase):
                                       load_contracts_for_tests(),
                                       self.doc, None, waivers_path=path)
         text = buf.getvalue()
-        self.assertIn("The waiver for questionnaire_reused.pdf is void: "
-                      "the file changed.", text)
+        # CHANGED (2026-10-27, check audit): the line said that the waiver
+        # is void. The waiver still counts, and the line is its flag.
+        self.assertIn("questionnaire_reused.pdf changed after your waiver. "
+                      "The waiver still counts.", text)
         self.assertIn("questionnaire is reused", text)
 
     def test_a_waiver_written_by_the_agent_reads_back_as_wa(self):
@@ -2696,23 +2736,30 @@ class TestWaivedFindings(unittest.TestCase):
         self.assertEqual("WA", doc_check.row_action(
             self.row(), load_contracts_for_tests(), waivers))
 
-    def test_a_changed_file_voids_its_waiver(self):
-        """Ship a corrected file and the waiver must NOT silence findings
-        about content nobody has looked at."""
+    def test_a_changed_file_keeps_its_waiver(self):
+        """CHANGED (2026-10-27, check audit). The test was
+        test_a_changed_file_voids_its_waiver: a corrected file lost its
+        waiver, and the row went back to HR. The waiver still counts now
+        (WA), and voided_waivers names the file for the flag. The owner's
+        rule of 2026-10-17: a record follows its file, with a flag."""
         path = self.waive()
         self.file.write_bytes(b"%PDF-1.4 completely different content")
         waivers = doc_check.load_waivers(path, self.doc)
-        self.assertEqual({}, waivers)
-        self.assertEqual("HR", doc_check.row_action(
+        self.assertIn("questionnaire_reused.pdf", waivers)
+        self.assertEqual("WA", doc_check.row_action(
             self.row(), load_contracts_for_tests(), waivers))
+        self.assertIn("questionnaire_reused.pdf",
+                      doc_check.voided_waivers(path, self.doc))
 
     def test_a_waiver_never_downgrades_a_block(self):
         """A person can set aside a finding that was theirs to decide,
-        and cannot wave away a contract-level block."""
+        and cannot wave away a contract-level block. CHANGED (2026-10-27,
+        check audit): the block was duplicate_proposed_filename, which
+        holds only its file now. readme_would_be_renamed still blocks."""
         path = self.waive()
         waivers = doc_check.load_waivers(path, self.doc)
         blocked = dict(self.row(),
-                       blocking_conditions="duplicate_proposed_filename")
+                       blocking_conditions="readme_would_be_renamed")
         self.assertEqual("BL", doc_check.row_action(
             blocked, load_contracts_for_tests(), waivers))
 

@@ -69,6 +69,16 @@ def caveat(name: str = "LFS_2019.sav", renamed: str = "") -> str:
             f"Data/Original/Archive{tail}: {REASON}.")
 
 
+# Added 2026-10-27 (check audit): the flag of the unreadable LFS_2019.sav
+# beside the LFS_2019.dta that reads. The file gave REVIEW, and readiness
+# stopped prep. It is a flag now, and the state stays OK. The owner: "checks
+# flag, never block". The tests of this file keep the waiver behavior: the
+# waiver moves the file to the archive, and the flag is gone after
+# data-check runs again.
+FLAG = ("data-check: LFS_2019.sav: no reader opens this format. "
+        "LFS_2019.dta reads, and prep uses it.")
+
+
 def held(*args, **kwargs):
     """What Windows raises for a file that another program holds."""
     raise PermissionError(32, "The process cannot access the file because "
@@ -240,26 +250,29 @@ class TestTheWaiverMovesTheFile(Case):
         self.assertTrue(any(e.get("kind") == "folder_created"
                             for e in s.data_log()))
 
-    def test_readiness_stops_on_the_file_until_the_waiver_moves_it(self):
+    # CHANGED (2026-10-27, check audit): the test was
+    # test_readiness_stops_on_the_file_until_the_waiver_moves_it. The file
+    # gave REVIEW and needs_human. It is a flag now (FLAG), and the verdict
+    # is ready. The waiver still moves the file, and data-check again drops
+    # the flag. The rest is as before.
+    def test_the_file_is_a_flag_until_the_waiver_moves_it(self):
         s = self.make()
-        self.assertEqual("REVIEW", s.data_check())
-        stopped = s.decide()
-        self.assertEqual("needs_human", stopped.verdict)
-        self.assertIn("1 format(s) no reader could open", stopped.reasons[0])
-        self.assertIn(readiness_rule.STEP_BY_STOP["formats_not_read"],
-                      stopped.next_steps)
-        self.assertIn(readiness_rule.STEP_DATA_WAIVERS, stopped.next_steps)
-        self.assertEqual([], stopped.caveats)
+        self.assertEqual("OK", s.data_check())
+        flagged = s.decide()
+        self.assertEqual("ready", flagged.verdict)
+        self.assertIn(FLAG, flagged.flags)
+        self.assertEqual([], flagged.caveats)
         s.waive()
-        # The last data-check run still holds the file, so the rule asks
-        # for data-check again. The moved file is named already.
+        # The last data-check run still holds the file, so its flag stays
+        # until data-check runs again. The moved file is named already.
         waiting = s.decide()
-        self.assertEqual("needs_human", waiting.verdict)
-        self.assertIn(readiness_rule.STEP_RERUN_DATA, waiting.next_steps)
+        self.assertEqual("ready", waiting.verdict)
+        self.assertIn(FLAG, waiting.flags)
         self.assertEqual([caveat()], waiting.caveats)
         # data-check again: the archive keeps the file out, and the report
         # names it with the reason.
         self.assertEqual("OK", s.data_check())
+        self.assertNotIn(FLAG, s.decide().flags)
         self.assertIn(f"Waived: {caveat()}", s.screen)
         report = s.report()
         self.assertEqual([caveat()], report["waived_data_files"])
@@ -284,18 +297,24 @@ class TestTheWaiverMovesTheFile(Case):
         self.assertNotIn("not run:", screen)
         self.assertIn(caveat(), screen)
 
-    def test_an_unwaived_unreadable_file_still_stops_readiness_and_prep(self):
+    # CHANGED (2026-10-27, check audit): the test was
+    # test_an_unwaived_unreadable_file_still_stops_readiness_and_prep. The
+    # file stopped readiness and prep. It is a flag now, prep goes on, and
+    # the file stays where it is.
+    def test_an_unwaived_unreadable_file_is_a_flag_and_prep_goes_on(self):
         s = self.make()
-        self.assertEqual("REVIEW", s.data_check())
+        self.assertEqual("OK", s.data_check())
         self.assertNotIn("waived_data_files", s.report())
         self.assertNotIn("Waived:", s.screen)
+        self.assertIn("Flags (1). They do not change the state.", s.screen)
         result = s.decide()
-        self.assertEqual("needs_human", result.verdict)
+        self.assertEqual("ready", result.verdict)
+        self.assertIn(FLAG, result.flags)
         self.assertEqual([], result.caveats)
         self.assertEqual("", result.waiver_line())
         code, screen = s.prep()
-        self.assertEqual(1, code)
-        self.assertIn("not run:", screen)
+        self.assertEqual(0, code, screen)
+        self.assertNotIn("not run:", screen)
         self.assertTrue(s.sav.is_file())
 
     def test_a_declined_waiver_moves_nothing_and_records_nothing(self):
@@ -307,8 +326,10 @@ class TestTheWaiverMovesTheFile(Case):
         self.assertFalse(s.archive.exists())
         self.assertEqual([], s.store())
         self.assertEqual([], s.changes())
-        self.assertEqual("REVIEW", s.data_check())
-        self.assertEqual("needs_human", s.decide().verdict)
+        # CHANGED (2026-10-27, check audit): REVIEW and needs_human. The
+        # file is a flag now.
+        self.assertEqual("OK", s.data_check())
+        self.assertIn(FLAG, s.decide().flags)
 
 
 class TestTheChecksDoNotSeeTheArchivedFile(Case):
@@ -393,9 +414,10 @@ class TestAHeldFileIsNotWaived(Case):
         self.assertEqual("The waiver for LFS_2019.sav could not be recorded: "
                          "another program is using the file. The intended "
                          f"reason was: {REASON}.", runlog.sentence(failed))
-        # The file still stops readiness.
-        self.assertEqual("REVIEW", s.data_check())
-        self.assertEqual("needs_human", s.decide().verdict)
+        # CHANGED (2026-10-27, check audit): the file still stopped
+        # readiness. It is still a flag now.
+        self.assertEqual("OK", s.data_check())
+        self.assertIn(FLAG, s.decide().flags)
 
     def test_a_held_file_leaves_an_existing_archive_as_it_was(self):
         s = self.make()
@@ -675,7 +697,10 @@ class TestAfterTheWaiver(Case):
         self.assertIn({"target": "Data/Original/Archive/LFS_2019.sav",
                        "why": readiness_rule.WHY_DATA_GONE},
                       result.waivers_not_counted)
-        self.assertEqual("REVIEW", s.data_check())
+        # CHANGED (2026-10-27, check audit): REVIEW. The file back in
+        # Data/Original is a flag now.
+        self.assertEqual("OK", s.data_check())
+        self.assertTrue(s.report()["flags"])
         self.assertNotIn("waived_data_files", s.report())
 
     def test_a_chat_rooted_at_the_master_folder_records_the_same_target(self):
@@ -724,9 +749,12 @@ class TestAfterTheWaiver(Case):
                           "sha256": sha(s.sav), "reason": "old record",
                           "recorded_via": "readiness chat",
                           "recorded_on": "2026-10-01 00:00 UTC"}]}))
-        self.assertEqual("REVIEW", s.data_check())
+        # CHANGED (2026-10-27, check audit): REVIEW and needs_human. The
+        # file is a flag now. The old waiver still changes nothing.
+        self.assertEqual("OK", s.data_check())
         result = s.decide()
-        self.assertEqual("needs_human", result.verdict)
+        self.assertEqual("ready", result.verdict)
+        self.assertIn(FLAG, result.flags)
         self.assertEqual([], result.caveats)
         self.assertIn({"target": "Data/Original/LFS_2019.sav",
                        "why": readiness_rule.WHY_DATA},

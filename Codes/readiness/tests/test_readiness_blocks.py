@@ -281,8 +281,12 @@ class TestTheCleanSurvey(unittest.TestCase):
         said = ("1 Doc subfolder(s) were not read: Doc/Other. Move their "
                 "files to the top of Doc, so that doc-review reads them.")
         block = shown[shown.index("DOCUMENTS"):shown.index("NOT READY")]
-        self.assertIn("REVIEW", block)
-        self.assertIn(said, " ".join(block.split()))
+        # CHANGED (2026-10-27, check audit): the block said REVIEW. An
+        # unread subfolder is a flag now: the doc check files the other
+        # documents, the state is OK, and the block shows the flag line.
+        # The owner: "checks flag, never block".
+        self.assertNotIn("REVIEW", block)
+        self.assertIn("flag " + said, " ".join(block.split()))
         closing = shown[shown.index("NOT READY"):]
         self.assertIn("Keep one of hh_roster.dta and hh_roster (1).dta.",
                       closing)
@@ -380,19 +384,27 @@ class TestTheBlockedDocReview(unittest.TestCase):
         # CHANGED (2026-10-09, ReadMe writer): the golden gets the ReadMe
         # offer after the screen. The second "no" of the script answers it,
         # so nothing is written and the batch stays blocked.
+        # CHANGED (2026-10-27, check audit): the missing ReadMe blocked the
+        # batch, and nothing was filed. It is a flag now: the state is
+        # REVIEW (memo.pdf waits for a person), the flag names the ReadMe,
+        # and the run goes on to the doc agent and the two renames. The
+        # script ends there, so the renames are skipped. The golden name
+        # stays, so the history of the screen stays readable. The owner:
+        # "checks flag, never block".
         screen, _, root, _ = run(self, "messy", ["no", "no"], "--docs-live",
                                  "--no-convert", "--no-chat")
         sf.golden(self, "R4_blocked_M2", sf.normalize(screen, root))
         shown = sf.visible(screen)
-        self.assertIn("not written. Nothing is filed until the ReadMe is "
-                      "there.", shown)
+        joined = " ".join(shown.split())
+        self.assertIn("not written. The missing ReadMe stays a flag.", shown)
         self.assertIn("DOCUMENTS", shown)
-        self.assertIn("BLOCKED", shown)
-        self.assertIn("No ReadMe. Write Where is this data from - ReadMe.txt "
-                      "and put it in Doc/Technical.", shown)
-        self.assertIn("Write Where is this data from - ReadMe.txt in "
-                      "Doc/Technical. Then run again to file the 2 "
-                      "document(s).", " ".join(shown.split()))
+        self.assertNotIn("BLOCKED", shown)
+        self.assertNotIn("Nothing is filed until", joined)
+        self.assertIn("flag The provenance ReadMe is missing. Write Where is "
+                      "this data from - ReadMe.txt in Doc/Technical. The doc "
+                      "check can file the other documents without it.",
+                      joined)
+        self.assertIn("File 1? (y/n):", shown)
 
 
 class TestTheRenamesAndTheCopy(unittest.TestCase):
@@ -549,12 +561,16 @@ class TestTheConversionFlowAndBack(unittest.TestCase):
         # CHANGED (2026-10-09, ReadMe writer): the golden gets the ReadMe
         # offer after the screen. The "no" of the script answers it, so
         # nothing is written and the batch stays blocked.
+        # CHANGED (2026-10-27, check audit): the missing ReadMe is a flag
+        # now, so the golden shows the flag and the two renames after it.
+        # The assertion "No ReadMe." was the first words of the old block
+        # line. The flag says the same thing now.
         screen, _, root, _ = run(self, "messy", ["yes", "no"], "--docs-live",
                                  "--no-chat")
         sf.golden(self, "R7_convert_blocked_M2", sf.normalize(screen, root))
         shown = sf.visible(screen)
         self.assertIn("converted to Data/Stata/income.dta", shown)
-        self.assertIn("No ReadMe.", shown)
+        self.assertIn("flag The provenance ReadMe is missing.", shown)
 
     def test_a_yes_converts_and_back_cannot_undo_it(self):
         screen, _, _, survey = run(self, "messy+readme",
@@ -905,9 +921,29 @@ class TestTheDataTable(unittest.TestCase):
                           " " * 12 + "roster (1)  .dta        single file  [3]",
                           " " * 12 + "wages       .dta, .csv  none agree   [4]"],
                          rows)
-        notes = " ".join(" ".join(block[7:-1]).split())
+        # CHANGED (2026-10-27, check audit): note [1] said "Conversion
+        # needed for notes.csv". A source that no reader opens is a flag
+        # now, with no conversion. The block ends with the flag lines of
+        # data-check, after the notes and before the time.
+        flag_lines = [line for line in block if line.lstrip().startswith(
+            "flag ")]
+        self.assertEqual([" " * 12 + "flag notes.csv:", " " * 12 + "flag wages:"],
+                         [line[:line.index(":") + 1] for line in flag_lines])
+        first_flag = block.index(flag_lines[0])
+        flags = " ".join(" ".join(block[first_flag:-1]).split())
+        self.assertIn("flag notes.csv: no reader opens it as a table, so it "
+                      "is not converted.", flags)
+        # The flag names the decision entry, because a conversion record
+        # settles no disagreement (2026-10-27, check audit).
+        self.assertIn("flag wages: the formats disagree, and data_check.md "
+                      "gives the reasons. Keep the right copy. Or record your "
+                      "decision in manual_conversions.json: an entry for the "
+                      ".dta with \"dta_is_right_over\", the source that "
+                      "disagrees, and \"source_sha256\", the sha256 of that "
+                      "source.", flags)
+        notes = " ".join(" ".join(block[7:first_flag]).split())
         for said in (
-                "[1] No .dta in Data/Stata. Conversion needed for notes.csv. "
+                "[1] No .dta in Data/Stata. notes.csv is not converted. "
                 "notes.csv is not a table. Its first line does not split into "
                 "columns at a comma, a semicolon or a tab.",
                 "[2] roster.dta holds the same bytes as roster (1).dta. One "
@@ -916,10 +952,11 @@ class TestTheDataTable(unittest.TestCase):
                 "dataset delivered twice.",
                 "[4] wages.csv disagrees on"):
             self.assertIn(said, notes)
-        self.assertEqual(4, sum(1 for line in block[7:-1]
+        note_lines = [line for line in block[7:first_flag] if line.strip()]
+        self.assertEqual(4, sum(1 for line in note_lines
                                 if line.lstrip().startswith("[")))
         # A wrapped note hangs under its text, not under its number.
-        for line in block[7:-1]:
+        for line in note_lines:
             self.assertTrue(line.startswith(" " * 12 + "[")
                             or line.startswith(" " * 16), line)
         self.assertTrue(block[-1].startswith(" " * 12 + "time"), block[-1])
@@ -936,9 +973,15 @@ class TestTheDataTable(unittest.TestCase):
         self.assertIn("\x1b[32m.dta, .csv\x1b[0m", styled)
         self.assertIn("\x1b[31mnone agree\x1b[0m", styled)
         plain = [line.rstrip() for line in self.block().splitlines()]
-        shown = [line.rstrip() for line in sf.visible(styled).splitlines()]
+        # CHANGED (2026-10-27, check audit): the block has flag lines now.
+        # The styled screen marks a flag with the glyph and the plain
+        # screen with the word "flag", as the header marks its state. The
+        # comparison reads the glyph as the word.
+        shown = [line.rstrip().replace("⚑ ", "flag ")
+                 for line in sf.visible(styled).splitlines()]
+        self.assertIn("⚑ notes.csv", sf.visible(styled))
         self.assertEqual(plain[plain.index("DATA        REVIEW") + 1:],
-                         shown[shown.index("DATA        ⚑ REVIEW") + 1:])
+                         shown[shown.index("DATA        flag REVIEW") + 1:])
 
 
 if __name__ == "__main__":

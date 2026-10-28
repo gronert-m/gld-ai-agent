@@ -532,11 +532,43 @@ def detect_model_backend() -> str | None:
     The gateway is the only model route. There is no fallback: a machine
     without the team name gets None, and every model step says so and
     makes no call. MAI_TEAM_NAME counts as the team name too
-    (wb_auth.team_name).
+    (wb_auth.team_name). CHANGED (2026-10-27, check audit): after a sign-in
+    that did not complete (model_off), the answer is None for the rest of
+    the launch.
     """
+    if _MODEL_OFF.get("why"):
+        return None
     if team_name():
         return "wb_gateway"
     return None
+
+
+# Added 2026-10-27 (check audit): the stop text of a sign-in that did not
+# complete. The launch then runs its free steps and skips the model steps.
+# The owner: "checks flag, never block".
+_MODEL_OFF: dict[str, str] = {}
+
+
+def model_off(why: str) -> None:
+    """Skip every model step of this launch, because the sign-in did not
+    complete. ``why`` is the stop text of gateway_sign_in.settle."""
+    _MODEL_OFF["why"] = why or gateway_sign_in.NOT_SIGNED_IN
+
+
+def sign_in_or_flag(args: argparse.Namespace, settle_with, say) -> str:
+    """Settle the sign-in. On a stop text, flag it and skip the model steps.
+
+    ``settle_with`` calls gateway_sign_in.settle and returns (method,
+    stop). ``say`` shows the one flag line. Returns the stop text, "" when
+    the sign-in completed. CHANGED (2026-10-27, check audit): the launch
+    ended with exit code 1 on a stop text, before the free data check.
+    """
+    _MODEL_OFF.clear()
+    _, stop = settle_with(args.sign_in)
+    if stop:
+        model_off(stop)
+        say(f"{stop} {gateway_sign_in.SKIP_MODEL_STEPS}")
+    return stop
 
 
 def asks_sign_in(args: argparse.Namespace, backend: str | None) -> bool:
@@ -586,6 +618,9 @@ def agent_offer_reason(no_chat: bool, backend: str | None) -> str:
     """
     if no_chat:
         return "--no-chat was given"
+    if backend is None and _MODEL_OFF.get("why"):
+        # Added 2026-10-27 (check audit).
+        return gateway_sign_in.NOT_SIGNED_IN
     if backend is None:
         return "no model backend"
     return ""
@@ -637,6 +672,10 @@ def model_steps_plan(*, enabled: bool, explicit: bool, backend: str | None,
     if not enabled:
         return "skip", [f"{off_flag} was given: no model call was made, and "
                         "no document was read or moved."], f"{off_flag} was given"
+    if backend is None and _MODEL_OFF.get("why"):
+        # Added 2026-10-27 (check audit): the sign-in did not complete.
+        why = gateway_sign_in.NOT_SIGNED_IN
+        return "skip", [f"{why}, so this step is skipped."], why
     if backend is None:
         # The remedy is printed once in the run header. Repeating it per
         # step made one fact about the machine the largest block on screen.
@@ -1169,9 +1208,11 @@ def doc_pending_items(ran_docs: bool,
     if open_actions:
         items.append(f"{len(open_actions)} proposed action(s) are still "
                      "open; see proposed_actions.json")
+    # CHANGED (2026-10-27, check audit): the item said that the waiver is
+    # void. The waiver of a changed file still counts now, with a flag.
     for name, reason in sorted((voided or {}).items()):
-        items.append(f"the waiver for {name} is void, the file changed; "
-                     f"it said: {reason}")
+        items.append(f"{name} changed after your waiver, and the waiver "
+                     f"still counts; it said: {reason}")
     for mark, step, finding, _ in board:
         # ran_docs is true on exit 1 too, and exit 1 means a file failed
         # to move. The screen alone cannot say that.
@@ -1215,18 +1256,30 @@ def closing_lines(doc_items: list[str], data_items: list[str],
             lines.append(("Waived data files, in the archive and out of "
                           "every check:", "yellow"))
             lines += [(f"  - {caveat}", "") for caveat in caveats]
-        items = [*doc_items, *data_items]
+        # CHANGED (2026-10-27, check audit): the header said that the last
+        # recorded runs of both checks are clean. A ready verdict can now
+        # carry flags of the rule, for example a doc check that did not
+        # run, and the flags come first in the list. The owner: "checks
+        # flag, never block".
+        flags = [flag for flag in getattr(readiness, "flags", []) or []
+                 if flag]
+        items = [*flags, *[item for item in [*doc_items, *data_items]
+                           if item not in flags]]
         if items:
-            lines.append(("Also open. These do not stop harmonization-prep, "
-                          "because the last recorded runs of both checks are "
-                          "clean:", "yellow"))
+            lines.append(("Also open. These do not stop harmonization-prep:",
+                          "yellow"))
             lines += [(f"  - {item}", "") for item in items]
         return lines
     if not doc_items and not data_items:
         if readiness is None:
             return [next_line]
+        # CHANGED (2026-10-27, check audit): the stops come first. A
+        # verdict from before the flags has no stops, so its reasons
+        # follow as before.
+        shown = (list(getattr(readiness, "stops", []) or [])
+                 or list(readiness.reasons))
         return ([("Not ready for harmonization-prep:", "yellow")]
-                + [(f"  - {reason}", "") for reason in readiness.reasons])
+                + [(f"  - {reason}", "") for reason in shown])
     lines: list[tuple[str, str]] = []
     if doc_items:
         lines.append(("Not ready for harmonization-prep. Please review the "
@@ -1435,13 +1488,15 @@ def main() -> None:
         ui.styled(NO_TEAM_SENTENCE, "dim")
     # The sign-in question, once per launch and before any model step. The
     # answer reaches doc-review, the data agent and the chat through the
-    # environment, so none of them asks again. An App answer with a missing
-    # value stops here, before any paid step.
+    # environment, so none of them asks again. CHANGED (2026-10-27, check
+    # audit): an App answer with a missing value ended the launch here.
+    # It is a flag now: the run makes no model call and runs the free
+    # steps (sign_in_or_flag).
+    _MODEL_OFF.clear()
     if asks_sign_in(args, detect_model_backend()):
-        _, stop = gateway_sign_in.settle(args.sign_in, ask=ui.ask)
-        if stop:
-            ui.styled(stop, "yellow")
-            sys.exit(1)
+        sign_in_or_flag(
+            args, lambda flag: gateway_sign_in.settle(flag, ask=ui.ask),
+            lambda text: ui.styled(text, "yellow"))
 
     # -- step 1: data-check (no model, runs everywhere) --------------------
     # The report this run accepted as fresh. The summary and the verdict read
@@ -1930,8 +1985,10 @@ def main() -> None:
     voided = (voided_waiver_names(metadata_dir, doc_dir)
               if ran_docs and doc_dir is not None else {})
     # The one readiness rule decides whether prep can start, so the
-    # closing and the prep gate cannot disagree.
-    readiness = decide_readiness(metadata_dir, survey, doc_dir=doc_dir)
+    # closing and the prep gate cannot disagree. The closing writes the
+    # readiness record with its flags (added 2026-10-27, check audit).
+    readiness = decide_readiness(metadata_dir, survey, doc_dir=doc_dir,
+                                 record=True)
     for text, style in closing_lines(
             doc_pending_items(ran_docs, _BOARD, screen, proposed, voided),
             data_pending_items(report, _BOARD), survey, readiness):
@@ -1969,7 +2026,8 @@ def main() -> None:
     rerun = rerun_the_doc_check(args, docs_action, docs_approved, doc_dir,
                                 docreview_dir, metadata_dir, survey)
     print("   " + rerun.said)
-    readiness = decide_readiness(metadata_dir, survey, doc_dir=doc_dir)
+    readiness = decide_readiness(metadata_dir, survey, doc_dir=doc_dir,
+                                 record=True)
     for text, style in closing_lines([], [], survey, readiness):
         ui.styled(text, style)
     raise SystemExit(returncode)

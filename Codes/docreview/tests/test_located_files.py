@@ -368,8 +368,15 @@ class TestSweepGuards(LocatedCase):
         screen, text = _screen_and_text(result, doc, self.out)
         self.assertIn("Doc/Questionnaires/dup.pdf does not follow the "
                       "naming convention and was not classified", text)
+        # CHANGED (2026-10-27, check audit): the clash was a REVIEW reason.
+        # It is a flag now, and it does not change the state. The owner:
+        # "checks flag, never block".
+        self.assertNotIn("1 subfolder file(s) share a name with a "
+                         "top-of-Doc file and were not classified",
+                         screen["reasons"])
         self.assertIn("1 subfolder file(s) share a name with a top-of-Doc "
-                      "file and were not classified", screen["reasons"])
+                      "file and were not classified. Settle the top-of-Doc "
+                      "file first.", screen["flags"])
 
     def test_no_sweep_without_a_survey_id(self):
         doc, _ = _build_survey(

@@ -230,8 +230,11 @@ class TestTheOfferNeverFires(PromotionCase):
         # the questionnaire". A Doc subfolder outside the GLD tree makes
         # REVIEW now, and the assertions do not change: REVIEW never
         # offers.
-        (self.doc / "Extra").mkdir()
-        (self.doc / "Extra" / "notes.pdf").write_bytes(b"%PDF extra")
+        # CHANGED (2026-10-27, check audit): the Doc subfolder is a flag
+        # now and does not make REVIEW (the owner: "checks flag, never
+        # block"). An empty file at the top of Doc needs a person, so it
+        # makes REVIEW, and the assertions do not change.
+        (self.doc / "empty.pdf").write_bytes(b"")
         bundle, _, prompts = self.run_session([])
         self.assertEqual("REVIEW", bundle["state"])
         self.assertNotEqual("PROCEED", bundle["state"])

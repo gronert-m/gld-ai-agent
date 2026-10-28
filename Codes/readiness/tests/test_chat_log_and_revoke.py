@@ -262,10 +262,24 @@ class TestRevokeWaiver(LogAndRevokeCase):
         self.assertIn("refusing to write", out)
         self.assertEqual(corrupt, self.waivers_path.read_text())
 
-    def test_a_void_waiver_has_nothing_to_revoke(self):
+    # CHANGED (2026-10-27, check audit): the test was
+    # test_a_void_waiver_has_nothing_to_revoke. A waiver whose file changed
+    # was void, so there was nothing to revoke. It still counts now, with a
+    # flag (the owner's rule of 2026-10-17: a record follows its file), so
+    # the person can revoke it. A waiver whose file is gone is still void
+    # (test_a_gone_file_waiver_has_nothing_to_revoke).
+    def test_a_waiver_of_a_changed_file_can_be_revoked(self):
         self.waive_yes("Doc/a.csv", "reviewed and fine")
         (self.survey / "Doc" / "a.csv").write_text(
             "id,wage\n1,10\n2,11\n")
+        out = self.tools.revoke_waiver("Doc/a.csv",
+                                       confirm=lambda _: "yes")
+        self.assertIn("the waiver for Doc/a.csv is revoked", out)
+        self.assertEqual([], self.store_targets())
+
+    def test_a_gone_file_waiver_has_nothing_to_revoke(self):
+        self.waive_yes("Doc/a.csv", "reviewed and fine")
+        (self.survey / "Doc" / "a.csv").unlink()
         out = self.tools.revoke_waiver("Doc/a.csv",
                                        confirm=lambda _: "yes")
         self.assertIn("already void", out)

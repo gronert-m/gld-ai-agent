@@ -90,9 +90,12 @@ class TestWaiverClearedRowAction(unittest.TestCase):
                                                     load_contracts()))
 
     def test_a_block_still_wins_over_a_cleared_waiver(self):
+        # CHANGED (2026-10-27, check audit): the block was
+        # duplicate_proposed_filename, which holds only its file now.
+        # readme_would_be_renamed still stops the batch.
         blocked = row("a.pdf", "GEO_2024_LFS_Q-Main.pdf",
                       waiver_cleared=True,
-                      blocking_conditions="duplicate_proposed_filename")
+                      blocking_conditions="readme_would_be_renamed")
         self.assertEqual("BL", doc_check.row_action(
             blocked, load_contracts(), {"a.pdf": "the reason"}))
 

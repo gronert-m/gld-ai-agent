@@ -291,6 +291,10 @@ class FormatOutcome:
     # the one that could not be read, so the reason belongs to the whole row
     # rather than to this one format.
     scope: str = "pair"
+    # Added 2026-10-27 (check audit): True for a not_checked format beside a
+    # .dta of the name that reads. The format stays in the counts, and it
+    # is a flag that does not change the state.
+    flag_only: bool = False
 
 
 @dataclass
@@ -340,6 +344,19 @@ class StemRecord:
     # and could not read it. Empty otherwise. See process_stem. Added
     # (2026-10-26, semicolon CSV): such a file had no word about it.
     unread: str = ""
+    # Added 2026-10-27 (check audit): the flags of this name. A flag is a
+    # finding that does not change the state: a source that no reader opens
+    # (not converted), and a format that no reader opens beside a readable
+    # .dta. Names and short reasons only, never a data value, because the
+    # data log and the readiness record carry them.
+    flags: list[str] = field(default_factory=list)
+    # True when the name has a disagreement and a person decided each one:
+    # for each source that disagrees with the .dta, an entry of
+    # manual_conversions.json whose "dta_is_right_over" names that source,
+    # bound to its sha256 (see decisions_for). Only then does the
+    # disagreement no longer keep the state from OK. A provenance entry is
+    # no decision, and an entry that a tool wrote is never one.
+    settled: bool = False
 
     @property
     def dta_files(self) -> list[FileRef]:
@@ -1482,8 +1499,17 @@ def variant_summary_sentence(group: dict[str, Any], number: int) -> str:
 # What survives is manual_conversions.json, DEMOTED. A valid entry now produces
 # a note on the row, saying a human recorded converting this file. It feeds no
 # grade and no category, because there are no grades left. The hash check stays,
-# for the reason in load_manual_conversions.
+# for the reason in load_manual_conversions. Since 2026-10-27 (check audit) the
+# same file can hold a DECISION entry, which is not a conversion record: the
+# person decided that the .dta is right over a source that disagrees. Only a
+# decision settles a disagreement. See decisions_for.
 # ---------------------------------------------------------------------------
+
+# Added 2026-10-27 (check audit): the field of a decision entry in
+# manual_conversions.json. Its value names the source that disagrees with the
+# .dta, and the entry records that a person decided that the .dta is right.
+# See decisions_for.
+DECISION_FIELD = "dta_is_right_over"
 
 
 def load_manual_conversions(metadata_dir: Path, fallback_dir: Path) -> list[dict[str, Any]]:
@@ -1525,6 +1551,23 @@ def load_manual_conversions(metadata_dir: Path, fallback_dir: Path) -> list[dict
 
     A malformed file is swallowed and treated as no attestations at all, which
     is silent, so check this file first if a name you attested shows no note.
+
+    A DECISION is a separate entry (added 2026-10-27, check audit). It
+    records that the .dta is right where a source disagrees with it:
+
+        {
+          "produced": "Data/Stata/lfs.dta",
+          "dta_is_right_over": "Data/Original/lfs.csv",
+          "source_sha256": "<the sha256 of Data/Original/lfs.csv>",
+          "decided_by": "A. Santos",
+          "decided_on": "2026-10-27"
+        }
+
+    "dta_is_right_over" names the source that disagrees, and
+    "source_sha256" is the hash of that source. One entry names one
+    source. An entry with "dta_is_right_over" is never a conversion
+    record, and an entry with "recorded_by_tool" is never a decision.
+    See decisions_for.
     """
     for folder in (metadata_dir, fallback_dir):
         path = folder / "manual_conversions.json"
@@ -1572,11 +1615,17 @@ def attestation_for(
 
     The result is a NOTE on the row and nothing more. It changes no verdict and
     no count. A human saying they converted a file is worth recording next to
-    the file, and it is not a measurement of the data.
+    the file, and it is not a measurement of the data. This stays true after
+    2026-10-27: a conversion record, by a person or by the Nesstar converter,
+    settles no disagreement. Only a decision entry does that, and
+    decisions_for reads it. A decision entry is skipped here, because it
+    records no conversion.
 
     Returns (status, note) where status is "valid", "void" or "none".
     """
     for entry in entries:
+        if isinstance(entry, dict) and DECISION_FIELD in entry:
+            continue
         produced = str(entry.get("produced") or entry.get("target") or "")
         entry_stem = str(entry.get("stem") or "")
         matches = False
@@ -1608,6 +1657,117 @@ def attestation_for(
                              "source hash verified")
         return "valid", f"human conversion attested by {who} on {when}, source hash verified"
     return "none", ""
+
+
+def _decision_names_dta(entry: dict[str, Any], dta: FileRef, raw_folder: Path) -> bool:
+    """True when a decision entry names this .dta (added 2026-10-27).
+
+    "produced" names the .dta by its path. When it is absent, "stem" names
+    it by the name. A "produced" that names another .dta never matches by
+    the stem.
+    """
+    produced = str(entry.get("produced") or entry.get("target") or "")
+    if produced:
+        return resolve_under(raw_folder, produced).resolve() == dta.path.resolve()
+    entry_stem = str(entry.get("stem") or "")
+    return bool(entry_stem) and stem_key(entry_stem) == dta.key
+
+
+def _decision_names_file(value: str, files: list[FileRef],
+                         raw_folder: Path) -> FileRef | None:
+    """The file of `files` that a "dta_is_right_over" value names, or None.
+
+    Added 2026-10-27. A path resolves against the raw _M folder, as in the
+    other entries. A bare file name also names a file, when exactly one
+    file of the list has that name.
+    """
+    if not value:
+        return None
+    target = resolve_under(raw_folder, value).resolve()
+    for ref in files:
+        if ref.path.resolve() == target:
+            return ref
+    if Path(value).name == value:
+        same = [ref for ref in files if ref.name == value]
+        if len(same) == 1:
+            return same[0]
+    return None
+
+
+def decisions_for(
+    record: StemRecord,
+    entries: list[dict[str, Any]],
+    raw_folder: Path,
+    cache: ProfileCache,
+) -> tuple[bool, list[str]]:
+    """Read the decisions of a person for the disagreements of one name.
+
+    Added 2026-10-27 (check audit). The owner: "checks flag, never block".
+    A disagreement between the .dta and a source is a flag. A person clears
+    it with a decision entry in manual_conversions.json (the format is in
+    load_manual_conversions). A decision counts only when all of these
+    hold:
+
+      * the entry has "dta_is_right_over" and no "recorded_by_tool". A
+        tool records a conversion, and a conversion is no decision. The
+        Nesstar converter writes such entries by itself;
+      * the entry names the .dta that the name compares against (the
+        .dta of Data/Stata when there is one), by "produced" or by "stem";
+      * "dta_is_right_over" names a file of the name that disagrees with
+        that .dta, and the file is not a .dta in Data/Stata. Prep reads
+        every .dta there, so a decision cannot keep one of them out;
+      * the file still hashes to "source_sha256". A decision then voids
+        itself when the source changes, as a conversion record does.
+
+    Returns (settled, notes). settled is True only when every disagreement
+    of the name has a valid decision. The notes name each valid decision
+    and each decision that does not count, with the reason. They hold
+    names and dates, never a data value.
+    """
+    base = record.baseline
+    disagreeing = [o.file for o in record.outcomes if o.verdict == "disagrees"]
+    if base is None or base.ext != ".dta" or not disagreeing:
+        return False, []
+    decided: set[Path] = set()
+    notes: list[str] = []
+    for entry in entries:
+        if not isinstance(entry, dict) or DECISION_FIELD not in entry:
+            continue
+        if not _decision_names_dta(entry, base, raw_folder):
+            continue
+        other = _decision_names_file(str(entry.get(DECISION_FIELD) or "").strip(),
+                                     disagreeing, raw_folder)
+        if other is None:
+            continue
+        if _clean_field(entry.get("recorded_by_tool")):
+            notes.append(f"{base.name}: the decision about {other.name} does not "
+                         "count. A tool wrote the entry, and only a person "
+                         "decides. Write the decision in an entry of its own.")
+            continue
+        if other.ext == ".dta" and other.folder == "Stata":
+            notes.append(f"{base.name}: the decision about {other.name} does not "
+                         "count. Prep reads every .dta in Data/Stata, so keep "
+                         "one of the two files there.")
+            continue
+        recorded = str(entry.get("source_sha256") or entry.get("sha256") or "").strip().lower()
+        if not recorded:
+            notes.append(f"{base.name}: the decision about {other.name} is void. "
+                         f"It records no sha256 of {other.name}.")
+            continue
+        if (cache.digest(other.path) or "").strip().lower() != recorded:
+            notes.append(f"{base.name}: the decision about {other.name} is void. "
+                         f"{other.name} does not hash to the recorded sha256, so "
+                         "the file changed after the decision, or the hash is "
+                         "of another file.")
+            continue
+        who = _clean_field(entry.get("decided_by") or entry.get("converted_by")) or "a person"
+        when = _clean_field(entry.get("decided_on") or entry.get("converted_on"))
+        on = f" on {when}" if when else ""
+        decided.add(other.path)
+        notes.append(f"{base.name}: {who} recorded{on} that this .dta is right "
+                     f"over {other.name}. The sha256 of {other.name} is verified.")
+    settled = all(ref.path in decided for ref in disagreeing)
+    return settled, notes
 
 
 # ---------------------------------------------------------------------------
@@ -1665,7 +1825,38 @@ def process_stem(
             # five review columns have no room for it.
             record.notes.append(f"{other.name}: matched on sheet {outcome.sheet}")
 
-    if record.bucket in {"C", "D"}:
+    # CHANGED (2026-10-27, check audit): a format that no reader opens
+    # beside a .dta of the name gave REVIEW, and harmonization-prep stopped.
+    # Prep reads only the .dta. When the .dta reads, the format is a flag
+    # and the state stays OK. The check opens the .dta for this, once. A
+    # .dta that does not read keeps the finding. The owner: "checks flag,
+    # never block".
+    unread_pairs = [o for o in record.outcomes
+                    if o.verdict == "not_checked" and o.scope == "pair"]
+    if (unread_pairs and base.ext == ".dta" and base.folder == "Stata"
+            and readable_profiles(cache, base)):
+        for outcome in unread_pairs:
+            outcome.flag_only = True
+            record.flags.append(
+                f"{outcome.file.name}: no reader opens this format. "
+                f"{base.name} reads, and prep uses it.")
+
+    # Added (2026-10-26, semicolon CSV). rescue_links opened the one source
+    # of bucket C. When it could not be read, the row says why. Nothing is
+    # opened here.
+    profiles = cache.cached(base.path) if record.bucket == "C" else None
+    unread_source = profiles is not None and not any(p.read_ok for p in profiles)
+
+    if record.bucket in {"C", "D"} and unread_source:
+        # CHANGED (2026-10-27, check audit): a lone source that no reader
+        # opens, such as a notes.csv of one line of text, counted as a
+        # conversion needed. One such file gave REVIEW, and prep stopped.
+        # It is a flag now, with no conversion: the converter cannot read
+        # it either. The owner: "checks flag, never block".
+        record.flags.append(
+            f"{base.name}: no reader opens it as a table, so it is not "
+            "converted.")
+    elif record.bucket in {"C", "D"}:
         # No .dta anywhere for this name, so a conversion is outstanding. In a
         # version that converts, this is where the conversion would fire.
         record.conversion_needed.append(str(base.path))
@@ -1676,11 +1867,7 @@ def process_stem(
                 + UNCONVERTIBLE_HINTS.get(base.ext, "")
             )
 
-    # Added (2026-10-26, semicolon CSV). rescue_links opened the one source
-    # of bucket C. When it could not be read, the row says why. Nothing is
-    # opened here.
-    profiles = cache.cached(base.path) if record.bucket == "C" else None
-    if profiles is not None and not any(p.read_ok for p in profiles):
+    if unread_source:
         record.unread = first_error(cache, base)
         record.notes.append(f"{base.name}: unreadable: {record.unread}")
     # A semicolon file with a decimal comma and a decimal point: the reader
@@ -1698,6 +1885,31 @@ def process_stem(
         status, note = attestation_for(dta, manual_entries, raw_folder, cache)
         if status in {"valid", "void"}:
             record.notes.append(f"{dta.name}: {note}")
+
+    # CHANGED (2026-10-27, check audit): a disagreement between the .dta and
+    # its source kept REVIEW until a person moved one copy. The person can
+    # now record a decision that the .dta is right: an entry of
+    # manual_conversions.json whose "dta_is_right_over" names the source
+    # that disagrees, bound to the sha256 of that source (decisions_for).
+    # When each source that disagrees has such a decision, the disagreement
+    # is settled. A conversion record settles nothing: it is a note only,
+    # and the Nesstar converter writes one by itself. Without a decision,
+    # the disagreement is a flag of the name, and the readiness rule does
+    # not stop prep for it. The reasons stay in the table and in
+    # data_check.md. The flag holds no value, because the data log carries
+    # it. The owner: "checks flag, never block".
+    if any(o.verdict == "disagrees" for o in record.outcomes):
+        record.settled, decision_notes = decisions_for(
+            record, manual_entries, raw_folder, cache)
+        record.notes.extend(decision_notes)
+        if not record.settled:
+            record.flags.append(
+                f"{record.display_name}: the formats disagree, and "
+                "data_check.md gives the reasons. Keep the right copy. Or "
+                "record your decision in manual_conversions.json: an entry "
+                "for the .dta with \"dta_is_right_over\", the source that "
+                "disagrees, and \"source_sha256\", the sha256 of that "
+                "source.")
 
 
 # ---------------------------------------------------------------------------
@@ -1779,8 +1991,13 @@ def build_row(record: StemRecord, opened: set[Path]) -> Row:
 
     # --- reasons -----------------------------------------------------------
     reasons: list[str] = []
-    if record.bucket in {"C", "D"}:
+    if record.bucket in {"C", "D"} and record.conversion_needed:
         reasons.append("no .dta in Data/Stata, conversion needed")
+    elif record.bucket in {"C", "D"}:
+        # Added 2026-10-27 (check audit): a source that no reader opens is
+        # not converted, and it is a flag (see process_stem).
+        reasons.append("no .dta in Data/Stata, not converted: no reader "
+                       "opens it as a table")
     if record.unread and record.baseline is not None:
         reasons.append(f"{record.baseline.name}: could not read ({record.unread})")
 
@@ -1899,7 +2116,7 @@ def counts_of(records: dict[str, StemRecord]) -> dict[str, int]:
         formats_not_read += unread
         if unread:
             names_with_a_format_not_read += 1
-    return {
+    counts = {
         "names_total": names_total,
         "names_compared": compared,
         "names_agreed": agreed,
@@ -1910,6 +2127,45 @@ def counts_of(records: dict[str, StemRecord]) -> dict[str, int]:
         "formats_not_read": formats_not_read,
         "names_with_a_format_not_read": names_with_a_format_not_read,
     }
+    # Added 2026-10-27 (check audit): the part of each count above that is a
+    # flag and does not keep the state from OK (see process_stem). Each key
+    # is absent when it is 0, so the report of a survey with no flag stays
+    # the same.
+    flagged = {
+        "names_disagreed_settled": sum(
+            1 for r in records.values() if r.settled
+            and any(o.verdict == "disagrees" for o in r.outcomes)),
+        "names_not_checked_flagged": sum(
+            1 for r in records.values() if r.outcomes
+            and all(o.verdict == "not_checked" and o.flag_only
+                    for o in r.outcomes)),
+        "formats_not_read_flagged": sum(
+            1 for r in records.values() for o in r.outcomes
+            if o.verdict == "not_checked" and o.flag_only),
+        "sources_not_read": sum(
+            1 for r in records.values()
+            if r.bucket in {"C", "D"} and r.unread and not r.conversion_needed),
+    }
+    counts.update({key: value for key, value in flagged.items() if value})
+    return counts
+
+
+# Added 2026-10-27 (check audit): each count that can keep the state from
+# OK, with the count of its flagged part. The open part is the count less
+# the flagged part.
+FLAGGED_PART = {"names_disagreed": "names_disagreed_settled",
+                "names_not_checked": "names_not_checked_flagged",
+                "formats_not_read": "formats_not_read_flagged"}
+
+
+def open_count(counts: dict[str, Any], key: str) -> int:
+    """The part of a count that keeps the state from OK (added 2026-10-27)."""
+    try:
+        total = int(counts.get(key) or 0)
+        part = int(counts.get(FLAGGED_PART.get(key, ""), 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+    return max(total - part, 0)
 
 
 def name_summary(record: StemRecord) -> dict[str, Any]:
@@ -2145,14 +2401,19 @@ def run_data_check(survey_dir: Path, metadata_dir_override: Path | None = None) 
     # names_nothing_to_compare IS DELIBERATELY ABSENT. A lone .dta is the spec's
     # done case, and counting it here pinned every real folder at
     # completed_with_findings forever. See counts_of.
+    # CHANGED (2026-10-27, check audit): the flagged part of a count does not
+    # keep the state from OK (open_count). A disagreement that a person
+    # settled, a format that no reader opens beside a .dta that reads, and a
+    # lone source that no reader opens are flags. The owner: "checks flag,
+    # never block".
     has_findings = bool(
-        counts["names_disagreed"]
-        or counts["names_not_checked"]
+        open_count(counts, "names_disagreed")
+        or open_count(counts, "names_not_checked")
         or counts["conversions_needed"]
         # A format nobody could read is a finding even when a sibling format
         # agreed, and "success" over the top of one is the same lie the counts
         # used to tell. See counts_of.
-        or counts["formats_not_read"]
+        or open_count(counts, "formats_not_read")
         # One dataset delivered twice under two names is a finding: whoever
         # harmonizes next either processes it twice or silently picks one.
         or counts["duplicate_file_groups"]
@@ -2186,6 +2447,13 @@ def run_data_check(survey_dir: Path, metadata_dir_override: Path | None = None) 
             "conversion_log": conversion_log_entries(records),
         }
     )
+    # Added 2026-10-27 (check audit): the flags of every name, in the order
+    # of the names. Names and short reasons only. The key is absent when
+    # there is none, so the report of a survey without one is the same as
+    # before.
+    flags = [flag for key in sorted(records) for flag in records[key].flags]
+    if flags:
+        summary["flags"] = flags
     if variants:
         summary["possible_variant_groups"] = variants
     return summary
@@ -2391,6 +2659,15 @@ def write_markdown(path: Path, summary: dict[str, Any]) -> None:
         "hide that.",
         "",
     ]
+    # Added 2026-10-27 (check audit): the flags. A flag does not change the
+    # status. The section is absent when there is no flag.
+    flags = [str(flag) for flag in summary.get("flags") or []]
+    if flags:
+        lines += ["## Flags", "",
+                  "These findings do not change the status, and "
+                  "harmonization-prep goes on.", ""]
+        lines += [f"- {_escape_cell(flag)}" for flag in flags]
+        lines.append("")
 
     # One line per archive, and only when the folder exists, so a survey
     # without one gets the same report as before the archives were part of
@@ -2507,6 +2784,23 @@ def write_markdown(path: Path, summary: dict[str, Any]) -> None:
             "",
         ]
     )
+    # Added 2026-10-27 (check audit): the decision entry (decisions_for). A
+    # conversion record stays a note only. The section is there only when a
+    # name has a disagreement, so the report of a survey with none stays the
+    # same as before.
+    if counts.get("names_disagreed"):
+        lines.extend([
+            "## Recording that the .dta is right",
+            "",
+            "A conversion record is a note only. It does not settle a disagreement. "
+            "When a source disagrees with the .dta and the .dta is right, add one entry "
+            "to `manual_conversions.json` for each source that disagrees. The entry names "
+            "the .dta in `produced`, the source in `dta_is_right_over` and the sha256 of "
+            "that source in `source_sha256`. Add `decided_by` and `decided_on` if you "
+            "like. The check verifies the hash on every run, so the decision ends when "
+            "the source changes. An entry that a tool wrote is never a decision.",
+            "",
+        ])
 
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -2805,6 +3099,12 @@ def _note_sentences(notes: list[str]) -> list[str]:
             columns = rest[len("decimal mark unclear:"):].strip()
             out.append(f"{name} has numbers with a decimal comma and numbers with a "
                        f"decimal point. The check read these columns as text: {columns}.")
+        elif (rest.startswith("the decision about ")
+              or " that this .dta is right over " in rest):
+            # Added 2026-10-27 (check audit): a decision that the .dta is
+            # right (decisions_for), and a decision that does not count.
+            # The person must see both, as with an attestation.
+            out.append(f"{name}: {rest}")
     return out
 
 
@@ -2842,6 +3142,17 @@ def issue_notes(summary: dict[str, Any]) -> dict[str, str]:
                                      "before converting again.")
             else:
                 sentences.append(f"No .dta in Data/Stata. Conversion needed for {', '.join(needed)}.")
+        elif entry.get("bucket") in {"C", "D"}:
+            # Added 2026-10-27 (check audit): a lone source that no reader
+            # opens is a flag, with no conversion (process_stem). The note
+            # of the reader gives the reason when it has one, so the
+            # general reason comes only when it has none.
+            names = ", ".join(str(f.get("name", ""))
+                              for f in entry.get("files", []) or [])
+            why = ("" if _note_sentences(entry_notes)
+                   else " No reader opens it as a table.")
+            sentences.append(f"No .dta in Data/Stata. {names} is not "
+                             f"converted.{why}")
         comparisons = entry.get("comparisons", []) or []
         baseline = _baseline_sentence(comparisons)
         if baseline:
@@ -3096,6 +3407,19 @@ def terminal_report(summary: dict[str, Any], metadata_dir: Path,
                 print("No issues.")
 
     variant_report(summary.get("possible_variant_groups", []) or [], ui)
+    # Added 2026-10-27 (check audit): the flags, which do not change the
+    # state. Each one wraps, and none is cut.
+    flags = [str(flag) for flag in summary.get("flags") or []]
+    if flags:
+        if ui:
+            ui.styled(f"Flags ({len(flags)}). They do not change the state.",
+                      "yellow")
+            for flag in flags:
+                ui.styled(f"  {flag}", "")
+        else:
+            print(f"Flags ({len(flags)}). They do not change the state.")
+            for flag in flags:
+                print(f"  {flag}")
 
     for entry in summary.get("skipped_subdirectories", []) or []:
         print(f"Not looked in: {entry['folder']} ({entry['file_count']} file(s) inside)"
@@ -3174,8 +3498,13 @@ def _record_run(metadata_dir: Path, summary: dict[str, Any]) -> None:
         # The counts that keep the state from OK, by name, for the readiness
         # rule's reasons. RunLog drops a None value, so a clean run writes
         # an empty dict: the entry then still says that it found nothing.
-        stops = {key: counts[key] for key in RECORDED_STOPS
-                 if isinstance(counts.get(key), int) and counts[key] > 0}
+        # CHANGED (2026-10-27, check audit): only the open part of a count
+        # (open_count). The flags go into "flags" of the entry, so the
+        # readiness record names them.
+        stops = {key: open_count(counts, key) for key in RECORDED_STOPS
+                 if isinstance(counts.get(key), int)
+                 and open_count(counts, key) > 0}
+        flags = [str(flag) for flag in summary.get("flags") or []]
         runlog.RunLog(metadata_dir, "data", summary.get("survey_id", "")).record(
             "run",
             check="Data check",
@@ -3185,6 +3514,7 @@ def _record_run(metadata_dir: Path, summary: dict[str, Any]) -> None:
             disagreed=counts.get("names_disagreed"),
             to_convert=counts.get("conversions_needed"),
             stops=stops,
+            flags=flags or None,
             can_begin=summary.get("harmonization_can_begin"),
         )
     except Exception:

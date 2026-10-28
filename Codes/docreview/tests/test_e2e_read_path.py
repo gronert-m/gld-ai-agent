@@ -48,10 +48,18 @@ class TestEndToEndReadPath(unittest.TestCase):
         self.assertEqual(result.summary["auto_file"], 3)
         self.assertEqual(result.summary["needs_human"], 10)
 
-        # 3. The batch halts because of cases 7 and 8 (block_batch conditions).
-        self.assertTrue(result.summary["halted"])
-        self.assertIn("duplicate_proposed_filename", result.summary["batch_conditions"])
-        self.assertIn("target_filename_exists", result.summary["batch_conditions"])
+        # 3. CHANGED (2026-10-27, check audit): the batch halted because of
+        #    cases 7 and 8 (block_batch conditions). They hold only their
+        #    own files now (route_to_human_review), and the batch goes on.
+        #    The owner: "checks flag, never block".
+        self.assertFalse(result.summary["halted"])
+        self.assertEqual([], result.summary["batch_conditions"])
+        held = {r["original_filename"]: r["blocking_conditions"]
+                for r in result.rows}
+        self.assertIn("duplicate_proposed_filename",
+                      held["GEO_2024_LFS_isic_codes.pdf"])
+        self.assertIn("target_filename_exists",
+                      held["GEO_2024_LFS_occupation_codes.pdf"])
 
         # 4. The confident-but-wrong trap is present AND stays auto_file, so the
         #    WS3 false-auto-file metric can score it. The halt did NOT rewrite it.

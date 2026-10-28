@@ -386,7 +386,9 @@ class TestTheChangesOfAnUnknownMark(Case):
 class TestTheVerdictOfAnUnreadableLog(Case):
     """Added 2026-10-17: the verdict reads both run logs. A log that stays
     unreadable gives NOT READY with a reason that names the file. Before,
-    the LogReadError stopped the run before its verdict."""
+    the LogReadError stopped the run before its verdict. CHANGED
+    (2026-10-27, check audit): the reason is a flag now. Only an unreadable
+    data log with no .dta in Data/Stata gives NOT READY."""
 
     def decide(self) -> readiness_rule.Readiness:
         return readiness_rule.decide_readiness(self.meta, self.meta.parent)
@@ -408,6 +410,11 @@ class TestTheVerdictOfAnUnreadableLog(Case):
         self.assertEqual(readiness_rule.READY, result.verdict, result.reasons)
         self.assertEqual("OK", result.data_state)
 
+    # CHANGED (2026-10-27, check audit): an unreadable data log gave
+    # not_ready on every survey. It is a flag now, and the rule looks for a
+    # .dta in Data/Stata by its name. This survey has no Data folder, so no
+    # .dta stops it, as before, and the step of a .dta joins the steps. The
+    # next test shows the flag. The owner: "checks flag, never block".
     def test_an_unreadable_data_log_gives_not_ready_and_names_the_file(self):
         self.logs()
         path = self.meta / "data_log.jsonl"
@@ -423,21 +430,45 @@ class TestTheVerdictOfAnUnreadableLog(Case):
         self.assertEqual(result.reasons, result.unreadable)
         self.assertEqual(["data"], result.unclean)
         self.assertIn(str(path), result.details["data"])
-        self.assertEqual([readiness_rule.STEP_READ_LOG], result.next_steps)
+        self.assertEqual([readiness_rule.STEP_READ_LOG,
+                          readiness_rule.STEP_NO_DTA], result.next_steps)
+        self.assertEqual([result.reasons[0] + " Data/Stata holds no .dta."],
+                         result.stops)
         self.assertNotIn("OneDrive", " ".join(result.reasons))
 
+    # Added 2026-10-27 (check audit): with a .dta in Data/Stata, an
+    # unreadable data log is a flag that names the file, and the verdict
+    # is ready.
+    def test_an_unreadable_data_log_with_a_dta_is_a_flag(self):
+        self.logs()
+        stata = self.meta.parent / "Data" / "Stata"
+        stata.mkdir(parents=True)
+        (stata / "hh.dta").write_bytes(b"invented")
+        path = self.meta / "data_log.jsonl"
+        with faulty_read(path.name):
+            result = self.decide()
+        self.assertEqual(readiness_rule.READY, result.verdict)
+        self.assertEqual([], result.stops)
+        self.assertEqual(result.reasons, result.flags)
+        self.assertIn(str(path), result.flags[0])
+        self.assertIn(readiness_rule.STEP_READ_LOG, result.next_steps)
+
+    # CHANGED (2026-10-27, check audit): an unreadable doc log gave
+    # not_ready. It is a flag now, and the doc check should run again.
     def test_an_unreadable_doc_log_gives_not_ready_and_names_the_file(self):
         self.logs()
         path = self.meta / "doc_log.jsonl"
         with faulty_read(path.name):
             result = self.decide()
-        self.assertEqual(readiness_rule.NOT_READY, result.verdict)
+        self.assertEqual(readiness_rule.READY, result.verdict)
+        self.assertTrue(result.rerun_doc)
         self.assertEqual("OK", result.data_state)
         self.assertIsNone(result.doc_state)
         self.assertEqual(1, len(result.reasons), result.reasons)
         self.assertTrue(result.reasons[0].startswith(
             "doc-review's last recorded run is unknown. The run could not "
             f"read {path} after 3 tries"), result.reasons[0])
+        self.assertEqual(result.reasons, result.flags)
         self.assertIn(readiness_rule.STEP_READ_LOG, result.next_steps)
 
     def test_an_online_only_log_names_onedrive_in_the_reason(self):
@@ -559,13 +590,21 @@ class TestTheRunGoesOn(unittest.TestCase):
         self.assertIn("The changes in data_log.jsonl are unknown, because "
                       "the run could not read it. data-check runs again.",
                       joined)
-        self.assertIn("NOT READY for harmonization-prep", screen)
+        # CHANGED (2026-10-27, check audit): the verdict was NOT READY. The
+        # unreadable data log is a flag now, the survey has its .dta, and
+        # the verdict is READY with the flag as an item. The owner: "checks
+        # flag, never block".
+        self.assertIn("READY for harmonization-prep", screen)
+        self.assertNotIn("NOT READY for harmonization-prep", screen)
         return code, joined, faults[0]
 
-    def test_a_lasting_fault_gives_not_ready_with_the_file_and_onedrive(self):
-        # The Doc copy is accepted, so the rule's reasons are the items.
+    # CHANGED (2026-10-27, check audit): the test was
+    # test_a_lasting_fault_gives_not_ready_with_the_file_and_onedrive. The
+    # flag of the verdict names the file and OneDrive, as the reason did.
+    def test_a_lasting_fault_gives_a_flag_with_the_file_and_onedrive(self):
+        # The Doc copy is accepted, so the rule's flags are the items.
         _code, joined, _fault = self.lasting_fault_run(["yes"])
-        verdict = joined[joined.index("NOT READY for harmonization-prep"):]
+        verdict = joined[joined.index("READY for harmonization-prep"):]
         self.assertIn("Data-check's last recorded run is unknown. The run "
                       "could not read ", verdict)
         self.assertIn("data_log.jsonl after 3 tries: Invalid argument. "
@@ -574,12 +613,16 @@ class TestTheRunGoesOn(unittest.TestCase):
         self.assertIn("choose Always keep on this device, then run again.",
                       verdict)
 
-    def test_a_lasting_fault_with_another_open_item_still_ends_not_ready(self):
+    # CHANGED (2026-10-27, check audit): the test was
+    # test_a_lasting_fault_with_another_open_item_still_ends_not_ready. The
+    # verdict is READY now, with the open item and the flag.
+    def test_a_lasting_fault_with_another_open_item_lists_both(self):
         # The Doc copy is declined, so the verdict lists that open item.
         # The flag line of the doc review step named the file (above).
         _code, joined, _fault = self.lasting_fault_run([""])
-        verdict = joined[joined.index("NOT READY for harmonization-prep"):]
+        verdict = joined[joined.index("READY for harmonization-prep"):]
         self.assertIn("Copy the settled Doc into the _A_GLD folder.", verdict)
+        self.assertIn("Data-check's last recorded run is unknown.", verdict)
 
 if __name__ == "__main__":
     unittest.main()

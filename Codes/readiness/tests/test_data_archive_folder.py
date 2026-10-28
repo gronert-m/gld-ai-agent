@@ -37,10 +37,12 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
+import flag_helpers  # noqa: E402
 import run_readiness  # noqa: E402
 import survey_tools  # noqa: E402
 import ui  # noqa: E402
@@ -144,10 +146,22 @@ class CreateFolderCase(unittest.TestCase):
         self.meta.mkdir()
         self.tools = SurveyTools(self.container, metadata_dir=self.meta)
         self.asked: list[str] = []
+        # Added 2026-10-27 (check audit): the lines of every panel, because
+        # the refusals of the archive rule are panel flags now.
+        self.lines: list[str] = []
+        panel = mock.patch.object(survey_tools.ui, "confirm_panel",
+                                  side_effect=lambda title, shown:
+                                  self.lines.extend(shown))
+        panel.start()
+        self.addCleanup(panel.stop)
 
     def yes(self, prompt: str) -> str:
         self.asked.append(prompt)
         return "yes"
+
+    def no(self, prompt: str) -> str:
+        self.asked.append(prompt)
+        return "no"
 
     def changes(self) -> list[dict]:
         path = self.meta / survey_tools.CHANGES_FILENAME
@@ -162,17 +176,23 @@ class TestCreateFolderMakesDataArchive(CreateFolderCase):
     top folders". A new Data/Archive is refused with the four places, and
     the same create checks run on Data/Stata/Archive."""
 
+    # CHANGED (2026-10-27, check audit): the folder was refused with no
+    # question. It is a flag in the panel now, with the four places, and a
+    # no changes nothing. The owner's rule of 2026-10-01: flag a file
+    # operation, and do not restrict it.
     def test_a_new_data_archive_is_refused_with_the_four_places(self) -> None:
         out = self.tools.create_folder("GEO_2024_LFS_V01_M/Data/Archive",
-                                       confirm=self.yes)
-        self.assertEqual(
+                                       confirm=self.no)
+        self.assertEqual(flag_helpers.DECLINED, out)
+        flag = flag_helpers.flag_of(
             "refusing: the folder GEO_2024_LFS_V01_M/Data/Archive is a new "
             f"archive at the top of Data. {survey_tools.ARCHIVE_RULE} No tool "
-            "creates a new Data/Archive or Doc/Archive. Nothing changed.", out)
+            "creates a new Data/Archive or Doc/Archive. Nothing changed.")
+        self.assertIn(flag, self.lines)
         for place in ("Data/Original/Archive", "Data/Stata/Archive",
                       "Doc/Technical/Archive", "Doc/Questionnaires/Archive"):
-            self.assertIn(place, out)
-        self.assertEqual([], self.asked)
+            self.assertIn(place, flag)
+        self.assertEqual(1, len(self.asked))
         self.assertEqual([], archive_like(self.data))
         self.assertEqual([], self.changes())
 
@@ -230,16 +250,16 @@ class TestCreateFolderUsesAnExistingLowercaseFolder(CreateFolderCase):
         self.assertEqual([], self.asked)
 
     def test_the_lowercase_name_is_not_a_contract_folder(self) -> None:
+        # CHANGED (2026-10-27, check audit): the lowercase name was refused
+        # as a folder outside the GLD structure, with the list of the
+        # contract folders. A folder outside the structure is a flag now,
+        # and the existing lowercase archive answers, as it does for the
+        # capital name. Nothing is asked and nothing changes.
         out = self.tools.create_folder("GEO_2024_LFS_V01_M/Data/archive",
                                        confirm=self.yes)
-        self.assertIn("refusing", out)
-        # CHANGED (2026-10-06, archive rule): the answer named Data/Archive,
-        # a contract folder then. The owner, 2026-10-04: "It should not
-        # create the Archive in Data or Doc top folders". The answer lists
-        # the contract folders, which name the data archives.
-        self.assertIn("Data/Stata/Archive", out)
-        self.assertNotIn("Data/Archive,", out)
+        self.assertIn("already exists; nothing to do.", out)
         self.assertEqual([], self.asked)
+        self.assertEqual(["archive"], archive_like(self.data))
 
 
 class TestCreateFolderKeepsDataArchiveInTheMasterFolder(CreateFolderCase):
@@ -265,37 +285,47 @@ class TestCreateFolderKeepsDataArchiveInTheMasterFolder(CreateFolderCase):
         (self.harmonized / "Data" / "Stata").mkdir(parents=True)
         (self.harmonized / "Doc").mkdir()
 
+    # CHANGED (2026-10-27, check audit): the helper asserted a refusal with
+    # no question. The place is a flag in the panel now, and the calls of
+    # these tests answer no, so nothing changes. The owner's rule of
+    # 2026-10-01: flag a file operation, and do not restrict it.
     def assert_refused(self, out: str) -> None:
-        self.assertTrue(out.startswith("refusing: Data/Stata/Archive belongs in "
-                                       "the master folder only"), out)
-        self.assertIn(self.POINTER, out)
-        self.assertEqual([], self.asked)
+        self.assertEqual(flag_helpers.DECLINED, out)
+        self.assertTrue(any(
+            line.startswith("Data/Stata/Archive belongs in the master folder "
+                            "only") and line.endswith(self.POINTER)
+            for line in self.lines), self.lines)
+        self.assertEqual(1, len(self.asked))
         self.assertEqual([], archive_like(self.harmonized / "Data" / "Stata"))
         self.assertEqual([], self.changes())
 
     def test_the_harmonized_folder_is_refused_from_the_survey_folder(self) -> None:
         self.assert_refused(self.tools.create_folder(
-            f"{self.HARMONIZED}/Data/Stata/Archive", confirm=self.yes))
+            f"{self.HARMONIZED}/Data/Stata/Archive", confirm=self.no))
 
     def test_the_harmonized_folder_is_refused_when_it_is_the_root(self) -> None:
         tools = SurveyTools(self.harmonized, metadata_dir=self.meta)
         self.assert_refused(tools.create_folder("Data/Stata/Archive",
-                                                confirm=self.yes))
+                                                confirm=self.no))
 
     def test_a_new_harmonized_data_archive_is_refused(self) -> None:
         out = self.tools.create_folder(f"{self.HARMONIZED}/Data/Archive",
-                                       confirm=self.yes)
-        self.assertTrue(out.startswith("refusing:"), out)
-        self.assertIn("No tool creates a new Data/Archive or Doc/Archive.", out)
-        self.assertEqual([], self.asked)
+                                       confirm=self.no)
+        self.assertEqual(flag_helpers.DECLINED, out)
+        self.assertTrue(any(survey_tools.NEW_TOP_ARCHIVE_FLAG in line
+                            for line in self.lines), self.lines)
+        self.assertEqual(1, len(self.asked))
         self.assertEqual([], archive_like(self.harmonized / "Data"))
 
-    def test_an_existing_harmonized_archive_still_gets_the_refusal(self) -> None:
+    # CHANGED (2026-10-27, check audit): the test was
+    # test_an_existing_harmonized_archive_still_gets_the_refusal. With no
+    # refusal, the existing lowercase archive answers that it exists, and
+    # nothing is asked.
+    def test_an_existing_harmonized_archive_is_reported(self) -> None:
         (self.harmonized / "Data" / "Stata" / "archive").mkdir()
         out = self.tools.create_folder(f"{self.HARMONIZED}/Data/Stata/Archive",
                                        confirm=self.yes)
-        self.assertTrue(out.startswith("refusing:"), out)
-        self.assertIn(self.POINTER, out)
+        self.assertIn("already exists; nothing to do.", out)
         self.assertEqual([], self.asked)
 
     def test_the_master_folder_is_allowed_from_the_survey_folder(self) -> None:

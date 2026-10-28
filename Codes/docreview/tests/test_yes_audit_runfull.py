@@ -296,7 +296,29 @@ class TestDeclinedRenameNeverReadsFiled(CliCase):
 
 class TestBlockedRenamesAreNotAsked(CliCase):
     """Finding C7: after the halt-resolving archive is declined, no
-    rename question collects a yes that filing must refuse."""
+    rename question collects a yes that filing must refuse.
+
+    CHANGED (2026-10-27, check audit): a duplicate proposed name stopped
+    the batch. It holds only its own files now, so this case no longer
+    halts with the default contract. The guard stays for the codes that
+    keep block_batch, so these tests run with the old action of the code
+    and still prove the guard. The owner: "checks flag, never block"."""
+
+    def setUp(self):
+        super().setUp()
+        import contracts as contracts_mod  # noqa: PLC0415
+
+        real = contracts_mod.Contracts.blocking_action
+
+        def action(contracts, code):
+            if code == "duplicate_proposed_filename":
+                return "block_batch"
+            return real(contracts, code)
+
+        patch = mock.patch.object(contracts_mod.Contracts, "blocking_action",
+                                  action)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def responses_with_copy(self) -> Path:
         blob = json.loads(_support.CLEAN_RESPONSES.read_text())
@@ -457,17 +479,19 @@ class TestFailedFilingStillRefreshesTheRecord(CliCase):
         self.assertTrue((doc / AR).is_file())
         self.assertTrue((doc / Q).is_file())
         # The closing screen ran again and saw the collision.
+        # CHANGED (2026-10-27, check audit): the collision gave BLOCKED, and
+        # no rename stood as an offer. It holds only the annual report now
+        # (REVIEW), and the stale offer of that file left the plan.
         self.assertEqual(2, text.count("Doc check for GEO_2024_LFS:"))
         runs = [e for e in self.log_entries() if e.get("kind") == "run"]
         self.assertEqual(1, len(runs))
-        self.assertEqual("BLOCKED", runs[0]["state"])
+        self.assertEqual("REVIEW", runs[0]["state"])
         plan = json.loads((self.tmp / "out"
                            / "proposed_actions.json").read_text())
-        self.assertEqual("BLOCKED", plan["state"])
-        # The stale offers left the file: a blocked batch files nothing,
-        # so no rename may stand as an offer.
-        kinds = [a.get("kind") for a in plan["actions"]]
-        self.assertNotIn("rename", kinds)
+        self.assertEqual("REVIEW", plan["state"])
+        renamed = [a.get("file") for a in plan["actions"]
+                   if a.get("kind") == "rename"]
+        self.assertNotIn(AR, renamed)
 
 
 class TestFailedWaiverWriteIsLogged(unittest.TestCase):

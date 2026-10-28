@@ -162,9 +162,16 @@ COPY_DATA_FLAG = (
     "data-check say REVIEW, and harmonization-prep then waits until one "
     "copy moves to the Archive of its own folder, Data/Original/Archive or "
     "Data/Stata/Archive.")
-_NO_LOG_HOME = ("no metadata folder was given, so this change could not be "
-                "recorded in the run log; nothing changed. Open the chat "
-                "through the pipeline, which passes the metadata folder.")
+# CHANGED (2026-10-27, check audit): _NO_LOG_HOME is gone. It refused a
+# change with no metadata folder ("no metadata folder was given, so this
+# change could not be recorded in the run log; nothing changed."). The
+# verbs now act after the yes, with NO_LOG_FLAG and NO_LOG_DONE.
+# Added 2026-10-27 (check audit): the status of a waiver whose file changed
+# after the waiver, and the sentence of waive about it. The waiver stays
+# active. The owner's rule of 2026-10-17: a record follows its file.
+WAIVER_CHANGED_STATUS = "active (the file changed after the waiver)"
+WAIVER_FOLLOWS_FILE = ("If the file changes later, the waiver still "
+                       "counts, and a flag says that the file changed.")
 # What move_file and rename_file say when the system refuses the rename
 # because another program holds the file. Added 2026-10-15 (held file). The
 # owner's case: OneDrive held a data file, the old move copied it into
@@ -704,6 +711,10 @@ ARCHIVE_RULE = ("An Archive folder sits directly inside the folder of the "
                 "Doc/Technical/Archive or Doc/Questionnaires/Archive.")
 # The second sentence of the refusal of a new top archive.
 NO_TOP_ARCHIVE = "No tool creates a new Data/Archive or Doc/Archive."
+# The same sentence as a flag before the question (_archive_flag). Added
+# 2026-10-27 (check audit): the verbs now make such a folder after a yes.
+NEW_TOP_ARCHIVE_FLAG = ("The convention has no new Data/Archive or "
+                        "Doc/Archive.")
 # The first words of the question back of a folder of many surveys
 # (_archive_refusal, create_folder). The tool changes nothing and asks which
 # survey the person means. Added 2026-10-07 (archive rule).
@@ -1703,20 +1714,24 @@ def doc_check_cost_lines(count: DocCheckCount, who: str = "The chat"
 
 
 def doc_check_command(count: DocCheckCount, doc_dir: Path, docs_dir: Path,
-                      metadata_dir: Path) -> list[str]:
+                      metadata_dir: Path | None) -> list[str]:
     """The child command of a doc-check re-run.
 
     --no-ask: the child never prompts; filing and waivers stay in the
     chat's own gated verbs. --max-model-calls is the child-side
     enforcement of the consented ceiling; 0 means cached-only, and a
-    surprise miss exits 2 REFUSED.
+    surprise miss exits 2 REFUSED. CHANGED (2026-10-27, check audit): with
+    no metadata folder, the command has no --metadata-dir, and the child
+    writes its doc log in the docs folder.
     """
     script = (Path(__file__).resolve().parent.parent / "docreview"
               / "run_full.py")
+    where = (["--metadata-dir", str(metadata_dir)]
+             if metadata_dir is not None else [])
     return [sys.executable, str(script),
             "--doc-dir", str(doc_dir),
             "--out", str(docs_dir),
-            "--metadata-dir", str(metadata_dir),
+            *where,
             "--model-config", str(count.config_path),
             "--run-id", runlog.new_run_id(),
             "--no-ask",
@@ -1748,8 +1763,53 @@ def run_doc_check_child(command: list[str]) -> tuple[int | None, str, str]:
     return proc.returncode, stdout or "", stderr or ""
 
 
+# Added 2026-10-27 (check audit): a change with no metadata folder. The file
+# verbs, write_readme, promote_doc, apply_proposed_action and run_doc_check
+# refused it (_NO_LOG_HOME). They now act after the typed yes, and the panel
+# and the answer say that the run log does not record the change. The
+# owner: "checks flag, never block".
+NO_LOG_FLAG = ("No metadata folder was given, so the run log will not "
+               "record this change.")
+NO_LOG_DONE = ("No metadata folder was given, so the run log did not "
+               "record this change.")
+
+
+def _says_unlogged(method):
+    """Add NO_LOG_DONE to the answer of a change that no log records.
+
+    The method sets ``self._acted`` when it changed something. With no
+    metadata folder, the answer then loses its "Recorded in
+    chat_changes.json." and ends with NO_LOG_DONE. Added 2026-10-27."""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        self._acted = False
+        answer = method(self, *args, **kwargs)
+        if (self.metadata_dir is None and self._acted
+                and isinstance(answer, str)):
+            for said in (f" Both recorded in {CHANGES_FILENAME}.",
+                         f" Recorded in {CHANGES_FILENAME}."):
+                answer = answer.replace(said, "")
+            answer = f"{answer.rstrip()} {NO_LOG_DONE}"
+        return answer
+    return wrapper
+
+
 class SurveyTools:
     """The tool set for one survey folder. Construct once per chat session."""
+
+    # True after a gated verb changed something (_says_unlogged).
+    _acted = False
+
+    def _panel(self, title: str, lines: list[str], panel=None) -> None:
+        """The confirm panel, with NO_LOG_FLAG when no metadata folder was
+        given (added 2026-10-27, check audit)."""
+        lines = list(lines)
+        if self.metadata_dir is None:
+            # The flag goes before the closing question, when there is one.
+            at = (len(lines) - 1 if lines and lines[-1] == README_PROCEED
+                  else len(lines))
+            lines.insert(at, NO_LOG_FLAG)
+        (panel or ui.confirm_panel)(title, lines)
 
     def __init__(self, survey_root: Path, metadata_dir: Path | None = None,
                  docs_dir: Path | None = None,
@@ -2058,11 +2118,15 @@ class SurveyTools:
         return waivers
 
     def waiver_status(self, entry: dict) -> str:
-        """"active" while the waived file still matches its fingerprint.
+        """"active", or "active (the file changed after the waiver)".
 
-        A waiver bound to content cannot outlive the file it describes: ship a
-        corrected file and the waiver voids itself instead of silencing a
-        finding about data nobody has looked at.
+        CHANGED (2026-10-27, check audit): a waiver whose file changed was
+        "void", and the finding came back. The waiver now stays active,
+        and the status says that the file changed, so the chat can flag
+        it. The doc check reads it the same way (doc_check.load_waivers).
+        The owner's rule of 2026-10-17: a record follows its file, with a
+        flag. A file that is gone, or a target that cannot be used, still
+        gives a void status.
         """
         try:
             raw = str(entry.get("target", ""))
@@ -2087,7 +2151,7 @@ class SurveyTools:
             digest = _sha256(target)
             self._sha_cache[key] = digest
         if digest != entry.get("sha256"):
-            return "void (file changed since the waiver)"
+            return WAIVER_CHANGED_STATUS
         return "active"
 
     def waive(self, target: str, reason: str, confirm=input) -> str:
@@ -2162,8 +2226,7 @@ class SurveyTools:
         if log is not None:
             log.record("waived", actor="person via chat", file=rel,
                        why=reason, sha256=waivers[-1]["sha256"])
-        return (f"waiver recorded for {rel}. It voids itself if the file "
-                "changes.")
+        return f"waiver recorded for {rel}. {WAIVER_FOLLOWS_FILE}"
 
     def _waive_data_file(self, source: Path, rel: str, under: str,
                          reason: str, confirm) -> str:
@@ -2228,11 +2291,13 @@ class SurveyTools:
                          if parts[1].casefold() == "original"
                          else "Data/Stata/Archive")
         subject = source.relative_to(self.root).as_posix()
-        refusal = self._archive_refusal(subject, archive,
-                                        creates=not archive.is_dir())
-        if refusal:
-            return refusal
-        notes: list[str] = []
+        # CHANGED (2026-10-27, check audit): a place by the archive rule was
+        # refused. It is a flag in the panel now (_archive_flag).
+        ask_back, archive_flag = self._archive_flag(
+            subject, archive, creates=not archive.is_dir())
+        if ask_back:
+            return ask_back
+        notes: list[str] = [archive_flag] if archive_flag else []
         shown_archive = archive.relative_to(self.root).as_posix()
         if not archive.is_dir():
             notes.append(f"The folder {shown_archive} is made for this "
@@ -2262,6 +2327,7 @@ class SurveyTools:
             *("".join(ch for ch in note if ch.isprintable())
               for note in notes),
             DATA_WAIVER_NOTE_OF.format(archive=archive_words),
+            *(["Are you sure you want to proceed?"] if archive_flag else []),
         ])
         answer = confirm("  Type yes to waive and move this file: "
                          ).strip().lower()
@@ -2411,7 +2477,8 @@ class SurveyTools:
             tail = (" Recorded waivers: " + ", ".join(targets) + "."
                     if targets else " No waivers are recorded.")
             return f"no waiver is recorded for {wanted!r}.{tail}"
-        active = [e for e in matches if self.waiver_status(e) == "active"]
+        active = [e for e in matches
+                  if self.waiver_status(e).startswith("active")]
         if not active:
             status = self.waiver_status(matches[-1])
             return (f"the waiver for {wanted} is already {status}. It "
@@ -2452,7 +2519,7 @@ class SurveyTools:
         keep, removed = [], []
         for entry in waivers:
             if (str(entry.get("target") or "") == wanted
-                    and self.waiver_status(entry) == "active"):
+                    and self.waiver_status(entry).startswith("active")):
                 removed.append(entry)
             else:
                 keep.append(entry)
@@ -2626,6 +2693,80 @@ class SurveyTools:
                 "country, or open the chat at the survey folder. Nothing "
                 "changed.")
 
+    def _archive_flag(self, subject: str, folder: Path,
+                      creates: bool = False) -> tuple[str, str]:
+        """(a question back, a flag) for a place by the archive rule.
+
+        Added 2026-10-27 (check audit): the file verbs, write_readme,
+        convert_document, create_folder, split_pdf and merge_pdfs refused a
+        place in a misplaced archive or a new Data/Archive or Doc/Archive
+        before any question (_archive_refusal). They now show the rule and
+        the convention place as a flag in the panel, ask "Are you sure you
+        want to proceed?", and act on a yes. The owner's rule of 2026-10-01:
+        flag a file operation, and do not restrict it. The question back of
+        a folder of many surveys stays: the tool still does not guess the
+        survey, and nothing changes until the person names it. Both are ""
+        for a place that the rule accepts.
+        """
+        said = self._archive_refusal(subject, folder, creates=creates)
+        if not said:
+            return "", ""
+        if said.startswith(WHICH_SURVEY):
+            return said, ""
+        text = said[len("refusing: "):] if said.startswith("refusing: ") \
+            else said
+        text = text.replace(" Nothing changed.", "").strip()
+        text = text.replace(NO_TOP_ARCHIVE, NEW_TOP_ARCHIVE_FLAG)
+        return "", text[:1].upper() + text[1:]
+
+    def _folder_flags(self, folder: Path) -> list[str]:
+        """The flags of a folder that a verb makes, before the question.
+
+        The folder does not exist, and the tool makes it with its parents.
+        A folder that the GLD structure does not name gets one more flag,
+        and a new Doc subfolder says that the doc check reports it. Added
+        2026-10-27 (check audit): the verbs refused such a folder."""
+        rel = folder.relative_to(self.root).as_posix()
+        shown = "".join(ch for ch in rel if ch.isprintable())
+        flags = [f"The folder {shown} does not exist. The tool makes it, "
+                 "with its parents."]
+        flags += self._outside_gld_flags(self._under_survey(rel))
+        return flags
+
+    @staticmethod
+    def _outside_gld_flags(inner: str) -> list[str]:
+        """The flag of a folder outside the GLD structure, or [].
+
+        ``inner`` is the path below the master or harmonized folder. A
+        top archive (Data/Archive, Doc/Archive) has its own flag from the
+        archive rule. Added 2026-10-27 (check audit)."""
+        inner = inner.strip("/")
+        if (not inner or _creatable_name(inner) is not None
+                or inner in TOP_ARCHIVE_FOLDERS):
+            return []
+        shown = "".join(ch for ch in inner if ch.isprintable())
+        flag = f"{shown} is not a folder that the GLD structure names."
+        parts = inner.split("/")
+        if parts[0].casefold() == "doc" and len(parts) > 1 and \
+                parts[1].casefold() not in ("questionnaires", "technical"):
+            flag += (" The doc check reports an extra Doc subfolder, and it "
+                     "does not read the files in it.")
+        return [flag]
+
+    def _make_folders(self, folder: Path) -> str:
+        """Make a folder and its parents inside the survey, and record it.
+
+        "" when the folder is there, else the problem. Added 2026-10-27
+        (check audit), for a verb whose destination folder did not exist."""
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            return (f"Nothing changed: the folder could not be made "
+                    f"({exc.strerror or exc}).")
+        self._record_change("create folder", "",
+                            folder.relative_to(self.root).as_posix())
+        return ""
+
     def _archive_refusal_at(self, root: Path, subject: str, folder: Path,
                             advice: str = "",
                             creates: bool = False) -> str | None:
@@ -2660,6 +2801,8 @@ class SurveyTools:
         action uses this method alone. The run log then holds one
         entry per action, and the receipt still lists the change.
         """
+        # The verb changed something (_says_unlogged reads it).
+        self._acted = True
         if self.metadata_dir is None:
             return
         path = self.metadata_dir / CHANGES_FILENAME
@@ -2697,18 +2840,29 @@ class SurveyTools:
         subject = source.relative_to(self.root).as_posix()
         if action == "rename":
             subject += f", renamed to {target.name},"
-        refusal = self._archive_refusal(subject, target.parent)
-        if refusal:
-            return refusal
+        # CHANGED (2026-10-27, check audit): a place by the archive rule and
+        # a destination folder that does not exist were refused before the
+        # question. Both are flags in the panel now, and the change happens
+        # after the yes. The tool makes a missing folder, with its parents,
+        # inside the survey. The guards against loss stay: the survey
+        # confinement, the protected ReadMe, no overwrite, the typed yes.
+        # The owner's rule of 2026-10-01: flag a file operation, and do not
+        # restrict it.
+        missing = not target.parent.is_dir()
+        ask_back, archive_flag = self._archive_flag(subject, target.parent)
+        if ask_back:
+            return ask_back
         if source.name == PROTECTED_FILENAME or target.name == PROTECTED_FILENAME:
             return README_REFUSAL
         if target.exists():
             return (f"refusing: {str(target.relative_to(self.root))!r} already "
                     "exists, and nothing is ever overwritten.")
-        if not target.parent.is_dir():
-            return (f"refusing: the destination folder "
-                    f"{str(target.parent.relative_to(self.root))!r} does not "
-                    "exist. This tool moves files into existing folders only.")
+        if missing and target.parent.exists():
+            return (f"refusing: {str(target.parent.relative_to(self.root))!r} "
+                    "is a file, not a folder. Nothing changed.")
+        flags = [archive_flag] if archive_flag else []
+        if missing:
+            flags += self._folder_flags(target.parent)
         rel_from = str(source.relative_to(self.root))
         rel_to = str(target.relative_to(self.root))
         shown_from = "".join(ch for ch in rel_from if ch.isprintable())
@@ -2720,8 +2874,9 @@ class SurveyTools:
         if self._under_survey(changed).startswith("Data/"):
             caution = ("\n  CAUTION: this is inside the Data folder; re-run "
                        "data-check afterwards so the reports match the disk.")
-        if self.metadata_dir is None:
-            return _NO_LOG_HOME
+        # CHANGED (2026-10-27, check audit): no metadata folder refused the
+        # change (_NO_LOG_HOME). The panel now says that the run log will
+        # not record it (_panel), and the change happens after the yes.
         lines = [
             f"The chat proposes to {action.upper()}:",
             f"  from: {shown_from}",
@@ -2731,20 +2886,26 @@ class SurveyTools:
             lines.append(f"{source.name} is not changed and not deleted.")
             lines += ["".join(ch for ch in note if ch.isprintable())
                       for note in notes]
-            if notes:
-                lines.append("Are you sure you want to proceed?")
         else:
             # A move into an archive can carry the numbered-name note
             # (move_file).
             lines += ["".join(ch for ch in note if ch.isprintable())
                       for note in notes]
-        ui.confirm_panel(action, lines)
+        lines += ["".join(ch for ch in flag if ch.isprintable())
+                  for flag in flags]
+        if flags or (action == "copy" and notes):
+            lines.append("Are you sure you want to proceed?")
+        self._panel(action, lines)
         answer = confirm(f"  Type yes to {action} this file: ").strip().lower()
         if not ui.is_yes(answer):
             self._record_decline(f"{action} {rel_from} to {rel_to}", rel_to)
             return "the person at the keyboard did not confirm; nothing changed."
         if target.exists():  # re-checked at act time, same rule as filing.py
             return "refusing: the target appeared in the meantime; nothing changed."
+        if missing:
+            made = self._make_folders(target.parent)
+            if made:
+                return made
         if action == "copy":
             failed = _copy_verified(source, target)
         else:
@@ -2814,6 +2975,7 @@ class SurveyTools:
                        **{"from": rel_from, "to": rel_to})
         return answer
 
+    @_says_unlogged
     def rename_file(self, path: str, new_name: str, confirm=input) -> str:
         """Rename one file in place, after a typed yes at the keyboard."""
         new_name = Path(str(new_name)).name  # a name, never a path
@@ -2824,6 +2986,7 @@ class SurveyTools:
             "rename", path, str(source.parent / new_name), confirm
         )
 
+    @_says_unlogged
     def move_file(self, path: str, destination: str, confirm=input) -> str:
         """Move one file into an existing survey folder, after a typed yes.
 
@@ -2842,7 +3005,11 @@ class SurveyTools:
         """
         source = self._inside(path)
         dest_dir = self._inside(destination)
-        if not dest_dir.is_dir():
+        # CHANGED (2026-10-27, check audit): a destination folder that does
+        # not exist was refused. The panel now flags it, and the move makes
+        # it after the yes (_gated_file_change). A file in its place is
+        # still refused.
+        if dest_dir.exists() and not dest_dir.is_dir():
             return f"{destination!r} is not a folder in this survey."
         name = source.name
         notes: tuple[str, ...] = ()
@@ -2860,6 +3027,7 @@ class SurveyTools:
             "move", path, str(dest_dir / name), confirm, notes=notes
         )
 
+    @_says_unlogged
     def copy_file(self, path: str, destination: str, new_name: str = "",
                   confirm=input) -> str:
         """Copy one file into an existing survey folder, after a typed yes.
@@ -2890,7 +3058,10 @@ class SurveyTools:
         dest_dir = self._inside(destination)
         if not source.is_file():
             return f"{path!r} is not a file in this survey."
-        if not dest_dir.is_dir():
+        # CHANGED (2026-10-27, check audit): a destination folder that does
+        # not exist was refused. The copy makes it after the yes, and the
+        # panel flags it (_gated_file_change).
+        if dest_dir.exists() and not dest_dir.is_dir():
             return f"{destination!r} is not a folder in this survey."
         name = Path(str(new_name).strip()).name or source.name  # a name, never a path
         if name == "..":
@@ -2944,6 +3115,7 @@ class SurveyTools:
             harmonized = [self.root]
         return (harmonized[-1] if harmonized else survey) / "Work"
 
+    @_says_unlogged
     def write_readme(self, text: str, mode: str = "add", folder: str = "",
                      name: str = "", confirm=input, panel=None) -> str:
         """Write a note file, after a typed yes at the keyboard.
@@ -2989,8 +3161,9 @@ class SurveyTools:
             return (f"the note holds at most {README_MAX_CHARS:,} "
                     f"characters, and this text has {len(body):,}. Write "
                     "it in parts with mode add. Nothing changed.")
-        if self.metadata_dir is None:
-            return _NO_LOG_HOME
+        # CHANGED (2026-10-27, check audit): no metadata folder refused the
+        # note (_NO_LOG_HOME). The panel now says that the run log will not
+        # record it, and the note is written after the yes.
         survey = survey_folder_of(self.root).resolve()
         if folder_text:
             place = self._inside(folder_text)
@@ -3016,9 +3189,11 @@ class SurveyTools:
         if household_guard.refused(name, target):
             return household_guard.REFUSAL
         shown_rel = target.relative_to(survey).as_posix()
-        refusal = self._archive_refusal(shown_rel, place)
-        if refusal:
-            return refusal
+        # CHANGED (2026-10-27, check audit): a place by the archive rule was
+        # refused. It is a flag in the panel now (_archive_flag).
+        ask_back, archive_flag = self._archive_flag(shown_rel, place)
+        if ask_back:
+            return ask_back
         history = place / (Path(name).stem + README_HISTORY_SUFFIX)
         old_bytes = b""
         large = False
@@ -3097,12 +3272,14 @@ class SurveyTools:
             flags.append(README_DATA_FLAG)
         elif under.startswith("doc/"):
             flags.append(README_DOC_FLAG)
+        if archive_flag:
+            flags.append(archive_flag)
         lines += flags
         lines.append("Write notes about decisions, files and steps, never "
                      "values from the data.")
         if flags:
             lines.append(README_PROCEED)
-        (panel or ui.confirm_panel)("write note", lines)
+        self._panel("write note", lines, panel)
         try:
             answer = confirm("  Type yes to write this note: ")
         except EOFError:
@@ -3295,6 +3472,7 @@ class SurveyTools:
             result.setdefault("notes", []).append(note)
         return _capped(json.dumps(result, ensure_ascii=False, default=str))
 
+    @_says_unlogged
     def convert_document(self, path: str, confirm=input) -> str:
         """Convert one document the pipeline cannot read, after a typed yes.
 
@@ -3405,15 +3583,21 @@ class SurveyTools:
         # original into a valid archive from there, so the refusal tells
         # the person to do the work by hand. A file directly in Data would
         # need a new Data/Archive, and that is refused too.
-        refusal = (self._archive_refusal(
-                       target.relative_to(self.root).as_posix(), target.parent)
-                   or self._archive_refusal(
-                       f"the original {rel.as_posix()}", archive,
-                       advice=("This tool cannot keep the original there. "
-                               "Save a readable copy by hand, and move the "
-                               "original to {home}.")))
-        if refusal:
-            return refusal
+        # CHANGED (2026-10-27, check audit): these places were refused
+        # before the question. They are flags in the panel now, and the
+        # conversion happens after the yes (_archive_flag). No metadata
+        # folder was refused too (_NO_LOG_HOME). The panel now says that
+        # the run log will not record the change. The owner's rule of
+        # 2026-10-01: flag a file operation, and do not restrict it.
+        archive_flags: list[str] = []
+        for subject, place in (
+                (target.relative_to(self.root).as_posix(), target.parent),
+                (f"the original {rel.as_posix()}", archive)):
+            ask_back, flag = self._archive_flag(subject, place)
+            if ask_back:
+                return ask_back
+            if flag and flag not in archive_flags:
+                archive_flags.append(flag)
         if target.exists():
             return (f"refusing: {target.name} already exists. Nothing is "
                     "overwritten; a person settles which copy to keep.")
@@ -3422,8 +3606,6 @@ class SurveyTools:
             return ("refusing: no converter for this format is installed "
                     "on this machine. Install LibreOffice, or save the "
                     f"file as {target_ext} by hand.")
-        if self.metadata_dir is None:
-            return _NO_LOG_HOME
         # A source that already sits in its own archive, such as a document
         # in an old Doc/Archive or in Doc/Technical/Archive, has no archive
         # to move to: nothing moves out of an archive. Its name is taken by
@@ -3457,7 +3639,7 @@ class SurveyTools:
         renamed = ([f"{source.name} already exists there, so the original "
                     f"takes the name {free}."]
                    if free != source.name else [])
-        ui.confirm_panel("convert this document", [
+        self._panel("convert this document", [
             f"CONVERT one document, using {converter[0]}:",
             f"  {rel}",
             f"  ==> {target.name}",
@@ -3466,6 +3648,8 @@ class SurveyTools:
             "which is created if it is not there. Nothing is deleted and",
             "nothing is overwritten.",
             *renamed,
+            *archive_flags,
+            *(["Are you sure you want to proceed?"] if archive_flags else []),
         ])
         try:
             answer = confirm("  Type yes to convert it: ")
@@ -3513,6 +3697,7 @@ class SurveyTools:
                 f"to {shown_archive}/{archived.name}. "
                 f"Both recorded in {CHANGES_FILENAME}.")
 
+    @_says_unlogged
     def create_folder(self, path: str, confirm=input, surveys: str = "") -> str:
         """Create one GLD folder inside the survey, after a typed yes.
 
@@ -3564,15 +3749,20 @@ class SurveyTools:
         planned = self._plan_folder(target)
         if isinstance(planned, str):
             return planned
-        target, rel, missing = planned
+        target, rel, missing, flags = planned
         shown = "".join(ch for ch in str(rel) if ch.isprintable())
-        if self.metadata_dir is None:
-            return _NO_LOG_HOME
-        ui.confirm_panel("create folder", [
+        # CHANGED (2026-10-27, check audit): no metadata folder refused the
+        # folder (_NO_LOG_HOME), and _plan_folder refused a place outside
+        # the GLD structure or the archive rule. Both are flags in the
+        # panel now, and the folder is made after the yes.
+        self._panel("create folder", [
             "The chat proposes to CREATE a folder:",
             f"  {shown}",
             f"  {len(missing)} folder(s) will be made, parents included.",
             "Nothing is written into it and no file moves.",
+            *["".join(ch for ch in flag if ch.isprintable())
+              for flag in flags],
+            *(["Are you sure you want to proceed?"] if flags else []),
         ])
         answer = confirm("  Type yes to create this folder: ").strip().lower()
         if not ui.is_yes(answer):
@@ -3601,13 +3791,15 @@ class SurveyTools:
         # below a misplaced archive, such as
         # Data/Stata/2022/archive/<master>/Data/Archive, whose parents the
         # mkdir would make.
-        refusal = self._archive_refusal(f"the folder {rel.as_posix()}", target,
-                                        creates=True)
-        # The question back of a folder of many surveys waits for the
-        # refusals below, so a path that they refuse keeps its old answer.
-        asks = refusal if refusal and refusal.startswith(WHICH_SURVEY) else ""
-        if refusal and not asks:
-            return refusal
+        # CHANGED (2026-10-27, check audit): the archive rule, a master folder
+        # inside Data or Doc, a folder that the GLD structure does not name
+        # and a data archive in a harmonized folder were refusals. They are
+        # flags now, and the folder is made after the yes. The owner's rule
+        # of 2026-10-01: flag a file operation, and do not restrict it. The
+        # question back of a folder of many surveys stays.
+        asks, archive_flag = self._archive_flag(
+            f"the folder {rel.as_posix()}", target, creates=True)
+        flags = [archive_flag] if archive_flag else []
         if master is not None:
             parts = target.relative_to(master).parts
             cut = 0
@@ -3647,8 +3839,9 @@ class SurveyTools:
                                   f"{parts[cut - 1]} inside a {nested_in[0]} "
                                   "folder")
                     if ch.isprintable())
-                return (f"refusing: {shown}. A master or harmonized folder "
-                        "never sits inside Data or Doc. Nothing changed.")
+                flags.append(f"{shown[:1].upper()}{shown[1:]}. A master or "
+                             "harmonized folder never sits inside Data or "
+                             "Doc.")
             # The name that decides is the folder the contract path sits
             # under. With no folder above the contract path, the root itself
             # is that folder.
@@ -3660,24 +3853,22 @@ class SurveyTools:
         if inner in TOP_ARCHIVE_FOLDERS:
             if asks:
                 return asks
-            # _archive_refusal above refused a new one, so this one is an
-            # old archive that a survey already has. It stays as it is.
-            existing = _existing_archive_folder(target.parent) or target
-            shown = existing.relative_to(self.root).as_posix()
-            return (f"{shown!r} already exists; nothing to do. "
-                    f"{ARCHIVE_RULE}")
-        if inner not in _CREATABLE_FOLDERS:
-            allowed = ", ".join(_CREATABLE_FOLDERS)
-            return (f"refusing: {inner!r} is not a folder the GLD structure "
-                    f"names. This tool creates only: {allowed}.")
+            # An old archive that a survey already has stays as it is. A new
+            # one has the flag of the archive rule above.
+            existing = _existing_archive_folder(target.parent)
+            if existing is not None or target.is_dir():
+                shown = (existing or target).relative_to(self.root).as_posix()
+                return (f"{shown!r} already exists; nothing to do. "
+                        f"{ARCHIVE_RULE}")
+        flags += self._outside_gld_flags(inner)
         if inner in DATA_ARCHIVE_FOLDERS:
             harmonized = _HARMONIZED_SUFFIX.search(base)
             if harmonized:
                 master_name = base[:harmonized.start()]
-                return (f"refusing: {inner} belongs in the master folder "
-                        "only, because the harmonized folder's Data holds "
-                        "outputs, not deliveries. The convention place is "
-                        f"{master_name}/{inner}.")
+                flags.append(f"{inner} belongs in the master folder only, "
+                             "because the harmonized folder's Data holds "
+                             "outputs, not deliveries. The convention place "
+                             f"is {master_name}/{inner}.")
         if asks:
             return asks
         if inner in ARCHIVE_FOLDERS:
@@ -3695,7 +3886,7 @@ class SurveyTools:
                     "folder. A person settles that one.")
         missing = [p for p in (target, *target.parents)
                    if self.root in p.parents and not p.exists()]
-        return target, rel, missing
+        return target, rel, missing, flags
 
     def _folders_by_layout(self, target: Path, surveys: str):
         """The master folders that create_folder works in, by the GLD layout.
@@ -3856,6 +4047,7 @@ class SurveyTools:
         """
         lines: list[str] = []
         to_make: list[tuple[Path, Path, list[Path]]] = []
+        flags: list[str] = []
         for home, target, note in pairs:
             if target is None:
                 lines.append(note)
@@ -3864,20 +4056,24 @@ class SurveyTools:
             if isinstance(planned, str):
                 lines.append(planned)
             else:
-                to_make.append(planned)
+                # CHANGED (2026-10-27, check audit): the flags of each
+                # folder go into the one panel (_plan_folder).
+                to_make.append(planned[:3])
+                flags += [flag for flag in planned[3] if flag not in flags]
                 lines.append("")
         if not to_make:
             return " ".join(lines) + " Nothing changed."
-        if self.metadata_dir is None:
-            return _NO_LOG_HOME
         shown = ["".join(ch for ch in rel.as_posix() if ch.isprintable())
                  for _, rel, _ in to_make]
-        ui.confirm_panel("create folders", [
+        self._panel("create folders", [
             f"The chat proposes to CREATE {len(to_make)} folder(s), one in "
             "each master folder:",
             *(f"  {name}" for name in shown),
             "Parents are made too. Nothing is written into them and no file "
             "moves.",
+            *["".join(ch for ch in flag if ch.isprintable())
+              for flag in flags],
+            *(["Are you sure you want to proceed?"] if flags else []),
         ])
         answer = confirm("  Type yes to create these folders: ").strip().lower()
         if not ui.is_yes(answer):
@@ -3899,6 +4095,7 @@ class SurveyTools:
         return (" ".join(lines) + f" Recorded in {CHANGES_FILENAME}. "
                 "Nothing was moved into them.")
 
+    @_says_unlogged
     def split_pdf(self, path: str, pages: str, new_name: str,
                   confirm=input) -> str:
         """Copy a page range out of a PDF into a NEW file, after a typed yes.
@@ -3923,10 +4120,12 @@ class SurveyTools:
         if not name.lower().endswith(".pdf"):
             return "the new name must end in .pdf."
         target = source.parent / name
-        refusal = self._archive_refusal(
+        # CHANGED (2026-10-27, check audit): a place by the archive rule was
+        # refused. It is a flag in the panel now (_archive_flag).
+        ask_back, archive_flag = self._archive_flag(
             target.relative_to(self.root).as_posix(), target.parent)
-        if refusal:
-            return refusal
+        if ask_back:
+            return ask_back
         if target.exists():
             return (f"refusing: {str(target.relative_to(self.root))!r} already "
                     "exists, and nothing is ever overwritten.")
@@ -3943,14 +4142,15 @@ class SurveyTools:
                     f"\"88-131\", \"5\" or \"1,4,9-12\". {source.name} has "
                     f"{total} page(s).")
         # Everything refusable is refused before the panel, so a typed yes is
-        # never spent on a split that cannot happen.
-        if self.metadata_dir is None:
-            return _NO_LOG_HOME
-        ui.confirm_panel("split a PDF", [
+        # never spent on a split that cannot happen. CHANGED (2026-10-27,
+        # check audit): no metadata folder is a flag in the panel now.
+        self._panel("split a PDF", [
             f"COPY {len(wanted)} page(s) out of {source.name} into a NEW file:",
             f"  {target.relative_to(self.root)}",
             f"  pages {_spell_pages(wanted)} of {total}",
             f"{source.name} is not changed and not deleted.",
+            *([archive_flag, "Are you sure you want to proceed?"]
+              if archive_flag else []),
         ])
         if not ui.is_yes(confirm("  Type yes to write this file: ")):
             self._record_decline(
@@ -3980,6 +4180,7 @@ class SurveyTools:
                 f"The source is unchanged. Recorded in {CHANGES_FILENAME}. "
                 "File it with move_file when you are happy with it.")
 
+    @_says_unlogged
     def merge_pdfs(self, paths, new_name: str, confirm=input) -> str:
         """Join PDFs, in the order given, into one NEW file, after a typed yes.
 
@@ -4001,10 +4202,12 @@ class SurveyTools:
         if not name.lower().endswith(".pdf"):
             return "the new name must end in .pdf."
         target = sources[0].parent / name
-        refusal = self._archive_refusal(
+        # CHANGED (2026-10-27, check audit): a place by the archive rule was
+        # refused. It is a flag in the panel now (_archive_flag).
+        ask_back, archive_flag = self._archive_flag(
             target.relative_to(self.root).as_posix(), target.parent)
-        if refusal:
-            return refusal
+        if ask_back:
+            return ask_back
         if target.exists():
             return (f"refusing: {str(target.relative_to(self.root))!r} already "
                     "exists, and a merge never overwrites.")
@@ -4023,9 +4226,11 @@ class SurveyTools:
         lines += [f"  {i}. {src.name}  ({count} pages)"
                   for i, (src, count) in enumerate(zip(sources, counts), 1)]
         lines += ["No source is changed or deleted."]
-        if self.metadata_dir is None:
-            return _NO_LOG_HOME
-        ui.confirm_panel("merge these PDFs", lines)
+        if archive_flag:
+            lines += [archive_flag, "Are you sure you want to proceed?"]
+        # CHANGED (2026-10-27, check audit): no metadata folder is a flag in
+        # the panel now (_panel), and the merge happens after the yes.
+        self._panel("merge these PDFs", lines)
         if not ui.is_yes(confirm("  Type yes to merge them: ")):
             self._record_decline(
                 f"merge {len(sources)} PDFs into "
@@ -4342,6 +4547,7 @@ class SurveyTools:
                 "labels, open each dataset in Stata with use and run its "
                 "block of the file.")
 
+    @_says_unlogged
     def promote_doc(self, confirm=input) -> str:
         """Copy the settled Doc into the harmonized _A_GLD folder.
 
@@ -4356,30 +4562,40 @@ class SurveyTools:
         proposed_actions.json: it is not a doc-check action, it is the
         step after the doc check is settled, and it stays a chat verb
         with its own consent.
+
+        CHANGED (2026-10-27, check audit): the copy ran only when the last
+        doc check said PROCEED, and no metadata folder refused it. Both
+        are flags in the panel now, and the copy happens after the yes.
+        The copy is verified by sha256, and the mirror moves a file with
+        other bytes to an archive first. The owner: "checks flag, never
+        block".
         """
-        if self.metadata_dir is None:
-            return _NO_LOG_HOME
         doc_check = _load_doc_check()
         if doc_check is None:
             return "the document tools could not be loaded; nothing ran."
         doc_dir = self._doc_dir()
         if doc_dir is None:
             return "no Doc folder was found in this survey."
-        # The promotion copies only a SETTLED Doc. The doc log's newest
-        # run entry is the same authority the harmonization-prep gate
-        # reads, and it must say PROCEED before anything is offered.
-        try:
-            history = runlog.History(self.metadata_dir, "doc")
-            runs = [e for e in history.runs()
-                    if e.get("check") == "Doc check"]
-            state = str(runs[-1].get("state") or "") if runs else ""
-        except Exception:
-            state = ""
-        if state != "PROCEED":
-            said = state or "never recorded"
-            return (f"the doc check's last recorded run ended {said}, "
-                    "not PROCEED. Settle the doc check first "
-                    "(run_doc_check), then promote.")
+        # The doc log's newest run entry is the same authority the
+        # harmonization-prep gate reads. A state other than PROCEED is a
+        # flag in the panel.
+        state = ""
+        if self.metadata_dir is not None:
+            try:
+                history = runlog.History(self.metadata_dir, "doc")
+                runs = [e for e in history.runs()
+                        if e.get("check") == "Doc check"]
+                state = str(runs[-1].get("state") or "") if runs else ""
+            except Exception:
+                state = ""
+        if state == "PROCEED":
+            state_flag = ""
+        elif state:
+            state_flag = (f"The doc check's last recorded run ended {state}, "
+                          "not PROCEED. The copy takes the Doc as it is now.")
+        else:
+            state_flag = ("The doc check has no recorded run, so it never "
+                          "said PROCEED. The copy takes the Doc as it is now.")
         target, problem = doc_check.find_promotion_target(doc_dir)
         if target is None:
             return problem
@@ -4409,12 +4625,14 @@ class SurveyTools:
                     f"{target.name}/Doc and identical; nothing to copy. "
                     "Nothing in the master moved or changed.")
             return "\n".join([head] + notes)
-        ui.confirm_panel("promote doc", [
+        self._panel("promote doc", [
             doc_check.promotion_question(manifest),
             *[f"  copy: {shown}" for _, _, shown in manifest.to_copy],
             *[f"  {line}"
               for line in doc_check.promotion_move_lines(manifest)],
             *notes,
+            *([state_flag, "Are you sure you want to proceed?"]
+              if state_flag else []),
         ])
         try:
             answer = confirm("  Type yes to copy the settled Doc: ")
@@ -4471,6 +4689,7 @@ class SurveyTools:
                 return candidate
         return None
 
+    @_says_unlogged
     def apply_proposed_action(self, number, confirm=input) -> str:
         """Do ONE numbered action from doc-check's proposed_actions.json.
 
@@ -4482,9 +4701,11 @@ class SurveyTools:
         a filed entry marked unverified: the pipeline's own filing does
         the copy-verify-remove dance, and the next doc-check run judges
         the result either way.
+
+        CHANGED (2026-10-27, check audit): no metadata folder refused the
+        action (_NO_LOG_HOME). The panel now says that the run log will not
+        record it, and the action happens after the yes.
         """
-        if self.metadata_dir is None:
-            return _NO_LOG_HOME
         if self.docs_dir is None:
             return ("no docs folder was given, so there is no "
                     "proposed_actions.json to read.")
@@ -4521,7 +4742,7 @@ class SurveyTools:
         if doc_check is None:
             return "the document tools could not be loaded; nothing changed."
         sentence = str(step.get("sentence") or "")
-        ui.confirm_panel("apply a proposed action", [
+        self._panel("apply a proposed action", [
             f"The chat proposes to DO proposed action {number}:",
             f"  {sentence}",
         ])
@@ -4555,6 +4776,8 @@ class SurveyTools:
             if outcome.get("failed"):
                 name, why = outcome["failed"][0]
                 return f"action {number} could not be done: {why}"
+            # The action changed the survey (_says_unlogged).
+            self._acted = True
             done = (outcome.get("converted") or outcome.get("archived")
                     or outcome.get("moved") or [step.get("file")])[0]
             parts = [f"done: {done}."]
@@ -4782,9 +5005,12 @@ class SurveyTools:
         run with no fresh call runs free with no question. A run that
         needs fresh calls asks for one typed yes and passes the consented
         ceiling to the child, which enforces it in its own call budget.
+
+        CHANGED (2026-10-27, check audit): no metadata folder refused the
+        run (_NO_LOG_HOME). The doc check now runs, and its doc log goes to
+        the docs folder. The answer says that the readiness verdict does
+        not read that log. The owner: "checks flag, never block".
         """
-        if self.metadata_dir is None:
-            return _NO_LOG_HOME
         if self.docs_dir is None:
             return ("no docs folder was given, so there is nowhere to read "
                     "or write the doc-check reports. Open the chat through "
@@ -4831,9 +5057,15 @@ class SurveyTools:
         if returncode != 0:
             return (f"doc-check failed (exit {returncode}):\n"
                     + _summary_excerpt(output))
-        return _capped(self._doc_check_answer(
+        answer = self._doc_check_answer(
             count.bound, count.fresh, count.cached, count.ceiling,
-            count.config, count.contracts, count.provider_mod))
+            count.config, count.contracts, count.provider_mod)
+        if self.metadata_dir is None:
+            # Added 2026-10-27 (check audit).
+            answer = (f"{answer}\nNo metadata folder was given, so the doc "
+                      "log of this run is in the docs folder, and the "
+                      "readiness verdict does not read it.")
+        return _capped(answer)
 
     def _doc_check_answer(self, bound, fresh, cached, ceiling, config,
                           contracts, provider_mod) -> str:
@@ -4959,31 +5191,20 @@ class SurveyTools:
         The answer is also written to readiness_assessment.json. It holds
         states, counts, names and the rule's reasons, never row text: a
         data-check row can hold a column's smallest or largest value.
+
+        CHANGED (2026-10-27, check audit): "unresolved" holds only the
+        items that stop harmonization-prep, and "flags" holds every other
+        open item. The rule writes the record itself
+        (readiness_rule.write_record), so the chat and the closing of
+        harmonization-readiness write the same record. The
+        owner: "checks flag, never block".
         """
         if self.metadata_dir is None:
             return "no metadata folder was given."
+        survey = survey_folder_of(self.root)
         result = readiness_rule.decide_readiness(
-            self.metadata_dir, survey_folder_of(self.root),
-            doc_dir=self.doc_dir)
-        assessment = {
-            "survey": survey_folder_of(self.root).name,
-            "assessed_on": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
-            "verdict": result.verdict,
-            # The key name stays: earlier answers used "unresolved".
-            "unresolved": result.reasons,
-            "next_steps": result.next_steps,
-            "data_state": result.data_state,
-            "doc_state": result.doc_state,
-            "waivers_used": result.waivers_used,
-            "waivers_not_counted": result.waivers_not_counted,
-            # The moved data files, with the reason (added 2026-10-15).
-            "caveats": result.caveats,
-            "rule": readiness_rule.RULE_TEXT,
-        }
-        (self.metadata_dir / ASSESSMENT_FILENAME).write_text(
-            json.dumps(assessment, indent=2)
-        )
-        return json.dumps(assessment, indent=2)
+            self.metadata_dir, survey, doc_dir=self.doc_dir, record=True)
+        return json.dumps(readiness_rule.record_of(result, survey), indent=2)
 
     # -- deeper data and document tools -----------------------------------
     def tabulate_column(self, path: str, column: str) -> str:
@@ -6013,8 +6234,9 @@ def tool_schemas() -> list[dict]:
             "name": "waive",
             "description": "Record that a person reviewed a file's finding and "
                            "it is not relevant to the GLD. Asks the person at "
-                           "the keyboard to confirm before writing, and the "
-                           "waiver voids itself if the file later changes. A "
+                           "the keyboard to confirm before writing. If the "
+                           "file changes later, the waiver still counts, and "
+                           "a flag says that the file changed. A "
                            "waiver on a data file applies to a file in "
                            "Data/Original or Data/Stata, and it moves the "
                            "file to the Archive of its own folder, which no "
@@ -6056,11 +6278,13 @@ def tool_schemas() -> list[dict]:
             "description": "Rename one file inside the survey, in place. The "
                            "person at the keyboard must type yes first, "
                            "nothing is ever overwritten, and the change is "
-                           "recorded. It refuses a file inside a misplaced "
-                           "archive folder in Data/Original or Data/Stata, "
-                           "because an Archive folder sits directly inside "
-                           "the folder of the files it holds. Use only "
-                           "when the user explicitly asked for the rename.",
+                           "recorded. A file inside a misplaced archive "
+                           "folder in Data/Original or Data/Stata gets a "
+                           "flag in the panel and the question 'Are you "
+                           "sure?', because an Archive folder sits directly "
+                           "inside the folder of the files it holds. Use "
+                           "only when the user explicitly asked for the "
+                           "rename.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -6073,12 +6297,16 @@ def tool_schemas() -> list[dict]:
         },
         {
             "name": "move_file",
-            "description": "Move one file into an existing folder inside the "
+            "description": "Move one file into a folder inside the "
                            "survey, for example Doc/Questionnaires. The person "
                            "at the keyboard must type yes first, nothing is "
-                           "ever overwritten, and the change is recorded. It "
-                           "refuses a destination inside a misplaced archive "
-                           "folder in Data/Original or Data/Stata, because an "
+                           "ever overwritten, and the change is recorded. A "
+                           "folder that does not exist is made after the "
+                           "yes, and the panel flags it. A destination "
+                           "inside a misplaced archive folder in "
+                           "Data/Original or Data/Stata, or a new "
+                           "Data/Archive or Doc/Archive, gets a flag and the "
+                           "question 'Are you sure?', because an "
                            "Archive folder sits directly inside the folder "
                            "of the files it holds. Data/Original/Archive and "
                            "Data/Stata/Archive take any file retired from "
@@ -6106,8 +6334,8 @@ def tool_schemas() -> list[dict]:
         },
         {
             "name": "copy_file",
-            "description": "Copy one file, data files included, into an "
-                           "existing folder inside the survey. The source "
+            "description": "Copy one file, data files included, into a "
+                           "folder inside the survey. The source "
                            "does not change. new_name is optional; without "
                            "it the copy keeps the source name. The person at "
                            "the keyboard must type yes first, nothing is ever "
@@ -6119,8 +6347,10 @@ def tool_schemas() -> list[dict]:
                            "classifies an unfiled copy again) and a copy into "
                            "Data (a second copy of a dataset can make "
                            "data-check say REVIEW). It refuses the provenance "
-                           "ReadMe and a destination inside a misplaced "
-                           "archive folder in Data/Original or Data/Stata. "
+                           "ReadMe. A destination inside a misplaced "
+                           "archive folder in Data/Original or Data/Stata, "
+                           "and a folder that does not exist, get a flag; "
+                           "the copy makes the folder after the yes. "
                            "A copy into Data/Original/Archive, "
                            "Data/Stata/Archive or an old Data/Archive gets "
                            "no flag. The copy is a "
@@ -6272,13 +6502,12 @@ def tool_schemas() -> list[dict]:
                            "keeps its original in an Archive folder beside "
                            "it, so a file directly in Data/Original or "
                            "Data/Stata keeps it in Data/Original/Archive or "
-                           "Data/Stata/Archive. It refuses a file in a "
-                           "subfolder of Data/Original or Data/Stata, "
-                           "because an Archive folder sits directly inside "
-                           "the folder of the files it holds, and a file "
-                           "directly in Data, because no tool creates a new "
-                           "Data/Archive. A person converts that file by "
-                           "hand and moves the original to an archive.",
+                           "Data/Stata/Archive. A file in a subfolder of "
+                           "Data/Original or Data/Stata, and a file directly "
+                           "in Data, get a flag and the question 'Are you "
+                           "sure?': the original then goes to an Archive "
+                           "beside the file, which the convention does not "
+                           "use.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -6291,22 +6520,21 @@ def tool_schemas() -> list[dict]:
         },
         {
             "name": "create_folder",
-            "description": "Create one folder the GLD structure names, inside "
-                           "the survey, for example "
-                           "GEO_2024_LFS_V01_M/Doc/Questionnaires. Use it when "
-                           "a check reports a required folder is missing. Only "
-                           "the contract's folders are allowed, the person at "
-                           "the keyboard must type yes first, nothing is "
-                           "written into it, and the change is recorded. It "
-                           "also creates the archives Data/Original/Archive "
-                           "and Data/Stata/Archive in the master folder, and "
-                           "Doc/Technical/Archive and "
-                           "Doc/Questionnaires/Archive. It never creates a "
-                           "new Data/Archive or Doc/Archive. It refuses a "
-                           "folder inside a "
-                           "misplaced archive folder in Data/Original or "
-                           "Data/Stata, and a master or harmonized folder "
-                           "inside a Data or Doc folder. In a chat rooted at "
+            "description": "Create one folder inside the survey, for "
+                           "example GEO_2024_LFS_V01_M/Doc/Questionnaires. "
+                           "Use it when a check reports a required folder is "
+                           "missing. The person at the keyboard must type "
+                           "yes first, nothing is written into it, and the "
+                           "change is recorded. It also creates the archives "
+                           "Data/Original/Archive and Data/Stata/Archive in "
+                           "the master folder, and Doc/Technical/Archive and "
+                           "Doc/Questionnaires/Archive. A folder that the GLD "
+                           "structure does not name, a new Data/Archive or "
+                           "Doc/Archive, a folder inside a misplaced archive "
+                           "folder, and a master or harmonized folder inside "
+                           "a Data or Doc folder get a flag in the panel and "
+                           "the question 'Are you sure?'; the doc check "
+                           "reports an extra Doc subfolder. In a chat rooted at "
                            "a survey folder, a path such as "
                            "Doc/Technical/Archive goes into the master "
                            "folder. In a chat rooted at a folder of many "
@@ -6391,8 +6619,9 @@ def tool_schemas() -> list[dict]:
                            "sha256-verified, nothing in the master moves "
                            "or changes, nothing is overwritten, nothing "
                            "is deleted, and the person at the keyboard "
-                           "must type yes first. Works only after the "
-                           "doc check's last recorded run ended PROCEED. "
+                           "must type yes first. When the doc check's "
+                           "last recorded run did not end PROCEED, the "
+                           "panel flags it and asks 'Are you sure?'. "
                            "Use only when the user explicitly asks to "
                            "promote or copy the Doc folder.",
             "input_schema": {"type": "object", "properties": {},
