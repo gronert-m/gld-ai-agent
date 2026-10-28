@@ -47,6 +47,19 @@ once, under the count table. ``lines`` draws the count table first, then the
 WDI tables, which do not change. A cache from before the counts keeps the
 present rule, and one line says that the next run asks the fetch question
 again.
+
+CHANGED (2026-10-28, second look): the year limit, the column "limit" and
+the column "before". Owner, 2026-10-28: "Yes, good Lets try to do
+everything" and "Ok so all defaults". The default of the design
+(gld-designs/second-look/DESIGN-2.md): an ILOSTAT row within 5 years
+counts, with the limit 0.3 points at the survey year plus 1.0 point for
+each year of distance, and a count gap counts only at the survey year with
+the same total. ``year_limit`` gives that limit. The limit flag of the
+lstatus and empstat cards uses it, and the second look (draft_results.py)
+uses the same function, so the card and the trigger have one rule. The
+table of rates of these cards gets the column "limit", and the year line
+names the limit. ``compute`` takes ``before``, the stored record of the
+draft of the fill, and the count table then gets the column "before".
 """
 from __future__ import annotations
 
@@ -147,6 +160,20 @@ TOTAL_LIMIT = 1000
 # A gap must pass a limit by more than this to flag, so that a floating
 # point gap equal to the limit (60.3 - 60.0) does not flag.
 LIMIT_EPSILON = 1e-9
+# CHANGED (2026-10-28, second look): the share limit grows by YEAR_STEP
+# points for each year between the ILOSTAT row and the survey year. A count
+# row flags only at the survey year. Owner, 2026-10-28: "Ok so all
+# defaults" (the default of the design for the year: "0.3 points plus 1.0 point for each
+# year of distance").
+YEAR_STEP = 1.0
+YEAR_LIMIT = ("The limit is {limit} points: {base} at the survey year and {step} for "
+              "each year of distance.")
+# The column "before" of a count table and its line (the draft of the fill).
+BEFORE_HEAD = "before"
+BEFORE_LINE = "before: the draft of the fill, with the draft weight and age"
+BEFORE_NO_WEIGHT = ("before: the draft of the fill, with no weight, because the weight "
+                    "has no draft")
+LIMIT_HEAD = "limit"
 
 # CHANGED (2026-10-27, check audit): the word lists of covers are gone
 # (_REQUEST_WORDS, _VARIABLE_WORDS and the patterns _WORD, _POSSESSIVE,
@@ -166,8 +193,36 @@ def universe_words(variable: str) -> str:
     return f"aged {low}+" if low is not None else "all ages"
 
 
+def year_distance(used: Any, survey_year: Any) -> int | None:
+    """The years between an ILOSTAT row and the survey year, or None when
+    either year is not a whole number (Added 2026-10-28, second look)."""
+    if isinstance(used, bool) or isinstance(survey_year, bool):
+        return None
+    try:
+        return abs(int(used) - int(survey_year))
+    except (TypeError, ValueError):
+        return None
+
+
+def year_limit(used: Any, survey_year: Any) -> float | None:
+    """The share limit of an ILOSTAT row: SHARE_LIMIT at the survey year
+    plus YEAR_STEP for each year of distance, or None for a row more than
+    benchmarks.YEAR_WINDOW years away or with an unknown year (Added
+    2026-10-28, second look). The fetch stores no row outside the window,
+    so such a row counts for nothing."""
+    distance = year_distance(used, survey_year)
+    if distance is None or distance > benchmarks.YEAR_WINDOW:
+        return None
+    return round(SHARE_LIMIT + YEAR_STEP * distance, 6)
+
+
+def _limit_words(limit: float) -> str:
+    return f"{limit:.1f}"
+
+
 def compute(found: Any, cache: Mapping[str, Any] | None, variable: str,
-            values: Callable[[], Sequence[Any]]) -> dict[str, Any]:
+            values: Callable[[], Sequence[Any]],
+            before: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """The stored comparison of one card.
 
     ``found`` is the run context (benchmark_tools.RunContext: the survey
@@ -182,7 +237,13 @@ def compute(found: Any, cache: Mapping[str, Any] | None, variable: str,
     counts of ours and the published ILOSTAT counts. The series of the table
     then give no group of their own; the table gives the ILOSTAT group. A
     cache from before the counts gives "counts_due" and the groups of
-    before."""
+    before.
+
+    CHANGED (2026-10-28, second look): ``before`` is the stored record of
+    the draft of the fill (draft_results.py), of the same variable. Each row,
+    the total and each share of the count table then also holds "before",
+    and the record holds "before" with the words of its line. A count of
+    fewer than MIN_SHARE_ROWS people stays None in the draft too."""
     year = int(found.year)
     record: dict[str, Any] = {"variable": variable, "survey_year": year}
     series = shortlist.stored(cache, variable)
@@ -281,7 +342,40 @@ def compute(found: Any, cache: Mapping[str, Any] | None, variable: str,
             groups += _rate_groups(found, variable, values, cache, year)
     record.update({"groups": groups, "missing": missing, "ours_note": note,
                    "universe": universe})
+    if before is not None:
+        _add_before(record, before)
     return record
+
+
+def _add_before(record: dict[str, Any], before: Mapping[str, Any]) -> None:
+    """Put the draft of the fill into the count table of ``record`` (Added
+    2026-10-28, second look).
+
+    The draft is the stored record of the same variable, computed with the
+    draft weight and age. Its count table must have the same ILOSTAT year,
+    because the column "before" compares the same rows. A draft with no
+    count table, or of another year, adds nothing. The values are counts
+    and shares only, and a small row stays None."""
+    counts = record.get("counts")
+    held = before.get("counts") if isinstance(before, Mapping) else None
+    if not isinstance(counts, dict) or not isinstance(held, Mapping) \
+            or before.get("variable") != record.get("variable") \
+            or held.get("year") != counts.get("year"):
+        return
+    rows = {row.get("key"): row for row in held.get("rows") or []
+            if isinstance(row, Mapping)}
+    for row in counts["rows"]:
+        row["before"] = (rows.get(row["key"]) or {}).get("ours")
+    counts["total"]["before"] = (held.get("total") or {}).get("ours")
+    blank = held.get("blank") if isinstance(held.get("blank"), Mapping) else None
+    if counts.get("blank") is not None:
+        counts["blank"]["before"] = blank.get("ours") if blank else None
+    shares = {row.get("key"): row for row in held.get("shares") or []
+              if isinstance(row, Mapping)}
+    for share in counts["shares"]:
+        share["before"] = (shares.get(share["key"]) or {}).get("ours")
+    counts["before"] = True
+    record["before"] = BEFORE_NO_WEIGHT if before.get("weight") == "none" else BEFORE_LINE
 
 
 def _rate_groups(found: Any, variable: str, values: Callable[[], Sequence[Any]],
@@ -392,8 +486,10 @@ def _count_part(found: Any, variable: str, values: Callable[[], Sequence[Any]],
                        "ours": result["exact"] if result is not None else None,
                        "ilo": table["shares"].get(share["key"])})
     used = table["year"]
+    # CHANGED (2026-10-28, second look): the survey year, so that the limit
+    # flag and the column "limit" use the year limit (year_limit).
     counts = {
-        "source": "ILOSTAT", "year": used,
+        "source": "ILOSTAT", "year": used, "survey_year": year,
         "year_flag": benchmark_tools.year_flag(used, year),
         "ids": list(table["ids"]), "words": table.get("words"),
         "data_source": table.get("data_source"),
@@ -424,7 +520,8 @@ def _count_part(found: Any, variable: str, values: Callable[[], Sequence[Any]],
 
 
 def refresh(survey: Path | str, payload: Any, root: Path | str, *, section: str,
-            column_loader: Callable[[], Mapping[str, Any]] | None) -> bool:
+            column_loader: Callable[[], Mapping[str, Any]] | None,
+            before: Mapping[str, Any] | None = None) -> bool:
     """Compute the stored comparison of one card and keep it in the part
     "stored" of comparison.json of its attempt. True when the file changed.
 
@@ -432,7 +529,11 @@ def refresh(survey: Path | str, payload: Any, root: Path | str, *, section: str,
     result (result.json, for example an unresolved card), or for a run that
     asked no benchmark question (no run context). The other parts of
     comparison.json stay as they are. The same stored comparison writes
-    nothing."""
+    nothing.
+
+    CHANGED (2026-10-28, second look): ``before`` is the stored record of
+    the draft of the fill (draft_results.DraftStore.before), for the column
+    "before". None keeps the card of before."""
     root = Path(root)
     variable = root.parent.parent.name
     if variable not in shortlist.VARIABLES or not (root / RESULT_FILE).is_file():
@@ -447,7 +548,7 @@ def refresh(survey: Path | str, payload: Any, root: Path | str, *, section: str,
         cache = None
     values = benchmark_tools.card_values(survey, payload, root, section=section,
                                          column_loader=column_loader)
-    stored = compute(found, cache, variable, values)
+    stored = compute(found, cache, variable, values, before=before)
     record = benchmark_tools.read_record(root)
     if record is not None and record.get("variable") == variable:
         if record.get(STORED) == stored:
@@ -523,6 +624,9 @@ def lines(screen: Any, stored: Mapping[str, Any]) -> list[str]:
         out += _fold(str(line))
     if stored.get("counts_due"):
         out += _fold(COUNTS_DUE)
+    # CHANGED (2026-10-28, second look): the line of the column "before".
+    if stored.get("before") and isinstance(counts, Mapping) and counts.get("before"):
+        out += _fold(str(stored["before"]))
     if stored.get("ours_note"):
         pieces = _fold(NO_OURS.format(reason=str(stored["ours_note"]).rstrip(".")), mark)
         out += [flag + pieces[0], *pieces[1:]]
@@ -567,11 +671,12 @@ def _in_unit(value: Any, unit: int) -> Any:
     return whole if value >= 0 else -whole
 
 
-def _fit(counts: Mapping[str, Any], table: Sequence[tuple[str, str, str, Any, Any]],
-         share_cells: Sequence[tuple[str, str, str, str]], bench: str, heads: bool
-         ) -> tuple[int, list[tuple[str, ...]], tuple[int, int, int, int, int]]:
-    """(the unit, the cells, the widths of the label, ours, ILOSTAT, gap and
-    gap % columns) of a count table that fits TABLE_WIDTH (Added
+def _fit(counts: Mapping[str, Any], table: Sequence[tuple[str, str, str, Any, Any, Any]],
+         share_cells: Sequence[tuple[str, str, str, str, str, str]], bench: str,
+         heads: bool, *, before: bool = False
+         ) -> tuple[int, list[tuple[str, ...]], tuple[int, int, int, int, int, int]]:
+    """(the unit, the cells, the widths of the label, ours, ILOSTAT, gap,
+    gap % and before columns) of a count table that fits TABLE_WIDTH (Added
     2026-10-25, benchmark counts, fix round 2).
 
     The table first uses the widths of the mockups. A wider table takes
@@ -579,24 +684,32 @@ def _fit(counts: Mapping[str, Any], table: Sequence[tuple[str, str, str, Any, An
     and gap % and the label column, each down to its widest text and 1
     space. When the people still do not fit, the table shows the counts
     in thousands of people, then in millions. The gap % always comes from
-    the full counts."""
+    the full counts.
+
+    CHANGED (2026-10-28, second look): ``before`` adds the column "before"
+    (the draft of the fill), as wide as the column "ours". It gives up its
+    columns first. The column "limit" of the rates uses the width of the
+    column "gap %", so both tables keep one width. With no "before", the
+    widths do not change."""
     labels = [len(str(counts.get("head"))), len(str(counts.get("shares_head"))),
               *(len(row[0]) for row in table), *(len(cell[0]) for cell in share_cells)]
     codes = 13 if heads else 0
     for unit in UNITS:
         cells = []
-        for label, isced, shown, mine, published in table:
+        for label, isced, shown, mine, published, earlier in table:
             gap = (mine - published if isinstance(mine, int) and isinstance(published, int)
                    else None)
             cells.append((label, isced, shown, _people(_in_unit(mine, unit)),
                           _people(_in_unit(published, unit)), _signed(_in_unit(gap, unit)),
-                          _percent_text(_percent_of(gap, published))))
+                          _percent_text(_percent_of(gap, published)),
+                          _people(_in_unit(earlier, unit))))
         widths = [
             max([int(counts.get("label_width") or 30), *labels]),
             max([11, *(len(cell[3]) + 2 for cell in cells)]),
             max([14, len(bench) + 2, *(len(cell[4]) + 2 for cell in cells)]),
             max([int(counts.get("gap_width") or 9), *(len(cell[5]) + 1 for cell in cells)]),
-            max([8, *(len(cell[6]) + 1 for cell in cells)])]
+            max([8, *(len(cell[6]) + 1 for cell in cells)]),
+            max([11, *(len(cell[7]) + 2 for cell in cells)]) if before else 0]
         least = [
             max(labels),
             max([len("ours"), *(len(cell[3]) for cell in cells),
@@ -605,8 +718,11 @@ def _fit(counts: Mapping[str, Any], table: Sequence[tuple[str, str, str, Any, An
                  *(len(cell[2]) for cell in share_cells)]) + 1,
             max([len("gap"), *(len(cell[5]) for cell in cells),
                  *(len(cell[3]) for cell in share_cells)]) + 1,
-            max([len("gap %"), *(len(cell[6]) for cell in cells)]) + 1]
-        for index in (1, 2, 3, 4, 0):
+            max([len("gap %"), *(len(cell[6]) for cell in cells),
+                 *(len(cell[5]) for cell in share_cells)]) + 1,
+            max([len(BEFORE_HEAD), *(len(cell[7]) for cell in cells),
+                 *(len(cell[4]) for cell in share_cells)]) + 1 if before else 0]
+        for index in (5, 1, 2, 3, 4, 0):
             over = codes + sum(widths) - TABLE_WIDTH
             if over <= 0:
                 break
@@ -657,15 +773,25 @@ def count_lines(flag: str, counts: Mapping[str, Any], variable: str) -> list[str
     shares = [row for row in counts.get("shares") or [] if isinstance(row, Mapping)]
     total = counts.get("total") if isinstance(counts.get("total"), Mapping) else {}
     bench = f"{counts.get('source')} {counts.get('year')}"
-    table = [(str(counts.get("total_label")), "", "", total.get("ours"), total.get("ilo"))]
+    # CHANGED (2026-10-28, second look): the column "before" when the record
+    # holds the draft of the fill, and the column "limit" in the table of
+    # rates of a card with the limit flag (lstatus and empstat).
+    before = bool(counts.get("before"))
+    limits = bool(counts.get("limit_flag"))
+    limit = _table_limit(counts)
+    limit_cell = _limit_words(limit) if limit is not None else "-"
+    table = [(str(counts.get("total_label")), "", "", total.get("ours"), total.get("ilo"),
+              total.get("before"))]
     table += [("  " + str(row.get("label")), row.get("isced") or "", row.get("shown") or "",
-               row.get("ours"), row.get("ilo")) for row in rows]
+               row.get("ours"), row.get("ilo"), row.get("before")) for row in rows]
     table += [("  " + str(row.get("label")), row.get("isced") or "", "", None,
-               row.get("ilo")) for row in extra]
+               row.get("ilo"), None) for row in extra]
     if blank is not None:
-        table.append(("  " + str(blank.get("label")), "", "", blank.get("ours"), None))
+        table.append(("  " + str(blank.get("label")), "", "", blank.get("ours"), None,
+                      blank.get("before")))
     share_cells = [(str(row.get("label")), _cell(row.get("ours")), _cell(row.get("ilo")),
-                    _share_gap(row.get("ours"), row.get("ilo"))) for row in shares]
+                    _share_gap(row.get("ours"), row.get("ilo")), _cell(row.get("before")),
+                    limit_cell if limits else "") for row in shares]
     # CHANGED (2026-10-25, benchmark counts, fix rounds 1 and 2): the styled
     # screen puts 2 columns before the label column, so a table line holds
     # at most LINE_LIMIT - 2 - 11 = TABLE_WIDTH columns. _fit takes the
@@ -674,23 +800,29 @@ def count_lines(flag: str, counts: Mapping[str, Any], variable: str) -> list[str
     # not fit. The educat7 and empstat tables of the mockups were 87
     # columns, so their column "ours" is 1 column narrower than in the
     # mockups.
-    unit, cells, (width, mine_w, bench_w, gap_w, percent_w) = _fit(
-        counts, table, share_cells, bench, bool(heads))
+    unit, cells, (width, mine_w, bench_w, gap_w, percent_w, before_w) = _fit(
+        counts, table, share_cells, bench, bool(heads), before=before)
     codes = f"{heads[0]:>5}{heads[1]:>8}" if heads else ""
     blank_codes = " " * 13 if heads else ""
-    out = [f"{str(counts.get('head')):<{width}}{codes}{'ours':>{mine_w}}{bench:>{bench_w}}"
-           f"{'gap':>{gap_w}}{'gap %':>{percent_w}}"]
-    for label, isced, shown, mine, published, gap, percent in cells:
+    first = f"{BEFORE_HEAD:>{before_w}}" if before else ""
+    out = [f"{str(counts.get('head')):<{width}}{codes}{first}{'ours':>{mine_w}}"
+           f"{bench:>{bench_w}}{'gap':>{gap_w}}{'gap %':>{percent_w}}"]
+    for label, isced, shown, mine, published, gap, percent, earlier in cells:
         codes = f"{isced:>5}{shown:>8}" if heads else ""
-        out.append(f"{label:<{width}}{codes}{mine:>{mine_w}}{published:>{bench_w}}"
+        first = f"{earlier:>{before_w}}" if before else ""
+        out.append(f"{label:<{width}}{codes}{first}{mine:>{mine_w}}{published:>{bench_w}}"
                    f"{gap:>{gap_w}}{percent:>{percent_w}}")
     if shares:
         out.append("")
-        out.append(f"{str(counts.get('shares_head')):<{width}}{blank_codes}"
-                   f"{'ours':>{mine_w}}{bench:>{bench_w}}{'gap':>{gap_w}}")
-        for label, mine, published, gap in share_cells:
-            out.append(f"{label:<{width}}{blank_codes}"
-                       f"{mine:>{mine_w}}{published:>{bench_w}}{gap:>{gap_w}}")
+        first = f"{BEFORE_HEAD:>{before_w}}" if before else ""
+        last = f"{LIMIT_HEAD:>{percent_w}}" if limits else ""
+        out.append(f"{str(counts.get('shares_head')):<{width}}{blank_codes}{first}"
+                   f"{'ours':>{mine_w}}{bench:>{bench_w}}{'gap':>{gap_w}}{last}")
+        for label, mine, published, gap, earlier, bound in share_cells:
+            first = f"{earlier:>{before_w}}" if before else ""
+            last = f"{bound:>{percent_w}}" if limits else ""
+            out.append(f"{label:<{width}}{blank_codes}{first}"
+                       f"{mine:>{mine_w}}{published:>{bench_w}}{gap:>{gap_w}}{last}")
     out.append("")
     said = ", ".join(str(item) for item in counts.get("ids") or [])
     if counts.get("words"):
@@ -700,7 +832,16 @@ def count_lines(flag: str, counts: Mapping[str, Any], variable: str) -> list[str
                  + (f"{survey}, " if survey else "") + PUBLISHED + ")")
     if unit > 1:
         out += _fold(UNIT_LINE.format(unit=UNITS[unit]))
-    if counts.get("year_flag"):
+    if counts.get("year_flag") and limits and limit is not None:
+        # CHANGED (2026-10-28, second look): the year line of a card with
+        # the limit flag names the year limit, as in the mockup of the
+        # design: "flag 2020, 1 year before the survey. The limit is 1.3
+        # points: 0.3 at the survey year and 1.0 for each year of distance."
+        pieces = _fold(str(counts["year_flag"]) + ". " + YEAR_LIMIT.format(
+            limit=_limit_words(limit), base=_limit_words(SHARE_LIMIT),
+            step=_limit_words(YEAR_STEP)), mark)
+        out += [flag + pieces[0], *pieces[1:]]
+    elif counts.get("year_flag"):
         out.append(flag + str(counts["year_flag"]))
     mine, published = total.get("ours"), total.get("ilo")
     same = None
@@ -750,6 +891,25 @@ def _above(value: float, limit: float, first: int = 1) -> str:
     return f"{value:.9f}"
 
 
+def _table_limit(counts: Mapping[str, Any]) -> float | None:
+    """The share limit of a count table: year_limit of its ILOSTAT year,
+    or SHARE_LIMIT for a record with no survey year (a record from before
+    2026-10-28 or a test record), as before (Added 2026-10-28, second
+    look)."""
+    if counts.get("survey_year") is None:
+        return SHARE_LIMIT
+    return year_limit(counts.get("year"), counts.get("survey_year"))
+
+
+def _at_survey_year(counts: Mapping[str, Any]) -> bool:
+    """True when the ILOSTAT year of a count table is the survey year, or
+    when the record names no survey year (Added 2026-10-28, second
+    look)."""
+    if counts.get("survey_year") is None:
+        return True
+    return year_distance(counts.get("year"), counts.get("survey_year")) == 0
+
+
 def _limit_text(counts: Mapping[str, Any], rows: Sequence[Mapping[str, Any]],
                 shares: Sequence[Mapping[str, Any]], same: bool) -> str:
     """The limit flag of lstatus and empstat: every count row above 1% of
@@ -761,9 +921,21 @@ def _limit_text(counts: Mapping[str, Any], rows: Sequence[Mapping[str, Any]],
     decimal, so a share gap of 0.34 points or a count gap of 1.04% gave no
     flag. The later alignment agent starts at the same limits. LIMIT_EPSILON
     keeps a gap that equals the limit in floating point (60.3 - 60.0) out
-    of the flag."""
+    of the flag.
+
+    CHANGED (2026-10-28, second look): a share takes the year limit of the
+    table (_table_limit): 0.3 points at the survey year plus 1.0 point for
+    each year of distance. A count row flags only at the survey year.
+    Before, the flag named every share above 0.3 points and every count row
+    above 1% at any year of the window. Owner, 2026-10-28: "Ok so all
+    defaults" (the default of the design for the year). The second look starts at the
+    same rule (draft_results.ilostat_gaps)."""
+    limit = _table_limit(counts)
+    if limit is None:
+        return ""
+    words = _limit_words(limit)
     flagged = []
-    for row in rows if same else []:
+    for row in rows if same and _at_survey_year(counts) else []:
         mine, published = row.get("ours"), row.get("ilo")
         gap = mine - published if isinstance(mine, int) and isinstance(published, int) \
             else None
@@ -776,9 +948,9 @@ def _limit_text(counts: Mapping[str, Any], rows: Sequence[Mapping[str, Any]],
         mine, published = row.get("ours"), row.get("ilo")
         if not isinstance(mine, (int, float)) or not isinstance(published, (int, float)):
             continue
-        if abs(mine - published) > SHARE_LIMIT + LIMIT_EPSILON:
+        if abs(mine - published) > limit + LIMIT_EPSILON:
             points.append((str(row.get("key")), str(row.get("flag")),
-                           _above(abs(mine - published), SHARE_LIMIT)))
+                           _above(abs(mine - published), limit)))
     pieces = []
     if flagged:
         items = [f"{flagged[0][1]} differs by {flagged[0][2]}%"] + \
@@ -788,12 +960,13 @@ def _limit_text(counts: Mapping[str, Any], rows: Sequence[Mapping[str, Any]],
         if flagged and [key for key, _l, _v in points] == [key for key, _l, _v in flagged]:
             numbers = [value for _key, _label, value in points]
             unit = " point" if numbers == ["1.0"] else " points"
-            pieces.append("and their shares by " + _join(numbers) + unit + " (limit 0.3)")
+            pieces.append("and their shares by " + _join(numbers) + unit
+                          + f" (limit {words})")
         else:
             items = [f"{label} by {_points(value)}" for _key, label, value in points]
             if not flagged:
                 items[0] = f"{points[0][1]} differs by {_points(points[0][2])}"
-            pieces.append(_join(items) + " (limit 0.3)")
+            pieces.append(_join(items) + f" (limit {words})")
     if not pieces:
         return ""
     text = ", ".join(pieces) + "."
@@ -938,4 +1111,4 @@ def dry_tokens(session: Any) -> int:
 __all__ = ["CALL_LEAD", "CALL_SKIPPED", "NOT_STORED", "QUESTION",
            "REQUESTS", "TOKENS", "call_question", "compute", "count_lines",
            "dry_factory", "dry_tokens", "last_input_tokens", "lines",
-           "opening_tokens", "question", "refresh"]
+           "opening_tokens", "question", "refresh", "year_distance", "year_limit"]

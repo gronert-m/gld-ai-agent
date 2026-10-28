@@ -438,7 +438,12 @@ class TheLimitTests(unittest.TestCase):
 
     def test_each_agent_counts_what_it_still_needs(self):
         read = session_limits.MAX_READ_REQUESTS
-        fill = session_limits.MAX_FILL_REQUESTS
+        # CHANGED (2026-10-28, second look): each fill that the run can still
+        # make also counts the user lens (2) and one second look with the
+        # fill limit (session_limits.after_fill_requests), so ``fill`` is
+        # the fill and what comes after it. It was MAX_FILL_REQUESTS alone.
+        # Each assertion below keeps its form.
+        fill = session_limits.MAX_FILL_REQUESTS + session_limits.after_fill_requests("GEO")
         ls = next(agent for agent in catalog.AGENTS if agent.code == "LS")
         geo = next(agent for agent in catalog.AGENTS if agent.code == "GEO")
         everything = {ls.code: ls.variables, geo.code: geo.variables}
@@ -516,7 +521,10 @@ class ThePageTests(rebuild.PausedRunCase):
         (self.work / "payloads" / "current-WAGE.json").unlink()
         code, lines, _held = self.front_door()
         self.assertEqual(0, code, "\n".join(lines))
-        self.assertIn("at most 30 requests for harmonization sessions in this run",
+        # CHANGED (2026-10-28, second look): WAGE also counts the user lens (2)
+        # and one second look (10) after its fill: 20 + 10 + 2 + 10 = 42. It
+        # asserted "at most 30".
+        self.assertIn("at most 42 requests for harmonization sessions in this run",
                       self.stripped(lines))
 
     def test_every_variable_decided_makes_no_request(self):
@@ -545,7 +553,10 @@ class ThePageTests(rebuild.PausedRunCase):
         # CHANGED (2026-10-20, find limit): 9 x (20 + 10) + 20 + 10 = 300,
         # with a find limit of 20 for each find and the LS read. It was 200.
         # Owner, 2026-10-20: "20* and tier 1 200".
-        self.assertIn("at most 300 requests for harmonization sessions in this run", self.stripped(lines))
+        # CHANGED (2026-10-28, second look): 300 + 9 x 2 + (8 x 10 + 20) =
+        # 418, with the user lens and the second look after each fill. It was
+        # 300. Owner, 2026-10-28: "Yes, good Lets try to do everything".
+        self.assertIn("at most 418 requests for harmonization sessions in this run", self.stripped(lines))
 
 
 # ---------------------------------------------------------------------------

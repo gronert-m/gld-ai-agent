@@ -20,6 +20,182 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The second look after each fill: the draft results, the user lens and one more session (hash: pending)
+
+What changed: after each fill, and before the next agent fills, the run now
+checks the answers of the fill in three steps. A corrected result then
+reaches the later agents.
+
+1. Code computes the **draft result** of each variable of the agent, with no
+   request (the details are below).
+2. The **user lens** reads the draft results of every variable of the agent
+   as an economist who uses the data and knows the country. It is one short
+   request with no document: the draft results, the GLD labels, the ILOSTAT
+   rows with their year, and the observed codes that the fill sent to
+   missing. It flags each result of the fill that no user would believe, with
+   one line of reason. It has at most 2 requests: one answer and one repair
+   of a bad answer. The lens is not a list of rules for some variables. The
+   prompt names no survey, no country and no variable as a special case.
+3. When the lens or code flags a variable of the fill, one **second look**
+   works again as a fill agent on all the flagged variables of that fill, in
+   one session. Code flags a variable with no proposal, a variable with no
+   value for anyone in its universe, and an lstatus or empstat result whose
+   ILOSTAT gap is above the year limit. The session gets the fill opening of
+   those variables, the trigger and its reason, the proposal of the fill,
+   the draft result, the ILOSTAT rows with their year, the limit and the
+   total check. For each variable it submits a new proposal or keeps the
+   proposal of the fill (keep_proposal, with a reason of at most 300
+   characters). Code computes the new shares, the new gap and the total
+   check at once, and the reply gives them. It has the fill limit of its
+   agent (10, or 20 for the main job and tier 1) and the stop after 3
+   requests with no progress. It uses no WDI figure, and it approves nothing.
+
+For a large ILOSTAT gap, the second look follows your procedure, in this
+order. First the total: our weighted count of the people aged 15 and older
+against the ILOSTAT population aged 15 and older of the same year. When the
+totals differ, it keeps the coding and the card gets a flag, because the
+weights or the age universe can cause the gap. Then the recreation of the
+ILOSTAT figure from the data. Then the cause of each part of the gap:
+
+- A **valid inclusion** (a group that the data and the questions identify,
+  and that the fill left out, for example a missed skip route): the second
+  look changes the proposal, and each changed route or mapping row cites a
+  question, a page or a data fact.
+- An **assumption or a definition** of ILOSTAT: the second look keeps the
+  coding. Code adds one limitation to the proposal, so the card shows a flag
+  and a "limit" line, and the do-file gets a "* Note:" line.
+
+The prompt keeps the rule "Never change a mapping only to move a share
+toward a published number", with the test "Would the change hold if ILOSTAT
+had no row? If not, keep the proposal." A changed part that cites no
+question, page or data fact gets the card flag "the second look cites no
+question or data fact for this change". The flag does not refuse.
+
+When the questionnaire skips a group because the survey assumes their
+answer, the second look may give that group the implied value. It cites the
+skip and the data fact. The card gets a flag, and the do-file gets a note:
+when the proposal writes no new limitation, code adds one. This rule is
+general. Two examples are a reading question that skips the people who
+completed a school, and a search question that skips the people who wait to
+start a job that they found.
+
+The three fill rules that refused a proposal (the route rules, the
+one-question rule and the question-required rule) are flags for every fill
+since the check audit. The second look uses the same flags, with no code of
+its own. A fault of a schema type still gets a refusal.
+
+The run stops the lens and the second looks after 3 sessions in a row with
+no answer, and at once after a gateway error. The fills and the cards go on.
+A resumed run starts a second look only after a fill of that run, and
+--plan-only runs nothing.
+
+The draft results (step 1):
+
+- Code runs each proposal of the agent again, in card order, with the drafts
+  of its parents, for example weight, age and lstatus. A parent with an
+  approval gives its approved column. A proposal that names a parent with
+  the pin `DRAFT` gets the revision of the draft of that parent, for this
+  run only. The proposal on disk does not change.
+- Each draft gets its numbers: the count and the share of each code, the
+  share of the people with no value in the universe of the variable, and the
+  mean of a number. The universe is the GLD universe, for example the people
+  with lstatus 1 for empstat, or the people aged ed_mod_age or older for
+  literacy. A code with fewer than 30 people gets no count and no share. When
+  the hidden codes hold fewer than 30 people, code hides one more code, so no
+  total gives the count of a small code. The shares use the draft weight.
+  With no weight, each person counts once, and the record says so. A text
+  value is never listed.
+- For lstatus, educat7, industrycat10, occup and empstat, code also computes
+  the stored ILOSTAT rows of the draft. A share of a group of fewer than 30
+  people has no value there, and a count table with such a row keeps no
+  count. A count table also keeps no count when one of its counts and a
+  count of the summary differ by 1 to 29 people, because the gap of the two
+  counts gives the weight of those people. The draft holds no WDI row,
+  because the second look uses no WDI figure.
+- For each ILOSTAT year, code compares our weighted count of the people aged
+  15 and older with the ILOSTAT population aged 15 and older of that year
+  (`POP_XWAP_SEX_AGE_NB_A`, which the fetch already keeps for each year).
+  The tolerance is the 0.1% of the **same total**. The count uses age and
+  weight only. This is the **total check**. It shows our count only when no
+  other count of the drafts differs from it by 1 to 29 people, for example
+  the total of lstatus when 5 people aged 15 and older have no lstatus.
+  Else it shows only "equal" or "different".
+- Code finds three faults: no proposal, no value for anyone in the universe,
+  and an ILOSTAT gap above the **year limit**. Only lstatus and empstat start
+  the third one. A rate gap counts above 0.3 points at the survey year, plus
+  1.0 point for each year of distance, up to 5 years. A count gap counts
+  above 1% only at the survey year, with the same total. A gap counts also
+  when code hides the figure of ours, for example in a table with an empty
+  empstat code 5, as the limit flag of the card counts it. The record then
+  holds no figure of ours. It says only if ours is above or below ILOSTAT.
+  These variables
+  start nothing: a variable that code builds, derives or counts, a minimum
+  age from the data, a card with your note or your word, a decided card, and
+  a variable that you stopped.
+- A fault of the draft step gives one dim line, for example "LS: code could
+  not compute the draft results, so this agent has no draft. The run goes
+  on." The run goes on, and that agent has no draft.
+
+The count tables of the lstatus and empstat cards change too:
+
+- The table of rates has the column "limit". At the survey year it says 0.3.
+- With an ILOSTAT row of another year, the limit flag uses the year limit,
+  for example 1.3 points for a row 1 year before the survey. A count gap of
+  another year gives no flag. The year line names the limit: "2023, 1 year
+  before the survey. The limit is 1.3 points: 0.3 at the survey year and 1.0
+  for each year of distance." Before, the flag named every rate gap above 0.3
+  points and every count gap above 1% at any year of the window.
+- A card that the second look changed shows the column "before", the draft
+  of the fill, with the line "before: the draft of the fill, with the draft
+  weight and age".
+
+The ceilings and the plan page change by one formula: each fill adds 2
+requests for the lens and one second look with the fill limit of its agent.
+The whole run goes from 300 to 300 + 9 x 2 + (8 x 10 + 20) = 418 requests at
+most, tier 1 from 240 to 284, and --section EDU from 30 to 42. Row 3 of the
+plan page names the draft results, the lens and the second look.
+
+Why: on 2026-10-28 you said "Yes, good Lets try to do everything" and "Ok so
+all defaults, with the caveat that some of them are more general than you
+made it sound. The literacy is just an example, like an agent who uses
+common sense and practical information about the country, and does a check
+of the fill agents responses rather than something specific to literacy."
+You gave the example of an unemployment rate of 20% where ILOSTAT gives 4%:
+"There first needs to be an understanding why there is a huge difference
+and whether the existing data can recreate the unemployment in ILO (given
+teh conditions that the counts are the same for all over 15 with the 15+
+population reported by ILO). If the gap is driven by valid inclusions, then
+we need to accommodate those in our harmonization. If they are based on some
+assumptions or definitions, then we need to flag them."
+
+What you see differently:
+
+- After each fill, the run shows one line for the lens and the second look,
+  for example "LS second look on lstatus", then "LS second look: 1 changed,
+  0 kept", or the dim line "GEO user lens: no result to look at again". A
+  fault of the draft step gives one dim line, and the run goes on.
+- A card that the second look changed starts NOTES with the flag "second
+  look changed this card", with the verdict of an ILOSTAT gap (for example
+  "aligned with ILOSTAT"), then the lines found, cause, change, before,
+  after and the total check. The line cause names the kind of cause, for
+  example "a valid inclusion that the second look added". A kept card starts
+  with "second look kept this card: <reason>", with a flag for an
+  assumption or a definition, a total gap or no fix. A second look that did
+  not finish gives one dim line, and the proposal of the fill stays.
+- Each judgment call of the second look is a "limit" line on the card and a
+  "* Note:" line in the do-file. No note names the second look, an agent or
+  you.
+- [s] on such a card gets the record of the second look and the proposal of
+  the fill, so you can ask for the version of the fill back.
+- The card log has one event "second_look" for each flagged variable, with
+  the triggers, the outcome and the requests of the session.
+- The lstatus and empstat cards show the column "limit". A card with an
+  ILOSTAT row of another year shows the limit in the year line, and it flags
+  fewer gaps: a rate gap within the year limit and every count gap of
+  another year give no flag.
+- The plan page says "at most 418 requests in all for harmonization
+  sessions".
+
 ## Most do-file blocks are plain Stata with no temporary names (hash: pending)
 
 What changed: a new execution writes the **plain form (Stata block)** of a

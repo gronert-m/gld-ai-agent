@@ -148,6 +148,11 @@ EVENT_TYPES = (
     # (record_code_approval). It was an approved event of the person.
     "approved", "code_approval", "skipped", "reopened", "retry_requested",
     "result_changed", "exported",
+    # CHANGED (2026-10-28, second look): one event for each variable of a
+    # second look after a fill (second_look_event): the triggers, the
+    # outcome and the requests of the session. Owner, 2026-10-28: "Yes,
+    # good Lets try to do everything".
+    "second_look",
     # CHANGED (2026-10-16, resume change): the answer of the person to the
     # resume question (run_start.confirm_rebuild): yes, fresh or stop, with
     # the changes. The run writes it at the start, so it has no attempt.
@@ -1000,6 +1005,36 @@ def record_code_approval(survey: Path | str, attempt: Path | str,
 # {attempt folder: (the survey, the event, the card attempt folder)}.
 _HELD: dict[str, tuple[Path, dict[str, Any], Path]] = {}
 _HELD_LOCK = threading.Lock()
+
+
+def second_look_event(survey: Path | str, *, agent: str, variable: str,
+                      attempt_id: str | None, parent_attempt_id: str | None,
+                      triggers: Sequence[str], outcome: str, cause_kind: str | None,
+                      requests: int, input_tokens: int, output_tokens: int,
+                      logged_as: str) -> bool:
+    """Write the live event second_look of one variable (Added 2026-10-28,
+    second look). ``attempt_id`` is the new attempt of a changed card, or
+    the fill's attempt; ``parent_attempt_id`` is the fill's attempt. The
+    payload holds the triggers, the outcome, the kind of cause and the cost
+    of the session, never a data value. A failed write gives False and never
+    raises."""
+    try:
+        event = make_event(
+            survey_id=survey_id(survey), run_id=run_id(), agent=str(agent),
+            variable=str(variable), event="second_look", actor="model",
+            attempt_id=attempt_id, parent_attempt_id=parent_attempt_id,
+            payload={"triggers": [str(item) for item in triggers],
+                     "outcome": str(outcome), "cause_kind": cause_kind,
+                     "cost": cost(requests, input_tokens, output_tokens, logged_as)})
+    except Exception:  # noqa: BLE001 - the run goes on with no event
+        return False
+    return append_event(survey, event)
+
+
+# The words of the outcome of a second look in the history of a card.
+_LOOK_WORDS = {"changed": "The second look changed the proposal",
+               "kept": "The second look kept the proposal",
+               "stopped": "The second look stopped with no change"}
 
 
 def _held_key(attempt_root: Path | str) -> str:
@@ -1996,6 +2031,13 @@ def _entry(event: Mapping[str, Any]) -> list[str] | None:
         return [f"The export left it out ({_words(payload.get('pending')) or 'pending'})."]
     if kind == "resume_answer":
         return [f"You answered the resume question: {payload.get('answer')}."]
+    if kind == "second_look":
+        # CHANGED (2026-10-28, second look): the words of the event of a
+        # second look.
+        triggers = [_words(item) for item in payload.get("triggers") or []
+                    if _text(item)]
+        text = _LOOK_WORDS.get(str(payload.get("outcome")), "The second look ran")
+        return [text + (f" ({', '.join(triggers)})." if triggers else ".")]
     return None
 
 

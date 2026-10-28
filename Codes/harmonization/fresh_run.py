@@ -520,6 +520,10 @@ def scan(survey: Path | str, *, section: str | None = None) -> SetAside:
     work = work_folder(survey)
     codes = [section.upper()] if section else list(schema_catalog.AGENT_CODES)
     agents = tuple(agent_work(work, code) for code in codes)
+    # CHANGED (2026-10-28, second look): the maximum holds the user lens and
+    # the second look after each fill (session_limits.max_requests), so the
+    # whole run shows 418 and --section EDU shows 42. Owner, 2026-10-28:
+    # "Yes, good Lets try to do everything".
     if section:
         entries = agents[0].entries
         found = dependents(work, codes[0]) if entries else ()

@@ -136,6 +136,11 @@ DATA = {"lstatus": LSTATUS, "educat7": EDUCAT7, "empstat": EMPSTAT}
 # the educat7 and empstat tables is 10 wide, not 11 as in the mockups. The
 # mockup lines are 87 columns after the label column, and the styled screen
 # adds 2, so they were 100 columns, above LINE_LIMIT (99).
+# CHANGED (2026-10-28, second look): the table of rates of lstatus and the
+# table of shares of empstat end with the column "limit", as in the lstatus
+# lstatus card of the mockup of gld-designs/second-look/DESIGN-2.md. At the survey
+# year the limit is 0.3. Owner, 2026-10-28: "Ok so all defaults". The other
+# lines do not change, and educat7 has no limit flag, so no column.
 LSTATUS_BLOCK = """\
 COMPARE    stored series, computed by code (no tokens)
            people aged 15+                      ours  ILOSTAT 2024       gap   gap %
@@ -144,10 +149,10 @@ COMPARE    stored series, computed by code (no tokens)
              unemployed                      127,900       146,968   -19,068  -13.0%
              outside the labor force       1,006,600     1,006,971      -371    0.0%
 
-           rates from the counts                ours  ILOSTAT 2024       gap
-           unemployment rate                     6.5           7.5      -1.0
-           employment to population             61.9          61.2      +0.7
-           labor force participation            66.2          66.2       0.0
+           rates from the counts                ours  ILOSTAT 2024       gap   limit
+           unemployment rate                     6.5           7.5      -1.0     0.3
+           employment to population             61.9          61.2      +0.7     0.3
+           labor force participation            66.2          66.2       0.0     0.3
 
            source  ILOSTAT EMP_TEMP_SEX_AGE_NB_A, UNE_TUNE_SEX_AGE_NB_A, EAP_TEAP_SEX_AGE_NB_A,
              POP_XWAP_SEX_AGE_NB_A (labour force survey, published in thousands)
@@ -188,12 +193,12 @@ COMPARE    stored series, computed by code (no tokens)
              self-employed                     3       4   720,500       312,583 +407,917 +130.5%
              other                          4, 6       5       600       419,440 -418,840  -99.9%
 
-           share of the employed                              ours  ILOSTAT 2024      gap
-           paid employee                                      53.5          52.7     +0.8
-           non-paid employee                                   4.4           4.6     -0.2
-           employer                                            2.5           2.4      0.0
-           self-employed                                      39.6          17.2    +22.4
-           other                                               0.0          23.0    -23.0
+           share of the employed                              ours  ILOSTAT 2024      gap   limit
+           paid employee                                      53.5          52.7     +0.8     0.3
+           non-paid employee                                   4.4           4.6     -0.2     0.3
+           employer                                            2.5           2.4      0.0     0.3
+           self-employed                                      39.6          17.2    +22.4     0.3
+           other                                               0.0          23.0    -23.0     0.3
 
            source  ILOSTAT EMP_TEMP_SEX_STE_NB_A, ICSE-93 statuses (labour force survey,
              published in thousands)
@@ -524,6 +529,180 @@ class TheFlagTests(unittest.TestCase):
         quiet.update(group6=True, group6_row="other")
         # (C) other is not flagged: no sentence about group 6.
         self.assertNotIn("group 6", self.flag(quiet))
+
+
+class TheYearLimitTests(unittest.TestCase):
+    """The year limit of the limit flag, the column "limit" and the year
+    line (Added 2026-10-28, second look). Owner, 2026-10-28: "Ok so all
+    defaults" (the year rule of gld-designs/second-look/DESIGN-2.md). The
+    records are invented: ILOSTAT 2023 for a survey of 2024 is 1 year off."""
+
+    def flag(self, counts):
+        """The text of the limit flag, or None. The year line is a flag
+        line too, so it is passed over."""
+        lines = sc.count_lines("! ", counts, "lstatus")
+        found = [index for index, line in enumerate(lines)
+                 if line.startswith("! ") and "before the survey" not in line]
+        if not found:
+            return None
+        text = [lines[found[0]][2:]]
+        for line in lines[found[0] + 1:]:
+            if not line.startswith("  "):
+                break
+            text.append(line.strip())
+        return " ".join(text)
+
+    def year_counts(self, rows, shares, *, year, ours_total=1_000_000):
+        counts = flag_counts(rows, shares, ours_total=ours_total)
+        counts.update(year=year, survey_year=2024,
+                      year_flag=bt.year_flag(year, 2024))
+        return counts
+
+    def test_one_year_off_a_rate_gap_of_1_5_flags_and_1_0_does_not(self):
+        # (C) 1.5 points is above the limit of 1.3.
+        self.assertEqual("the rate differs by 1.5 points (limit 1.3).", self.flag(
+            self.year_counts([("employed", 100_000, 100_000)], [("rate", 61.5, 60.0)],
+                             year=2023)))
+        # (W) 1.0 point is below it: no flag line. Before, 0.3 flagged it.
+        self.assertIsNone(self.flag(self.year_counts(
+            [("employed", 100_000, 100_000)], [("rate", 61.0, 60.0)], year=2023)))
+        # (W) At the survey year the limit stays 0.3.
+        self.assertEqual("the rate differs by 1.0 point (limit 0.3).", self.flag(
+            self.year_counts([("employed", 100_000, 100_000)], [("rate", 61.0, 60.0)],
+                             year=2024)))
+
+    def test_a_count_gap_of_2_percent_flags_at_the_survey_year_only(self):
+        rows = [("employed", 102_000, 100_000)]
+        # (C) The same total, the survey year: the count flags.
+        self.assertEqual("employed differs by 2.0% (limit 1%).", self.flag(
+            self.year_counts(rows, [("rate", 60.0, 60.0)], year=2024)))
+        # (W) The same counts 1 year off: no flag line.
+        self.assertIsNone(self.flag(self.year_counts(rows, [("rate", 60.0, 60.0)],
+                                                     year=2023)))
+
+    def test_the_limit_column_and_the_year_line(self):
+        lines = sc.count_lines("! ", self.year_counts(
+            [("employed", 100_000, 100_000)], [("rate", 61.5, 60.0)], year=2023),
+            "lstatus")
+        head = next(line for line in lines if line.startswith("rates"))
+        self.assertTrue(head.endswith("   limit"), head)
+        row = next(line for line in lines if line.startswith("rate "))
+        self.assertEqual(["rate", "61.5", "60.0", "+1.5", "1.3"], row.split())
+        text = " ".join(" ".join(lines).split())
+        self.assertIn("! 2023, 1 year before the survey. The limit is 1.3 points: 0.3 at "
+                      "the survey year and 1.0 for each year of distance.", text)
+        # (W) The survey year has no year line, and the column says 0.3.
+        lines = sc.count_lines("! ", self.year_counts(
+            [("employed", 100_000, 100_000)], [("rate", 60.0, 60.0)], year=2024),
+            "lstatus")
+        self.assertNotIn("The limit is", " ".join(lines))
+        row = next(line for line in lines if line.startswith("rate "))
+        self.assertEqual("0.3", row.split()[-1])
+        # (C) educat7 has no limit flag, so no column "limit".
+        counts = {**self.year_counts([("primary", 100_000, 100_000)],
+                                     [("rate", 61.5, 60.0)], year=2023),
+                  "limit_flag": False}
+        lines = sc.count_lines("! ", counts, "educat7")
+        self.assertFalse(any("limit" in line for line in lines))
+
+
+class TheBeforeColumnTests(CountCase):
+    """The column "before": the draft of the fill next to ours (Added
+    2026-10-28, second look). The draft is invented: the weights of the
+    employed are 10% lower."""
+
+    def draft_of(self, variable):
+        values, weights, ages = DATA[variable]
+        lower = [weight * 0.9 if value == 1 else weight
+                 for value, weight in zip(values, weights)]
+        found = bt.RunContext(survey=Path(self._tmp.name), folder=Path(self._tmp.name),
+                              country="GEO", year=2024, lookups=True, opener=None,
+                              store=Store(weight=lower, age=ages))
+        return {**sc.compute(found, fixture_cache(), variable, lambda: list(values)),
+                "weight": "draft"}
+
+    def test_the_count_table_shows_before_and_ours(self):
+        values, weights, ages = DATA["lstatus"]
+        found = bt.register(bt.RunContext(
+            survey=Path(self._tmp.name), folder=Path(self._tmp.name), country="GEO",
+            year=2024, lookups=True, opener=None, store=Store(weight=weights, age=ages)))
+        record = sc.compute(found, fixture_cache(), "lstatus", lambda: list(values),
+                            before=self.draft_of("lstatus"))
+        counts = record["counts"]
+        # (W) 40 employed of weight 46,015 x 0.9 = 1,656,540 before, and
+        # 1,840,600 now. The shares hold "before" too.
+        self.assertEqual((1_656_540, 1_840_600),
+                         (counts["rows"][0]["before"], counts["rows"][0]["ours"]))
+        self.assertTrue(all("before" in share for share in counts["shares"]))
+        lines = sc.lines(Screen(), ilostat_part(record))
+        self.assertEqual(["people", "aged", "15+", "before", "ours", "ILOSTAT", "2024",
+                          "gap", "gap", "%"], lines[1].split())
+        self.assertEqual(["employed", "1,656,540", "1,840,600", "1,821,308", "+19,292",
+                          "+1.1%"], lines[3].split())
+        self.assertIn(sc.BEFORE_LINE, lines)
+        self.assertLess(lines.index(sc.BEFORE_LINE), len(lines) - 1)
+        # (C) Every line fits the styled card.
+        for line in lines:
+            self.assertLessEqual(proposal_review.CARD_LABEL + 2 + len(line),
+                                 proposal_review.LINE_LIMIT, line)
+
+    def test_refresh_keeps_the_draft_in_comparison_json(self):
+        folder = Path(self._tmp.name) / "Work" / "harmonization"
+        root = folder / "variables" / "lstatus" / "attempts" / "a1"
+        root.mkdir(parents=True)
+        (root / "result.json").write_text(json.dumps({"result_revision": "r1"}),
+                                          encoding="utf-8")
+        (folder / benchmarks.CACHE_NAME).write_text(json.dumps(fixture_cache()),
+                                                    encoding="utf-8")
+        values, weights, ages = DATA["lstatus"]
+        bt.register(bt.RunContext(survey=folder, folder=folder, country="GEO", year=2024,
+                                  lookups=True, opener=None,
+                                  store=Store(weight=weights, age=ages)))
+        draft = self.draft_of("lstatus")
+        with mock.patch.object(bt, "card_values", lambda *_a, **_k: (lambda: list(values))), \
+                mock.patch.object(section_session.readiness_chat, "build_runner",
+                                  side_effect=no_runner):
+            # (W) No draft: the stored record of before, with no column.
+            self.assertTrue(sc.refresh(Path(self._tmp.name), None, root, section="LS",
+                                       column_loader=None))
+            self.assertNotIn("before", bt.read_record(root)[sc.STORED])
+            # (W) With the draft, the record keeps the column "before".
+            self.assertTrue(sc.refresh(Path(self._tmp.name), None, root, section="LS",
+                                       column_loader=None, before=draft))
+        stored = bt.read_record(root)[sc.STORED]
+        self.assertEqual(sc.BEFORE_LINE, stored["before"])
+        self.assertEqual(1_656_540, stored["counts"]["rows"][0]["before"])
+
+    def test_the_widest_table_fits_with_before(self):
+        values, weights, ages = DATA["empstat"]
+        found = bt.register(bt.RunContext(
+            survey=Path(self._tmp.name), folder=Path(self._tmp.name), country="GEO",
+            year=2024, lookups=True, opener=None, store=Store(weight=weights, age=ages)))
+        record = sc.compute(found, fixture_cache(), "empstat", lambda: list(values),
+                            before=self.draft_of("empstat"))
+        lines = sc.lines(Screen(), ilostat_part(record))
+        self.assertTrue(any("before" in line for line in lines[:2]))
+        for line in lines:
+            # (C) The styled card adds 2 columns; no line passes 99.
+            self.assertLessEqual(proposal_review.CARD_LABEL + 2 + len(line),
+                                 proposal_review.LINE_LIMIT, line)
+            self.assertNotIn("...", line)
+
+    def test_no_before_or_another_year_draws_no_column(self):
+        values, weights, ages = DATA["lstatus"]
+        found = bt.register(bt.RunContext(
+            survey=Path(self._tmp.name), folder=Path(self._tmp.name), country="GEO",
+            year=2024, lookups=True, opener=None, store=Store(weight=weights, age=ages)))
+        plain = sc.compute(found, fixture_cache(), "lstatus", lambda: list(values))
+        # (W) No draft: the table of before.
+        self.assertEqual(LSTATUS_BLOCK, drawn(sc.lines(Screen(), ilostat_part(plain))))
+        # (C) A draft of another ILOSTAT year adds no column.
+        other = self.draft_of("lstatus")
+        other["counts"] = {**other["counts"], "year": 2023}
+        record = sc.compute(found, fixture_cache(), "lstatus", lambda: list(values),
+                            before=other)
+        self.assertNotIn("before", record)
+        self.assertEqual(LSTATUS_BLOCK, drawn(sc.lines(Screen(), ilostat_part(record))))
 
 
 class TheSmallRowTests(CountCase):

@@ -98,9 +98,15 @@ class TheConstantTests(unittest.TestCase):
         # FIND (20), so the maximum is 9 x (20 + 10) + 20 + 10 = 300. The
         # assertions were 200 and 9 x 2 x LIMIT + LIMIT + 20 - LIMIT. Owner,
         # 2026-10-20: "20* and tier 1 200".
-        self.assertEqual(300, session_limits.max_requests())
-        self.assertEqual(len(schema_catalog.AGENTS) * (FIND + LIMIT) + FIND
-                         + session_limits.JOB_FILL_REQUESTS - LIMIT,
+        # CHANGED (2026-10-28, second look): each fill also counts the user
+        # lens (2) and one second look with the fill limit of its agent, so
+        # the maximum is 300 + 9 x 2 + (8 x 10 + 20) = 418. The assertions
+        # were 300 and the formula with no lens and no second look. Owner,
+        # 2026-10-28: "Yes, good Lets try to do everything".
+        lens = session_limits.LENS_REQUESTS
+        self.assertEqual(418, session_limits.max_requests())
+        self.assertEqual(len(schema_catalog.AGENTS) * (FIND + LIMIT + lens + LIMIT) + FIND
+                         + 2 * (session_limits.JOB_FILL_REQUESTS - LIMIT),
                          session_limits.max_requests())
 
     def test_no_code_file_or_prompt_names_an_old_limit(self):

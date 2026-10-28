@@ -2996,6 +2996,65 @@ call after that, and it does not count against the 3 lookups.
 the survey year, for example "2023, 1 year before the survey" (2026-10-03).
 The year comes from the year fallback.
 
+**Draft result.** The result of a variable right after its fill, before any
+card (2026-10-28, owner: "Yes, good Lets try to do everything"). Code runs
+the accepted proposal again with the drafts of its parents, or with their
+approved columns when they have an approval. It makes no request and writes
+no file, and the run keeps the drafts in memory only. A draft gives the
+count and the share of each code, the share with no value in the universe
+of the variable, the mean of a number and the stored ILOSTAT rows. A code
+with fewer than 30 people gets no count and no share. The shares use the
+draft weight, or no weight with a mark. The second look reads the drafts.
+The card computes its own numbers again with your approvals, so a card can
+differ from its draft. The code is `draft_results.py`.
+
+**User lens.** One short request after each fill that checks the answers of
+the fill as an economist who uses the data and knows the country
+(2026-10-28, owner: "an agent who uses common sense and practical
+information about the country, and does a check of the fill agents
+responses"). It reads the **draft results** of every variable of the agent,
+the GLD labels, the ILOSTAT rows with their year and the observed codes that
+the fill sent to missing. It reads no document. It flags each result of the
+fill that no user of the data would believe, with one line of reason. It has
+at most 2 requests: one answer and one repair of a bad answer. It is not a
+list of rules for some variables. The code is `second_look.Lens`.
+
+**Second look.** One session after a fill that works again as a fill agent
+on all the variables of that fill that the **user lens** or code flagged
+(2026-10-28, owner: "Yes, good Lets try to do everything"). Code flags a
+variable with no proposal, a variable with no value for anyone in its
+universe, and an lstatus or empstat result whose ILOSTAT gap is above the
+**year limit**. For each variable the second look submits a new proposal,
+or it keeps the proposal of the fill with a reason. For an ILOSTAT gap it
+reads the **total check** first, then it tries to recreate the ILOSTAT
+figure from the data, then it sorts the cause: a valid inclusion changes the
+proposal, and an assumption or a definition of ILOSTAT keeps the coding with
+a flag and a do-file note. It has the fill limit of its agent and the stop
+after 3 requests with no progress. It uses no WDI figure, approves nothing
+and sets no mark of the person. The card shows its lines first in NOTES, and
+the card log has one event for each flagged variable. The code is
+`second_look.py`.
+
+**Year limit.** The limit of a gap between ours and an ILOSTAT rate
+(2026-10-28, owner: "Ok so all defaults"). It is 0.3 points at the survey
+year, plus 1.0 point for each year between the ILOSTAT row and the survey
+year, up to 5 years. A row 1 year away has the limit 1.3. A count gap above
+1% counts only at the survey year, with the **same total**. The limit flag
+of the lstatus and empstat cards and the trigger of the second look use the
+same rule.
+
+**Total check.** The first step for a large ILOSTAT gap (2026-10-28, owner:
+"given teh conditions that the counts are the same for all over 15 with the
+15+ population reported by ILO"). Code compares our weighted count of the
+people aged 15 and older with the ILOSTAT population aged 15 and older of
+the same year (`POP_XWAP_SEX_AGE_NB_A`). The count uses age and weight only,
+also when the universe of the variable starts at a lower age. The totals are
+equal within 0.1%, as for the **same total**. Different totals point to the
+weights or the age universe, not to the coding. When another count of the
+drafts differs from our count by 1 to 29 people, the check shows only
+"equal" or "different", because the gap of the two counts gives the weight
+of those people.
+
 **Code-built result.** A result whose proposal code writes, with no model
 call, in a normal attempt folder with the origin `code_built` and a one-line
 basis. It runs the normal validation, execution, Stata block, checks and

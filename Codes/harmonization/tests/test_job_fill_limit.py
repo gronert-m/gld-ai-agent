@@ -157,27 +157,43 @@ class TheLimitTests(unittest.TestCase):
         # assertions counted a find of TEN: 30, 20, 200, the formula with
         # 2 x TEN, and 190. Now: 9 x (20 + 10) + 20 for the LS find + 10
         # more for the JOB fill = 300, and 290 with a JOB fill of 10.
-        self.assertEqual(FIND + JOB_LIMIT, session_limits.max_requests([job]))
-        self.assertEqual(FIND + TEN, session_limits.max_requests([dem]))
-        self.assertEqual(300, session_limits.max_requests())
-        self.assertEqual(len(schema_catalog.AGENTS) * (FIND + TEN) + FIND
-                         + (JOB_LIMIT - TEN), session_limits.max_requests())
+        # CHANGED (2026-10-28, second look): each fill also counts the user
+        # lens (2) and one second look with the fill limit of its agent, so
+        # the JOB second look counts 20 too. The assertions were FIND +
+        # JOB_LIMIT, FIND + TEN, 300, the formula with no lens and no second
+        # look, and 290. Now 418, and 398 with a JOB fill of 10 (20 less:
+        # the fill and the second look). Owner, 2026-10-28: "Yes, good Lets
+        # try to do everything".
+        lens = session_limits.LENS_REQUESTS
+        self.assertEqual(FIND + JOB_LIMIT + lens + JOB_LIMIT,
+                         session_limits.max_requests([job]))
+        self.assertEqual(FIND + TEN + lens + TEN, session_limits.max_requests([dem]))
+        self.assertEqual(418, session_limits.max_requests())
+        self.assertEqual(len(schema_catalog.AGENTS) * (FIND + TEN + lens + TEN) + FIND
+                         + 2 * (JOB_LIMIT - TEN), session_limits.max_requests())
         with mock.patch.object(session_limits, "JOB_FILL_REQUESTS", TEN):
-            self.assertEqual(290, session_limits.max_requests())
+            self.assertEqual(398, session_limits.max_requests())
 
     def test_the_remaining_count_counts_20_for_the_job_fill(self):
         job, dem = agent("JOB"), agent("DEM")
         # CHANGED (2026-10-20, find limit): the find of JOB counts FIND (20).
         # The assertion was TEN + JOB_LIMIT.
-        self.assertEqual(FIND + JOB_LIMIT,
+        # CHANGED (2026-10-28, second look): each fill that a resumed run can
+        # still make also counts the user lens (2) and one second look with
+        # the fill limit. The assertions were FIND + JOB_LIMIT, JOB_LIMIT,
+        # TEN and JOB_LIMIT.
+        after_job = session_limits.LENS_REQUESTS + JOB_LIMIT
+        after_dem = session_limits.LENS_REQUESTS + TEN
+        self.assertEqual(FIND + JOB_LIMIT + after_job,
                          session_limits.requests_left([job], {}, ()))
-        self.assertEqual(JOB_LIMIT,
+        self.assertEqual(JOB_LIMIT + after_job,
                          session_limits.requests_left([job], {}, {"JOB"}))
-        self.assertEqual(TEN, session_limits.requests_left([dem], {}, {"DEM"}))
+        self.assertEqual(TEN + after_dem,
+                         session_limits.requests_left([dem], {}, {"DEM"}))
         self.assertEqual(0, session_limits.requests_left(
             [job], {"JOB": job.variables}, ()))
         open_one = {"JOB": job.variables[1:]}
-        self.assertEqual(JOB_LIMIT, session_limits.requests_left(
+        self.assertEqual(JOB_LIMIT + after_job, session_limits.requests_left(
             [job], open_one, {"JOB"}))
         self.assertEqual(session_limits.max_requests(),
                          session_limits.requests_left(schema_catalog.AGENTS,
@@ -360,8 +376,10 @@ class ThePageTests(unittest.TestCase):
                                           "plain")
         self.assertEqual(0, code, text)
         # The plain page starts each line with the clock.
+        # CHANGED (2026-10-28, second look): the maximum is 418, with the user
+        # lens and the second look after each fill. It asserted "at most 300".
         words = [word for word in text.split() if word != fx.CLOCK]
-        self.assertIn("at most 300 requests in all", " ".join(words))
+        self.assertIn("at most 418 requests in all", " ".join(words))
 
 
 if __name__ == "__main__":

@@ -214,9 +214,15 @@ class TheOrderTests(rf.RunCase):
             schema_catalog.AGENTS,
             {agent.code: (*agent.decided, *agent.filled) for agent in scan.agents},
             {agent.code for agent in scan.agents if agent.saved_find})
-        self.assertEqual(session_limits.fill_requests("LS") + sum(
-            session_limits.find_requests(code) + session_limits.fill_requests(code)
-            for code in ("JOB", "IND", "OCC", "WAGE")), left)
+        # CHANGED (2026-10-28, second look): each fill also counts the user
+        # lens and one second look after it (session_limits.
+        # after_fill_requests). The sum had the fills and the finds only.
+        # Owner, 2026-10-28: "Yes, good Lets try to do everything".
+        self.assertEqual(
+            session_limits.fill_requests("LS") + session_limits.after_fill_requests("LS")
+            + sum(session_limits.find_requests(code) + session_limits.fill_requests(code)
+                  + session_limits.after_fill_requests(code)
+                  for code in ("JOB", "IND", "OCC", "WAGE")), left)
         self.resumes_at_ls()
 
     def test_a_ctrl_c_in_the_ls_fill_resumes_at_ls(self):
