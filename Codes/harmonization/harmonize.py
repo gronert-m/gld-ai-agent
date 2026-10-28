@@ -53,7 +53,9 @@ survey. The lstatus-only default goes." The plan page shows the run page
   After the planning agent ran, it says the harmonization run did not start
   and any completed planning work was kept. Both cases exit 0.
 * On Windows, Ctrl-C is reserved for the terminal's copy shortcut and does
-  not stop the command. Ctrl-Break is the deliberate stop shortcut. On other
+  not stop the command. Ctrl-Break is the deliberate stop shortcut. When
+  Windows refuses the reservation, one flag line says that Ctrl-C can stop
+  the run, and the command starts (CHANGED 2026-10-27, check audit). On other
   systems, Ctrl-C at the initial prompt says "Nothing ran." and exits 130
   with no traceback. After yes, an interruption says that any completed work
   was kept.
@@ -66,7 +68,10 @@ comes before any paid step (run_start.py). With two or more files in
 Doc/Questionnaires, the run names the count and the pages and asks for a
 typed yes. Any other answer and the end of input stop the run with "The
 run stopped before any paid step." and exit 0. Owner, 2026-10-01: "please
-confirm they will be used?" and "separate prompt".
+confirm they will be used?" and "separate prompt". CHANGED (2026-10-27,
+check audit): the run keeps the yes for the same files, so the question
+comes again only when the files change, and the answer "leave out <file
+name>" moves one file into the Archive of its folder.
 
 CHANGED (2026-10-01, B4a items 1 to 3): the page of the whole run lists the
 saved work that the run reuses for free and asks "Continue where you left
@@ -237,6 +242,12 @@ INTERRUPTED_AFTER_PLANNING = (
 NOTHING_RAN = "Nothing ran."
 WINDOWS_HINT = ('If Windows asks "Terminate batch job (Y/N)?", type y. '
                 "The run has already stopped.")
+# CHANGED (2026-10-27, check audit): the one flag line when Windows does not
+# reserve Ctrl-C for copying. The command starts. Before, it ended with
+# "harmonization did not start." Owner, 2026-10-26: "Stop being so anal",
+# and his rule "checks flag, never block".
+CTRL_C_FLAG = ("Windows could not reserve Ctrl-C for copying, so Ctrl-C can "
+               "stop this run.")
 
 # The line of a yes when the page shows no assembled dataset.
 NO_DATASET = ("There is no assembled dataset to confirm, so nothing was "
@@ -317,8 +328,11 @@ def reserve_windows_ctrl_c_for_copying(
 
     Ctrl-Break is bound to Python's ordinary interrupt handler so the existing
     save-and-stop path still runs. If Windows refuses the Ctrl-C policy, the
-    command fails before starting rather than falsely claiming to be
-    copy-safe.
+    function raises OSError, so it never claims to be copy-safe.
+
+    CHANGED (2026-10-27, check audit): main() catches that OSError, shows one
+    flag line (CTRL_C_FLAG) and starts the command. Before, the command did
+    not start. Owner, 2026-10-26: "Stop being so anal".
 
     Return ``True`` when the Windows policy was installed and ``False`` on
     other systems. The injectable arguments keep the Windows-only calls
@@ -342,10 +356,7 @@ def reserve_windows_ctrl_c_for_copying(
     signal_writer = signal.signal if set_signal_handler is None \
         else set_signal_handler
     if not setter(None, True):
-        raise OSError(
-            "Windows could not reserve Ctrl-C for copying; harmonization "
-            "did not start."
-        )
+        raise OSError("Windows could not reserve Ctrl-C for copying.")
 
     break_signal = getattr(signal, "SIGBREAK", None) \
         if sigbreak is None else sigbreak
@@ -674,11 +685,38 @@ def continue_with_run(
     # saved work for free.
     status = survey_run.run(survey, screen=screen, confirmation=confirmation,
                             start=start)
+    # CHANGED (2026-10-27, check audit): the answer stop to the resume
+    # question during the run stops the command. It gives the exit code 0,
+    # as a stop at the start check, and starts no do-file step. Before the
+    # question, this place stopped the run with exit 1. Owner, 2026-10-26:
+    # "Stop being so anal".
+    if status == survey_run.STOPPED:
+        return 0
     if status == 0:
         return finish_export(survey, screen)
     return status
 
 
+def _leaving_out_unreadable(function: Callable) -> Callable:
+    """Run ``function`` with the switch of the harmonization run on
+    (payload_builder.leaving_out_unreadable): an unreadable questionnaire
+    PDF stays out of the manifest, and the run goes on.
+
+    Added (2026-10-27, check audit). The import waits for the call, so the
+    command loads payload_builder only when it runs, after main() reserved
+    Ctrl-C on Windows. Prep keeps the error for the same PDF, because its
+    label fill needs it. Owner, 2026-10-26: "Stop being so anal"."""
+    @functools.wraps(function)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        import payload_builder  # noqa: PLC0415
+
+        with payload_builder.leaving_out_unreadable():
+            return function(*args, **kwargs)
+
+    return wrapper
+
+
+@_leaving_out_unreadable
 def export_command(survey: Path, screen: plan_page.Screen, *,
                    stata_exe: str | None = None) -> int:
     """Finalize saved approvals, with bounded repair when Stata checks fail."""
@@ -777,6 +815,7 @@ def begin_from_compare(survey: Path | str, screen: plan_page.Screen) -> int:
                begin=True)
 
 
+@_leaving_out_unreadable
 def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
         ask: Callable | None = None, say: Callable | None = None,
         plain: bool = False, stream: Any = None,
@@ -938,11 +977,15 @@ def main(argv: list[str] | None = None) -> None:
     # Install this before argument parsing so Ctrl-C cannot stop any part of
     # the Windows command. Ctrl-Break and closing the terminal remain escape
     # routes for a genuinely stuck run.
+    # CHANGED (2026-10-27, check audit): a refusal of Windows gives one flag
+    # line after the parse (CTRL_C_FLAG), and the command starts. Before, it
+    # printed "harmonization did not start." and ended with exit code 1.
+    # Owner, 2026-10-26: "Stop being so anal".
     try:
         reserve_windows_ctrl_c_for_copying()
-    except OSError as error:
-        print(f"harmonization: {error}", file=sys.stderr)
-        raise SystemExit(1) from None
+        ctrl_c_refused = False
+    except OSError:
+        ctrl_c_refused = True
 
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("survey_dir", type=Path,
@@ -997,6 +1040,8 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.tier == 1:
         args.section = "TIER1"
+    if ctrl_c_refused:
+        plan_page.Screen(plain=args.plain).mark("flag", CTRL_C_FLAG, whole=True)
 
     if args.stata_exe and not args.export_do:
         parser.error("--stata-exe requires --export-do")

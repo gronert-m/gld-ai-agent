@@ -1223,6 +1223,15 @@ def _ids(run):
     duplicates = sum(n - 1 for n in Counter(complete).values())
     run.count('person_key', incomplete + duplicates, 'Documented person/person-period key must be complete and unique.',
               review=True, duplicate_rows=duplicates, incomplete_rows=incomplete)
+    # CHANGED (2026-10-27, check audit): with no confirmed key of prep, the
+    # run gives the row key of the payload as the person keys
+    # (section_run._key_context), and this review line says so. [a] stays
+    # open. Before, the check had no key and gave blocked, which refused [a].
+    # Owner, 2026-10-26: "Stop being so anal".
+    if run.context.get('person_keys_basis') == 'payload_row_key':
+        run.add('person_key_basis', 'review',
+                'Prep gave no confirmed key, so the key check uses the row key of the payload.',
+                key_columns=list(keys))
 
 
 def _geography_code_coverage(run):

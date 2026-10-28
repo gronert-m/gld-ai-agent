@@ -733,6 +733,10 @@ def _agent_resume(survey: Path, agent: schema_catalog.Agent, *,
                        tuple(done))
 
 
+# CHANGED (2026-10-27, check audit): the scan has the switch of the run that
+# leaves an unreadable questionnaire PDF out of the manifest, so the scan and
+# the run see the same documents.
+@payload_builder.leaving_out_unreadable()
 def scan(survey: Path | str, *, confirmation: Any = None,
          codes: Iterable[str] = schema_catalog.AGENT_CODES,
          variables: Iterable[str] | None = None) -> ResumeScan:

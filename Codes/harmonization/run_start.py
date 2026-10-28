@@ -14,8 +14,12 @@ multiple questionnaires, please confirm they will be used?", and
 names each copy that it attaches once, and asks for a typed yes. "yes"
 in any case goes on. Any other answer and the end of input stop the run
 before any paid step, and the page says how to leave a file out. An
-empty line shows the prompt again. The run keeps no memory of an earlier
-yes, so the question comes on every run of a command.
+empty line shows the prompt again. CHANGED (2026-10-27, check audit): the
+run saves a yes for the exact set of files, so the question comes again
+only when the set changes, and the answer "leave out <file name>" moves
+that file into the Archive folder of its Doc/Questionnaires folder. Before,
+the run kept no memory of an earlier yes, so the question came on every run
+of a command. Owner, 2026-10-26: "Stop being so anal".
 
 CHANGED (2026-10-01, B4a item 3): the rebuild question. Owner (the
 investigation fix 3, approved with "yes approve"): "when a saved payload
@@ -35,8 +39,10 @@ run (decision D8).
 CHANGED (2026-10-02, document access): a survey whose questionnaire PDFs
 are not attached (the attach rule of document_access) gets the words
 QUESTIONNAIRE_LEAD_LISTED. The typed yes stays, because a questionnaire of
-another survey still misleads the agent when it is only listed. A bad
-GLD_ATTACH_MAX_PAGES stops the run here, before any paid step.
+another survey still misleads the agent when it is only listed.
+CHANGED (2026-10-27, check audit): a bad GLD_ATTACH_MAX_PAGES gives one
+flag line here, and the run uses the default of 25 pages. It stopped the
+run before. Owner, 2026-10-26: "Stop being so anal".
 
 CHANGED (2026-10-02, benchmarks): after the rebuild question, the benchmark
 questions of benchmark_tools.start. Owner, 2026-10-02: "we need to give the
@@ -111,11 +117,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import re
 import textwrap
 from typing import Any, Iterable
 
 import benchmark_tools
 import document_access
+import payload_builder
 import plan_page
 import progress
 import questionnaire_set
@@ -136,11 +144,31 @@ QUESTIONNAIRE_LEAD = ("{count} questionnaire files go to every find ({pages}). "
 QUESTIONNAIRE_LEAD_LISTED = ("{count} questionnaire files are listed for every "
                              "agent ({pages}). Confirm that they all belong to "
                              "{survey}.")
-QUESTIONNAIRE_PROMPT = ("Type yes to use all {count} files; any other answer "
-                        "stops the run. ")
+# CHANGED (2026-10-27, check audit): the questionnaire question remembers
+# its yes for the same files, and "leave out <file name>" sets one file
+# aside. Before, the question came on every run, a run with no keyboard (the
+# mailbox) stopped here each time, and a file left the set only when the
+# person moved it. Owner, 2026-10-26: "Stop being so anal", and his rule
+# "checks flag, never block".
+QUESTIONNAIRE_PROMPT = ("Type yes to use all {count} files, or leave out <file "
+                        "name> to set one aside; any other answer stops the "
+                        "run. ")
 STOPPED = "The run stopped before any paid step."
-LEAVE_OUT = ("To leave a file out, move it out of these folders and run the "
-             "command again:")
+LEAVE_OUT = ("To leave a file out, type leave out <file name>, or move the file "
+             "out of these folders and run the command again:")
+# The record of the yes, in Work/harmonization. It holds the survey-relative
+# path and the sha256 of each kept file, never a file's content.
+CONFIRMED_NAME = "questionnaires_confirmed.json"
+QUESTIONNAIRES_KEPT = ("You confirmed these {count} questionnaire files on {day}, "
+                       "so no question comes.")
+LEAVE_OUT_WORDS = "leave out"
+# The answer "leave out <file name>", in any case and with any spaces.
+_LEAVE_OUT = re.compile(r"^\s*leave\s+out\s+(?P<name>\S.*?)\s*$", re.I)
+LEFT_OUT = "{name} moved to {folder}. The run leaves it out."
+LEAVE_OUT_UNKNOWN = ("No questionnaire file has the name {name}. Type a name "
+                     "from the list of the plan page.")
+LEAVE_OUT_FAILED = "{name} could not move ({reason}), so nothing changed."
+ARCHIVE_FOLDER = "Archive"
 # CHANGED (2026-10-01, B4a item 3): the texts of the rebuild question.
 # CHANGED (2026-10-16, resume change): REBUILD_LEAD and rebuild_lines are
 # the billable notice after the answer fresh. The prompt "Type yes to
@@ -217,6 +245,17 @@ def _answer(screen: plan_page.Screen, prompt: str) -> str | None:
             return answer.strip()
 
 
+def _flag(screen: Any, text: str, *, kind: str = "flag") -> None:
+    """One flag line (or a done line), folded under its first letter
+    (Screen.mark_wrapped). A screen of a test with only mark() gets the
+    whole text on one line. Added (2026-10-27, check audit)."""
+    folded = getattr(screen, "mark_wrapped", None)
+    if callable(folded):
+        folded(kind, text, whole=kind == "flag")
+    else:
+        screen.mark(kind, text, whole=kind == "flag")
+
+
 def _stop(screen: plan_page.Screen, folders: Iterable[Path]) -> None:
     """The stop lines of the questionnaire question."""
     screen.mark("flag", STOPPED, whole=True)
@@ -225,27 +264,170 @@ def _stop(screen: plan_page.Screen, folders: Iterable[Path]) -> None:
         screen.dim(plan_page.durable(str(folder)), 4)
 
 
+def _set_identity(held: Any) -> list[dict[str, str]]:
+    """The kept files of a questionnaire set, as the record of a yes holds
+    them: the survey-relative path and the sha256 of each file."""
+    return sorted(({"ref": str(item.ref), "sha256": str(item.sha256)}
+                   for item in held.files),
+                  key=lambda item: item["ref"].casefold())
+
+
+def confirmed_path(survey: Path | str) -> Path:
+    """Work/harmonization/questionnaires_confirmed.json of the survey.
+    Nothing is created here."""
+    return card_log.harmonization_root(survey) / CONFIRMED_NAME
+
+
+def confirmed_day(survey: Path | str, held: Any) -> str | None:
+    """The day of the yes for exactly this set of files ("2026-10-27"), or
+    None when no yes holds these files. A record that cannot be read
+    counts as no yes. Added (2026-10-27, check audit)."""
+    try:
+        import json  # noqa: PLC0415
+
+        record = json.loads(confirmed_path(survey).read_text(encoding="utf-8"))
+        same = isinstance(record, dict) and record.get("files") == _set_identity(held)
+    except Exception:  # noqa: BLE001 - no readable yes means the question comes
+        return None
+    if not same:
+        return None
+    day = str(record.get("confirmed_at_utc") or "")[:10]
+    return day or "an earlier run"
+
+
+def _remember_yes(survey: Path, held: Any) -> None:
+    """Save the record of a yes for this set of files. A write that fails
+    never stops the run: the question comes again on the next run."""
+    import json  # noqa: PLC0415
+    import os  # noqa: PLC0415
+    from datetime import datetime, timezone  # noqa: PLC0415
+
+    try:
+        target = confirmed_path(survey)
+    except Exception:  # noqa: BLE001 - no Work folder: the question comes again
+        return
+    temporary = target.with_name(f".{CONFIRMED_NAME}.{os.getpid()}.tmp")
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary.write_text(json.dumps({
+            "schema_version": "1.0",
+            "survey": Path(survey).resolve().name,
+            "confirmed_at_utc": datetime.now(timezone.utc).isoformat(),
+            "files": _set_identity(held),
+        }, indent=2), encoding="utf-8")
+        os.replace(temporary, target)
+    except Exception:  # noqa: BLE001 - a record that can stop a run is worse than none
+        try:
+            temporary.unlink()
+        except OSError:
+            pass
+
+
+def _free_target(folder: Path, name: str) -> Path:
+    """``folder/name``, or ``folder/<stem>-2<suffix>`` and so on when the
+    name is taken. A file is never overwritten."""
+    target = folder / name
+    number = 2
+    while target.exists() or target.is_symlink():
+        target = folder / f"{Path(name).stem}-{number}{Path(name).suffix}"
+        number += 1
+    return target
+
+
+def leave_out(held: Any, name: str) -> tuple[list[tuple[str, Path]], str | None]:
+    """Move the questionnaire file ``name`` into the Archive folder of its
+    own Doc/Questionnaires folder, with each copy of it that the set
+    attaches once and each file of the same name in the other
+    Doc/Questionnaires folders of the survey. No check and no find reads an
+    Archive folder. A name that is taken there gets a number, and no file
+    is deleted or overwritten.
+
+    It returns each moved name with its archive folder, and the problem
+    when no file moved (an unknown name, or a move that failed). Added
+    (2026-10-27, check audit)."""
+    import file_retry  # noqa: PLC0415
+
+    wanted = " ".join(str(name).split()).strip().strip("\"'").casefold()
+    chosen = next((item for item in held.files
+                   if item.name.casefold() == wanted
+                   or str(item.ref).casefold() == wanted), None)
+    if chosen is None:
+        return [], LEAVE_OUT_UNKNOWN.format(name=name)
+    names = {chosen.name.casefold()} | {
+        copy.name.casefold() for copy in held.duplicates
+        if copy.kept_ref == chosen.ref}
+    moved: list[tuple[str, Path]] = []
+    for folder in held.folders:
+        try:
+            files = sorted(path for path in Path(folder).iterdir() if path.is_file())
+        except OSError:
+            continue
+        for path in files:
+            if path.name.casefold() not in names:
+                continue
+            archive = path.parent / ARCHIVE_FOLDER
+            try:
+                archive.mkdir(exist_ok=True)
+                file_retry.rename(path, _free_target(archive, path.name))
+            except OSError as error:
+                reason = " ".join(str(getattr(error, "strerror", None)
+                                      or type(error).__name__).split())
+                if not moved:
+                    return [], LEAVE_OUT_FAILED.format(name=path.name, reason=reason)
+                continue
+            moved.append((path.name, archive))
+    if not moved:
+        return [], LEAVE_OUT_UNKNOWN.format(name=name)
+    return moved, None
+
+
 def confirm_questionnaires(survey: Path, screen: plan_page.Screen) -> bool:
     """The questionnaire question. True when the run goes on: one file or
-    none, or a typed yes."""
-    held = questionnaire_set.read_set(survey)
-    if held.count < 2:
-        return True
-    view = document_access.plan_view(survey, held)
-    lead = QUESTIONNAIRE_LEAD_LISTED if view.listed else QUESTIONNAIRE_LEAD
-    screen.blank()
-    screen.mark("flag", lead.format(
-        count=held.count, pages=progress.count(held.pages, "page"),
-        survey=Path(survey).name), whole=True)
-    copy_line = plan_page.COPY_LINE_LISTED if view.listed else plan_page.COPY_LINE
-    for copy in held.duplicates:
-        screen.dim(copy_line.format(
-            name=copy.name, kept=copy.kept_name, how=copy.how), 4)
-    answer = _answer(screen, QUESTIONNAIRE_PROMPT.format(count=held.count))
-    if answer is not None and ui.is_yes(answer):
-        return True
-    _stop(screen, held.folders)
-    return False
+    none, a set that an earlier yes holds, or a typed yes.
+
+    CHANGED (2026-10-27, check audit): a yes is saved for the exact set of
+    files (questionnaires_confirmed.json in Work/harmonization), so the
+    question comes again only when a file is new, gone or changed. The
+    answer "leave out <file name>" moves that file into the Archive folder
+    of its Doc/Questionnaires folder (leave_out), and the question shows
+    again for the files that stay. With fewer than two files left, the run
+    goes on. Any other answer and the end of input stop the run, as before.
+    Owner, 2026-10-26: "Stop being so anal"."""
+    survey = Path(survey)
+    while True:
+        held = questionnaire_set.read_set(survey)
+        if held.count < 2:
+            return True
+        day = confirmed_day(survey, held)
+        if day is not None:
+            screen.blank()
+            screen.dim(QUESTIONNAIRES_KEPT.format(count=held.count, day=day))
+            return True
+        view = document_access.plan_view(survey, held)
+        lead = QUESTIONNAIRE_LEAD_LISTED if view.listed else QUESTIONNAIRE_LEAD
+        screen.blank()
+        screen.mark("flag", lead.format(
+            count=held.count, pages=progress.count(held.pages, "page"),
+            survey=Path(survey).name), whole=True)
+        copy_line = plan_page.COPY_LINE_LISTED if view.listed else plan_page.COPY_LINE
+        for copy in held.duplicates:
+            screen.dim(copy_line.format(
+                name=copy.name, kept=copy.kept_name, how=copy.how), 4)
+        answer = _answer(screen, QUESTIONNAIRE_PROMPT.format(count=held.count))
+        if answer is not None and ui.is_yes(answer):
+            _remember_yes(survey, held)
+            return True
+        asked = _LEAVE_OUT.match(answer or "")
+        if asked is not None:
+            moved, problem = leave_out(held, asked.group("name"))
+            if problem is not None:
+                _flag(screen, problem)
+            for name, folder in moved:
+                _flag(screen, LEFT_OUT.format(
+                    name=name, folder=plan_page.durable(str(folder))), kind="done")
+            continue
+        _stop(screen, held.folders)
+        return False
 
 
 def rebuild_lines(scan: resume_scan.ResumeScan) -> list[str]:
@@ -482,6 +664,9 @@ def confirm_retry(survey: Path, scan: resume_scan.ResumeScan,
     return frozenset(item.code for item in failed)
 
 
+# CHANGED (2026-10-27, check audit): the start check has the switch of the
+# run that leaves an unreadable questionnaire PDF out of the manifest.
+@payload_builder.leaving_out_unreadable()
 def check(survey: Path | str, screen: plan_page.Screen, confirmation: Any,
           *, codes: Iterable[str], variables: Iterable[str] | None = None
           ) -> StartCheck | None:
@@ -508,12 +693,12 @@ def check(survey: Path | str, screen: plan_page.Screen, confirmation: Any,
     agents, so the run keeps their saved work; after fresh it is empty, so
     the run rebuilds them as before."""
     survey = Path(survey)
-    try:
-        session_limits.attach_max_pages()
-    except ValueError:
-        screen.mark("fail", session_limits.ATTACH_ERROR, whole=True)
-        screen.mark("flag", STOPPED, whole=True)
-        return None
+    # CHANGED (2026-10-27, check audit): a bad GLD_ATTACH_MAX_PAGES gives one
+    # flag line, and the run uses the default. It stopped the run here with a
+    # fail line and STOPPED. Owner, 2026-10-26: "Stop being so anal".
+    attach = session_limits.attach_flag()
+    if attach is not None:
+        _flag(screen, attach)
     if not confirm_questionnaires(survey, screen):
         return None
     codes = tuple(str(code).upper() for code in codes)
@@ -549,7 +734,13 @@ def check(survey: Path | str, screen: plan_page.Screen, confirmation: Any,
 
 
 __all__ = [
+    "CONFIRMED_NAME",
     "LEAVE_OUT",
+    "LEFT_OUT",
+    "QUESTIONNAIRES_KEPT",
+    "confirmed_day",
+    "confirmed_path",
+    "leave_out",
     "QUESTIONNAIRE_LEAD",
     "QUESTIONNAIRE_LEAD_LISTED",
     "QUESTIONNAIRE_PROMPT",

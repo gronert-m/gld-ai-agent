@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+from unittest import mock
 from pathlib import Path
 import re
 import sys
@@ -164,6 +165,37 @@ class TheSectionRunTests(rf.RunCase):
         self.assertEqual(0, self.run_ls(third, script=False), third.text())
         self.assertEqual(f"3 icls_v approved, LS run, {TODAY}", third.entry("icls_v"))
         self.assertEqual(1, third.prompts.count(QUESTION))
+
+    def test_a_saved_card_that_fails_the_check_reopens_as_unresolved(self):
+        # Added (2026-10-27, check audit): the reopen is never refused. A
+        # saved card whose copy does not pass the check of this run opens as
+        # an unresolved card result_changed with the reason and [s]. Before,
+        # the run said "icls_v cannot be reopened". Owner, 2026-10-26: "Stop
+        # being so anal".
+        first = Answers({"age": ["a"], "minlaborage": ["a"], "lstatus": ["a"],
+                         "icls_v": ["k"]})
+        self.assertEqual(0, self.run_ls(first), first.text())
+        skipped = self.current("icls_v")
+        second = Answers({"icls_v": ["k"]}, listed=["icls_v", ""])
+        with mock.patch.object(section_run, "_carried_attempt",
+                               side_effect=ValueError("invented")):
+            code = self.run_ls(second, script=False)
+        text = second.text()
+        self.assertEqual(0, code, text)
+        self.assertIn(section_run.EARLIER_FAILED.format(variable="icls_v"),
+                      " ".join(text.split()))
+        reopened = self.current("icls_v")
+        self.assertNotEqual(skipped, reopened)
+        task = json.loads((reopened / "task.json").read_text())
+        self.assertEqual("result_changed", task["origin"])
+        self.assertIn("[s]", text)
+        self.assertEqual(1, rf.shown_cards(second.lines).count("icls_v"))
+        # The other direction: a copy that passes reopens the saved card
+        # itself, with no unresolved card.
+        third = Answers({"icls_v": ["k"]}, listed=["icls_v", ""])
+        self.assertEqual(0, self.run_ls(third, script=False), third.text())
+        self.assertNotIn(section_run.EARLIER_FAILED.format(variable="icls_v"),
+                         " ".join(third.text().split()))
 
     def test_a_reopened_card_has_its_keys_and_s_opens_the_talk(self):
         first = Answers({"age": ["a"], "minlaborage": ["a"], "lstatus": ["a"],

@@ -148,6 +148,33 @@ class TheKeyPlanTests(unittest.TestCase):
                 self.assertEqual(reason, code_built.key_plan(masters, GEO_COLUMNS,
                                                              NUMERIC))
 
+    def test_the_household_plan_when_only_the_person_part_is_not_clear(self):
+        # Added (2026-10-27, check audit): the plan of hhid alone. The full
+        # plan keeps its reason, so pid still gets the card keys_unclear.
+        # Owner, 2026-10-26: "Stop being so anal".
+        for roles in ({**GEO_ROLES, "MemberNo": "household"},
+                      {**GEO_ROLES, "QuarterNo": "person line"}):
+            with self.subTest(roles=roles):
+                masters = [master(roles=roles)]
+                self.assertIsInstance(code_built.key_plan(masters, GEO_COLUMNS, NUMERIC),
+                                      str)
+                house = code_built.household_plan(masters, GEO_COLUMNS, NUMERIC)
+                self.assertIsInstance(house, code_built.KeyPlan)
+                self.assertFalse(any(part.role == code_built.PERSON_ROLE
+                                     for part in house.parts))
+        house = code_built.household_plan(
+            [master(roles={**GEO_ROLES, "MemberNo": "household"})], GEO_COLUMNS, NUMERIC)
+        self.assertEqual(["DiaryID", "MemberNo", "QuarterNo"], house.household_keys)
+        self.assertEqual(["QuarterNo"], house.period_keys)
+        # The other direction: a clear key and a key with another problem
+        # give no plan of hhid alone.
+        self.assertIsNone(code_built.household_plan([master()], GEO_COLUMNS, NUMERIC))
+        for masters in (None, [master(roles={**GEO_ROLES, "DiaryID": "interview"})],
+                        [master(status="candidates_measured_not_unique")]):
+            with self.subTest(masters=masters):
+                self.assertIsNone(code_built.household_plan(masters, GEO_COLUMNS,
+                                                            NUMERIC))
+
     def test_each_unclear_column_gives_its_reason(self):
         absent = {name: values for name, values in GEO_COLUMNS.items()
                   if name != "QuarterNo"}
@@ -394,6 +421,26 @@ class TheKeysCardTests(KeysRunCase):
         # tag word stands in its column with no colon (the approved NOTES
         # mockup). It was "limit: Prep found ...".
         self.assertIn("* limit   Prep found no household part in the confirmed key.", text)
+
+    def test_an_unclear_person_part_builds_hhid_and_gives_pid_its_card(self):
+        # Added (2026-10-27, check audit): prep found no person-line part, so
+        # code builds hhid from the household parts and only pid gets the
+        # card keys_unclear. Before, both got that card. Owner, 2026-10-26:
+        # "Stop being so anal".
+        self.findings(master(KEY, {**ROLES, "pid": "household"}))
+        code, lines = self.sur("a", "k", "k", "k", *AFTER)
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        hhid = json.loads((self.attempt("hhid") / "task.json").read_text())
+        self.assertEqual("code_built", hhid["origin"])
+        proposal = json.loads((self.attempt("hhid") / "proposal.json").read_text())
+        self.assertEqual(["hhid", "pid", "quarter"],
+                         [part["source_id"] for part in proposal["construction"]["parts"]])
+        pid = json.loads((self.attempt("pid") / "task.json").read_text())
+        self.assertEqual(("keys_unclear",
+                          "prep found no person-line part in the confirmed key"),
+                         (pid["origin"], pid["logic"]))
+        self.assertEqual("unresolved", review.outcome(self.attempt("pid")))
 
     def test_the_keys_of_the_context(self):
         # B2 plan, R5 and B2-D32: hhid, pid, weight and weight_q take the

@@ -86,6 +86,11 @@ FILE_READ_BUDGET_CHARS = 60_000
 ATTACH_MAX_PAGES = 25
 ATTACH_ENV = "GLD_ATTACH_MAX_PAGES"
 ATTACH_ERROR = "GLD_ATTACH_MAX_PAGES must be a whole number of 0 or more."
+# CHANGED (2026-10-27, check audit): a bad value gives this flag line, and
+# the run uses ATTACH_MAX_PAGES. Before, it stopped the run with
+# ATTACH_ERROR and "The run stopped before any paid step." Owner,
+# 2026-10-26: "Stop being so anal", and his rule "checks flag, never block".
+ATTACH_FLAG = (ATTACH_ERROR + " The run uses the default of {pages} pages.")
 # The page map of a listed questionnaire PDF covers PDFs of this many pages
 # or fewer.
 PAGE_MAP_MAX_PAGES = 300
@@ -95,10 +100,9 @@ PAGE_MAP_MAX_PAGES = 300
 PAGE_IMAGE_CHARS = 2_000
 
 
-def attach_max_pages() -> int:
-    """The attach threshold: ATTACH_ENV when it is set, else
-    ATTACH_MAX_PAGES. A value that is not a whole number of 0 or more
-    raises ValueError with ATTACH_ERROR."""
+def _attach_setting() -> int | None:
+    """The attach threshold of ATTACH_ENV, ATTACH_MAX_PAGES when it is not
+    set, or None for a value that is not a whole number of 0 or more."""
     import os  # noqa: PLC0415
 
     raw = os.environ.get(ATTACH_ENV)
@@ -106,8 +110,28 @@ def attach_max_pages() -> int:
         return ATTACH_MAX_PAGES
     text = raw.strip()
     if not text.isdigit() or not text.isascii():
-        raise ValueError(ATTACH_ERROR)
+        return None
     return int(text)
+
+
+def attach_max_pages() -> int:
+    """The attach threshold: ATTACH_ENV when it is set, else
+    ATTACH_MAX_PAGES.
+
+    CHANGED (2026-10-27, check audit): a value that is not a whole number of
+    0 or more gives ATTACH_MAX_PAGES, and attach_flag gives the flag line.
+    It raised ValueError with ATTACH_ERROR, and the run stopped. Owner,
+    2026-10-26: "Stop being so anal"."""
+    found = _attach_setting()
+    return ATTACH_MAX_PAGES if found is None else found
+
+
+def attach_flag() -> str | None:
+    """The flag line of a bad ATTACH_ENV (ATTACH_FLAG), or None when the
+    value is good or not set (Added 2026-10-27, check audit)."""
+    if _attach_setting() is not None:
+        return None
+    return ATTACH_FLAG.format(pages=ATTACH_MAX_PAGES)
 
 
 def fill_requests(code: object) -> int:

@@ -606,7 +606,10 @@ class GuardTests(unittest.TestCase):
         self.addCleanup(case.doCleanups)
         script = rf.RunScript()
         script.read_fail = True
-        code, lines, held = case.run_ls(script, "k", "k", "s", NOTE, "k")
+        # CHANGED (2026-10-27, check audit): Enter ("") skips the retry
+        # question of the failed read first. Owner, 2026-10-26: "Stop being
+        # so anal".
+        code, lines, held = case.run_ls(script, "", "k", "k", "s", NOTE, "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual([], held)

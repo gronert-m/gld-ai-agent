@@ -196,15 +196,22 @@ class TheSurFindTests(FindCase):
         # The saved find does not change.
         self.assertEqual(record, self.saved_record("SUR"))
 
-    def code_columns(self, name):
-        """The source columns of the one code attempt of ``name``."""
+    def code_columns(self, name, count=1):
+        """The source columns of the code attempts of ``name``: ``count``
+        attempts with the same sources.
+
+        CHANGED (2026-10-27, check audit): ``count`` is 2 for a changed
+        result, whose free copy keeps the origin code_built. Each attempt
+        must give the same columns."""
         attempts = [path for path in sorted(
             (self.work / "variables" / name / "attempts").iterdir())
             if json.loads((path / "task.json").read_text()).get("origin")
             == code_built.CODE_BUILT]
-        self.assertEqual(1, len(attempts))
-        proposal = json.loads((attempts[0] / "proposal.json").read_text())
-        return [item["id"] for item in proposal["sources"]]
+        self.assertEqual(count, len(attempts))
+        found = [[item["id"] for item in json.loads(
+            (attempt / "proposal.json").read_text())["sources"]] for attempt in attempts]
+        self.assertTrue(all(columns == found[0] for columns in found))
+        return found[0]
 
     def test_s_on_a_failed_code_attempt_fills_from_its_source_columns(self):
         # Find check, round 1. The key is clear, so hhid is not in the find.
@@ -361,7 +368,14 @@ class TheSurFindTests(FindCase):
                 answers={"hhid >": ["s"], "Ask the agent": [NOTE, ""]})
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual(1, len(changed))
-        self.assertEqual("result_changed", self.origins("hhid")[-1])
+        # CHANGED (2026-10-27, check audit): the changed hhid result gets a
+        # free copy of its code proposal, which keeps the origin code_built
+        # and holds the flag of the changed result. The card was the
+        # unresolved card result_changed. [s] still opens the talk with the
+        # code columns. Owner, 2026-10-26: "Stop being so anal".
+        self.assertEqual("code_built", self.origins("hhid")[-1])
+        self.assertIn(section_run.RESULT_CHANGED_FLAG.format(variable="hhid"),
+                      " ".join("\n".join(lines).split()))
         # No second find runs, and no fill runs.
         # CHANGED (2026-10-27, the card agent): one session, so one
         # conversation. It was two. Owner, 2026-10-26: "Yes please".
@@ -371,7 +385,7 @@ class TheSurFindTests(FindCase):
                       lines)
         talk = rf.change_talks(script)[0]["opening"]
         self.assertEqual(NOTE, talk["person_message"])
-        columns = self.code_columns("hhid")
+        columns = self.code_columns("hhid", count=2)
         self.assertEqual(["hhid"], columns)
         self.assertEqual({"hhid": {"columns": columns, "question_ids": []}},
                          talk["evidence"]["shortlist"])

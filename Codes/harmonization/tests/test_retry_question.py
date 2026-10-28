@@ -166,7 +166,11 @@ class TheListTests(RetryCase):
     def test_a_decided_card_is_not_listed(self):
         # [k] on the subnatid1 card only: urban still waits, so GEO is listed
         # with urban alone. [k] on both leaves nothing to list.
-        self.first_run("GEO", "k")
+        # CHANGED (2026-10-27, check audit): the failed find of the first run
+        # asks the retry question at once, and Enter ("") skips it, so the
+        # first answer is "". The test gave "k" first. Owner, 2026-10-26:
+        # "Stop being so anal".
+        self.first_run("GEO", "", "k")
         self.assertEqual(("urban",), self.failed("GEO")[0].variables)
         self.rerun("GEO", "", "k")
         self.assertEqual((), self.failed("GEO"))

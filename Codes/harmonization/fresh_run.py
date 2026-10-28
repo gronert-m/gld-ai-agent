@@ -775,6 +775,37 @@ def move(plan: SetAside, *, now: Callable[[], datetime] = datetime.now,
     return folder
 
 
+def set_aside_file(work: Path, path: Path, *,
+                   now: Callable[[], datetime] = datetime.now) -> Path:
+    """Move one saved file of the run into a new archive folder, at its own
+    place below that folder, and return the archive folder.
+
+    Added (2026-10-27, check audit) for a saved find or extract that does
+    not pass the check of this run. Before, the run stopped and said to
+    delete the file. Nothing is deleted, and a link at the archive place is
+    refused, as in move(). The file must be below ``work``. An empty archive
+    folder that a failed move made goes again. Owner, 2026-10-26: "Stop
+    being so anal"."""
+    work = Path(work)
+    source = Path(path)
+    try:
+        relative = source.resolve().relative_to(work.resolve())
+    except (OSError, ValueError):
+        raise FreshRunError("The file is not below Work/harmonization.") from None
+    if source.is_symlink() or not source.is_file():
+        raise FreshRunError("The saved file is not a regular file.")
+    folder = _stamp_folder(work, now)
+    target = folder / relative
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        file_retry.rename(source, target)
+    except OSError as error:
+        _prune(target.parent, folder)
+        _prune(folder, work / ARCHIVE_FOLDER)
+        raise FreshRunError(str(error) or type(error).__name__) from None
+    return folder
+
+
 def _have(names: list[str]) -> dict[str, str]:
     return {"names": _names(names), "has": "has" if len(names) == 1 else "have",
             "them": "it" if len(names) == 1 else "them"}
@@ -884,6 +915,7 @@ __all__ = [
     "is_answer",
     "move",
     "preview",
+    "set_aside_file",
     "scan",
     "show",
     "work_folder",

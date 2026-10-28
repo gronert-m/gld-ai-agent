@@ -603,6 +603,12 @@ class TheStopTests(ResumeCase):
         before = rebuild.payload_folders(self.work)
         for answer in ("no", "", "maybe", "yes no", None):
             with self.subTest(answer=answer):
+                # CHANGED (2026-10-27, check audit): the questionnaire
+                # question keeps its yes for the same files, so each answer
+                # starts with no saved yes, and the second "yes" stays the
+                # answer of that question. Owner, 2026-10-26: "Stop being so
+                # anal".
+                run_start.confirmed_path(self.survey).unlink(missing_ok=True)
                 answers = ("yes", "yes") if answer is None else ("yes", "yes", answer)
                 code, lines, held = self.front_door(*answers)
                 self.assertEqual((0, []), (code, held), "\n".join(lines))

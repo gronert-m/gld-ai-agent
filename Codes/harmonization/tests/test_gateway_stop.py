@@ -324,11 +324,16 @@ class TheWholeRunTests(rf.RunCase):
         # error, so its variables get the unresolved cards and the run goes on.
         script = rf.RunScript()
         script.find_fail = {"DEM"}
-        code, lines, _held = self.run_all(script, *self.before("age"))
+        # CHANGED (2026-10-27, check audit): the failed find asks the retry
+        # question at once, and Enter ("") skips it. The skip line says that
+        # the variables get unresolved cards, in place of the flag line of
+        # find_failed that the test asserted. Owner, 2026-10-26: "Stop being
+        # so anal". The property stays: no gateway stop, and the run goes on.
+        code, lines, _held = self.run_all(script, "", *self.before("age"))
         text = "\n".join(lines)
         self.assertEqual(2, code, text)
-        self.assertIn("The DEM find gave no valid result. Its variables get "
-                      "unresolved cards.", text)
+        self.assertIn("flag  " + section_run.FIND_AGAIN_LEAD.format(agent="DEM"), lines)
+        self.assertIn(section_run.FIND_AGAIN_SKIPPED, " ".join(text.split()))
         self.assertNotIn("stopped: the gateway", text)
 
     def test_a_server_error_in_the_ls_read_stops_with_no_full_pdfs(self) -> None:

@@ -417,7 +417,10 @@ class TheReasonOnTheScreenTests(unittest.TestCase):
     def run_with(self, calls):
         script = geo_run.Script()
         script.find_calls = calls
-        code, lines = self.case.front_door(script, "yes", "k", "k")
+        # CHANGED (2026-10-27, check audit): the failed find asks the retry
+        # question at once, and Enter ("") skips it. The answers were "yes",
+        # "k", "k". Owner, 2026-10-26: "Stop being so anal".
+        code, lines = self.case.front_door(script, "yes", "", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         issue = json.loads((self.case.current("urban") / "proposal.json")
@@ -427,10 +430,19 @@ class TheReasonOnTheScreenTests(unittest.TestCase):
     def test_no_submission_gives_the_dim_line_and_the_card_reason(self):
         lines, text, issue = self.run_with(lambda opening: [])
         reason = "the agent sent no submission in 1 request"
+        # CHANGED (2026-10-27, check audit): the reason line comes under the
+        # lead line of the retry question, before the question, so the
+        # person decides with it. After Enter, the flag line of the
+        # unresolved cards follows with no second reason line. The test
+        # asserted that the reason line came after that flag line. Owner,
+        # 2026-10-26: "Stop being so anal".
+        lead = text.index(section_run.FIND_AGAIN_LEAD.format(agent="GEO"))
         flag = text.index("The GEO find gave no valid result. Its variables "
                           "get unresolved cards.")
         self.assertIn(f"  Reason: {reason}.", lines)
-        self.assertLess(flag, text.index(f"Reason: {reason}."))
+        self.assertLess(lead, text.index(f"Reason: {reason}."))
+        self.assertLess(text.index(f"Reason: {reason}."), flag)
+        self.assertEqual(1, text.count(f"Reason: {reason}."))
         self.assertEqual(f"The GEO find gave no valid result: {reason}.", issue)
 
     def test_refused_submissions_give_the_count_and_the_codes(self):
@@ -527,7 +539,10 @@ class TheSKeyStartsNoFindTests(unittest.TestCase):
         # asserted two conversations. The checks of the evidence are as
         # before. Owner, 2026-10-26: "Yes please" (on an unresolved card [s]
         # resolves it).
-        code, lines = self.case.front_door(script, "yes", "s", "a", "k")
+        # CHANGED (2026-10-27, check audit): Enter ("") skips the retry
+        # question of the failed find. Owner, 2026-10-26: "Stop being so
+        # anal".
+        code, lines = self.case.front_door(script, "yes", "", "s", "a", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(["section_find_task", "card_conversation_task"],
@@ -545,8 +560,11 @@ class TheSKeyStartsNoFindTests(unittest.TestCase):
         script = geo_run.Script()
         script.find_calls = lambda opening: [("submit_section_find", {
             "questions": [], "shortlist": {}})]
+        # CHANGED (2026-10-27, check audit): Enter ("") skips the retry
+        # question of the failed find. Owner, 2026-10-26: "Stop being so
+        # anal".
         with mock.patch.object(section_run, "_TALK_FROM", (None,)):
-            code, lines = self.case.front_door(script, "yes", "s", NOTE,
+            code, lines = self.case.front_door(script, "yes", "", "s", NOTE,
                                                "a", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
@@ -799,7 +817,10 @@ class TheRefillFromASavedFindTests(unittest.TestCase):
 
     def test_a_skipped_find_failed_card_is_not_refilled(self):
         # A decided card is not refilled: [k] skips both cards.
-        self.failed_first_run("k", "k")
+        # CHANGED (2026-10-27, check audit): Enter ("") skips the retry
+        # question of the failed find first. Owner, 2026-10-26: "Stop being
+        # so anal".
+        self.failed_first_run("", "k", "k")
         self.save_a_find()
         second = geo_run.Script()
         code, lines = self.case.front_door(second, "yes")

@@ -417,8 +417,11 @@ class TheRebuildQuestionTests(PausedRunCase):
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
-        self.assertIn("Type yes to use all 3 files; any other answer stops the "
-                      "run. yes", lines)
+        # CHANGED (2026-10-27, check audit): the prompt names the answer
+        # "leave out <file name>". It was "Type yes to use all 3 files; any
+        # other answer stops the run. " Owner, 2026-10-26: "Stop being so
+        # anal".
+        self.assertIn(run_start.QUESTIONNAIRE_PROMPT.format(count=3) + "yes", lines)
         # CHANGED (2026-10-16, resume change): the resume question names the
         # new file and the 20 decided cards (SUR 14, DEM 6) in one flag block.
         # It named each stale agent with the general cause, "SUR: the files
@@ -521,6 +524,14 @@ class TheRebuildQuestionTests(PausedRunCase):
                       "Labor Form.pdf (same bytes)", text)
 
     def test_the_safety_net_stops_a_payload_that_stops_loading(self) -> None:
+        # CHANGED (2026-10-27, check audit): the payload that stops loading
+        # during the run gets the resume question, in place of the stop. The
+        # end of input is the answer stop, so the run stops with the saved
+        # work kept and the return value STOPPED (the command gives exit 0
+        # and no do-file step). The test asserted exit 1 and the stop line
+        # REBUILD_MIDRUN. The property stays: with no yes, nothing is
+        # rebuilt and no paid step runs. Owner, 2026-10-26: "Stop being so
+        # anal".
         self.first_run()
         before = payload_folders(self.work)
         add_extra(self.survey)
@@ -529,9 +540,12 @@ class TheRebuildQuestionTests(PausedRunCase):
             self.survey, say=lines.append, ask=ask, runner_factory=rf.refuse,
             start=run_start.StartCheck(rebuild=frozenset(), scan=None))
         text = "\n".join(lines)
-        self.assertEqual(1, code, text)
-        self.assertIn(section_run.REBUILD_MIDRUN.format(code="SUR", cause=NEW_EXTRA),
-                      text)
+        self.assertEqual(survey_run.STOPPED, code, text)
+        self.assertIn(section_run.MIDRUN_FLAG.format(code="SUR", cause=NEW_EXTRA),
+                      " ".join(text.split()))
+        self.assertIn(run_start.REBUILD_PROMPT, text)
+        self.assertIn("flag  " + run_start.STOPPED_KEPT, lines)
+        self.assertNotIn("FAIL", text)
         self.assertEqual(before, payload_folders(self.work))
         # The other direction: a direct call (no start check) rebuilds with
         # no message, and the SUR find runs again.
@@ -563,12 +577,118 @@ class TheRebuildQuestionTests(PausedRunCase):
         # The assertion was exit 2 at the first SUR card. The rule stays:
         # SUR, in the set, is rebuilt with no stop, and its find runs.
         text = "\n".join(lines)
-        self.assertEqual(1, code, text)
-        self.assertNotIn(section_run.REBUILD_MIDRUN.format(code="SUR", cause=NEW_EXTRA),
-                         text)
-        self.assertIn(section_run.REBUILD_MIDRUN.format(code="DEM", cause=NEW_EXTRA),
-                      text)
+        # CHANGED (2026-10-27, check audit): the stale DEM payload gets the
+        # resume question, and the end of input stops the run with the
+        # return value STOPPED. The test asserted exit 1 and the stop line
+        # of DEM. Owner, 2026-10-26: "Stop being so anal".
+        self.assertEqual(survey_run.STOPPED, code, text)
+        flat = " ".join(text.split())
+        self.assertNotIn(section_run.MIDRUN_FLAG.format(code="SUR", cause=NEW_EXTRA),
+                         flat)
+        self.assertIn(section_run.MIDRUN_FLAG.format(code="DEM", cause=NEW_EXTRA),
+                      flat)
         self.assertEqual(["SUR"], script.sections("section_find_task"))
+
+    def test_a_yes_during_the_run_keeps_the_saved_work(self) -> None:
+        """Added (2026-10-27, check audit). A yes to the resume question
+        during the run keeps the saved work of the stale agent for free (the
+        carry), and the run goes on. Owner, 2026-10-26: "Stop being so
+        anal"."""
+        self.first_run()
+        add_extra(self.survey)
+        script = rf.RunScript()
+        answers = ["yes"] * len(schema_catalog.AGENTS)
+        ask, lines, _held = self.answers(*answers)
+        code = survey_run.run(
+            self.survey, say=lines.append, ask=ask, runner_factory=script.factory,
+            start=run_start.StartCheck(rebuild=frozenset(), scan=resume_scan.scan(
+                self.survey)))
+        text = "\n".join(lines)
+        self.assertIn(code, (0, 2), text)
+        self.assertIn(section_run.MIDRUN_FLAG.format(code="SUR", cause=NEW_EXTRA),
+                      " ".join(text.split()))
+        self.assertNotIn("FAIL", text)
+        # The saved SUR find and fills are kept, so no SUR find runs again.
+        self.assertNotIn("SUR", script.sections("section_find_task"))
+        self.assertIn("SUR: ", text)
+
+    def test_fresh_during_the_run_rebuilds_the_agent(self) -> None:
+        """Added (2026-10-27, check audit). The answer fresh rebuilds the
+        stale agent, and its find runs again (billable, after the answer)."""
+        self.first_run()
+        add_extra(self.survey)
+        script = rf.RunScript()
+        ask, lines, _held = self.answers("fresh")
+        code = survey_run.run(
+            self.survey, say=lines.append, ask=ask, runner_factory=script.factory,
+            start=run_start.StartCheck(rebuild=frozenset(), scan=resume_scan.scan(
+                self.survey)))
+        text = "\n".join(lines)
+        self.assertIn("SUR", script.sections("section_find_task"), text)
+        # The next stale agent (DEM) gets its own question, and the end of
+        # input stops the run there.
+        self.assertIn(section_run.MIDRUN_FLAG.format(code="DEM", cause=NEW_EXTRA),
+                      " ".join(text.split()))
+        self.assertEqual(survey_run.STOPPED, code, text)
+
+    def command(self, ask, lines, *, status=None):
+        """The ordinary command after the yes (harmonize.continue_with_run),
+        with a start check that names no agent, a runner that refuses every
+        request, and a do-file step that only records its call. With
+        ``status``, the whole run is not called and gives that value."""
+        screen = plan_page.Screen(say=lines.append, ask=ask)
+        exports: list[str] = []
+
+        def export(_survey, _screen, **_options):
+            exports.append("export")
+            return 0
+
+        start = run_start.StartCheck(rebuild=frozenset(), scan=None)
+        whole = (mock.patch.object(survey_run, "run", return_value=status)
+                 if status is not None
+                 else mock.patch.object(section_session.readiness_chat,
+                                        "build_runner", side_effect=rf.refuse))
+        with mock.patch.object(run_start, "check", return_value=start), whole, \
+                mock.patch.object(harmonize, "export_command", side_effect=export):
+            code = harmonize.continue_with_run(self.survey, screen, None)
+        return code, exports
+
+    def test_a_stop_during_the_run_starts_no_do_file_step(self) -> None:
+        """Added (2026-10-27, check audit). The answer stop to the resume
+        question during the run stops the ordinary command: exit 0, the line
+        of the kept work, and no do-file step. Before the question, this
+        place stopped the run with exit 1 and no do-file step. Owner,
+        2026-10-26: "Stop being so anal"."""
+        self.first_run()
+        before = payload_folders(self.work)
+        add_extra(self.survey)
+        ask, lines, _held = self.answers()
+        code, exports = self.command(ask, lines)
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([], exports, text)
+        self.assertIn("flag  " + run_start.STOPPED_KEPT, lines)
+        self.assertNotIn("You have reached the last GLD variable.", text)
+        self.assertNotIn("FAIL", text)
+        self.assertEqual(before, payload_folders(self.work))
+
+    def test_only_a_run_that_ends_starts_the_do_file_step(self) -> None:
+        """Added (2026-10-27, check audit). The other direction: a whole
+        run that ends (0) still starts the do-file step after the line of
+        the last variable. A stop (STOPPED) gives exit 0 with no do-file
+        step, and a safe failure (1) keeps its exit code with no do-file
+        step."""
+        for status, code_after, export_count in (
+                (0, 0, 1), (survey_run.STOPPED, 0, 0), (1, 1, 0)):
+            with self.subTest(status=status):
+                ask, lines, _held = self.answers()
+                code, exports = self.command(ask, lines, status=status)
+                text = "\n".join(lines)
+                self.assertEqual(code_after, code, text)
+                self.assertEqual(export_count, len(exports), text)
+                self.assertEqual(
+                    bool(export_count),
+                    "You have reached the last GLD variable." in text)
 
 
 class TheOldLayoutTests(unittest.TestCase):
@@ -620,10 +740,17 @@ class TheOldLayoutTests(unittest.TestCase):
             runner_factory=rf.refuse,
             start=run_start.StartCheck(rebuild=frozenset(), scan=None))
         text = "\n".join(lines)
-        self.assertEqual(1, code, text)
-        self.assertIn(resume_scan.REBUILD_MIDRUN.format(
+        # CHANGED (2026-10-27, check audit): the run asks the resume question
+        # for LS in place of the stop, and the end of input is the answer
+        # stop: exit 0 with the line of the kept work. The test asserted
+        # exit 1 and the stop line REBUILD_MIDRUN. The property stays:
+        # nothing is rebuilt with no yes. Owner, 2026-10-26: "Stop being so
+        # anal".
+        self.assertEqual(0, code, text)
+        self.assertIn(section_run.MIDRUN_FLAG.format(
             code="LS", cause=resume_scan.cause_text(
-                "code", resume_scan.VARIABLES_CHANGED)), text)
+                "code", resume_scan.VARIABLES_CHANGED)), " ".join(text.split()))
+        self.assertIn("flag  " + run_start.STOPPED_KEPT, lines)
         # Nothing was rebuilt: both pointers name their old revisions.
         work = self.ls.root.parent
         self.assertEqual(self.lab.revision, json.loads(

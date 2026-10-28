@@ -58,7 +58,9 @@ CHANGED (2026-10-01, B4a items 1 to 3): stopping and resuming. Owner (the
 investigation fixes 1 to 3, approved with "yes approve"). With the start
 check of the command (run_start.StartCheck), a saved payload that no longer
 loads is rebuilt only for an agent that the person named in the rebuild
-question; another one stops the run with its cause (decision D8). A direct
+question; another one stops the run with its cause (decision D8).
+CHANGED (2026-10-27, check audit): another one gets the resume question at
+that point (ask_midrun), and only the answer stop stops the run. A direct
 call with no start check keeps the old silent rebuild. A rerun shows
 "replaying, free" while it loads the saved payload and replays each
 approved card. A gateway error (HTTP 429, 500, 502, 503 or 504, a
@@ -229,6 +231,7 @@ from pathlib import Path
 import re
 import sys
 import textwrap
+import types
 from typing import Any, Callable, Mapping, Sequence
 import uuid
 
@@ -268,6 +271,7 @@ import route_chain  # noqa: E402
 import run_common  # noqa: E402
 import schema_catalog  # noqa: E402
 import section_session  # noqa: E402
+import session_limits  # noqa: E402
 import stored_compare  # noqa: E402
 import template_adapter  # noqa: E402
 
@@ -341,7 +345,7 @@ _KEY_PLAN_VARIABLES = ("hhid", "pid", "weight", "weight_q", "hsize")
 # CHANGED (2026-10-01, B4a item 5): fill_stopped counts as fill_failed did,
 # because a stopped fill now writes fill_stopped in place of fill_failed.
 _DERIVE_FROM = (None, "no_source", "fill_failed", "fill_stopped", "find_failed",
-                "result_changed")
+                "result_changed", "result_changed_copy")
 # CHANGED (2026-10-01, B4b item 13): the origins of a card on which [s] opens
 # a conversation with the agent (decision B4b-D8): a model card (None) and
 # the unresolved cards of the reasons no_source, find_failed, fill_failed,
@@ -374,14 +378,26 @@ DERIVE_REFUSED = proposal_review.DERIVE_REFUSED
 DERIVE_FLAG = ("Code could not derive {variable} from {detail}: {reason}. This "
                "card shows the agent's proposal.")
 DERIVE_LOGIC = "code could not derive {variable} from {detail}: {reason}"
+# CHANGED (2026-10-27, check audit): the origin of the free copy of an
+# approved model proposal whose new run gave another result (adopt,
+# changed_copy), and its NOTES flag. [a] approves the new result with no
+# model call. Owner, 2026-10-26: "Stop being so anal".
+RESULT_CHANGED_COPY = proposal_review.RESULT_CHANGED_COPY
+# The task.json mark of such a copy. A copy of a code proposal of a group
+# card (the keys, the constants) gets its own card, so NOTES shows the flag
+# and [s] opens the talk.
+CHANGED_RESULT = "changed_result"
+RESULT_CHANGED_FLAG = ("A new run of the approved {variable} proposal gave "
+                       "another result, for example after a parent changed. "
+                       "This card shows the new result for your decision.")
 _TALK_FROM = (None, "no_source", "find_failed", "fill_failed", "fill_stopped",
               "cannot_run", "result_changed", "labor_age_rule",
               reuse_cards.REUSED, EDUCATION_AGE_COPY, GROUP_RULE_COPY,
-              DERIVE_REFUSED)
+              DERIVE_REFUSED, RESULT_CHANGED_COPY)
 # CHANGED (2026-10-07, harmonize-compare, part B): the origins whose
 # proposal meets the parent check (decision D3) like a model proposal.
 _PARENT_CHECKED = (None, "labor_age_rule", reuse_cards.REUSED, EDUCATION_AGE_COPY,
-                   GROUP_RULE_COPY, DERIVE_REFUSED)
+                   GROUP_RULE_COPY, DERIVE_REFUSED, RESULT_CHANGED_COPY)
 # CHANGED (2026-10-26, cards at the end): the origins of a card of the fill
 # pass with no proposal, which the card of the whole run checks for a parent
 # of an earlier agent with no approval (the_card).
@@ -476,10 +492,20 @@ EARLIER_ONE = "1 card was kept from an earlier run:"
 EARLIER_MANY = "{count} cards were kept from earlier runs:"
 EARLIER_QUESTION = "Type a number to reopen a card, or press Enter to go on: "
 EARLIER_NUMBER = "Type a number from 1 to {count}, or press Enter to go on."
-EARLIER_GONE = ("{variable} has another card now, so this decision cannot be "
-                "reopened here.")
-EARLIER_FAILED = ("{variable} cannot be reopened: its saved card does not pass "
-                  "the check of this run.")
+# CHANGED (2026-10-27, check audit): the reopen is never refused. A card that
+# changed opens as it is now, and a saved card that does not pass the check
+# of this run opens as an unresolved card result_changed with [s]. The texts
+# said "so this decision cannot be reopened here" and "{variable} cannot be
+# reopened: its saved card does not pass the check of this run." Owner,
+# 2026-10-26: "Stop being so anal".
+EARLIER_GONE = "{variable} has another card now. The card shows as it is now."
+EARLIER_FAILED = ("The saved {variable} card does not pass the check of this "
+                  "run, so it opens as an unresolved card. [s] can give it a "
+                  "new proposal.")
+EARLIER_FAILED_REASON = ("The saved {variable} card does not pass the check of "
+                         "this run.")
+EARLIER_NO_CARD = ("{variable} has no card that the run can write now. The "
+                   "decision of before stays.")
 EARLIER_WAITED = "skipped while it waited for {names}"
 EARLIER_APPROVED_NOW = "{names} {verb} approved now"
 # The task.json field of the copy of a reopened card: the attempt that held
@@ -984,6 +1010,12 @@ _LEGACY_GATEWAY_ERRORS = frozenset({"InternalServerError", "RateLimitError",
                                     "APIConnectionError", "APITimeoutError"})
 # CHANGED (2026-10-01, B4a item 3): the stop of decision D8.
 REBUILD_MIDRUN = resume_scan.REBUILD_MIDRUN
+# CHANGED (2026-10-27, check audit): in place of the stop, the resume
+# question for that agent. The flag line names the agent and the cause.
+# The answer stop (run_start.STOP) still stops the run.
+MIDRUN_FLAG = ("The saved {code} payload stopped loading during the run: "
+               "{cause}.")
+MIDRUN_STOP = "stop"
 # CHANGED (2026-10-20, saved profile): the words of the payload step. The
 # line names the dataset and its size, its clock ticks (the payload step is
 # the first step of the line), and the last line gives the time of the
@@ -995,6 +1027,35 @@ PAYLOAD_ANY_DATASET = "the assembled dataset"
 READING_DATASET = "reading {dataset}"
 PAYLOAD_READY = "payload ready in {clock}"
 PAYLOAD_SAVED = "payload ready in {clock}, from the saved profile of {name}"
+# CHANGED (2026-10-27, check audit): the flag line of a questionnaire PDF
+# that the payload leaves out, before the first find of the run.
+UNREADABLE_PDF = ("{name} cannot be read as a PDF, so no find and no fill gets "
+                  "it. Replace the file to use it.")
+UNREADABLE_KEY = "unreadable questionnaires"
+# CHANGED (2026-10-27, check audit): the lines of a saved find or extract
+# that went to the archive, and of the retry question at once after a failed
+# find. The question asks before a paid step, so it stays a typed yes.
+SET_ASIDE = ("The saved {agent} {what} does not pass the check of this run, so "
+             "it moved to {folder}. Nothing was deleted.")
+SET_ASIDE_FAILED = ("The saved {agent} {what} does not pass the check of this "
+                    "run, and it could not move to the archive. The run goes on "
+                    "without it.")
+FIND_AGAIN_LEAD = "The {agent} find gave no valid result, and it can run again now."
+FIND_AGAIN_SAVED = ("The {agent} find has no valid saved result now, and it can run "
+                    "again now.")
+FIND_AGAIN_PROMPT = "Type yes to run the {agent} find again now (Enter skips): "
+FIND_AGAIN_SKIPPED = "The next run runs this find again, with no question."
+
+
+def flag_line(screen: Any, text: str, *, kind: str = "flag") -> None:
+    """One flag line folded under its first letter (Screen.mark_wrapped).
+    A screen of a test with only mark() gets the whole text on one line.
+    Added (2026-10-27, check audit)."""
+    folded = getattr(screen, "mark_wrapped", None)
+    if callable(folded):
+        folded(kind, text, whole=kind == "flag")
+    else:
+        screen.mark(kind, text, whole=kind == "flag")
 
 
 def size_text(size: int) -> str:
@@ -1026,7 +1087,22 @@ class SectionRunError(run_common.RunError):
 
 class RebuildNotConfirmed(SectionRunError):
     """A saved payload stopped loading after the start check, and the
-    person did not agree to rebuild it (B4a item 3, decision D8)."""
+    person did not agree to rebuild it (B4a item 3, decision D8).
+
+    CHANGED (2026-10-27, check audit): ``asked`` is True when the resume
+    question asked the person (ask_midrun), so the question printed the
+    stop line. The run then ends with exit code 0."""
+
+    def __init__(self, message: str, *, asked: bool = False) -> None:
+        super().__init__(message)
+        self.asked = asked
+
+
+def stop_lines(screen: plan_page.Screen, error: RebuildNotConfirmed) -> None:
+    """The stop line of RebuildNotConfirmed when no question printed one
+    (Added 2026-10-27, check audit)."""
+    if not getattr(error, "asked", False):
+        flag_line(screen, " ".join(str(error).split()))
 
 
 def _failed_receipt(failure: Mapping[str, Any] | None) -> bool:
@@ -1105,6 +1181,12 @@ class RunState:
         # CHANGED (2026-10-26, the end of the run): the review of each card
         # of the run, in run order (CardReview). end_review reads them.
         self.reviews: dict[str, CardReview] = {}
+        # CHANGED (2026-10-27, check audit): the flags that the run says
+        # once: the questionnaire PDFs that no agent gets, the saved finds
+        # that went to the archive, and the agents whose find asked the
+        # retry question in this run.
+        self.said_once: set[str] = set()
+        self.retried: set[str] = set()
 
 
 def gateway_stop_text(state: RunState, error: BaseException) -> str | None:
@@ -1156,9 +1238,19 @@ def _load_or_build_payload(
     rebuild: Any = None,
     on_read: Callable[[], None] | None = None,
     deferred_dependencies: Sequence[str] = (),
+    ask_resume: Callable[[str], str] | None = None,
 ) -> payload_builder.PayloadBuild:
     """The current payload of the agent, or a new build when it is stale
     or its tasks differ from the payload variables of the agent.
+
+    CHANGED (2026-10-27, check audit): ``ask_resume`` asks the resume
+    question for an agent outside ``rebuild`` whose saved payload stops
+    loading during the run. It gets the cause and returns the answer of
+    run_start (yes, fresh or stop). yes and fresh build the payload, and
+    the caller keeps the saved work after yes. stop raises
+    RebuildNotConfirmed. With no ``ask_resume``, the stop of decision D8
+    stays. Before, the run always stopped here. Owner, 2026-10-26: "Stop
+    being so anal".
 
     CHANGED (2026-10-26, cards at the end): ``deferred_dependencies`` names
     the open variables of the earlier agents. Only a new build gets them,
@@ -1203,9 +1295,15 @@ def _load_or_build_payload(
         problem = error
     if rebuild is not None and section not in rebuild \
             and resume_scan.pointer_exists(survey, section):
-        raise RebuildNotConfirmed(REBUILD_MIDRUN.format(
-            code=section, cause=resume_scan.cause_text(
-                getattr(problem, "cause", None), getattr(problem, "detail", None))))
+        cause = resume_scan.cause_text(
+            getattr(problem, "cause", None), getattr(problem, "detail", None))
+        if ask_resume is None:
+            raise RebuildNotConfirmed(REBUILD_MIDRUN.format(code=section,
+                                                            cause=cause))
+        if ask_resume(cause) == MIDRUN_STOP:
+            raise RebuildNotConfirmed(REBUILD_MIDRUN.format(code=section,
+                                                            cause=cause),
+                                      asked=True)
     return payload_builder.build_and_persist_payload(
         survey, section=section, assigned_variables=variables,
         approved_dependencies=dict(approved_dependencies or {}),
@@ -1805,7 +1903,13 @@ def _data_minimum_origin(attempt: Path) -> str | None:
         and isinstance(found, str) and found else None
 
 
-def _key_context(survey: Path, payload: payload_builder.PayloadBuild) -> dict[str, Any]:
+# CHANGED (2026-10-27, check audit): the basis of the person keys of the key
+# checks when prep gives no confirmed key (_key_context).
+ROW_KEY_BASIS = "payload_row_key"
+
+
+def _key_context(survey: Path, payload: payload_builder.PayloadBuild,
+                 row_key: Sequence[str] | None = None) -> dict[str, Any]:
     """The person keys and the period keys of the assembled dataset, for
     the key checks of wave. Names only.
 
@@ -1828,9 +1932,7 @@ def _key_context(survey: Path, payload: payload_builder.PayloadBuild) -> dict[st
     # code_built.findings_masters, which the B2 key plan also reads (B2 plan,
     # R5). The rule here does not change: the first master record.
     masters = code_built.findings_masters(survey)
-    if not masters:
-        return {}
-    record = masters[0]
+    record = masters[0] if masters else {}
     key = record.get("candidate_key")
     keys: list[str] | None = None
     if record.get("status") == "unique_primary_key_found" \
@@ -1839,7 +1941,20 @@ def _key_context(survey: Path, payload: payload_builder.PayloadBuild) -> dict[st
                     for name in key):
         keys = list(key)
     if keys is None:
-        return {}
+        # CHANGED (2026-10-27, check audit): with no confirmed key of prep,
+        # the key checks use the row key of the payload, which is unique
+        # and complete, and the check gives one review line that says so
+        # (specialized_checks, person_key_basis). Before, the check had no
+        # key, its blocked line refused [a] on the wave card, and the person
+        # could not approve wave. Owner, 2026-10-26: "Stop being so anal".
+        rows = [str(name) for name in row_key or ()
+                if isinstance(name, str) and name in payload.available_columns]
+        if not rows or len(rows) != len(list(row_key or ())):
+            return {}
+        return {"person_keys": rows,
+                "period_keys": payload_builder.period_key_columns(masters, rows)
+                if masters else [],
+                "person_keys_basis": ROW_KEY_BASIS}
     period = payload_builder.period_key_columns(masters, keys)
     return {"person_keys": keys, "period_keys": period}
 
@@ -1869,8 +1984,9 @@ def _b2_context(survey: Path, variable: str, before: Mapping[str, Any],
     if variable in code_built.CONSTANTS:
         found["metadata_expected"] = code_built.expected_constants(survey)
     if variable in _KEY_PLAN_VARIABLES:
-        plan = code_built.key_plan(code_built.findings_masters(survey), before,
-                                   run_common._column_types(shared))
+        masters = code_built.findings_masters(survey)
+        types = run_common._column_types(shared)
+        plan = code_built.key_plan(masters, before, types)
         if isinstance(plan, code_built.KeyPlan):
             found["period_keys"] = plan.period_keys
             if variable in code_built.KEYS:
@@ -1878,6 +1994,16 @@ def _b2_context(survey: Path, variable: str, before: Mapping[str, Any],
                 found["household_keys"] = plan.household_keys
                 if variable == "pid":
                     found["unique_pid"] = True
+        else:
+            # CHANGED (2026-10-27, check audit): when only the person-line
+            # part is not clear, the plan of hhid (code_built.household_plan)
+            # gives the period keys, and hhid gets the household keys, so
+            # its checks run. pid keeps the keys of before.
+            house = code_built.household_plan(masters, before, types)
+            if house is not None:
+                found["period_keys"] = house.period_keys
+                if variable == "hhid":
+                    found["household_keys"] = house.household_keys
     if variable in schema_catalog.WEIGHT_VARIABLES and isinstance(proposal, Mapping):
         construction = proposal.get("construction")
         source = construction.get("source_id") if isinstance(construction, Mapping) else None
@@ -2054,7 +2180,7 @@ def _runtime_inputs(
                 survey, shared, proposal, saved),
             "approved_columns": sorted(str(name) for name in approved_names),
             "column_formats": run_common._column_formats(shared),
-            **_key_context(survey, payload),
+            **_key_context(survey, payload, row_key=scope["row_key"]),
             **_b2_context(survey, variable, before, shared, proposal=proposal),
             **_classification_context(variable, proposal, saved, attempt),
         },
@@ -2574,6 +2700,99 @@ def automatic_names(variables: Sequence[str]) -> list[str]:
             for child in schema_catalog.AUTOMATIC_AFTER.get(name, ())]
 
 
+# CHANGED (2026-10-27, check audit): the texts of an agent that stops with an
+# error. The run gives its open variables unresolved cards and goes on to the
+# next agent. Before, the error stopped the whole run. Owner, 2026-10-26:
+# "Stop being so anal", and his rule "checks flag, never block". The card
+# text holds the error type and fixed words only, never the text of the
+# error, because a card is a saved output.
+AGENT_STOPPED_REASON = ("The {code} agent stopped with an error ({name}) before "
+                        "it gave a proposal for this variable.")
+AGENT_STOPPED = ("The {code} agent stopped. {cards} got an unresolved card, and "
+                 "the run goes on with the next agent.")
+AGENT_STOPPED_KEPT = ("The {code} agent stopped. Its variables keep their cards, "
+                      "and the run goes on with the next agent.")
+AGENT_STOPPED_NO_CARD = ("The {code} agent stopped before its payload was built, "
+                         "so its variables have no card in this run. The run "
+                         "goes on with the next agent.")
+
+
+def error_name(error: BaseException) -> str:
+    """The type name of an error, or RunFailure for a name that is not a
+    plain identifier. It never holds the text of the error."""
+    name = type(error).__name__
+    return name if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", name) else "RunFailure"
+
+
+def unresolved_after_error(survey: Path, code: str, state: RunState,
+                           error: BaseException) -> int | None:
+    """Give each variable of the agent ``code`` with no card an unresolved
+    card fill_failed after an error inside the agent, and return the count
+    of the new cards. None when the agent has no payload in this run, so no
+    card can be written (Added 2026-10-27, check audit).
+
+    The reason of the card is AGENT_STOPPED_REASON with the type of the
+    error. [s] on the card opens the talk, as on every fill_failed card. A
+    variable that has a card keeps it. The variables with no decision stay
+    open for the later agents (state.open_earlier), as after a failed find.
+    No model call runs."""
+    survey = Path(survey).resolve()
+    code = str(code).upper()
+    agent = _agent(code)
+    reason = AGENT_STOPPED_REASON.format(code=code, name=error_name(error))
+    written = 0
+    with_payload = False
+    for variable in agent.variables:
+        payload = state.payloads.get(variable)
+        if payload is None:
+            continue
+        with_payload = True
+        try:
+            if run_common._current_attempt(survey, payload, variable=variable) is not None:
+                continue
+            _unresolved_attempt(survey, payload, variable,
+                                section=state.payload_sections.get(variable, code),
+                                origin="fill_failed", reason=reason)
+        except Exception:  # noqa: BLE001 - the variable stays open with no card
+            continue
+        written += 1
+    state.open_earlier |= {name for name in agent.variables
+                           if name not in state.approved}
+    return written if with_payload else None
+
+
+def agent_failed(screen: plan_page.Screen, survey: Path, state: RunState,
+                 code: str, error: BaseException, *,
+                 run: str = "harmonization") -> int | None:
+    """The lines of an agent that stopped with an error, and its unresolved
+    cards (unresolved_after_error). It returns the count of the new cards,
+    or None when the agent had no payload, so it has no card.
+
+    Added (2026-10-27, check audit). The fail line is the safe line of
+    run_common._safe_error, as before. "Saved work" names the open card,
+    when one was open. Each other line is one dim line, folded at words.
+    Owner, 2026-10-26: "Stop being so anal"."""
+    if screen.asking:
+        screen.end_prompt_line()
+    screen.asking = False
+    screen.mark("fail", run_common._safe_error(error, run=run), whole=True)
+    if state.attempt is not None:
+        screen.dim(f"Saved work: {run_common._durable(state.attempt)}")
+        state.attempt = None
+    state.paid_step = None
+    written = unresolved_after_error(survey, code, state, error)
+    if written is None:
+        text = AGENT_STOPPED_NO_CARD.format(code=code)
+    elif written == 0:
+        text = AGENT_STOPPED_KEPT.format(code=code)
+    else:
+        text = AGENT_STOPPED.format(code=code,
+                                    cards=progress.count(written, "open variable"))
+    for piece in textwrap.wrap(text, plan_page.LINE_LIMIT - 4):
+        screen.dim(piece)
+    return written
+
+
 def count_outcomes(survey: Path, state: RunState,
                    variables: tuple[str, ...] | list[str]) -> dict[str, int]:
     """The counts of approved, skipped, unresolved and open variables.
@@ -2790,14 +3009,10 @@ def run_agent(
     """
     section = str(section).upper()
     survey = Path(survey).resolve()
-    # CHANGED (2026-10-02, document access): a bad GLD_ATTACH_MAX_PAGES
-    # stops the run before any request.
-    import session_limits  # noqa: PLC0415
-
-    try:
-        session_limits.attach_max_pages()
-    except ValueError:
-        raise SectionRunError(session_limits.ATTACH_ERROR) from None
+    # CHANGED (2026-10-27, check audit): a bad GLD_ATTACH_MAX_PAGES no longer
+    # stops the agent. session_limits.attach_max_pages gives the default, and
+    # the start check shows the flag line. Owner, 2026-10-26: "Stop being so
+    # anal".
     agent = _agent(section)
     variables = tuple(active_variables) if active_variables is not None else agent.variables
     if not set(variables) <= set(agent.variables):
@@ -3035,10 +3250,15 @@ def run_agent(
             earlier = state.paid_step
             state.paid_step = (section, "questionnaire read")
             try:
+                # CHANGED (2026-10-27, check audit): the ``dim`` of the
+                # default read prints the one dim line of the items at fault
+                # that the check dropped (dim_option), as for the find.
                 held["extract"] = read_questionnaire(
                     survey, payload, runner_factory=runner_factory,
                     status=status, before_read=before_read,
                     **say_option(read_questionnaire,
+                                 questionnaire_extract.read_or_load),
+                    **dim_option(read_questionnaire,
                                  questionnaire_extract.read_or_load))
             except questionnaire_extract.SavedExtractError:
                 raise
@@ -3073,6 +3293,39 @@ def run_agent(
 
         return {"dim": dim}
 
+    def ask_midrun(cause: str) -> str:
+        """The resume question for this agent when its saved payload stops
+        loading during the run (Added 2026-10-27, check audit). It returns
+        the answer of run_start.ask_resume: yes keeps the saved work for the
+        rebuilt payload (the carry, free), fresh rebuilds the agent (its
+        find and fill are billable), and stop stops the run. The end of
+        input and an empty line stop, as at the start. Before, the run
+        always stopped here (decision D8). Owner, 2026-10-26: "Stop being so
+        anal"."""
+        import run_start  # noqa: PLC0415 - it imports no module of the run
+
+        live.close()
+        screen.blank()
+        flag_line(screen, MIDRUN_FLAG.format(code=section, cause=cause))
+        try:
+            scan = resume_scan.scan(survey, confirmation=confirmation,
+                                    codes=(section,))
+            choice, _changes = run_start.ask_resume(
+                scan, screen, survey=survey, confirmation=confirmation)
+        except Exception:  # noqa: BLE001 - a scan that fails asks the plain question
+            import resume_change  # noqa: PLC0415
+
+            choice = run_start.choice_of(screen.ask(
+                resume_change.PROMPT.format(
+                    what=resume_change.FRESH_ONE.format(code=section)),
+                color=plan_page.theme.QUESTION_COLOR))
+        if choice == run_start.STOP:
+            return MIDRUN_STOP
+        state.rebuild = frozenset({*(state.rebuild or ()), section})
+        if choice == run_start.YES:
+            state.carry = frozenset({*state.carry, section})
+        return choice
+
     def ask_exports() -> None:
         """CHANGED (2026-10-02, document access): before the first find or
         read of the process, the one question about the Doc/Technical tables
@@ -3081,6 +3334,20 @@ def run_agent(
         if "documents_asked" in held:
             return
         held["documents_asked"] = True
+        # CHANGED (2026-10-27, check audit): one flag line, once in a run, for
+        # each questionnaire PDF that the payload leaves out because it
+        # cannot be read. The payload build stopped the run before. Owner,
+        # 2026-10-26: "Stop being so anal".
+        said = getattr(state, "said_once", None)
+        if isinstance(said, set) and UNREADABLE_KEY not in said:
+            said.add(UNREADABLE_KEY)
+            try:
+                names = payload_builder.unreadable_questionnaires(survey)
+            except Exception:  # noqa: BLE001 - no flag line
+                names = []
+            for name in names:
+                live.close()
+                flag_line(screen, UNREADABLE_PDF.format(name=name))
         try:
             shared, _tasks, _categorical, _assigned = _verified_records(
                 payload, section)
@@ -3228,8 +3495,13 @@ def run_agent(
                         survey, payload, extract, section=section,
                         extract_revision=payload.revision)
         except (questionnaire_extract.SavedFindError,
-                questionnaire_extract.SavedExtractError):
-            raise
+                questionnaire_extract.SavedExtractError) as error:
+            # CHANGED (2026-10-27, check audit): the bad file moves into the
+            # archive with one flag line (set_aside), and this free step
+            # gives no find. It stopped the run before. Owner, 2026-10-26:
+            # "Stop being so anal".
+            set_aside(error)
+            return None
         except section_session.SectionSessionError:
             return None
         assessed = reuse_inputs()
@@ -3275,8 +3547,12 @@ def run_agent(
         if extract is None:
             try:
                 extract = saved_extract_of()
-            except questionnaire_extract.SavedExtractError:
-                raise
+            except questionnaire_extract.SavedExtractError as error:
+                # CHANGED (2026-10-27, check audit): the bad extract moves
+                # into the archive with one flag line, and the evidence gets
+                # no printed universe. It stopped the run before.
+                set_aside(error)
+                return None
             except section_session.SectionSessionError:
                 return None
         universe = extract.get("labor_universe") if isinstance(extract, Mapping) \
@@ -3324,20 +3600,38 @@ def run_agent(
             problems: dict[str, str] = {}
             if names:
                 shared = _verified_records(payload, section)[0]
-                plan = code_built.key_plan(code_built.findings_masters(survey),
-                                           held["columns"](),
-                                           run_common._column_types(shared))
+                masters = code_built.findings_masters(survey)
+                types = run_common._column_types(shared)
+                plan = code_built.key_plan(masters, held["columns"](), types)
                 proposals = (code_built.key_proposals(
                     plan, payload, section=section,
                     columns=set(payload.available_columns))
                     if isinstance(plan, code_built.KeyPlan) else {})
+                reason = plan if isinstance(plan, str) else None
+                # CHANGED (2026-10-27, check audit): when only the person-line
+                # part of the key is not clear, code builds hhid from the
+                # household parts (code_built.household_plan), and only pid
+                # gets the card keys_unclear. The plan of the attempts is
+                # then the plan of hhid. Before, both got that card, and
+                # hsize and relationharm waited for hhid. Owner, 2026-10-26:
+                # "Stop being so anal".
+                house = (code_built.household_plan(masters, held["columns"](), types)
+                         if reason is not None else None)
+                if house is not None:
+                    plan = house
+                    proposals = {"hhid": code_built.key_proposals(
+                        house, payload, section=section,
+                        columns=set(payload.available_columns))["hhid"]}
                 for name in names:
                     proposal = proposals.get(name)
                     if proposal is not None:
                         built[name] = proposal
+                    elif reason is not None and not (house is not None
+                                                     and name == "hhid"):
+                        problems[name] = reason
                     else:
-                        problems[name] = plan if isinstance(plan, str) \
-                            else f"the assembled data holds {name} and {name}_src"
+                        problems[name] = (f"the assembled data holds {name} and "
+                                          f"{name}_src")
             held["keys_by_code"] = (plan, built, problems)
         return held["keys_by_code"]
 
@@ -3462,6 +3756,41 @@ def run_agent(
                    f"{text} {'has' if len(names) == 1 else 'have'} no approved "
                    "result.", waits_for=text, model_attempt=model)
 
+    def changed_copy(variable: str, attempt: Path) -> bool:
+        """The free copy of an approved proposal whose new run gave another
+        result (Added 2026-10-27, check audit). True when the copy is
+        written. A model proposal gets the origin RESULT_CHANGED_COPY, and a
+        proposal that code built keeps the origin code_built, so its card
+        keeps the keys of a card from code. task.json holds the flag
+        RESULT_CHANGED_FLAG, which NOTES shows, and the model attempt. No
+        model call runs. False for an origin with no proposal to copy, and
+        when the check of the copy refuses it."""
+        origin = _origin(attempt)
+        if origin not in (*_PARENT_CHECKED, RESULT_CHANGED_COPY,
+                          proposal_review.CODE_BUILT):
+            return False
+        model = model_attempt_of(attempt)
+        try:
+            _copied_attempt(
+                survey, payload_of(variable), attempt,
+                section=section_of(variable), variable=variable,
+                origin=(proposal_review.CODE_BUILT
+                        if origin == proposal_review.CODE_BUILT
+                        else RESULT_CHANGED_COPY),
+                fields={"flag": RESULT_CHANGED_FLAG.format(variable=variable),
+                        CHANGED_RESULT: True,
+                        **({"model_attempt": model.name} if model is not None else {}),
+                        **{key: value for key, value in
+                           proposal_review._task_record(attempt).items()
+                           if key in ("basis", "prep_roles", "logic")}})
+        except (ValueError, KeyError, TypeError, run_common.RunError,
+                section_session.SectionSessionError,
+                proposal_runtime.ProposalRuntimeError,
+                proposal_transport.ProposalTransportError,
+                payload_builder.PayloadBuildError):
+            return False
+        return True
+
     def adopt(variable: str, attempt: Path) -> str:
         """Put the approved column of one attempt in the store, or write the
         unresolved card of a changed result or of a parent with no
@@ -3493,9 +3822,16 @@ def run_agent(
                             section=section_of(variable), variable=variable,
                             origin=GROUP_RULE_COPY)
         elif kind == approved_columns.CHANGED:
-            unresolved(variable, "result_changed",
-                       f"A new run of the approved {variable} proposal gave "
-                       "another result.", model_attempt=attempt.name)
+            # CHANGED (2026-10-27, check audit): a free copy of the same
+            # proposal (changed_copy), so the card shows the new result with
+            # one flag, and [a] approves it with no model call. Before, the
+            # card was the unresolved card result_changed, and only a paid
+            # [s] gave a card to approve. A copy that the check refuses still
+            # gives that card. Owner, 2026-10-26: "Stop being so anal".
+            if not changed_copy(variable, attempt):
+                unresolved(variable, "result_changed",
+                           f"A new run of the approved {variable} proposal gave "
+                           "another result.", model_attempt=attempt.name)
         elif kind == approved_columns.WAITS:
             waits(variable, names, attempt)
         return kind
@@ -3517,8 +3853,8 @@ def run_agent(
         return _origin(attempt) is None and "lstatus" in store \
             and _group_rule_pending(attempt)
 
-    def find_failed(names: list[str], error: BaseException | None = None
-                    ) -> None:
+    def find_failed(names: list[str], error: BaseException | None = None,
+                    *, quiet: bool = False) -> None:
         """D5: each variable gets an unresolved card, and the run goes on.
 
         CHANGED (2026-10-03, hotfix): one dim line under the flag gives the
@@ -3527,18 +3863,97 @@ def run_agent(
         value. The unresolved card keeps the same reason in NOTES. Owner,
         2026-10-03: "So i got this issue sayinh EDM find gave no valid
         result. Its variables get unresoled cards... Why does that happen"
-        and "I think it didnt even make an effort"."""
+        and "I think it didnt even make an effort".
+
+        CHANGED (2026-10-27, check audit): with ``quiet`` (after an answer
+        other than yes to the retry question, find_again) the reason line
+        does not come again, because the question showed it, and one dim
+        line says that the next run runs the find again."""
         live.close()
         reason = (questionnaire_extract.failure_reason(error)
                   if error is not None else None)
         screen.mark("flag", f"The {section} find gave no valid result. Its "
                     "variables get unresolved cards.", whole=True)
-        if reason:
+        if reason and not quiet:
             screen.dim(f"Reason: {reason}.", 4)
+        if quiet:
+            screen.dim(FIND_AGAIN_SKIPPED)
         for name in names:
             unresolved(name, "find_failed",
                        f"The {section} find gave no valid result"
                        + (f": {reason}." if reason else "."))
+
+    def set_aside(error: BaseException) -> Path | None:
+        """Move the saved find or extract that ``error`` names into a new
+        folder of Work/harmonization/archive, with one flag line, and forget
+        the held find and extract (Added 2026-10-27, check audit). It
+        returns the archive folder, or None when no file moved. Nothing is
+        deleted. A file that cannot move gives one flag line too, and the
+        run goes on. Before, the run stopped and said to delete the file.
+        Owner, 2026-10-26: "Stop being so anal"."""
+        import fresh_run  # noqa: PLC0415 - it does not import this module
+
+        for key in ("find", "extract", "read_error"):
+            held.pop(key, None)
+        path = getattr(error, "path", None)
+        what = ("questionnaire extract"
+                if isinstance(error, questionnaire_extract.SavedExtractError)
+                else "find")
+        live.close()
+        if path is None or not Path(path).exists():
+            flag_line(screen, SET_ASIDE_FAILED.format(agent=section, what=what))
+            return None
+        root = run_common._harmonization_root(survey)
+        try:
+            folder = fresh_run.set_aside_file(root, Path(path))
+        except fresh_run.FreshRunError:
+            flag_line(screen, SET_ASIDE_FAILED.format(agent=section, what=what))
+            return None
+        flag_line(screen, SET_ASIDE.format(
+            agent=section, what=what,
+            folder=plan_page.durable(str(Path("Work") / "harmonization"
+                                         / folder.relative_to(root)))))
+        return folder
+
+    def find_again(error: BaseException | None) -> bool:
+        """The retry question at once after a failed find or a saved find
+        that went to the archive (Added 2026-10-27, check audit). True on a
+        yes, so the find runs again in this run (paid). Enter, another
+        answer and the end of input give False. The question comes at most
+        once for each agent in a run (state.retried). Owner, 2026-10-26:
+        "Stop being so anal", and the audit fix: "Ask the retry question at
+        once after the failed find (Enter skips)"."""
+        import run_start  # noqa: PLC0415 - it imports no module of the run
+
+        # A find that this run already ran again by the yes at the start
+        # (state.retry) asks nothing more: its cards come, and the next run
+        # runs it again, as the owner chose for the retry at the start.
+        if section in state.retried or section in state.retry:
+            return False
+        state.retried.add(section)
+        live.close()
+        saved = isinstance(error, (questionnaire_extract.SavedFindError,
+                                   questionnaire_extract.SavedExtractError))
+        reason = (questionnaire_extract.failure_reason(error)
+                  if error is not None and not saved else None)
+        screen.blank()
+        flag_line(screen, (FIND_AGAIN_SAVED if saved else FIND_AGAIN_LEAD)
+                  .format(agent=section))
+        if reason:
+            for piece in textwrap.wrap(f"Reason: {reason}.", plan_page.LINE_LIMIT - 6):
+                screen.dim(piece, 4)
+        failed = types.SimpleNamespace(code=section, read=bool(extract_agent))
+        screen.line(screen.c("y", run_start.retry_cost([failed])))
+        answer = screen.ask(FIND_AGAIN_PROMPT.format(agent=section),
+                            color=plan_page.theme.QUESTION_COLOR)
+        if answer is None:
+            screen.end_prompt_line()
+            screen.asking = False
+        if answer is not None and ui.is_yes(answer):
+            return True
+        # find_failed then gives its flag line with no second reason line.
+        held["find_again_asked"] = True
+        return False
 
     def found_or_failed(names: list[str]) -> Mapping[str, Any] | None:
         """The find, or None after the unresolved cards of a failed find.
@@ -3570,22 +3985,44 @@ def run_agent(
             ask_exports()
             found = saved_find_of()
             return found if found is not None else reuse_cards.merge_find(None, assessed)
-        try:
-            return the_find()
-        except (questionnaire_extract.SavedFindError,
-                questionnaire_extract.SavedExtractError):
-            raise
-        except Exception as error:  # noqa: BLE001 - D5: unresolved cards, then go on
-            if section_session.gateway_fault(error) is not None:
-                raise
-            state.paid_step = None
-            unknown = [name for name in names if name not in known]
-            held["find_failed_names"] = set(unknown)
-            if unknown:
-                find_failed(unknown, error)
-            if known.intersection(names):
-                return reuse_cards.merge_find(None, assessed)
-            return None
+        unknown = [name for name in names if name not in known]
+        # CHANGED (2026-10-27, check audit): a saved find or extract that
+        # does not pass the check moves into the archive with one flag line
+        # (set_aside), and a find that fails asks the retry question at once
+        # (find_again). A yes runs the find again (paid) in this run. Enter,
+        # another answer and the end of input give the find_failed cards, as
+        # before. Before, a bad saved file stopped the whole run, and a
+        # failed find waited for the start of the next run. Owner,
+        # 2026-10-26: "Stop being so anal". The retry question comes at most
+        # once for each agent in a run, so a find that fails again gives its
+        # cards.
+        error: BaseException | None = None
+        for _round in range(2):
+            try:
+                return the_find()
+            except (questionnaire_extract.SavedFindError,
+                    questionnaire_extract.SavedExtractError) as bad:
+                state.paid_step = None
+                error = bad
+                set_aside(bad)
+            except Exception as failed:  # noqa: BLE001 - D5: unresolved cards, then go on
+                if section_session.gateway_fault(failed) is not None:
+                    raise
+                state.paid_step = None
+                error = failed
+            if not unknown or not find_again(error):
+                break
+            # A failed read keeps its error for the next call (route_read),
+            # so the yes clears it.
+            held.pop("find", None)
+            held.pop("read_error", None)
+        held["find_failed_names"] = set(unknown)
+        if unknown:
+            find_failed(unknown, error,
+                        quiet=bool(held.pop("find_again_asked", False)))
+        if known.intersection(names):
+            return reuse_cards.merge_find(None, assessed)
+        return None
 
     def open_without_proposal(variable: str) -> bool:
         _found, state_record = state_of(variable)
@@ -4953,6 +5390,10 @@ def run_agent(
             if attempt is None or record is None or decided(record) is not None \
                     or _origin(attempt) != code_built.CODE_BUILT:
                 continue
+            # CHANGED (2026-10-27, check audit): the free copy of a changed
+            # result gets its own card (the_card), with its flag and [s].
+            if proposal_review._task_record(attempt).get(CHANGED_RESULT) is True:
+                continue
             if record.next_action in {"acceptance", "execution", "result", "checker"}:
                 if _cannot_run(attempt, column_formats=formats_of(name)) is not None:
                     continue
@@ -5267,10 +5708,25 @@ def run_agent(
         decision stays, and the result is "end"."""
         attempt, state_record = state_of(variable)
         kind = decided(state_record)
-        if attempt is None or (kept is not None and attempt.name != kept) \
-                or kind is None:
+        # CHANGED (2026-10-27, check audit): the reopen is never refused. A
+        # card that changed since the list showed opens as it is now
+        # (EARLIER_GONE). A variable with no card, and a saved card that
+        # does not pass the check of this run, open as an unresolved card
+        # result_changed with the reason and [s] (reopen_changed). Before,
+        # each case refused the reopen, and only --section <agent> --fresh,
+        # which pays every find and fill of the agent again, could change
+        # the card. Owner, 2026-10-26: "Stop being so anal".
+        if attempt is None:
+            return reopen_changed(variable, None, None, restore=restore)
+        if kind is None:
             screen.dim(EARLIER_GONE.format(variable=variable))
-            return "done"
+            try:
+                return "paused" if card_loop(variable) == "paused" else "done"
+            finally:
+                state.attempt = None
+                live.close()
+        if kept is not None and attempt.name != kept:
+            screen.dim(EARLIER_GONE.format(variable=variable))
         source = attempt
         if kind == "skip" and state_record.decision == "skip" \
                 and _origin(attempt) == WAITS_FOR \
@@ -5289,8 +5745,7 @@ def run_agent(
                 ValueError):
             copy_root = None
         if copy_root is None or not (copy_root / "proposal.json").is_file():
-            screen.mark("flag", EARLIER_FAILED.format(variable=variable), whole=True)
-            return "done"
+            return reopen_changed(variable, attempt, kind, restore=restore)
         if proposal_review.stopped_by_person(copy_root):
             # The copy of an Escape stop shows once, as a stop of this run.
             fresh.add(copy_root.name)
@@ -5307,6 +5762,41 @@ def run_agent(
             for child in schema_catalog.AUTOMATIC_AFTER.get(variable, ()):
                 if automatic(child, variable) == "paused":
                     return "end" if restore else "paused"
+            return "done"
+        finally:
+            state.attempt = None
+            live.close()
+
+    def reopen_changed(variable: str, old: Path | None, kind: str | None, *,
+                       restore: bool = False) -> str:
+        """The reopen of a card whose saved card does not pass the check of
+        this run, or of a variable with no card (Added 2026-10-27, check
+        audit). One flag line gives the reason, and the card opens as an
+        unresolved card result_changed with the reason, [s] and [k]. The
+        approved column leaves the store until the new decision. With
+        ``restore``, the end of input names the attempt of before again
+        (keep_before). No model call runs, except an [s] that the person
+        types. Before, the reopen was refused (EARLIER_FAILED). Owner,
+        2026-10-26: "Stop being so anal"."""
+        flag_line(screen, EARLIER_FAILED.format(variable=variable))
+        model = model_attempt_of(old) if old is not None else None
+        try:
+            unresolved(variable, "result_changed",
+                       EARLIER_FAILED_REASON.format(variable=variable),
+                       **({"model_attempt": (model or old).name}
+                          if (model or old) is not None else {}))
+        except (run_common.RunError, section_session.SectionSessionError,
+                proposal_runtime.ProposalRuntimeError,
+                payload_builder.PayloadBuildError, KeyError, ValueError):
+            screen.dim(EARLIER_NO_CARD.format(variable=variable))
+            return "done"
+        store.discard(variable)
+        try:
+            if card_loop(variable) == "paused":
+                if restore and old is not None:
+                    keep_before(variable, old, kind)
+                    return "end"
+                return "paused"
             return "done"
         finally:
             state.attempt = None
@@ -5709,6 +6199,9 @@ def run_agent(
         # to rebuild (decision D8). A custom builder gets no new keyword.
         if build_payload is _load_or_build_payload and state.rebuild is not None:
             options["rebuild"] = state.rebuild
+            # CHANGED (2026-10-27, check audit): the resume question in place
+            # of the stop of decision D8 (ask_midrun).
+            options["ask_resume"] = ask_midrun
         # CHANGED (2026-10-26, cards at the end): the drafts of the earlier
         # agents, in agent order, for a new payload of the phase FILLS. A
         # custom builder gets no new keyword.
@@ -6071,6 +6564,11 @@ def replay_saved(
         pending = waiting
 
 
+# CHANGED (2026-10-27, check audit): the section run has the switch that
+# leaves an unreadable questionnaire PDF out of the manifest. Prep keeps the
+# error (payload_builder._LEAVE_OUT_UNREADABLE). run_agent has no switch of
+# its own, because only this run and survey_run.run call it.
+@payload_builder.leaving_out_unreadable()
 def run(
     survey_dir: Path | str,
     *,
@@ -6129,10 +6627,26 @@ def run(
             for group in selection.groups:
                 if group.prerequisite:
                     screen.dim("Required first: " + ", ".join(group.variables) + ".")
-                result = run_agent(
-                    survey, group.section, screen=screen, state=state,
-                    active_variables=group.variables, confirmation=confirmation,
-                    runner_factory=runner_factory, **injectables)
+                # CHANGED (2026-10-27, check audit): an error inside a
+                # prerequisite agent gives its open variables unresolved
+                # cards (agent_failed), and the run goes on with the next
+                # group. The error of the last group still ends the run, as
+                # before. Owner, 2026-10-26: "Stop being so anal".
+                try:
+                    result = run_agent(
+                        survey, group.section, screen=screen, state=state,
+                        active_variables=group.variables, confirmation=confirmation,
+                        runner_factory=runner_factory, **injectables)
+                except RebuildNotConfirmed:
+                    raise
+                except Exception as error:  # noqa: BLE001 - one prerequisite, then go on
+                    if not group.prerequisite \
+                            or section_session.gateway_fault(error) is not None:
+                        raise
+                    agent_failed(screen, survey, state, group.section, error,
+                                 run=group.section)
+                    result = "done"
+                    continue
                 if result == "paused":
                     break
         else:
@@ -6158,6 +6672,12 @@ def run(
         screen.mark("flag", f"The {section} run was interrupted. Its completed "
                     "work was kept.", whole=True)
         return INTERRUPTED
+    except RebuildNotConfirmed as error:
+        # CHANGED (2026-10-27, check audit): the answer stop of the resume
+        # question during the run (ask_midrun). The question printed its stop
+        # line, and the saved work stays.
+        stop_lines(screen, error)
+        return 0 if error.asked else 1
     except Exception as error:  # the command must never print a false completion
         # CHANGED (2026-10-01, B4a item 2): a gateway error is an
         # interruption, not a failure of the model (decision D6).

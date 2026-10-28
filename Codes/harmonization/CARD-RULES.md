@@ -833,7 +833,8 @@ unless the rule names a card.
    that convesatoin agent can also revise the proposal".
    - A model card is the variable card and the unresolved card of a model
      proposal, or of the reasons no_source, find_failed, fill_failed,
-     fill_stopped, cannot_run and result_changed. The lstatus card is a
+     fill_stopped, cannot_run and result_changed, and the free copy of a
+     changed result (result_changed_copy, 2026-10-27). The lstatus card is a
      model card too, and so is its free copy with the labor-age rule
      (labor_age_rule). CHANGED (2026-10-04, lstatus fix A1): before, the
      lstatus card kept the note. Owner, 2026-10-04: "the spawn agent still
@@ -1040,7 +1041,25 @@ unless the rule names a card.
      one list names each such card with the decision, the run mode and the
      date, and asks "Type a number to reopen a card, or press Enter to go
      on." A reopened card shows with its normal keys, and its new decision
-     replaces the old one. No line of the list is cut.
+     replaces the old one. No line of the list is cut. CHANGED (2026-10-27,
+     check audit): a reopen is never refused. A card that changed since
+     the list showed opens as it is now. A saved card that does not pass
+     the check of this run opens as an unresolved card result_changed with
+     the reason and [s]. Owner, 2026-10-26: "Stop being so anal".
+   - CHANGED (2026-10-27, check audit). An approved result whose new run
+     gives another result gets a free copy of the same proposal (origin
+     result_changed_copy; a proposal that code built keeps code_built).
+     NOTES shows the flag that starts "A new run of the approved
+     <variable> proposal gave another result", and [a] approves the new
+     result with no model call. [s] opens the conversation, as on the model card.
+   - CHANGED (2026-10-27, check audit). A card says before [a] when the
+     export keeps the do-file a draft. NOTES shows a flag when Stata cannot
+     write the construction ("Stata cannot write these routes, so the
+     do-file stays a draft until they change" on the lstatus card), and
+     when a declared input comes later in the pinned GLD template ("The
+     export holds <variable>, so the do-file stays a draft: approved input
+     <later> appears after <variable> in the pinned template; revise the
+     proposal or template before verification"). [a] stays open.
    - CHANGED (2026-10-20, the waiting cards). The key [s] says
      "(billable)" only when [s] can make a model call: a conversation, or
      a note that leads to a fill. The note of a card that code rules

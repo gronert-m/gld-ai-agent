@@ -388,9 +388,15 @@ class ListTests(DocCase):
         paid = mock.Mock(side_effect=AssertionError("paid"))
         with self.assertRaises(qx.SavedFindError) as raised:
             qx.find_or_load(self.root, build, section="GEO", runner_factory=paid)
-        self.assertIn("Delete it to run the find again. It cites a file of "
+        # CHANGED (2026-10-27, check audit): the text no longer says "Delete
+        # it to run the find again.", because the run moves the file into
+        # the archive and asks the retry question (section_run). The error
+        # still names the file and the cause. Owner, 2026-10-26: "Stop being
+        # so anal".
+        self.assertIn(".json. It cites a file of "
                       "Doc/Technical that changed, left the folder, or was left "
                       "out by your answer.", str(raised.exception))
+        self.assertTrue(raised.exception.path.is_file())
         paid.assert_not_called()
 
     def test_the_quote_check_reads_a_cited_technical_page(self):
@@ -483,23 +489,42 @@ class AttachTests(DocCase):
                 self.assertEqual(3, len(opening["documents"]))
                 self.assertIn(SEARCH_TOOL, tools_of(runner))
 
-    def test_a_bad_limit_stops_before_any_request(self):
+    def test_a_bad_limit_gives_a_flag_and_the_default(self):
         # (C) Test 6.
-        build = self.build()
+        # CHANGED (2026-10-27, check audit): a bad value no longer stops the
+        # run. The start check shows one flag line, and the run uses the
+        # default of 25 pages. The test asserted that find_or_load raised
+        # SectionSessionError and that run_start.check returned None with a
+        # fail line. Owner, 2026-10-26: "Stop being so anal", and his rule
+        # "checks flag, never block".
+        self.build()
+        flag = session_limits.ATTACH_FLAG.format(pages=session_limits.ATTACH_MAX_PAGES)
+
+        def start_lines() -> tuple[Any, list[str]]:
+            lines: list[str] = []
+            screen = plan_page.Screen(say=lines.append, ask=lambda _prompt: None)
+            return run_start.check(self.root, screen, None, codes=("GEO",)), lines
+
         for value in ("abc", "-1"):
             with self.subTest(value=value):
                 os.environ[session_limits.ATTACH_ENV] = value
-                paid = mock.Mock(side_effect=AssertionError("paid"))
-                with self.assertRaisesRegex(
-                        section_session.SectionSessionError,
-                        "GLD_ATTACH_MAX_PAGES must be a whole number of 0 or more."):
-                    qx.find_or_load(self.root, build, section="GEO",
-                                    runner_factory=paid)
-                paid.assert_not_called()
-                screen = FakeScreen()
-                self.assertIsNone(run_start.check(self.root, screen, None,
-                                                  codes=("GEO",)))
-                self.assertIn("fail: " + session_limits.ATTACH_ERROR, screen.lines)
+                self.assertEqual(session_limits.ATTACH_MAX_PAGES,
+                                 session_limits.attach_max_pages())
+                self.assertEqual(flag, session_limits.attach_flag())
+                result, lines = start_lines()
+                self.assertIsNotNone(result)
+                self.assertTrue(lines[0].startswith("flag  GLD_ATTACH_MAX_PAGES"))
+                self.assertIn(flag, " ".join(" ".join(line.split()[1:] if number == 0
+                                                      else line.split())
+                                             for number, line in enumerate(lines[:2])))
+                self.assertNotIn("flag  " + run_start.STOPPED, lines)
+        # The other direction: a good value gives no flag.
+        for value in ("12", "0", ""):
+            with self.subTest(value=value):
+                os.environ[session_limits.ATTACH_ENV] = value
+                self.assertIsNone(session_limits.attach_flag())
+                _result, lines = start_lines()
+                self.assertFalse(any("GLD_ATTACH_MAX_PAGES" in line for line in lines))
 
     def test_a_large_pdf_and_a_technical_pdf_are_never_attached(self):
         # (C) Test 6: a 182-page PDF is listed with its page map.

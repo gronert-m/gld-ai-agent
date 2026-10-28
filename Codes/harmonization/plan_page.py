@@ -143,6 +143,11 @@ COPY_LINE = "attached once: {name} is a copy of {kept} ({how})"
 QUESTIONNAIRE_FLAG = ("{count} files and {pages} go to every find. After yes, "
                       "a separate question asks you to confirm them.")
 QUESTIONNAIRE_FLAG_PLAN_ONLY = "{count} files and {pages} go to every find."
+# CHANGED (2026-10-27, check audit): the line of a set of files that an
+# earlier yes holds (run_start.confirmed_day). No question follows the yes.
+QUESTIONNAIRE_CONFIRMED = ("{count} files and {pages} go to every find. You "
+                           "confirmed these files on {day}, so no question "
+                           "follows.")
 QUESTIONNAIRE_NONE = "No questionnaire file: the finds read the data only."
 # CHANGED (2026-10-02, document access): the words of a survey whose
 # questionnaire PDFs are not attached (the attach rule of document_access),
@@ -282,8 +287,13 @@ ASK_FETCH = ("The benchmark fetch question comes, because benchmarks.json holds 
 ASK_EXPORTS = ("One question about the tables in Doc/Technical that look like "
                "data exports comes when the run finds one.")
 ASK_NONE = "No question comes before the cards."
-ASK_RETRY = ("A find that fails runs again at the start of the next run, with "
-             "no question.")
+# CHANGED (2026-10-27, check audit): a find that fails asks at once whether
+# to run it again in this run. It said "A find that fails runs again at the
+# start of the next run, with no question." Owner, 2026-10-26: "Stop being
+# so anal".
+ASK_RETRY = ("A find that fails asks at once whether to run it again (billable, "
+             "Enter skips). A find that still fails runs again at the start of "
+             "the next run, with no question.")
 
 # The words for an assembly step, by the operation that the plan records.
 _STEP_WORDS = {"master": "master", "merge": "merged", "append": "appended"}
@@ -558,6 +568,26 @@ class Screen:
         tail = (", " + detail) if detail else ""
         self.line(f"{word:<6}{text}{tail}", indent)
 
+    def mark_wrapped(self, kind: str, text: str, *, whole: bool = True,
+                     indent: int = 2, width: int = LINE_LIMIT) -> None:
+        """One status line (mark) folded at ``width`` columns. A wrapped
+        line starts under the first letter of the text, in the styled and
+        in the plain form. No word is cut.
+
+        Added (2026-10-27, check audit) for the flag lines of the stops
+        that became flags."""
+        lead = 2 if self.styled else 6
+        room = max(20, width - indent - lead)
+        pieces = textwrap.wrap(str(text), room, break_long_words=False,
+                               break_on_hyphens=False) or [str(text)]
+        self.mark(kind, pieces[0], whole=whole, indent=indent)
+        color = {"done": "g", "flag": "y", "fail": "r"}[kind]
+        for piece in pieces[1:]:
+            shown = self.c(color, piece) if whole else piece
+            # In the plain form line() takes two columns off the indent, as
+            # mark() does, so the text columns agree.
+            self.line(shown, indent + lead)
+
     def blank(self) -> None:
         self.emit("")
 
@@ -776,6 +806,56 @@ def assembly_facts(survey: Path | str) -> dict[str, Any]:
     return facts
 
 
+# CHANGED (2026-10-27, check audit): the words of the readiness flags on the
+# page (PlanPage.readiness). The gates write each reason as a flag into the
+# readiness record, and prep and the run go on. Owner, 2026-10-26: "checks
+# flag, never block".
+READINESS_RULE = "readiness flags"
+READINESS_FROM = ("From the readiness record of {when}. The run goes on with "
+                  "these flags.")
+READINESS_FROM_NO_DAY = ("From the readiness record. The run goes on with these "
+                         "flags.")
+READINESS_UNREAD = ("The readiness record cannot be read, so this page shows no "
+                    "readiness flag. Run harmonization-readiness again to write it.")
+STOP_WORDS = "a stop of harmonization-prep: "
+READINESS_FILE = "readiness_assessment.json"
+# The value of readiness_record for a record that cannot be read.
+READINESS_UNREADABLE: dict[str, Any] = {}
+
+
+def readiness_record(survey: Path | str) -> dict[str, Any] | None:
+    """The readiness record of the survey with its "flags" and "unresolved"
+    as lists of plain strings, READINESS_UNREADABLE for a file that cannot
+    be read, or None when the survey has no record (Added 2026-10-27, check
+    audit). It reads one file and writes nothing."""
+    try:
+        import prep_paths  # noqa: PLC0415 - Codes/readiness
+
+        path = prep_paths.readiness_metadata(survey) / READINESS_FILE
+    except Exception:  # noqa: BLE001 - no Work folder means no record
+        return None
+    if not path.is_file():
+        return None
+    try:
+        import json  # noqa: PLC0415
+
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return READINESS_UNREADABLE
+    if not isinstance(record, dict):
+        return READINESS_UNREADABLE
+
+    def texts(value: Any) -> list[str]:
+        return [" ".join(str(item).split()) for item in value
+                if isinstance(item, str) and item.strip()] \
+            if isinstance(value, list) else []
+
+    when = record.get("assessed_on")
+    return {"flags": texts(record.get("flags")),
+            "unresolved": texts(record.get("unresolved")),
+            "assessed_on": " ".join(str(when).split()) if isinstance(when, str) else None}
+
+
 def _wrapped(text: str, width: int) -> list[str]:
     """The text in lines of at most ``width`` columns, at words. No word is
     cut, so a long name or path stays whole (Added 2026-10-27, from the
@@ -863,6 +943,10 @@ class PlanPage:
             self.questionnaires()
             self.doc_map_lines(mapped)
         self.assembled()
+        # CHANGED (2026-10-27, check audit): the flags of the readiness record
+        # show before the one yes, on the page of a run and of an agent.
+        if self.the_run() or self.section:
+            self.readiness()
 
     def the_run(self) -> bool:
         """True for the page of the whole run: ``whole_run``, or a page with
@@ -1096,10 +1180,13 @@ class PlanPage:
             pass
         try:
             import questionnaire_set  # noqa: PLC0415
+            import run_start  # noqa: PLC0415 - it imports this module
 
-            count = questionnaire_set.read_set(survey).count
-            if count >= 2:
-                held.append(ASK_QUESTIONNAIRES.format(count=count))
+            found = questionnaire_set.read_set(survey)
+            # CHANGED (2026-10-27, check audit): a set that an earlier yes
+            # holds asks nothing (run_start.confirmed_day).
+            if found.count >= 2 and run_start.confirmed_day(survey, found) is None:
+                held.append(ASK_QUESTIONNAIRES.format(count=found.count))
         except Exception:  # noqa: BLE001 - no line for the questionnaires
             pass
         try:
@@ -1523,11 +1610,16 @@ class PlanPage:
 
         s = self.screen
         held = questionnaire_set.read_set(self.tasks.survey)
+        # CHANGED (2026-10-27, check audit): a bad GLD_ATTACH_MAX_PAGES gives
+        # one flag line, and the page uses the default. It gave a fail line,
+        # and the start check stopped the run. Owner, 2026-10-26: "Stop being
+        # so anal".
+        attach = session_limits.attach_flag()
+        if attach is not None:
+            s.blank()
+            s.mark_wrapped("flag", attach)
         view = self._document_view(held)
         if view is None:
-            import session_limits  # noqa: PLC0415
-
-            s.mark("fail", session_limits.ATTACH_ERROR, whole=True)
             view = document_access.PlanView(technical=document_access.technical_count(
                 self.tasks.survey))
         listed = view.listed
@@ -1595,10 +1687,16 @@ class PlanPage:
             s.line((QUESTIONNAIRE_FLAG_LISTED_PLAN_ONLY if listed
                     else QUESTIONNAIRE_FLAG_PLAN_ONLY).format(**words))
             return
-        for piece in textwrap.wrap((QUESTIONNAIRE_FLAG_LISTED if listed
-                                    else QUESTIONNAIRE_FLAG).format(**words),
-                                   LINE_LIMIT - 2):
-            s.line(s.c("y", piece))
+        # CHANGED (2026-10-27, check audit): a set that an earlier yes holds
+        # gets no question after the yes of the page, and the line says so.
+        import run_start  # noqa: PLC0415 - it imports this module
+
+        day = run_start.confirmed_day(self.tasks.survey, held)
+        text = (QUESTIONNAIRE_CONFIRMED.format(day=day, **words) if day is not None
+                else (QUESTIONNAIRE_FLAG_LISTED if listed
+                      else QUESTIONNAIRE_FLAG).format(**words))
+        for piece in textwrap.wrap(text, LINE_LIMIT - 2):
+            s.line(s.c("dim" if day is not None else "y", piece))
 
     def codebooks(self) -> None:
         """The codebooks of a survey with no questionnaire file: one row for
@@ -1744,6 +1842,46 @@ class PlanPage:
                 s.line(text)
         if state == "assembled" and facts["day"]:
             s.dim(f"Prep assembled it on {facts['day']}.")
+
+    # -- the readiness flags (Added 2026-10-27, check audit) -------------
+
+    def readiness(self) -> None:
+        """Each flag of the readiness record, one point each, before the one
+        yes. The record is readiness_assessment.json in
+        Work/harmonization-readiness/metadata (readiness_rule.write_record).
+        The gates write each readiness reason there as a flag, and prep and
+        the run go on, so the page shows what is still open. A stop of prep
+        in the record shows as a point too, with the words STOP_WORDS. A
+        survey with no record, or a record with no flag and no stop, shows
+        nothing. A record that cannot be read shows one flag line. The block
+        reads one file and writes none. Owner, 2026-10-26: "checks flag,
+        never block"."""
+        record = readiness_record(self.tasks.survey)
+        if record is None:
+            return
+        s = self.screen
+        if record is READINESS_UNREADABLE:
+            s.blank()
+            s.mark_wrapped("flag", READINESS_UNREAD)
+            return
+        points = [STOP_WORDS + text for text in record["unresolved"]] \
+            + list(record["flags"])
+        if not points:
+            return
+        s.rule(READINESS_RULE)
+        when = record.get("assessed_on")
+        for piece in _wrapped((READINESS_FROM if when else READINESS_FROM_NO_DAY)
+                              .format(when=when), LINE_LIMIT - 2):
+            s.dim(piece)
+        s.blank()
+        bullet = s.marks["bullet"]
+        lead = len(bullet) + 1
+        items: list[list[str]] = []
+        for text in points:
+            pieces = _wrapped(text, max(20, LINE_LIMIT - 2 - lead))
+            items.append([s.c("c", bullet) + " " + s.c("y", pieces[0])]
+                         + [" " * lead + s.c("y", piece) for piece in pieces[1:]])
+        self._items(items)
 
     # -- the prompt ----------------------------------------------------
 

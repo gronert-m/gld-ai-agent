@@ -7137,6 +7137,11 @@ _CONTENT_REVIEW_WORDS = {
 }
 INVENTORY_CHECK = "classification_inventory"
 WEIGHT_RULE_CHECK = "weight_rule"
+# CHANGED (2026-10-27, check audit): the review of the key check that uses
+# the row key of the payload, because prep gave no confirmed key.
+PERSON_KEY_BASIS = "person_key_basis"
+PERSON_KEY_BASIS_WORDS = ("prep gave no confirmed key, so the key check uses "
+                          "the row key of the payload: ")
 
 
 def content_review_text(finding: Mapping[str, Any],
@@ -7166,6 +7171,12 @@ def content_review_text(finding: Mapping[str, Any],
             return None
         message = _terminal_text(finding.get("message")).strip().rstrip(".")
         return "the construction differs from the weight rule: " + message
+    if check == PERSON_KEY_BASIS:
+        # CHANGED (2026-10-27, check audit): the key check with the row key
+        # of the payload, when prep gave no confirmed key.
+        names = [_terminal_text(name).strip() for name
+                 in metrics.get("key_columns") or [] if isinstance(name, str)]
+        return PERSON_KEY_BASIS_WORDS + ", ".join(name for name in names if name)
     if check not in _CONTENT_REVIEW_WORDS:
         return None
     metric, words = _CONTENT_REVIEW_WORDS[check]
@@ -7194,7 +7205,7 @@ CARD_REVIEW_CHECKS = frozenset({
     "labor_route_coverage", "classification_matches", "weight_rule",
     "paired_interval", "household_size_consistency", "wage_unit_pair",
     "route_reach", "labor_rule", "scope_printed", "limitations",
-    "unmapped_codes", UNMAPPED_STORED, INVENTORY_CHECK,
+    "unmapped_codes", UNMAPPED_STORED, INVENTORY_CHECK, PERSON_KEY_BASIS,
     *_CONTENT_REVIEW_WORDS,
 })
 
@@ -8405,6 +8416,67 @@ def version_notes(screen: plan_page.Screen, pair: VersionPair) -> list[str]:
     return notes
 
 
+# CHANGED (2026-10-27, check audit): the two cases where the export keeps the
+# do-file a draft after [a], said on the card before [a]. The export holds a
+# block with a render note ("approved proposal has no executable Stata
+# block") and each variable that reads it, and a block with a declared
+# dependency on a later block of the pinned template. Both rules stay,
+# because Stata would not make the approved numbers. Before, the person
+# learned of them only at the export. The words of FORWARD_DRAFT after the
+# colon are the line of the export (export_do).
+STATA_DRAFT_ROUTES = ("Stata cannot write these routes, so the do-file stays a "
+                      "draft until they change. The export also holds each "
+                      "variable that reads lstatus.")
+STATA_DRAFT = ("Stata cannot write this construction, so the do-file stays a "
+               "draft until it changes. The export also holds each variable "
+               "that reads {variable}.")
+FORWARD_DRAFT = ("The export holds {variable}, so the do-file stays a draft: "
+                 "approved input {later} appears after {variable} in the pinned "
+                 "template; revise the proposal or template before verification")
+_TEMPLATE_ORDER: dict[str, int] | None = None
+
+
+def _template_order() -> dict[str, int]:
+    """The place of each block in the pinned GLD template, read once. An
+    empty map when the template does not read."""
+    global _TEMPLATE_ORDER
+    if _TEMPLATE_ORDER is None:
+        try:
+            try:
+                from . import template_adapter  # noqa: PLC0415
+            except ImportError:
+                import template_adapter  # noqa: PLC0415
+            blocks = template_adapter.Template.from_path().blocks
+            _TEMPLATE_ORDER = {name: index for index, name in enumerate(blocks)}
+        except Exception:  # noqa: BLE001 - the card shows no order line
+            _TEMPLATE_ORDER = {}
+    return _TEMPLATE_ORDER
+
+
+def draft_notes(variable: str, proposal: Mapping[str, Any],
+                result: Mapping[str, Any] | None) -> list[FlagNote]:
+    """The NOTES flags of a result that the export keeps out of the
+    do-file: a render note (STATA_DRAFT_ROUTES for lstatus, else
+    STATA_DRAFT), and a declared dependency on a later block of the pinned
+    template (FORWARD_DRAFT, the rule of
+    export_do._defer_reverse_template_dependencies). Added (2026-10-27,
+    check audit). Names only, never a value."""
+    notes: list[FlagNote] = []
+    render_note = result.get("render_note") if isinstance(result, Mapping) else None
+    if isinstance(render_note, str) and render_note.strip():
+        notes.append(FlagNote(STATA_DRAFT_ROUTES if variable == VARIABLE
+                              else STATA_DRAFT.format(variable=variable)))
+    order = _template_order()
+    found = proposal.get("dependencies") if isinstance(proposal, Mapping) else None
+    later = next((name for name in (found if isinstance(found, list) else [])
+                  if isinstance(name, str)
+                  and order.get(name, -1) > order.get(variable, -1)), None) \
+        if order else None
+    if later is not None:
+        notes.append(FlagNote(FORWARD_DRAFT.format(variable=variable, later=later)))
+    return notes
+
+
 def _render_variable_review(screen: plan_page.Screen, root: Path,
                             variable: str, pair: VersionPair | None = None) -> None:
     """Print the review card of one checked result of another variable.
@@ -8473,6 +8545,9 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     render_note = result.get("render_note")
     if isinstance(render_note, str) and render_note.strip():
         notes = ["Stata: " + _terminal_text(render_note).strip()] + notes
+    # CHANGED (2026-10-27, check audit): the flags of a result that the
+    # export keeps out of the do-file (draft_notes), before [a].
+    notes = draft_notes(variable, proposal, result) + notes
     basis = _terminal_text(task.get("basis")).strip() \
         if by_code or reused else ""
     if basis:
@@ -8497,8 +8572,10 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     # both", B2 plan, section 4.2).
     # CHANGED (2026-10-20, the derivation fallback): and the flag of the
     # copy of the agent's proposal when code could not derive the variable.
+    # CHANGED (2026-10-27, check audit): and the flag of the free copy of a
+    # changed result (FLAGGED_ORIGINS).
     flag = (_terminal_text(task.get("flag")).strip()
-            if by_code or task.get("origin") == DERIVE_REFUSED else "")
+            if by_code or task.get("origin") in FLAGGED_ORIGINS else "")
     if flag:
         notes = [FlagNote(flag)] + notes
     # CHANGED (2026-10-04, build D2b): the basis of the version of the pair.
@@ -8580,6 +8657,14 @@ REUSED = "reused"
 # proposal shows the flag of task.json in NOTES; the unresolved card of the
 # same origin gives the reason as its LOGIC line.
 DERIVE_REFUSED = "derive_refused"
+# CHANGED (2026-10-27, check audit): the origin of the free copy of an
+# approved model proposal whose new run gave another result
+# (section_run.changed_copy). Its NOTES flag comes from task.json, and [a]
+# approves the new result. Before, the card was the unresolved card
+# result_changed. Owner, 2026-10-26: "Stop being so anal".
+RESULT_CHANGED_COPY = "result_changed_copy"
+# The origins whose task.json flag shows in NOTES on a card of a proposal.
+FLAGGED_ORIGINS = frozenset({DERIVE_REFUSED, RESULT_CHANGED_COPY})
 
 
 def reused_line(task: Mapping[str, Any]) -> str | None:
@@ -9023,6 +9108,11 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str,
         # CHANGED (2026-09-29, check cleanup): the Stata template could not
         # write this proposal. The numbers come from the Python executor.
         notes = ["Stata: " + _terminal_text(render_note).strip()] + notes
+    # CHANGED (2026-10-27, check audit): the flags of a result that the
+    # export keeps out of the do-file (draft_notes): Stata cannot write
+    # these routes, or a declared input comes later in the template. They
+    # show before [a].
+    notes = draft_notes(variable, proposal, result) + notes
     # CHANGED (2026-10-04, lstatus fix A1, F4): the message of the person
     # that the conversation followed, cut to one line (_render_variable_review
     # has the same line).
@@ -9033,6 +9123,12 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str,
              if task.get("agent") == CONVERSATION_AGENT else "")
     if asked:
         notes = [SET_BY_YOU + asked] + notes
+    # CHANGED (2026-10-27, check audit): the flag of the free copy of a
+    # changed result (FLAGGED_ORIGINS), as on the card of another variable.
+    flag = (_terminal_text(task.get("flag")).strip()
+            if task.get("origin") in FLAGGED_ORIGINS else "")
+    if flag:
+        notes = [FlagNote(flag)] + notes
     # CHANGED (2026-10-27, do-file notes): the do-file notes of lstatus come
     # last, as on every card.
     notes = notes + do_file_note_lines(root)

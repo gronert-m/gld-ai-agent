@@ -545,13 +545,71 @@ class TheResumeTests(JobRunCase):
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
         # CHANGED (2026-10-02, card titles): "lstatus" was "labor status".
+        # CHANGED (2026-10-27, check audit): the changed lstatus result gets a
+        # free copy of the same proposal (origin result_changed_copy) with one
+        # NOTES flag, so its card is a normal card that [a] can approve with
+        # no model call. A skipped normal card shows again at the end of the
+        # run, so lstatus shows twice. The test asserted the unresolved card
+        # result_changed ("the approved result changed") and five cards.
+        # Owner, 2026-10-26: "Stop being so anal". The dependents still wait,
+        # and no request runs.
         self.assertEqual(["lstatus", "icls_v", "firmsize_l", "firmsize_u",
-                          "whours"], boxes(lines))
-        self.assertIn("the approved result changed", text)
-        self.assertEqual("result_changed", self.record("lstatus", "task.json")["origin"])
+                          "whours", "lstatus"], boxes(lines))
+        flat = " ".join(text.split())
+        self.assertIn(section_run.RESULT_CHANGED_FLAG.format(variable="lstatus"), flat)
+        self.assertNotIn("Unresolved: approval is unavailable", text.split("lstatus >")[0])
+        task = self.record("lstatus", "task.json")
+        self.assertEqual("result_changed_copy", task["origin"])
+        self.assertTrue(task["copied_from"])
         for variable in ("icls_v", "firmsize_l", "firmsize_u", "whours"):
             task = self.record(variable, "task.json")
             self.assertEqual("waits_for", task["origin"], variable)
+        self.assertIn("0 requests", text)
+
+    def test_a_copy_that_the_check_refuses_keeps_the_unresolved_card(self):
+        # Added (2026-10-27, check audit): the guard next to the free copy.
+        # A copy that the check of the proposal refuses gives the unresolved
+        # card result_changed, as before, so no result that the check
+        # refuses reaches a card with [a].
+        code, lines, _held = self.run_all(self.script(), *run_answers())
+        self.assertEqual(0, code, "\n".join(lines))
+        real = approved_columns.replay
+
+        def changed(survey, payload, attempt, **options):
+            values, revision = real(survey, payload, attempt, **options)
+            if Path(attempt).parent.parent.name == "lstatus":
+                return values, SHA
+            return values, revision
+
+        with mock.patch.object(approved_columns, "replay", side_effect=changed), \
+                mock.patch.object(section_run, "_copied_attempt",
+                                  side_effect=ValueError("invented refusal")):
+            code, lines, _held = self.run_all(None, *(["k"] * 5))
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual("result_changed", self.record("lstatus", "task.json")["origin"])
+        self.assertIn("the approved result changed", text)
+
+    def test_a_changed_replay_can_be_approved_with_no_model_call(self):
+        # Added (2026-10-27, check audit): [a] on the free copy approves the
+        # new result, the store gets it, and no request runs.
+        code, lines, _held = self.run_all(self.script(), *run_answers())
+        self.assertEqual(0, code, "\n".join(lines))
+        real = approved_columns.replay
+
+        def changed(survey, payload, attempt, **options):
+            values, revision = real(survey, payload, attempt, **options)
+            if Path(attempt).parent.parent.name == "lstatus":
+                return values, SHA
+            return values, revision
+
+        with mock.patch.object(approved_columns, "replay", side_effect=changed):
+            code, lines, _held = self.run_all(None, "a", *(["k"] * 8))
+        text = "\n".join(lines)
+        self.assertEqual("lstatus", boxes(lines)[0], text)
+        self.assertIn("lstatus approved", text)
+        self.assertEqual("result_changed_copy", self.record("lstatus", "task.json")["origin"])
+        self.assertTrue((self.attempt("lstatus") / proposal_review.APPROVAL_RECORD).is_file())
         self.assertIn("0 requests", text)
 
     def test_a_stale_approval_is_counted_and_not_reopened(self):
