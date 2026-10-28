@@ -1365,12 +1365,15 @@ def definitions(variable, value):
         # (2026-10-04: "lstatus keeps its schema; its fix waits for the
         # lstatus review." Option B is that fix.)
         result['data_step'] = obj({
+            # CHANGED (2026-10-27, check audit): the two descriptions say why
+            # to bind the question. A step with no matched binding gets a flag
+            # on the card. It was refused.
             'question': {**TEXT, 'description': (
-                'The question id that the step explains. It needs a matched '
-                'binding.')},
+                'The question id that the step explains. Bind it, so that code '
+                'can count the step.')},
             'given': {**TEXT, 'description': (
-                'The question id of the filter before it. It needs a matched '
-                'binding.')},
+                'The question id of the filter before it. Bind it, so that code '
+                'can count the step.')},
             'asked_if': {**arr(SCALAR, 1, uniqueItems=True), 'description': (
                 'The stored codes of the given column after which the question '
                 'is asked. Use skip_pattern to see who answered.')},
@@ -2471,7 +2474,13 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
         'status':{'enum':['proposed','partial','unresolved']},
         'scope':obj({'row_unit':{'enum':['person','person_period','household','survey']},'applies_if':ref('condition'),
                      'reference_period':{'type':['string','null']}}),
-        'dependencies':{**refs(), 'description':"GLD outputs actually referenced by this proposal's conditions or expressions."},
+        # CHANGED (2026-10-27, check audit): dependencies is optional. The
+        # runtime writes the list from the proposal (proposal_transport.
+        # _derive_dependencies), as the fill prompt says, so a submission that
+        # leaves it out is no longer refused.
+        'dependencies':{**refs(), 'description':("GLD outputs actually referenced by this "
+                                                 "proposal's conditions or expressions. The "
+                                                 "runtime fills this field from the proposal.")},
         'dependency_revisions':{
             'type':'object',
             'propertyNames':TEXT,
@@ -2495,7 +2504,8 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
         'preserve_and_compare':preserve_and_compare,
         'limitations':arr(obj({'affected_refs':refs(),'issue':TEXT,'needed_evidence':TEXT}))
     }
-    output=obj(output_properties)
+    output=obj(output_properties,
+               required=[name for name in output_properties if name!='dependencies'])
     guards={k:copy.deepcopy(contract[k]) for k in ('type','required','properties','allOf')}
     output.update({'$schema':DRAFT,'$id':'urn:gld:output:' + variable + ':' + PROPOSAL_SCHEMA_VERSION,
         'title':'GLD '+variable+' agent output',
@@ -2639,6 +2649,13 @@ _DEPENDENCY_RULE = 'Proposal dependencies must be exactly the referenced GLD out
 # it in NOTES.
 ZERO_NOT_QUOTED_FLAG = ('Code 0 of {column} is a documented missing code, but '
                         'no cited document quotes it.')
+# CHANGED (2026-10-27, check audit): the needed_evidence of the limitations
+# that the fill flags write (proposal_transport._record_fill_flags): the
+# route flags and the flag of a proposal that cites no question. They were
+# refusals of the fill. The card shows each such limitation as a flag in
+# NOTES (proposal_review._note_lines). Owner, 2026-10-17: "checks flag,
+# never block".
+FILL_FLAG_EVIDENCE = 'A person checks this flag on the card.'
 
 
 # ---------------------------------------------------------------------------
@@ -2940,7 +2957,9 @@ def _validate_references(proposal, available_columns, output_schema, _refuse,
     evidence=unique(proposal['evidence'],path=('evidence',))
     questions=unique(proposal.get('questions',[]),path=('questions',))
     question_index={item['id']:index for index,item in enumerate(proposal.get('questions',[]))}
-    dependency_list=proposal['dependencies']
+    # CHANGED (2026-10-27, check audit): dependencies is optional in the
+    # output schema. A proposal with no list has no dependency.
+    dependency_list=proposal.get('dependencies',[])
     declared_dependencies=set(dependency_list)
     known_dependencies=set().union(*(set(values) for values in catalog_scopes().values()))
     unknown_dependencies=[index for index,name in enumerate(dependency_list)
@@ -3166,6 +3185,15 @@ def _validate_references(proposal, available_columns, output_schema, _refuse,
         # chain from the data. Each step names two questions with a matched
         # binding, so code can count it, and gives asked_if or no_skip. A
         # route with the chain source data has steps; another route has none.
+        # CHANGED (2026-10-27, check audit): the refusals "A data step names
+        # a question with no matched binding" and "A data step needs
+        # asked_if or no_skip" are gone. A data step changes no value,
+        # because the executor and the template never read it. The card
+        # shows the counts of the step with a flag: "no column of a question
+        # is in the data", or the people who answered anyway above the limit
+        # (proposal_review.chain_step_lines). Owner, 2026-10-17: "checks
+        # flag, never block". The binding rule of a data condition (a route
+        # when) stays, because the do-file must run it.
         steps=route.get('data_steps') or []
         data_chain=route.get('chain_source')=='data'
         if data_chain and not steps:
@@ -3180,16 +3208,9 @@ def _validate_references(proposal, available_columns, output_schema, _refuse,
             unknown=[qid for qid in named if qid not in questions]
             if unknown:
                 _refuse('A data step names an unknown question',[at,('questions',)],unknown)
-            unbound=[qid for qid in named if qid not in bindings
-                     or bindings[qid]['status']!='matched']
-            if unbound:
-                _refuse('A data step names a question with no matched binding',
-                        [at,('bindings',)],unbound)
             if step['question']==step['given']:
                 _refuse('A data step needs two different questions',[at+('given',)],
                         [step['given']])
-            if step.get('no_skip') is not True and not step.get('asked_if'):
-                _refuse('A data step needs asked_if or no_skip',[at])
     # CHANGED (2026-10-01, B4b item 17, CHECKER K1): the interval block runs
     # only for an imputation with no operation. band_midpoint has the
     # strategy imputation and no intervals, so the block raised KeyError

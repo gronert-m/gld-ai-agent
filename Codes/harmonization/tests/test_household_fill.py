@@ -420,7 +420,7 @@ class CheckerTests(unittest.TestCase):
                 self.assertEqual("pass", check(proposal, before, outside=outside)[
                     "mapping"][0]["status"])
 
-    def test_the_filled_unmapped_member_passes_the_replay_and_fails_coverage(self):
+    def test_the_filled_unmapped_member_passes_the_replay_and_gets_the_coverage_review(self):
         # CHANGED (2026-10-02, lighter checks, verifier round 2): the test
         # runs on both paths (added path). The trusted in-process executor
         # gets no mapping replay, and an outside executor (context key
@@ -432,7 +432,10 @@ class CheckerTests(unittest.TestCase):
                 self.assertEqual("pass", found["mapping"][0]["status"])
                 self.assertEqual(1, found["unmapped_codes"][0]["metrics"]["affected_rows"])
                 coverage = found["geography_code_coverage"][0]
-                self.assertEqual("fail", coverage["status"])
+                # CHANGED (2026-10-27, check audit): review with the count;
+                # it was "fail" (item CF-01, owner: "checks flag, never
+                # block").
+                self.assertEqual("review", coverage["status"])
                 self.assertEqual(1, coverage["metrics"]["affected_rows"])
 
     def test_an_absent_key_column_blocks_the_mapping_check(self):

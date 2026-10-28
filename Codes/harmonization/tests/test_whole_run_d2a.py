@@ -171,29 +171,28 @@ class WholeRunD2aTests(unittest.TestCase):
         self.assertEqual(["accepted"] * 3,
                          [reply["status"] for reply in self.job_fill_replies()])
 
-    def test_one_question_refuses_the_routes_of_the_three(self):
+    # CHANGED (2026-10-27, check audit): the test asserted that the routes of
+    # a "one question" variable are refused with one line, that the card is
+    # unresolved and that no reply is accepted. The rule gives a flag now
+    # (item PC-10, owner: "checks flag, never block"): each fill is accepted,
+    # the card shows the line as a flag in NOTES, and [a] approves it.
+    def test_one_question_flags_the_routes_of_the_three(self):
         # Added when D2a moved onto acc6d2e. The find marks the three "one
-        # question", and the fill sends routes: each is refused with one
-        # line, and its card has no proposal to approve.
+        # question", and the fill sends routes.
         self.script = d2a.D2aScript(kinds={name: d2a.ONE for name in LABOR})
         code, text, _asked = self.run_all()
         self.assertEqual(0, code, text)
         replies = self.job_fill_replies()
+        self.assertEqual({"accepted"}, {reply["status"] for reply in replies})
         for variable in LABOR:
             with self.subTest(variable=variable):
-                line = (f"The find marked {variable} as one question, so routes "
-                        "are refused. Use a copy, a recode or a fixed value.")
-                refused = [reply for reply in replies
-                           if line in str(reply.get("detail"))]
-                self.assertEqual(1, len(refused), replies)
-                self.assertEqual(("repair_required", ["/construction/strategy"]),
-                                 (refused[0]["status"], refused[0]["locations"]))
-                card = self.card(text, variable)
-                self.assertIn("proposal: unresolved", card)
-                self.assertIn(line, " ".join(card.split()))
+                line = (f"The find marked {variable} as one question, but the "
+                        "proposal uses routes.")
+                card = " ".join(self.card(text, variable).split())
+                self.assertNotIn("proposal: unresolved", card)
+                self.assertIn(line, card)
                 self.assertNotIn("built from", card)
-                self.assertNotIn(f"{variable} approved", text)
-        self.assertNotIn("accepted", [reply["status"] for reply in replies])
+                self.assertIn(f"{variable} approved", text)
 
     def test_a_one_question_variable_gets_a_recode(self):
         # Added when D2a moved onto acc6d2e. underemployment is "one
@@ -242,21 +241,29 @@ class WholeRunD2aTests(unittest.TestCase):
                                     for opening in openings])
         return code, text
 
-    def test_with_no_questionnaire_a_printed_chain_is_refused(self):
+    # CHANGED (2026-10-27, check audit): the test asserted that the fill
+    # refuses a printed chain when no document prints a skip rule, and that
+    # the two cards are unresolved. The rule gives a flag now (item PC-03,
+    # owner: "checks flag, never block"): the three fills are accepted, and
+    # the two cards show the flag. underemployment has no step, so its card
+    # has no such flag.
+    def test_with_no_questionnaire_a_printed_chain_gets_a_flag(self):
         # Added when D2a moved onto acc6d2e. The other direction: the routes
         # of potential_lf and nlfreason have steps and a printed chain, but
-        # no document prints a skip rule, so the fill refuses them.
-        # underemployment reads U1 alone, so its routes have no step and pass.
+        # no document prints a skip rule.
         code, text = self.run_with_no_rule()
         self.assertEqual(0, code, text)
         replies = self.job_fill_replies()
-        self.assertEqual(["accepted", "repair_required", "repair_required"],
-                         sorted(reply["status"] for reply in replies))
+        self.assertEqual(["accepted"] * 3, sorted(reply["status"] for reply in replies))
         for variable in ("potential_lf", "nlfreason"):
             with self.subTest(variable=variable):
                 card = " ".join(self.card(text, variable).split())
-                self.assertIn("proposal: unresolved", card)
+                self.assertNotIn("proposal: unresolved", card)
                 self.assertIn("the documents print no skip rule", card)
+                self.assertIn("but the chain of the route comes from the "
+                              "questionnaire", card)
+        self.assertNotIn("the documents print no skip rule",
+                         " ".join(self.card(text, "underemployment").split()))
         self.assertIn("underemployment approved", text)
 
     def test_with_no_questionnaire_the_chain_comes_from_the_data(self):

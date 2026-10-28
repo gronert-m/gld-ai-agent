@@ -213,7 +213,11 @@ class TheRuleTests(unittest.TestCase):
 
 
 class TheBlankPartCheckTests(unittest.TestCase):
-    """The check blank_part: a code that needs a blank answer fails."""
+    """The check blank_part: a code that needs a blank answer gives review
+    with its count.
+
+    CHANGED (2026-10-27, check audit): it gave fail, and the tests asserted
+    "fail" (item CF-07, owner: "checks flag, never block")."""
 
     def run_check(self, variable, proposal, rows):
         columns, approved, _expected = rows
@@ -231,20 +235,20 @@ class TheBlankPartCheckTests(unittest.TestCase):
                                                found["blank_part"]["metrics"]
                                                ["affected_rows"]))
 
-    def test_a_route_that_reads_a_blank_answer_fails(self):
+    def test_a_route_that_reads_a_blank_answer_gives_a_review(self):
         values, found = self.run_check(
             "potential_lf", lf.potential_lf_routes(blank_reads=True),
             lf.potential_lf_rows())
         # Row 4 searched and has a blank availability: P2 ne Yes gives 1.
         self.assertEqual(1, values[4])
-        self.assertEqual(("fail", 1), (found["blank_part"]["status"],
+        self.assertEqual(("review", 1), (found["blank_part"]["status"],
                                        found["blank_part"]["metrics"]["affected_rows"]))
         values, found = self.run_check(
             "underemployment", lf.underemployment_routes(blank_reads=True),
             lf.underemployment_rows())
         # Rows 3 (blank) and 4 (code 9) get 0 from U1 ne Yes.
         self.assertEqual([0, 0], values[3:5])
-        self.assertEqual(("fail", 2), (found["blank_part"]["status"],
+        self.assertEqual(("review", 2), (found["blank_part"]["status"],
                                        found["blank_part"]["metrics"]["affected_rows"]))
 
     def test_nlfreason_reads_a_blank_reason_on_purpose(self):
@@ -384,13 +388,19 @@ class TheCardTests(LaborCase):
         self.assertIn("* routes  4 from 2 questions (P1, P2)", text)
         self.assertIn("Ready for your decision", text)
 
-    def test_a_blank_part_blocks_the_card(self):
+    # CHANGED (2026-10-27, check audit): the test asserted "Approval is
+    # unavailable for this result" and the fail line of blank_part. The
+    # check gives review (item CF-07, owner: "checks flag, never block"),
+    # so the card is ready for a decision and shows one flag line with the
+    # count.
+    def test_a_blank_part_flags_the_card(self):
         root = self.labor_attempt(lf.potential_lf_routes(blank_reads=True),
                                   lf.potential_lf_rows())
         text = "\n".join(self.card(root))
-        self.assertIn("Approval is unavailable for this result", text)
-        self.assertIn("blank part: A code needs a blank answer, and a blank answer "
-                      "gives no code (the owner's rule).", text)
+        self.assertNotIn("Approval is unavailable for this result", text)
+        self.assertIn("Ready for your decision", text)
+        self.assertIn("a code that needs a blank answer: 1 person",
+                      " ".join(text.split()))
 
     def test_the_underemployment_and_nlfreason_cards(self):
         root = self.labor_attempt(lf.underemployment_routes(),

@@ -5141,6 +5141,13 @@ def _note_lines(proposal: Mapping[str, Any],
     for item in proposal.get("limitations") or []:
         if isinstance(item, Mapping):
             issue = _terminal_text(item.get("issue")).strip()
+            # CHANGED (2026-10-27, check audit): a flag of the fill (the
+            # route flags and the flag of a proposal that cites no question,
+            # proposal_transport._record_fill_flags) is one note with the
+            # flag mark. These were refusals of the fill.
+            if issue and item.get("needed_evidence") == schema_catalog.FILL_FLAG_EVIDENCE:
+                lines.append(FlagNote(issue))
+                continue
             if issue and files \
                     and item.get("needed_evidence") == source_labels.FLAG_EVIDENCE:
                 for document, name in files.items():
@@ -7045,7 +7052,14 @@ def check_flag_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
 
     CHANGED (2026-10-09, the lstatus group): a review of one of the three
     universe checks gives "2 people outside employment have a value
-    (lstatus is not 1 or is blank)", wrapped at words."""
+    (lstatus is not 1 or is blank)", wrapped at words.
+
+    CHANGED (2026-10-27, check audit): a review of a content check that
+    gave fail before gives its words and count (content_review_text), for
+    example "no head, or more than one head: 3 households". The review of
+    classification_inventory names the columns, and the review of a weight
+    construction that differs from the weight rule names the construction
+    of the rule. The card hid these reviews before."""
     report = checker.get("report") if isinstance(checker, Mapping) else None
     lines: list[str] = []
     for finding in (report if isinstance(report, Mapping) else {}).get(
@@ -7055,7 +7069,13 @@ def check_flag_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         metrics = finding.get("metrics")
         count = _count(metrics.get("affected_rows")) if isinstance(metrics, Mapping) else 0
         check = finding.get("check")
-        if not count or check in shown:
+        if check in shown:
+            continue
+        text = content_review_text(finding, proposal)
+        if text is not None:
+            lines += flag_fold(screen, "flag", text, LINE_LIMIT - CARD_LABEL - 8)
+            continue
+        if not count:
             continue
         if check == "universe":
             lines.append(_flagged(screen, "flag",
@@ -7083,18 +7103,99 @@ def check_flag_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     return lines
 
 
+# CHANGED (2026-10-27, check audit): the words of the flag line of each
+# content check that gave fail and refused [a], with the metric of its count.
+# Each check gives review now, and [a] stays open. Owner, 2026-10-17:
+# "checks flag, never block". original_industry_zero gave review since the
+# first round of the audit, but the card did not show it. A line gives the
+# count and names, never a value. {source} is the source column of the
+# finding, and {documented} is the documented value of a survey constant.
+_CONTENT_REVIEW_WORDS = {
+    "geography_code_coverage": (
+        "affected_rows", "a stored code of {source} that the recode does not map"),
+    "blank_part": ("affected_rows", "a code that needs a blank answer"),
+    "labor_age_universe": (
+        "affected_rows", "a labor status below minlaborage or with a blank age"),
+    "employment_priority": (
+        "affected_rows", "confirmed work, but the status is not employed"),
+    "unknown_labor_routes": (
+        "affected_rows", "unemployed or outside the labor force, but a route "
+        "of work or of job search is unknown"),
+    "household_identifiers": ("affected_rows", "a blank household or period id"),
+    "hhid_household": (
+        "affected_rows", "two hhid values in one household, or one hhid in "
+        "two households"),
+    "identifier_blank": ("affected_rows", "a blank identifier"),
+    "pid_unique": ("affected_rows", "a pid that repeats"),
+    "person_key": ("affected_rows", "a person key that is incomplete or repeats"),
+    "metadata_value": ("affected_rows", "differs from the documented value {documented}"),
+    "original_industry_zero": (
+        "affected_rows", "a zero code that the result loses or changes"),
+    "household_heads": ("affected_households", "no head, or more than one head"),
+    "household_size_consistency": (
+        "affected_households", "two or more sizes in one household"),
+}
+INVENTORY_CHECK = "classification_inventory"
+WEIGHT_RULE_CHECK = "weight_rule"
+
+
+def content_review_text(finding: Mapping[str, Any],
+                        proposal: Mapping[str, Any]) -> str | None:
+    """The text of the flag line of one review finding of a content check
+    (_CONTENT_REVIEW_WORDS, classification_inventory and a weight_rule with
+    the metric ``differs``), or None for another finding or a count of 0.
+
+    Added (2026-10-27, check audit). For example "a blank identifier: 2
+    people", "no head, or more than one head: 3 households", "the
+    candidates leave out columns of the find: ind2, ind3" and "the
+    construction differs from the weight rule: wgt is an annual weight:
+    weight is a copy of wgt"."""
+    if not isinstance(finding, Mapping) or finding.get("status") != "review":
+        return None
+    metrics = finding.get("metrics")
+    metrics = metrics if isinstance(metrics, Mapping) else {}
+    check = finding.get("check")
+    if check == INVENTORY_CHECK:
+        names = [_terminal_text(name).strip() for name
+                 in metrics.get("missing_candidates") or [] if isinstance(name, str)]
+        names = [name for name in names if name]
+        return ("the candidates leave out columns of the find: " + ", ".join(names)
+                if names else None)
+    if check == WEIGHT_RULE_CHECK:
+        if metrics.get("differs") is not True:
+            return None
+        message = _terminal_text(finding.get("message")).strip().rstrip(".")
+        return "the construction differs from the weight rule: " + message
+    if check not in _CONTENT_REVIEW_WORDS:
+        return None
+    metric, words = _CONTENT_REVIEW_WORDS[check]
+    count = _count(metrics.get(metric))
+    if not count:
+        return None
+    words = words.format(
+        source=_terminal_text(metrics.get("source") or "the source column").strip(),
+        documented=_scalar_text(metrics.get("documented")))
+    if metric == "affected_households":
+        return f"{words}: {count:,} household{'' if count == 1 else 's'}"
+    return f"{words}: {_people(count, proposal)}"
+
+
 # CHANGED (2026-10-27, the card agent marks): the review findings that the
 # card shows by their check name (check_flag_lines, domain_flag_lines, the
 # NUMBERS, LOGIC and NOTES lines). card_findings gives the talk only the
 # findings that the card shows. A finding with fail or blocked always shows
 # (blocking_lines).
 UNMAPPED_STORED = "unmapped_stored_codes"
+# CHANGED (2026-10-27, check audit): the content checks of
+# _CONTENT_REVIEW_WORDS and classification_inventory, because the card shows
+# their review lines now (content_review_text).
 CARD_REVIEW_CHECKS = frozenset({
     "universe", "type_domain", "provided_comparison", "eligible_coverage",
     "labor_route_coverage", "classification_matches", "weight_rule",
     "paired_interval", "household_size_consistency", "wage_unit_pair",
     "route_reach", "labor_rule", "scope_printed", "limitations",
-    "unmapped_codes", UNMAPPED_STORED,
+    "unmapped_codes", UNMAPPED_STORED, INVENTORY_CHECK,
+    *_CONTENT_REVIEW_WORDS,
 })
 
 
@@ -7494,6 +7595,11 @@ def chain_step_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         return route_chain._bound_column(proposal, key) or number(key)
 
     room = LINE_LIMIT - CARD_LABEL - 4
+    # CHANGED (2026-10-27, check audit): a step above the answered-anyway
+    # limit was a refusal of the fill. The card flags it now, and a step that
+    # only routes of the person give has the same line with no flag mark.
+    # Owner, 2026-10-26: "Don't add a check on what I'm saying."
+    marked = schema_catalog.person_parts(dict(proposal))
     lines = ["steps of the chain"]
     shown: dict[tuple, list[int]] = {}
     held: dict[tuple, tuple[Mapping[str, Any], Mapping[str, Any] | None]] = {}
@@ -7512,9 +7618,16 @@ def chain_step_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         data_count += 1
         on = ", ".join(str(item) for item in numbers)
         where = f"route{'' if len(numbers) == 1 else 's'} {on}"
+        directed = bool(marked) and all(schema_catalog.directed(
+            marked, f"/construction/routes/{route - 1}") for route in numbers)
         if step.get("no_skip") is True:
             head = (f"{number(step.get('question'))} is asked whatever "
                     f"{number(step.get('given'))} (no skip; from the data; {where})")
+        elif not step.get("asked_if"):
+            # CHANGED (2026-10-27, check audit): a step with no asked_if and
+            # no no_skip was refused. Its count names every answer outside.
+            head = (f"{number(step.get('question'))}: the step names no answer "
+                    f"of {number(step.get('given'))} (from the data; {where})")
         else:
             head = (f"{number(step.get('question'))} is asked if "
                     + _codes_words(column(step.get("given")), step.get("asked_if") or [])
@@ -7541,7 +7654,11 @@ def chain_step_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
             outside = _count(record.get("outside_rows"))
             anyway = _count(record.get("answered_anyway"))
             share = round(100.0 * anyway / outside, 1) if outside else 0.0
-            if record.get("status") == "above":
+            if record.get("status") == "above" and directed:
+                lines += ["  " + piece for piece in _fold(
+                    f"answered anyway: {anyway:,} of the {outside:,} people outside "
+                    f"the condition ({share:.1f}%)", room - 2)]
+            elif record.get("status") == "above":
                 text = (f"{anyway:,} of the {outside:,} people outside the condition "
                         f"answered ({share:.1f}%), above "
                         f"{route_chain.ANSWERED_ANYWAY_LIMIT:g}%")
@@ -8271,6 +8388,20 @@ def version_notes(screen: plan_page.Screen, pair: VersionPair) -> list[str]:
     if not pair.decided_with_partner:
         notes.append(FlagNote(f"{pair.variable}: approval is unavailable for its "
                               "result; it keeps its own card"))
+        return notes
+    # CHANGED (2026-10-27, check audit): the review of a version that differs
+    # from its documented value (metadata_value) is one flag. It gave fail,
+    # and the version kept its own card. Owner, 2026-10-17: "checks flag,
+    # never block".
+    try:
+        proposal, _result, checker = _display_records(_attempt_root(pair.attempt))
+    except (ProposalReviewError, OSError, ValueError):
+        return notes
+    report = checker.get("report") if isinstance(checker, Mapping) else None
+    for finding in (report if isinstance(report, Mapping) else {}).get("findings") or []:
+        text = content_review_text(finding, proposal)
+        if text is not None:
+            notes.append(FlagNote(f"{pair.variable}: {text}"))
     return notes
 
 

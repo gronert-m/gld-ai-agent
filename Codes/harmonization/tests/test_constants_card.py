@@ -215,34 +215,35 @@ class TheConstantsCardTests(ConstantsCase):
         # The rerun reuses the code attempts and the find: no request.
         self.assertEqual([], script.sessions)
 
-    def test_a_failed_member_makes_a_unavailable(self):
-        # A wrong trusted value for year makes metadata_value fail for year.
+    # CHANGED (2026-10-27, check audit): the test asserted that a member whose
+    # metadata_value fails makes [a] unavailable ("FAIL year: metadata value"
+    # under the verdict and "A fail result cannot be approved."), and that
+    # every member is skipped. metadata_value gives review now (item CF-11,
+    # owner: "checks flag, never block"), so the card is ready for a
+    # decision, NUMBERS shows one flag line with the documented value and the
+    # count, and [a] approves every member.
+    def test_a_member_that_differs_from_its_document_gets_a_flag(self):
+        # A wrong trusted value for year makes metadata_value review year.
         expected = code_built.expected_constants
 
         def wrong(survey):
             return {**expected(survey), "year": 2023}
 
         with mock.patch.object(code_built, "expected_constants", side_effect=wrong):
-            code, lines, _script = self.sur("a", "k", *AFTER)
+            code, lines, _script = self.sur("a", *AFTER)
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         card = self.card(lines)
-        # CHANGED (2026-10-01, B4b item 15): the test asserted "year fail" (the
-        # member status line) and "year: metadata value" on the card. The
-        # member status line is gone, so the test asserts that it is absent
-        # and that the check line under the verdict starts with "year:
-        # metadata value". Owner, 2026-10-01: "Can we also remove the checker
-        # in the output? we dont need that".
         self.assertNotIn("year fail", card)
-        self.assertTrue(any(line.startswith("FAIL year: metadata value")
-                            for line in card.splitlines()), card)
-        # CHANGED (2026-10-26, set to missing): [m] follows [k].
-        self.assertIn("[k] skip   [m] set to missing   [c] show the harmonization code",
-                      text)
-        self.assertNotIn("[a] approve all", text)
-        self.assertIn("A fail result cannot be approved.", text)
+        self.assertFalse(any(line.startswith("FAIL year: metadata value")
+                             for line in card.splitlines()), card)
+        self.assertIn("year: differs from the documented value 2023: 4 people",
+                      " ".join(card.split()))
+        self.assertIn("Ready for your decision", card)
+        self.assertIn(KEYS, text)
+        self.assertNotIn("A fail result cannot be approved.", text)
         for name in code_built.CONSTANTS:
-            self.assertEqual("skipped", review.outcome(self.attempt(name)))
+            self.assertEqual("approved", review.outcome(self.attempt(name)))
 
 
 class AnInvalidCountryCodeTests(ConstantsCase):

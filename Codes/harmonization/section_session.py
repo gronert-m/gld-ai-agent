@@ -5166,6 +5166,8 @@ class SectionFillSession(VariableAgentSession):
         # CHANGED (2026-10-04, routes build, additions C and D): the route
         # rules of each variable that may use routes: the classification of
         # the find, the chain check and the counts of the data steps.
+        # CHANGED (2026-10-27, check audit): the rules give flags of the card
+        # (_route_rule), and the counts of the data steps are on the card.
         self._column_loader = column_loader
         for name in route_variables(names):
             found = route_chain.classification_of(find, name)
@@ -5669,15 +5671,15 @@ class SectionFillSession(VariableAgentSession):
         return route_chain.runtime_facts(self.chain_check)
 
     def _route_rule(self, kind: str | None) -> Callable[[Mapping[str, Any], bool], list]:
-        """The route rules of one slot (route_chain.route_problems). The
-        counts of the data steps read the columns when the session has a
-        column loader and the proposal has a data step; another proposal
-        loads no column."""
+        """The route flags of one slot (route_chain.route_problems).
+
+        CHANGED (2026-10-27, check audit): the rule gives flags, and the
+        transport writes them as limitations. The counts of the data steps
+        are no rule of the fill now, so the rule loads no column. Owner,
+        2026-10-17: "checks flag, never block"."""
         def rule(proposal: Mapping[str, Any], person_basis: bool) -> list:
-            columns = (self._column_loader() if self._column_loader is not None
-                       and route_chain.data_routes(proposal) else None)
             return route_chain.route_problems(
-                proposal, kind=kind, chain=self.chain_check, columns=columns,
+                proposal, kind=kind, chain=self.chain_check,
                 person_basis=person_basis)
         return rule
 

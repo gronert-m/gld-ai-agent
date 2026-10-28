@@ -350,20 +350,22 @@ class TheRunTests(unittest.TestCase):
         strategy, _sources, _logic = section_run._cannot_run(self.attempt(proposal, "h"))
         self.assertEqual(ROUTES, strategy)
 
+    # CHANGED (2026-10-27, check audit): the route rules take no columns now
+    # (the counts of the data steps are on the card). The assertions stay.
     def test_the_classification_comes_first(self):
         proposal = nf.firm_routes("firmsize_l")
         found = route_chain.route_problems(proposal, kind=route_chain.ONE,
-                                           chain=None, columns=None)
+                                           chain=None)
         self.assertEqual("/construction/strategy", found[0][1])
         self.assertEqual([], route_chain.route_problems(
-            proposal, kind=route_chain.SEVERAL, chain=None, columns=None))
+            proposal, kind=route_chain.SEVERAL, chain=None))
 
     def test_a_chain_from_the_data_is_counted(self):
         proposal = firm_data_chain()
         catalog.validate_proposal(proposal)
         self.assertEqual([], route_chain.chain_problems(proposal, {"source": "data"}))
         # The other direction: a route with a printed chain on a survey with
-        # no document is refused.
+        # no document gets a flag (it was refused before 2026-10-27).
         printed = nf.firm_routes("firmsize_l")
         self.assertEqual("/construction/routes/1/chain_source",
                          route_chain.chain_problems(printed, {"source": "data"})[0][1])
@@ -719,14 +721,17 @@ class TheFillTests(unittest.TestCase):
                          runtime_part["executable_strategies"])
         self.assertEqual(["firmsize_l"], runtime_part["route_variables"])
 
-    def test_a_one_question_firm_size_gets_no_route(self):
-        # The other direction: the classify-first rule refuses the routes.
-        self.fill(ONE, [[geo.call("firmsize_l", firm_on_form())]])
+    # CHANGED (2026-10-27, check audit): the test asserted that the
+    # classify-first rule refuses the routes. The audit made the rule a flag
+    # of the card (item PC-10, owner: "checks flag, never block"), so the
+    # routes are accepted with one flag limitation.
+    def test_a_one_question_firm_size_gets_a_flag(self):
+        result = self.fill(ONE, [[geo.call("firmsize_l", firm_on_form())]])
         reply = self.replies()[0]
-        self.assertEqual("repair_required", reply["status"])
-        self.assertIn("The find marked firmsize_l as one question, so routes are "
-                      "refused.", reply["detail"])
-        self.assertEqual(["/construction/strategy"], reply["locations"])
+        self.assertEqual("accepted", reply["status"])
+        self.assertIn("The find marked firmsize_l as one question, but the proposal "
+                      "uses routes.", [item["issue"] for item in result.accepted[
+                          "firmsize_l"].proposal["limitations"]])
 
     def test_the_fill_prompt_names_the_number_assign(self):
         text = " ".join((HERE.parent / "prompts" / "section-fill.md")

@@ -174,6 +174,28 @@ DROPPED_ENTRY = ("The {section} find gave an entry for {names}, which the "
                  "find does not cover, so the check drops it.")
 DROPPED_ENTRIES = ("The {section} find gave entries for {names}, which the "
                    "find does not cover, so the check drops them.")
+# CHANGED (2026-10-27, check audit): the one dim line of the bad items that
+# the check drops from an accepted find (drop_bad_items), for example "The
+# EDU find gave 3 items that the check cannot use, so the check drops them:
+# 2 questions and 1 column of educat7." One bad item refused the whole find
+# before. Owner, 2026-10-17: "checks flag, never block".
+LEFT_OUT_LINE = ("The {section} find gave {count} that the check cannot use, so "
+                 "the check drops {them}: {items}.")
+# The words of each kind of item (one, many). The name of a variable comes
+# from the brief, so a line never prints a name that only the model gave.
+LEFT_OUT_WORDS = {
+    "question": ("question", "questions"),
+    "labor_universe": ("printed labor filter", "printed labor filters"),
+    "layout": ("layout entry", "layout entries"),
+    "layout_code": ("code of a layout entry", "codes of layout entries"),
+    "column_match": ("column match of a layout entry",
+                     "column matches of layout entries"),
+    "column": ("column of {variable}", "columns of {variable}"),
+    "question_id": ("question id of {variable}", "question ids of {variable}"),
+}
+# The rounds of drop_bad_items: a dropped question can make a question id of
+# the shortlist unknown, which the next round drops.
+DROP_ROUNDS = 4
 # CHANGED (2026-10-03, hotfix): the live line of a long loop over the cited
 # items of a find or an extract (the check of the cited rows, and the
 # questionnaire log). It shows first after ITEM_LINE_SECONDS, and then at
@@ -1663,6 +1685,132 @@ def section_brief(task_payloads: Mapping[str, Mapping[str, Any]],
     return brief
 
 
+_ITEM_ERROR = re.compile(
+    r"^/(?P<list>questions|layout_variables)/(?P<index>\d+)"
+    r"(?:/(?P<part>codes|column_matches)/(?P<inner>\d+))?(?:/[^ ]*)? \((?P<code>[^()]*)\)$")
+_UNIVERSE_ERROR = re.compile(r"^/labor_universe(?:/[^ ]*)? \([^()]*\)$")
+_SHORTLIST_ERROR = re.compile(
+    r"^/shortlist/(?P<variable>[^/ ]+)/(?P<list>columns|question_ids)/(?P<index>\d+) "
+    r"\((?P<code>unknown column|unknown question id)\)$")
+
+
+def drop_bad_items(find: Mapping[str, Any], errors: Sequence[str],
+                   variables: Sequence[str]
+                   ) -> tuple[dict[str, Any], list[tuple[str, str | None]]] | None:
+    """The find without the items at fault, and the kind of each dropped
+    item, or None when an error is no fault of one item.
+
+    Added (2026-10-27, check audit). One bad item refused the whole find,
+    and a failed find gave every variable of the agent an unresolved card.
+    Owner, 2026-10-17: "checks flag, never block". The items at fault are a
+    question with a repeated id, an unknown document, a page outside its
+    document or a page or row that the find did not read; the printed labor
+    filter with such a fault (it becomes null); a layout entry with such a
+    fault, a sheet fault or a repeated name; a repeated code and a bad
+    column match of a layout entry; and an unknown column or question id of
+    the shortlist. A question or a layout entry that fails its schema is an
+    item at fault too. A shortlist entry keeps at least one column, or one
+    question id for an entry with no column, so the last such item is no
+    item to drop: the find gets the repair as before. Any other schema error
+    is no item either. ``errors`` are the value-free locations of the check.
+    The kind of a dropped item is a key of LEFT_OUT_WORDS, with the variable
+    of a shortlist item."""
+    questions: set[int] = set()
+    layouts: set[int] = set()
+    inner: dict[tuple[int, str], set[int]] = {}
+    universe = False
+    shortlist: dict[tuple[str, str], set[int]] = {}
+    names = set(variables)
+    for error in errors:
+        text = str(error)
+        found = _ITEM_ERROR.match(text)
+        if found is not None:
+            index = int(found.group("index"))
+            if found.group("list") == "questions":
+                questions.add(index)
+            elif found.group("part") is not None:
+                inner.setdefault((index, found.group("part")), set()).add(
+                    int(found.group("inner")))
+            else:
+                layouts.add(index)
+            continue
+        if _UNIVERSE_ERROR.match(text):
+            universe = True
+            continue
+        found = _SHORTLIST_ERROR.match(text)
+        if found is not None and found.group("variable") in names:
+            shortlist.setdefault((found.group("variable"), found.group("list")),
+                                 set()).add(int(found.group("index")))
+            continue
+        return None
+    cleaned = copy.deepcopy(dict(find))
+    dropped: list[tuple[str, str | None]] = []
+    for (variable, field), indexes in shortlist.items():
+        entry = (cleaned.get("shortlist") or {}).get(variable)
+        items = entry.get(field) if isinstance(entry, Mapping) else None
+        if not isinstance(items, list):
+            return None
+        kept = [item for index, item in enumerate(items) if index not in indexes]
+        # The last column of an entry, and the last question id of an entry
+        # with no column, stay: such an entry needs a repair.
+        if not kept and (field == "columns" or not entry.get("columns")):
+            return None
+        entry[field] = kept
+        dropped += [("column" if field == "columns" else "question_id", variable)
+                    ] * (len(items) - len(kept))
+    if questions:
+        held = cleaned.get("questions") or []
+        cleaned["questions"] = [item for index, item in enumerate(held)
+                                if index not in questions]
+        dropped += [("question", None)] * (len(held) - len(cleaned["questions"]))
+    if universe and cleaned.get("labor_universe") is not None:
+        cleaned["labor_universe"] = None
+        dropped.append(("labor_universe", None))
+    held = cleaned.get("layout_variables")
+    if isinstance(held, list) and (layouts or inner):
+        rows = []
+        for index, item in enumerate(held):
+            if index in layouts:
+                dropped.append(("layout", None))
+                continue
+            if isinstance(item, Mapping):
+                item = dict(item)
+                for part, kind in (("codes", "layout_code"),
+                                   ("column_matches", "column_match")):
+                    bad = inner.get((index, part))
+                    if bad and isinstance(item.get(part), list):
+                        before = item[part]
+                        item[part] = [value for number, value in enumerate(before)
+                                      if number not in bad]
+                        dropped += [(kind, None)] * (len(before) - len(item[part]))
+            rows.append(item)
+        cleaned["layout_variables"] = rows
+    if not dropped:
+        return None
+    return cleaned, dropped
+
+
+def left_out_line(section: str, dropped: Sequence[tuple[str, str | None]]) -> str:
+    """The one dim line of the bad items that the check dropped from an
+    accepted find (LEFT_OUT_LINE), with the count of each kind in the order
+    of LEFT_OUT_WORDS. Added (2026-10-27, check audit)."""
+    counts: dict[tuple[str, str | None], int] = {}
+    for item in dropped:
+        counts[item] = counts.get(item, 0) + 1
+    order = list(LEFT_OUT_WORDS)
+    parts = []
+    for (kind, variable), count in sorted(
+            counts.items(), key=lambda pair: (order.index(pair[0][0]), pair[0][1] or "")):
+        one, many = LEFT_OUT_WORDS[kind]
+        words = (one if count == 1 else many).format(variable=variable)
+        parts.append(f"{count:,} {words}")
+    items = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+    total = len(dropped)
+    return LEFT_OUT_LINE.format(section=section,
+                                count=f"{total:,} item{'' if total == 1 else 's'}",
+                                them="it" if total == 1 else "them", items=items)
+
+
 class SectionFindSession(QuestionnaireReadSession):
     """The find session of one section and payload revision.
 
@@ -1728,6 +1876,9 @@ class SectionFindSession(QuestionnaireReadSession):
         self.left_brief = [str(name) for name in task_payloads
                            if str(name) not in self.variables]
         self.dropped: list[str] = []
+        # CHANGED (2026-10-27, check audit): the kinds of the items at fault
+        # that the check dropped from the accepted find (drop_bad_items).
+        self.left_out: list[tuple[str, str | None]] = []
         self.task_payloads = {name: dict(task_payloads[name])
                               for name in self.variables}
         self.categorical_profiles = categorical_profiles
@@ -1813,10 +1964,42 @@ class SectionFindSession(QuestionnaireReadSession):
                                       for name, entry in shortlist.items()
                                       if name not in dropped}
         accepted = self.extract is not None
+        # CHANGED (2026-10-27, check audit): the items at fault leave the
+        # submission (drop_bad_items), and the rest of the find takes the
+        # check. One bad item refused the whole find before. A submission
+        # that keeps an error after the drop gets the repair reply with the
+        # errors of the submission itself. The progress rule ends a stuck
+        # find, as before.
+        left_out: list[tuple[str, str | None]] = []
+        if not accepted:
+            arguments, left_out = self._without_bad_items(arguments)
         reply = super()._submit(arguments)
         if not accepted and self.extract is not None:
             self.dropped = dropped
+            self.left_out = left_out
         return reply
+
+    def _without_bad_items(self, arguments: Mapping[str, Any]
+                           ) -> tuple[Mapping[str, Any], list[tuple[str, str | None]]]:
+        """The submission without its items at fault, and their kinds, when
+        the rest passes the check; else the submission itself and no kind.
+        Added (2026-10-27, check audit)."""
+        if not isinstance(arguments, Mapping):
+            return arguments, []
+        current: Mapping[str, Any] = arguments
+        left_out: list[tuple[str, str | None]] = []
+        for number in range(DROP_ROUNDS + 1):
+            errors = self._check(current)
+            if not errors:
+                return current, left_out
+            if number == DROP_ROUNDS:
+                break
+            found = drop_bad_items(current, errors, self.variables)
+            if found is None:
+                break
+            current, kinds = found
+            left_out += kinds
+        return arguments, []
 
     def _check(self, arguments: Mapping[str, Any]) -> list[str]:
         found = validate_find(arguments, self.schema, self.page_counts,
@@ -2567,6 +2750,9 @@ def find_or_load(
     their variables are not in the brief (dropped_line; stdout by
     default).
 
+    CHANGED (2026-10-27, check audit): ``dim`` also prints the one dim line
+    of the items at fault that the check dropped (left_out_line).
+
     CHANGED (2026-10-02, document access): the find gets the document list
     and the log entries. The saved record holds ``reads``, and the accepted
     items go into the questionnaire log with the source "find:<S>". ``say``
@@ -2668,6 +2854,10 @@ def find_or_load(
     find = _kept_run(session, what=f"{section} find", say=say)
     if session.dropped:
         _say_line(dim, dropped_line(section, session.dropped))
+    # CHANGED (2026-10-27, check audit): one dim line for the items at fault
+    # that the check dropped (left_out_line).
+    if session.left_out:
+        _say_line(dim, left_out_line(section, session.left_out))
     if not session.saved:
         save(find)
     _recall_check(survey, documents, section, find,

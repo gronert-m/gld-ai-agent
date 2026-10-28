@@ -123,10 +123,10 @@ original English from your English translation, and never invent a question,
 page, response code, skip condition, or dataset column. If no questionnaire is
 available, retain that evidence gap rather than guessing.
 When a task has `questionnaire_requirements.policy` "required_if_available"
-and the survey has a questionnaire, a proposed or partial proposal needs at
-least one verified question in `questions`. This holds for a fixed value
-too, for example ed_mod_age: cite the question or the printed filter that
-gives the value.
+and the survey has a questionnaire, cite at least one verified question in
+`questions` of a proposed or partial proposal. A proposal with no question
+gets a flag on the card. This holds for a fixed value too, for example
+ed_mod_age: cite the question or the printed filter that gives the value.
 ed_mod_age is the minimum age at which the questionnaire asks the school
 attendance question. Cite that question and its printed filter. Do not use
 the educational attainment question.
@@ -230,7 +230,7 @@ shortlist entry in the evidence): its GLD value needs two or more questions,
 for example educat7 from "ever attended", "completed" and "level".
 A value that one question gives stays a recode. A variable marked "one
 question", or with no classification, keeps the copy, the recode or the
-fixed value. The runtime refuses routes for it. A recode of a "several
+fixed value. Routes for it get a flag on the card. A recode of a "several
 questions" variable is allowed, but its card shows a flag.
 Write the routes in order. The first route that is true gives the value,
 and a person whom no route fits stays blank. Each route has:
@@ -298,13 +298,14 @@ the given column after which the question is asked (`asked_if`), and a
 one-line `reason`. Bind both questions. Code counts each step, so never
 write a count. A few people outside the condition who answered are
 "answered anyway" when they are at most 2% of the people outside it. Above
-2% the runtime refuses the step; then mark it `no_skip` with a reason, or
+2% the card flags the step; then mark it `no_skip` with a reason, or
 change `asked_if`. With a questionnaire, a step whose filter you do not
 cite from a page that you already read is a data step. Never read or
 search more only to classify a step. `runtime.route_chain`, when present,
 says where the chain comes from: the universe lines or the rule column of
 the codebook, the pages of a PDF codebook with skip words, or "data", when
-every route needs `chain_source` "data".
+no document prints a skip rule. Then give each route `chain_source` "data";
+a route with another chain source gets a flag on the card.
 <!-- tool: skip_pattern -->
 Use `skip_pattern` to see who answered a question by the answer of its
 filter question.

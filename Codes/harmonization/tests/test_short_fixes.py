@@ -117,7 +117,11 @@ class TheMetadataLineTests(unittest.TestCase):
         self.assertEqual(0, found["metrics"]["affected_rows"])
         found = finding(result("isic_version", ["isic_4", "isic_3"], ctx=expected),
                         "metadata_value")
-        self.assertEqual("fail", found["status"])
+        # CHANGED (2026-10-27, check audit): review with the count and the
+        # documented value; it was "fail" (item CF-11, owner: "checks flag,
+        # never block").
+        self.assertEqual(("review", "isic_4"), (found["status"],
+                                                found["metrics"]["documented"]))
         self.assertEqual(1, found["metrics"]["affected_rows"])
 
     def test_a_constant_with_a_trusted_value_still_counts_the_wrong_row(self):
@@ -204,12 +208,16 @@ class TheDerivedPinTests(tc.ClassificationRunCase):
 # F4: the two prompt rules
 # ---------------------------------------------------------------------------
 
+# CHANGED (2026-10-27, check audit): the rule asks for the citation and says
+# that a proposal with no question gets a flag. It said "needs at least one
+# verified question", which the runtime enforced with a refusal (item PC-11,
+# owner: "checks flag, never block").
 QUESTION_RULE = (
     'When a task has `questionnaire_requirements.policy` "required_if_available" '
-    "and the survey has a questionnaire, a proposed or partial proposal needs at "
-    "least one verified question in `questions`. This holds for a fixed value "
-    "too, for example ed_mod_age: cite the question or the printed filter that "
-    "gives the value.")
+    "and the survey has a questionnaire, cite at least one verified question in "
+    "`questions` of a proposed or partial proposal. A proposal with no question "
+    "gets a flag on the card. This holds for a fixed value too, for example "
+    "ed_mod_age: cite the question or the printed filter that gives the value.")
 DIGIT_RULE = ("For a numeric code, set `domain.inspection_request.digit_levels` to "
               "[1, 2, 3, 4]. The runtime refuses a list without every level.")
 
@@ -278,21 +286,33 @@ class ThePromptRuleTests(unittest.TestCase):
         with self.assertRaises(Exception):
             catalog.validate_proposal(wrong)
 
-    def test_a_fixed_value_needs_a_question_when_the_task_requires_it(self):
+    # CHANGED (2026-10-27, check audit): the test asserted the refusal
+    # "requires verified questionnaire evidence". The rule gives a flag now
+    # (item PC-11, owner: "checks flag, never block"): the validation keeps
+    # the flag text in fill_flags, and the transport writes it as a
+    # limitation. Both directions stay: a cited question, a task with no
+    # questionnaire rule and a talk with the person give no flag.
+    def test_a_fixed_value_with_no_question_gets_a_flag_when_the_task_requires_it(self):
         schema = transport.load_output_schema("ed_mod_age")
-        with self.assertRaisesRegex(Exception,
-                                    "requires verified questionnaire evidence"):
-            transport._validate_candidate(
-                ed_mod_age_fixed([]), available_columns=["raw_value"],
-                proposal_schema=schema, require_questionnaire_evidence=True)
-        # The other direction: one verified question passes this rule, and
-        # a task with no questionnaire rule does not ask for one.
-        transport._validate_candidate(
+        found = transport._validate_candidate(
+            ed_mod_age_fixed([]), available_columns=["raw_value"],
+            proposal_schema=schema, require_questionnaire_evidence=True)
+        self.assertEqual([transport.NO_QUESTION_FLAG], found["fill_flags"])
+        # The other direction: one verified question gets no flag, and a
+        # task with no questionnaire rule does not ask for one.
+        found = transport._validate_candidate(
             ed_mod_age_fixed([dict(INVENTED_QUESTION)]), available_columns=["raw_value"],
             proposal_schema=schema, require_questionnaire_evidence=True)
-        transport._validate_candidate(
+        self.assertNotIn("fill_flags", found)
+        found = transport._validate_candidate(
             ed_mod_age_fixed([]), available_columns=["raw_value"],
             proposal_schema=schema, require_questionnaire_evidence=False)
+        self.assertNotIn("fill_flags", found)
+        found = transport._validate_candidate(
+            ed_mod_age_fixed([]), available_columns=["raw_value"],
+            proposal_schema=schema, require_questionnaire_evidence=True,
+            person_basis=True)
+        self.assertNotIn("fill_flags", found)
 
 
 # ---------------------------------------------------------------------------

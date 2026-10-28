@@ -172,7 +172,9 @@ class TheCheckTests(unittest.TestCase):
         wrong = list(EXPECTED)
         wrong[0] = 2  # household a has two sizes
         found = finding(self.check(wrong), "household_size_consistency")
-        self.assertEqual(("fail", 1), (found["status"],
+        # CHANGED (2026-10-27, check audit): review with the count; it was
+        # "fail" (item CF-09, owner: "checks flag, never block").
+        self.assertEqual(("review", 1), (found["status"],
                                        found["metrics"]["affected_households"]))
         self.assertEqual(1, found["metrics"]["sizes"]["other_households"])
         # The replay of an outside executor finds the row too.
