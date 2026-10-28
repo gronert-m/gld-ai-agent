@@ -20,6 +20,98 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The gates before harmonization flag and go on (hash: pending)
+
+What changed: the checks before harmonization stopped harmonization-prep,
+the doc check, data-check and the chat tools for items that protect no
+execution, no respondent data, no consent and no security. Each such item
+is a flag now. The run goes on, and the flag says what is open.
+
+- The readiness verdict stops harmonization-prep for two things only: no
+  .dta in `Data/Stata`, and two copies of one dataset that data-check found
+  (a duplicate file group or a group of possible alternate representations).
+  The second stop waits for your decision. Every other open item is a flag:
+  a data-check run that is not OK for another reason, a doc check that is
+  not PROCEED or never ran, an unfiled document, waivers that changed after
+  the last doc check, a corrupt `waivers.json`, the doc tools that did not
+  load, and a run log that the run cannot read. With no data record and
+  with a data log that it cannot read, the rule looks for a .dta in
+  `Data/Stata` itself.
+- The verdict of the chat and of harmonization-readiness writes the
+  readiness record, `readiness_assessment.json`, with each flag. A later
+  step can show the flags on the plan page of the harmonization run.
+  "unresolved" holds only the two stops now. harmonization-prep writes
+  nothing into the folder of harmonization-readiness, as before.
+- harmonization-prep goes on when a check never ran, and the verdict names
+  it as a flag. Before, prep said to run harmonization-readiness first and
+  stopped. The courtesy check of prep runs both checks again on a record
+  that is BLOCKED or REVIEW, as before. It now also runs the free
+  data-check alone when the data-check record is missing, cannot be read,
+  or is an old record that does not name its causes. The verdict then
+  reads the new record, so two copies of one dataset still stop prep. When
+  data-check fails again, the gap is a flag, and prep goes on. For a
+  survey with no `Work/harmonization-readiness` folder, data-check runs
+  into a temporary folder. Prep then makes that folder only for a record
+  of two copies of one dataset, so a clean survey keeps every prep output
+  in `Work/harmonization-prep`. A missing doc record runs nothing, because
+  a doc check can need paid calls.
+- A waiver still counts when its file changes later. A flag says "the file
+  changed after your waiver". Before, the waiver was void, and the finding
+  came back.
+- data-check keeps the state OK for a source that no reader opens, such as
+  a notes.csv of one line of text: the file is a flag ("no reader opens it
+  as a table, so it is not converted"). It keeps the state OK for a format
+  that no reader opens beside a `.dta` that reads, such as a `.missRecode`
+  file. A `.dta` that disagrees with its source is a flag of the readiness
+  verdict. Your decision settles it: for each source that disagrees, an
+  entry in `manual_conversions.json` whose `dta_is_right_over` names that
+  source, with the sha256 of that source in `source_sha256`. The state is
+  then OK again, and the row says who decided. A conversion record
+  settles nothing, also when the Nesstar converter wrote it, and a
+  decision ends when its source changes. The report, the screen and the
+  data log list the flags.
+- The doc check files a document whose own year differs from the folder
+  year under the folder year, and it shows the flag "the document says
+  2019". A missing ReadMe is a flag, and the doc check can file the other
+  documents without it. A proposed name that another file has holds only
+  the files that collide. A model answer that fails the schema holds only
+  its own file. Folders outside the GLD structure, an unread Doc subfolder
+  and a name clash with a top-of-Doc file are flags, and no longer REVIEW
+  reasons. No file is ever overwritten, and the protected ReadMe is never
+  renamed.
+- The chat tools ask "Are you sure you want to proceed?" where they
+  refused: a place in a misplaced archive, a new `Data/Archive` or
+  `Doc/Archive`, a folder that the GLD structure does not name (the doc
+  check reports an extra Doc subfolder), a destination folder that does not
+  exist (the tool makes it), and the copy of the settled Doc into the
+  `_A_GLD` folder before the doc check says PROCEED. With no metadata
+  folder, the file verbs, `write_readme`, `promote_doc`,
+  `apply_proposed_action` and `run_doc_check` act after the yes, and the
+  answer says that the run log did not record the change.
+- In harmonization-readiness, a sign-in that does not complete (for
+  example App with a missing AZURE_ value) is a flag. The run makes no
+  model call, skips the model steps, and runs data-check, the conversion
+  plan and the verdict. Before, the run ended with exit code 1 before the
+  free data check.
+
+Why: you asked for the audit of every check that blocks you ("Stop being
+so anal") and set the rules "checks flag, never block" and "Override that!
+I'm already telling you what to do." The stops that stay protect a guard:
+no .dta means that Stata has no dataset to read, the typed yes protects a
+paid step, the waiver store refuses a write when it is corrupt, and no file
+is overwritten.
+
+What you see differently: harmonization-prep starts where it said "NOT
+READY for harmonization-prep. Nothing ran.", for example on the TUR 2021
+case of a one-line notes.csv beside the .dta. The verdict says READY and
+lists the flags. data-check says OK with a "Flags" list where it said
+REVIEW. The doc screen says PROCEED or REVIEW with yellow flag lines where
+it said BLOCKED. The chat tools show a flag and ask where they refused.
+harmonization-prep still asks for its ReadMe at the gate only on an old
+BLOCKED record, until the prep agent reads the new flag
+(`gld-designs/night-2026-10-27/PREP-HANDOFF-B4.md`). A sign-in that did
+not complete in harmonization-prep still ends prep, for the same reason.
+
 ## Fewer checks of little value, and one progress rule in place of the repair budget (hash: pending)
 
 What changed: the harmonization run lost checks that changed no number, and

@@ -1418,6 +1418,12 @@ def _log(out_dir: Path, result: Any, run_id: str | None) -> Any:
         return None
 
 
+# The flags of the last _recorded_screen call: {"flags": [...],
+# "flag_codes": [...]}. Added 2026-10-27 (check audit). A module dict keeps
+# the return shape of _recorded_screen for its callers.
+_RECORDED_FLAGS: dict[str, list[str]] = {}
+
+
 def _recorded_screen(out_dir: Path | str | None,
                      state: str) -> tuple[list[str] | None, int | str]:
     """(why, unfiled) for the run entry, from this run's saved files.
@@ -1432,6 +1438,7 @@ def _recorded_screen(out_dir: Path | str | None,
     """
     why: list[str] | None = None
     unfiled: int | str = "unknown"
+    _RECORDED_FLAGS.clear()
     if not out_dir:
         return why, unfiled
     try:
@@ -1439,6 +1446,12 @@ def _recorded_screen(out_dir: Path | str | None,
                             .read_text(encoding="utf-8"))
         if isinstance(screen, dict) and screen.get("state") == state:
             why = [str(item) for item in (screen.get("reasons") or [])]
+            # Added 2026-10-27 (check audit): the flags of the screen and
+            # their codes, for the run entry (record_run).
+            _RECORDED_FLAGS["flags"] = [str(item) for item
+                                        in (screen.get("flags") or [])]
+            _RECORDED_FLAGS["flag_codes"] = [
+                str(item) for item in (screen.get("flag_codes") or [])]
     except (OSError, ValueError):
         pass
     try:
@@ -1496,13 +1509,19 @@ def record_run(out_dir: Path, result: Any, state: str, filing: Any,
                # The readiness rule reads these three. why is the
                # screen's reasons, unfiled the classified documents this
                # run left unfiled, and waived_files the waivers it applied.
-               why=why, unfiled=unfiled, waived_files=sorted(waivers))
+               why=why, unfiled=unfiled, waived_files=sorted(waivers),
+               # Added 2026-10-27 (check audit): the flags of the screen,
+               # for the readiness record, and their codes, for a step
+               # that acts on one, such as the ReadMe offer of prep.
+               flags=_RECORDED_FLAGS.get("flags") or None,
+               flag_codes=_RECORDED_FLAGS.get("flag_codes") or None)
     for name, reason in sorted(voided.items()):
-        # The file changed, so its waiver died with the old content. The
-        # finding is back, and this entry is the only place that connects
-        # the return to the decision that used to cover it.
+        # CHANGED (2026-10-27, check audit): the waiver of a changed file
+        # died with the old content. It still counts now, and this entry
+        # records the flag. The kind name stays for the readers of the
+        # log. The owner's rule of 2026-10-17: a record follows its file.
         log.record("waiver_void", file=name,
-                   why="the file changed since the waiver", reason=reason)
+                   why=WAIVER_CHANGED_WHY, reason=reason)
     # Consent is logged PER ACTION now, in the approval loop itself: a
     # decline writes a consent entry there, and an approval needs no twin
     # entry because the action's own record is its proof. The batch
@@ -1692,6 +1711,10 @@ def _history(out_dir: Path | str | None) -> Any:
 
 
 YEAR_MISMATCH_CODE = "document_year_mismatch"
+# The why of the log entry of a waiver whose file changed (added
+# 2026-10-27, check audit). The waiver still counts.
+WAIVER_CHANGED_WHY = ("the file changed after the waiver, and the waiver "
+                      "still counts")
 DEFAULT_YEAR_REASON = "the person accepted the year difference"
 
 
@@ -1847,8 +1870,9 @@ def ask_year_questions(rows_of: Any, doc_dir: Path | str,
                            why=problem)
             doc_check.say_failed(problem)
             return False
-        doc_check.say_done(f"waiver recorded for {name}. It voids "
-                           "itself if the file changes.")
+        doc_check.say_done(f"waiver recorded for {name}. If the file "
+                           "changes later, the waiver still counts, and a "
+                           "flag says that the file changed.")
         return True
 
     def archive(name: str) -> bool:

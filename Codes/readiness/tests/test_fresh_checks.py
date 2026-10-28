@@ -11,7 +11,13 @@ Each rule is tested in both directions. A session with a change makes the
 checks run again; a session with no change makes nothing run. A courtesy
 check runs on a record that is not clean and clears a cause that is gone;
 it does not run on a clean record or on a record that was never written,
-and a cause that is still there still stops prep.
+and a cause that is still there still stops prep when it is a stop of the
+rule. CHANGED (2026-10-27, check audit): a record that was never written
+is a flag of the rule now, so prep goes on. A missing doc record runs
+nothing. A data record that cannot answer the rule (no record, a log that
+the run cannot read, or a record that is not OK with no "stops" field)
+makes the free data-check run alone, so two copies of one dataset still
+stop prep, and one .dta goes on with the flags.
 
 No model, no network and no Stata. data-check runs for real. The doc
 check runs for real from an answer cache that the provider's own writer
@@ -132,6 +138,13 @@ class Survey:
             runlog.RunLog(self.meta, "doc", SID).record(
                 "run", check="Doc check",
                 **{"why": [], "unfiled": 0, "waived_files": [], **doc})
+
+    def old_data_record(self, state: str) -> None:
+        """A data run entry in the shape before 2026-10-02: no "stops"
+        field (added 2026-10-27, check audit)."""
+        runlog.RunLog(self.meta, "data", SID).record(
+            "run", check="Data check", state=state, files=1, agreed=0,
+            disagreed=0, to_convert=0, can_begin=True)
 
     def runs(self, which: str) -> int:
         return sum(1 for entry in runlog.History(self.meta, which).runs())
@@ -484,17 +497,150 @@ class TestTheCourtesyCheck(Case):
         self.assertEqual([], result.lines)
         self.assertEqual((1, 1), (s.runs("data"), s.runs("doc")))
 
-    def test_a_record_that_was_never_written_runs_nothing(self):
-        for data, doc in (({"state": "REVIEW"}, None),
-                          (None, {"state": "REVIEW"}), (None, None)):
-            with self.subTest(data=data, doc=doc):
+    # CHANGED (2026-10-27, check audit): the test was
+    # test_a_record_that_was_never_written_runs_nothing, with three cases.
+    # A missing doc record still runs nothing (this test). A missing data
+    # record now runs the free data-check alone (the next test), because a
+    # missing record is a flag of the rule and prep goes on. The stop of
+    # two copies of one dataset waits for the owner, and only a data-check
+    # record can show it.
+    def test_a_missing_doc_record_runs_nothing(self):
+        for data in ({"state": "REVIEW"}, {"state": "OK"}):
+            with self.subTest(data=data):
                 s = self.make()
-                s.record(data=data, doc=doc)
+                s.record(data=data)
                 result = self.courtesy(s)
                 self.assertFalse(result.ran)
+                self.assertFalse(fresh_checks.needs_courtesy(s.meta))
                 self.assertEqual([], result.lines)
-                self.assertEqual(int(data is not None), s.runs("data"))
-                self.assertEqual(int(doc is not None), s.runs("doc"))
+                self.assertEqual((1, 0), (s.runs("data"), s.runs("doc")))
+
+    # Added 2026-10-27 (check audit): with no data record, the free
+    # data-check runs alone and writes the record that the rule reads. The
+    # doc check does not run, and its record stays as it was.
+    def test_a_missing_data_record_runs_data_check_alone(self):
+        for doc in (None, {"state": "REVIEW"}, {"state": "PROCEED"}):
+            with self.subTest(doc=doc):
+                s = self.make()
+                s.record(doc=doc)
+                self.assertTrue(fresh_checks.needs_courtesy(s.meta))
+                result = self.courtesy(s)
+                self.assertTrue(result.ran)
+                self.assertEqual(
+                    ["Courtesy check: data-check has no recorded run, so "
+                     "prep ran data-check: data-check now OK."],
+                    result.lines)
+                self.assertEqual((1, int(doc is not None)),
+                                 (s.runs("data"), s.runs("doc")))
+                self.assertEqual({"data": "OK", "doc": result.before["doc"]},
+                                 result.after)
+                self.assertEqual(self.panels, [])
+
+    # Added 2026-10-27 (check audit): a data record from before
+    # 2026-10-02 has no "stops" field, so the rule cannot see two copies
+    # of one dataset in it. A record that is not OK makes data-check run
+    # again; an OK record of that shape runs nothing.
+    def test_an_old_record_that_is_not_ok_runs_data_check_again(self):
+        s = self.make()
+        shutil.copyfile(s.stata / "hh.dta", s.stata / "hh copy.dta")
+        s.old_data_record("REVIEW")
+        result = self.courtesy(s)
+        self.assertTrue(result.ran)
+        self.assertEqual(
+            ["Courtesy check: the last data-check record is not OK and does "
+             "not name its causes, so prep ran data-check: data-check still "
+             "REVIEW."], result.lines)
+        self.assertEqual((2, 0), (s.runs("data"), s.runs("doc")))
+        decision = readiness_rule.decide_readiness(s.meta, s.survey)
+        self.assertEqual(readiness_rule.NEEDS_HUMAN, decision.verdict)
+        self.assertIn("duplicate file group", " ".join(decision.stops))
+
+    def test_an_old_record_that_is_ok_runs_nothing(self):
+        s = self.make()
+        s.old_data_record("OK")
+        result = self.courtesy(s)
+        self.assertFalse(result.ran)
+        self.assertEqual((1, 0), (s.runs("data"), s.runs("doc")))
+
+    # Added 2026-10-27 (check audit): a data log that the run cannot read
+    # makes data-check run again. When the read works after the run, the
+    # rule decides on the new record, and two copies still stop. When the
+    # fault lasts, the line says so, and the rule names the log as a flag.
+    @contextlib.contextmanager
+    def unreadable_data_log(self, fault: dict[str, bool]):
+        real = Path.read_text
+
+        def read_text(path: Path, *args, **kwargs) -> str:
+            if path.name == "data_log.jsonl" and fault["on"]:
+                raise OSError(22, "Invalid argument")
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", read_text), \
+                mock.patch.object(runlog, "sleep"):
+            yield
+
+    def test_an_unreadable_data_log_runs_data_check_and_the_rule_decides(self):
+        s = self.make()
+        shutil.copyfile(s.stata / "hh.dta", s.stata / "hh copy.dta")
+        s.record(data={"state": "OK"}, doc={"state": "PROCEED"})
+        fault = {"on": True}
+        real_rerun = fresh_checks.rerun_data_check
+
+        def rerun(survey, metadata_dir):
+            fault["on"] = False  # the file is readable again
+            return real_rerun(survey, metadata_dir)
+
+        with self.unreadable_data_log(fault), \
+                mock.patch.object(fresh_checks, "rerun_data_check", rerun):
+            result = self.courtesy(s)
+            decision = readiness_rule.decide_readiness(s.meta, s.survey)
+        self.assertTrue(result.ran)
+        self.assertEqual(
+            ["Courtesy check: the run could not read the data-check record, "
+             "so prep ran data-check: data-check unknown -> REVIEW."],
+            result.lines)
+        self.assertEqual((2, 1), (s.runs("data"), s.runs("doc")))
+        self.assertEqual(readiness_rule.NEEDS_HUMAN, decision.verdict)
+
+    def test_a_lasting_read_fault_runs_data_check_and_is_a_flag(self):
+        s = self.make()
+        s.record(data={"state": "OK"}, doc={"state": "PROCEED"})
+        with self.unreadable_data_log({"on": True}):
+            result = self.courtesy(s)
+            decision = readiness_rule.decide_readiness(s.meta, s.survey)
+        self.assertTrue(result.ran)
+        self.assertEqual(
+            ["Courtesy check: the run could not read the data-check record, "
+             "so prep ran data-check: data-check still unknown."],
+            result.lines)
+        self.assertEqual(2, s.runs("data"))
+        self.assertEqual(readiness_rule.READY, decision.verdict)
+        self.assertEqual([], decision.stops)
+        self.assertTrue(any("data_log.jsonl" in flag
+                            for flag in decision.flags), decision.flags)
+
+    # Added 2026-10-27 (check audit): a change of the waivers after the last
+    # doc check is a flag of the rule. The courtesy check runs only on a
+    # record that is not clean (the owner, 2026-10-02: "only if
+    # BLOCKED/Review"), so the clean records run nothing here.
+    def test_a_change_of_the_waivers_runs_nothing_and_is_a_flag(self):
+        s = self.make()
+        s.record(data={"state": "OK"}, doc={"state": "PROCEED"})
+        (s.doc / "notes.pdf").write_bytes(b"%PDF-1.4 invented")
+        import hashlib  # noqa: PLC0415
+
+        digest = hashlib.sha256((s.doc / "notes.pdf").read_bytes()).hexdigest()
+        (s.meta / "waivers.json").write_text(json.dumps({"waivers": [{
+            "target": "Doc/notes.pdf", "sha256": digest,
+            "reason": "invented", "recorded_on": "2026-10-27 10:00 UTC"}]}))
+        result = self.courtesy(s)
+        self.assertFalse(result.ran)
+        self.assertEqual((1, 1), (s.runs("data"), s.runs("doc")))
+        readiness = readiness_rule.decide_readiness(s.meta, s.survey)
+        self.assertEqual("ready", readiness.verdict, readiness.stops)
+        self.assertTrue(readiness.rerun_doc)
+        self.assertTrue(any("the waivers changed" in flag
+                            for flag in readiness.flags), readiness.flags)
 
     def test_a_review_whose_cause_is_gone_clears(self):
         s = self.make()
@@ -601,15 +747,131 @@ class TestThePrepGate(Case):
         self.assertNotIn("Courtesy check", screen)
         self.assertEqual((1, 1), (s.runs("data"), s.runs("doc")))
 
-    def test_a_missing_record_still_says_run_readiness_first(self):
+    # CHANGED (2026-10-27, check audit): the test was
+    # test_a_missing_record_still_says_run_readiness_first, and prep
+    # stopped with "Run harmonization-readiness". A missing doc record is a
+    # flag now: the courtesy check runs nothing, and prep goes on. The
+    # owner: "checks flag, never block". The data record here has its
+    # "stops" field, so it answers the rule, and data-check does not run.
+    def test_a_missing_doc_record_runs_nothing_and_prep_goes_on(self):
         s = self.make()
         s.record(data={"state": "REVIEW"})
         code, screen = self.prep(s)
-        self.assertEqual(1, code)
+        self.assertEqual(0, code, screen)
         self.assertNotIn("Courtesy check", screen)
-        self.assertIn("doc-review's last recorded run was never run", screen)
-        self.assertIn("Run harmonization-readiness", screen)
+        self.assertNotIn("not run:", screen)
         self.assertEqual(1, s.runs("data"))
+        self.assertEqual(0, s.runs("doc"))
+
+    # Added 2026-10-27 (check audit): with no data record, prep runs the
+    # free data-check, and the rule decides on its record. Two copies of
+    # one dataset in Data/Stata still stop prep (this stop waits for the
+    # owner). One .dta goes on, and the open items are flags.
+    def test_a_duplicate_with_no_data_record_still_stops_prep(self):
+        for doc in (None, {"state": "PROCEED"}):
+            with self.subTest(doc=doc):
+                s = self.make()
+                shutil.copyfile(s.stata / "hh.dta", s.stata / "hh copy.dta")
+                s.record(doc=doc)
+                code, screen = self.prep(s)
+                self.assertEqual(1, code, screen)
+                self.assertIn("Courtesy check: data-check has no recorded "
+                              "run, so prep ran data-check: data-check now "
+                              "REVIEW.", screen)
+                self.assertIn("not run: data-check's last recorded run was "
+                              "REVIEW", screen)
+                self.assertIn("duplicate file group", screen)
+                self.assertEqual(1, s.runs("data"))
+
+    def test_one_dta_with_no_data_record_goes_on_with_the_flags(self):
+        s = self.make()
+        code, screen = self.prep(s)
+        self.assertEqual(0, code, screen)
+        self.assertIn("Courtesy check: data-check has no recorded run, so "
+                      "prep ran data-check: data-check now OK.", screen)
+        self.assertNotIn("not run:", screen)
+        self.assertEqual((1, 0), (s.runs("data"), s.runs("doc")))
+        decision = readiness_rule.decide_readiness(s.meta, s.survey)
+        self.assertEqual(readiness_rule.READY, decision.verdict)
+        self.assertEqual([], decision.stops)
+        self.assertTrue(any("the documents are not classified" in flag
+                            for flag in decision.flags), decision.flags)
+
+    def test_an_old_data_record_with_a_duplicate_still_stops_prep(self):
+        s = self.make()
+        shutil.copyfile(s.stata / "hh.dta", s.stata / "hh copy.dta")
+        s.old_data_record("REVIEW")
+        code, screen = self.prep(s)
+        self.assertEqual(1, code, screen)
+        self.assertIn("does not name its causes, so prep ran data-check",
+                      screen)
+        self.assertIn("duplicate file group", screen)
+
+    def test_an_old_data_record_with_one_dta_lets_prep_run(self):
+        s = self.make()
+        s.old_data_record("REVIEW")
+        code, screen = self.prep(s)
+        self.assertEqual(0, code, screen)
+        self.assertIn("data-check REVIEW -> OK", screen)
+        self.assertEqual(2, s.runs("data"))
+
+    # Added 2026-10-27 (check audit): a survey with no
+    # harmonization-readiness folder. Prep makes no such folder for a
+    # clean result (the owner, 2026-09-19: "it should just be in
+    # harmonization-prep in Work"). data-check runs in a temporary folder,
+    # and only two copies of one dataset make the record that stops prep.
+    def no_readiness_folder(self, s: Survey) -> Path:
+        folder = s.meta.parent
+        shutil.rmtree(folder)
+        return folder
+
+    def test_no_readiness_folder_and_one_dta_goes_on_and_makes_no_folder(self):
+        s = self.make()
+        folder = self.no_readiness_folder(s)
+        code, screen = self.prep(s)
+        self.assertEqual(0, code, screen)
+        self.assertIn("Courtesy check: data-check has no recorded run, so "
+                      "prep ran data-check: data-check says OK and found no "
+                      "second copy of one dataset.", " ".join(screen.split()))
+        self.assertNotIn("not run:", screen)
+        self.assertFalse(folder.exists())
+
+    def test_no_readiness_folder_and_two_copies_still_stops_prep(self):
+        s = self.make()
+        shutil.copyfile(s.stata / "hh.dta", s.stata / "hh copy.dta")
+        self.no_readiness_folder(s)
+        code, screen = self.prep(s)
+        self.assertEqual(1, code, screen)
+        self.assertIn("so prep ran data-check: data-check now REVIEW.",
+                      screen)
+        self.assertIn("duplicate file group", screen)
+        self.assertEqual(1, s.runs("data"))
+
+    def test_no_readiness_folder_and_no_dta_runs_nothing(self):
+        s = self.make()
+        (s.stata / "hh.dta").unlink()
+        folder = self.no_readiness_folder(s)
+        code, screen = self.prep(s)
+        self.assertEqual(1, code, screen)
+        self.assertNotIn("Courtesy check", screen)
+        self.assertFalse(folder.exists())
+
+    # Added 2026-10-27 (check audit): when data-check fails again, the
+    # missing record is a flag, and prep goes on. The audit: "if that also
+    # fails, flag it and go on".
+    def test_a_data_check_that_fails_again_is_a_flag(self):
+        s = self.make()
+        with mock.patch.object(fresh_checks, "DATA_CHECK",
+                               self.tmp / "no such data_check.py"):
+            code, screen = self.prep(s)
+        self.assertEqual(0, code, screen)
+        self.assertIn("so prep ran data-check: data-check failed (exit 2) "
+                      "and wrote no record.", screen)
+        self.assertEqual(0, s.runs("data"))
+        decision = readiness_rule.decide_readiness(s.meta, s.survey)
+        self.assertEqual(readiness_rule.READY, decision.verdict)
+        self.assertIn("data-check's last recorded run was never run, not "
+                      "clean", decision.flags)
 
     def test_a_cause_that_is_still_there_still_stops_prep(self):
         s = self.make()

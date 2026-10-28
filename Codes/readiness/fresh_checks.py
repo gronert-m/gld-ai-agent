@@ -13,11 +13,23 @@ Two callers use this module.
     conversion_history.json grew. Then data-check and the doc check run
     again, so the recorded runs describe the survey as it is now. With no
     change, nothing runs again.
-  * harmonization-prep, at its readiness gate. When the last recorded
-    state of a check is not clean (REVIEW, BLOCKED, NOT RUN or another
-    word), prep runs both checks again before the rule decides. When a
-    state was never recorded, nothing runs: prep says to run
-    harmonization-readiness first, as before.
+  * harmonization-prep, at its readiness gate. When both checks have a
+    record and the last recorded state of one is not clean (REVIEW,
+    BLOCKED, NOT RUN or another word), prep runs both checks again before
+    the rule decides. CHANGED (2026-10-27, check audit): a missing state
+    is a flag of the rule now, and prep goes on. Before, prep said to run
+    harmonization-readiness first and stopped. So the free data-check
+    runs alone when its own record cannot answer the rule: no data-check
+    record, a data log that the run cannot read, or a record that is not
+    OK and has no "stops" field (a record from before 2026-10-02). The
+    rule then decides on the new record, so two copies of one dataset in
+    Data/Stata still stop prep. When data-check fails again, the rule
+    names the gap as a flag, and prep goes on. A survey with no
+    harmonization-readiness folder gets no new folder for a clean result:
+    data-check runs into a temporary folder, and only a record of two
+    copies of one dataset goes into the metadata folder. A missing or
+    unreadable doc record runs nothing, because a doc check can need paid
+    calls.
 
 data-check is free and local. The doc check runs free from the answer
 cache (--max-model-calls 0). When it needs fresh paid calls, it asks first
@@ -27,7 +39,9 @@ with --no-ask, so it files nothing and asks nothing in the child.
 
 The module writes no record of its own. data-check and the doc check
 write their run entries, and a declined spend is one consent entry in
-the data log, as run_doc_check writes it.
+the data log, as run_doc_check writes it. The data-check that runs in
+this process (_data_check_here) writes only into a temporary folder,
+which it removes.
 """
 from __future__ import annotations
 
@@ -274,7 +288,7 @@ def rerun_data_check(survey: Path | str,
         code = -1
     except OSError:
         code = -2
-    return code, readiness_rule.last_check_state(metadata_dir, "data")
+    return code, _recorded_state(metadata_dir, "data")
 
 
 def live_config_text(docs_dir: Path | str) -> str:
@@ -411,7 +425,7 @@ def rerun_doc_check(*, doc_dir: Path | str | None, docs_dir: Path | str,
         return DocRerun(False, None,
                         f"The doc check failed (exit {returncode}).{why} "
                         f"{old}", fresh=len(count.fresh))
-    state = readiness_rule.last_check_state(metadata_dir, "doc")
+    state = _recorded_state(metadata_dir, "doc")
     cost = ("free from the answer cache" if count.ceiling == 0 else
             f"{len(count.fresh)} file(s) sent for billable calls, capped at "
             f"{count.ceiling}")
@@ -435,14 +449,102 @@ class Courtesy:
     after: dict[str, str | None] = field(default_factory=dict)
 
 
-def needs_courtesy(metadata_dir: Path | str) -> bool:
-    """True when both checks have a record and one record is not clean."""
-    states = {which: readiness_rule.last_check_state(metadata_dir, which)
-              for which in ("data", "doc")}
-    if any(state is None for state in states.values()):
+def _recorded_state(metadata_dir: Path | str, which: str) -> str | None:
+    """The last recorded state of a check, None when it never ran, or
+    UNREADABLE_STATE when the run cannot read its log (added 2026-10-27)."""
+    try:
+        return readiness_rule.last_check_state(metadata_dir, which)
+    except runlog.LogReadError:
+        return UNREADABLE_STATE
+
+
+# The state word of a run log that the run cannot read, in the courtesy
+# lines. Added 2026-10-27 (check audit).
+UNREADABLE_STATE = "unknown"
+
+
+# Why the data record cannot answer the stops of the readiness rule. The
+# courtesy check then runs data-check alone (added 2026-10-27, check
+# audit). The words go into the courtesy line.
+GAP_NO_RECORD = "data-check has no recorded run"
+GAP_UNREADABLE = "the run could not read the data-check record"
+GAP_NO_COUNTS = ("the last data-check record is not OK and does not name "
+                 "its causes")
+
+
+@dataclass
+class _Records:
+    """The two records that the courtesy check reads, read one time.
+
+    ``data_entry`` is the newest data-check run entry, and
+    ``data_unreadable`` is True when the run cannot read the data log.
+    ``states`` holds the state word of each check, None for no record,
+    and UNREADABLE_STATE for a log that the run cannot read."""
+
+    states: dict[str, str | None]
+    data_entry: dict[str, Any] | None = None
+    data_unreadable: bool = False
+
+
+def _read_records(metadata_dir: Path | str) -> _Records:
+    try:
+        entry = readiness_rule.last_run(metadata_dir, "data")
+        unreadable = False
+    except runlog.LogReadError:
+        entry, unreadable = None, True
+    data_state = (UNREADABLE_STATE if unreadable
+                  else entry.get("state") if entry else None)
+    return _Records(states={"data": data_state,
+                            "doc": _recorded_state(metadata_dir, "doc")},
+                    data_entry=entry, data_unreadable=unreadable)
+
+
+def _data_gap(records: _Records) -> str:
+    """Why the data record cannot answer the rule, or "" when it can.
+
+    The rule finds two copies of one dataset only in the "stops" field of
+    the data record. With no record, a log that the run cannot read, or
+    a record that is not OK and has no "stops" field, the rule cannot see
+    them. Added 2026-10-27 (check audit), for the stop that waits for the
+    owner's decision."""
+    if records.data_unreadable:
+        return GAP_UNREADABLE
+    entry = records.data_entry
+    if entry is None:
+        return GAP_NO_RECORD
+    if (entry.get("state") != readiness_rule.CLEAN_STATE["data"]
+            and not isinstance(entry.get("stops"), dict)):
+        return GAP_NO_COUNTS
+    return ""
+
+
+def _both_unclean(records: _Records) -> bool:
+    """True when both checks have a record and one record is not clean.
+    The owner, 2026-10-02: "only if BLOCKED/Review"."""
+    states = records.states
+    if any(state in (None, UNREADABLE_STATE) for state in states.values()):
         return False
     return any(states[which] != readiness_rule.CLEAN_STATE[which]
                for which in states)
+
+
+def needs_courtesy(metadata_dir: Path | str, *,
+                   records: _Records | None = None) -> bool:
+    """True when the courtesy check runs a check again.
+
+    Both checks run again when both have a record and one record is not
+    clean. The owner, 2026-10-02: "only if BLOCKED/Review".
+
+    CHANGED (2026-10-27, check audit): the free data-check also runs alone
+    when the data record cannot answer the rule (_data_gap): no record, a
+    data log that the run cannot read, or a record that is not OK and has
+    no "stops" field. Before, nothing ran then, and prep stopped on the
+    missing record. A missing or unreadable doc record still runs nothing,
+    and the rule names it as a flag. ``records`` is the reading of
+    courtesy_check, so the logs are read one time.
+    """
+    records = records or _read_records(metadata_dir)
+    return _both_unclean(records) or bool(_data_gap(records))
 
 
 def courtesy_check(survey: Path | str, metadata_dir: Path | str,
@@ -453,38 +555,50 @@ def courtesy_check(survey: Path | str, metadata_dir: Path | str,
                    before_paid: Callable[[], bool] | None = None) -> Courtesy:
     """prep's courtesy check: both checks again when a record is not clean.
 
-    Nothing runs when both records are clean, or when a check was never
-    recorded (prep then says to run harmonization-readiness first). The
-    first line says that prep ran the courtesy check and what changed. A
-    second line says why the doc check could not run, when it could not;
-    prep then decides on the old record.
+    Nothing runs when both records are clean. CHANGED (2026-10-27, check
+    audit): a missing record is a flag of the readiness rule now, and prep
+    goes on. Before, prep said to run harmonization-readiness first and
+    stopped. So when the data record cannot answer the rule (_data_gap),
+    the free data-check runs alone, and the rule decides on its new
+    record. A survey with no harmonization-readiness folder goes through
+    _courtesy_without_folder, which makes the folder only for a record of
+    two copies of one dataset. A missing or unreadable doc record runs
+    nothing.
+
+    The first line says that prep ran the courtesy check and what
+    changed. A second line says why the doc check could not run, when it
+    could not; prep then decides on the old record.
     """
     metadata_dir = Path(metadata_dir)
-    before = {which: readiness_rule.last_check_state(metadata_dir, which)
-              for which in ("data", "doc")}
+    records = _read_records(metadata_dir)
+    before = dict(records.states)
     result = Courtesy(before=before)
-    if not needs_courtesy(metadata_dir):
+    if not needs_courtesy(metadata_dir, records=records):
         return result
+    gap = "" if _both_unclean(records) else _data_gap(records)
+    if gap == GAP_NO_RECORD and not metadata_dir.is_dir():
+        return _courtesy_without_folder(survey, metadata_dir, result)
     result.ran = True
     code, data_after = rerun_data_check(survey, metadata_dir)
+    if gap:
+        # Added 2026-10-27 (check audit): data-check alone. The doc record
+        # stays as it is.
+        result.after = {"data": data_after, "doc": before["doc"]}
+        result.lines.append(
+            f"Courtesy check: {gap}, so prep ran data-check: "
+            f"{_data_words(before['data'], data_after, code)}.")
+        return result
     doc_dir = Path(doc_dir) if doc_dir else readiness_rule.find_doc_dir(survey)
     doc = rerun_doc_check(
         doc_dir=doc_dir, docs_dir=docs_dir, metadata_dir=metadata_dir,
         survey_id=Path(survey).name, who="harmonization-prep",
         confirm=confirm, panel=panel, may_ask=may_ask,
         why_not_ask=why_not_ask, before_paid=before_paid)
-    doc_after = readiness_rule.last_check_state(metadata_dir, "doc")
+    doc_after = _recorded_state(metadata_dir, "doc")
     result.after = {"data": data_after, "doc": doc_after}
 
-    def change(name: str, old: str | None, new: str | None) -> str:
-        return (f"{name} {old} -> {new}" if old != new
-                else f"{name} still {new}")
-
-    data_words = change("data-check", before["data"], data_after)
-    if code not in (0, 1):
-        data_words = (f"data-check failed (exit {code}) and stays "
-                      f"{data_after}")
-    doc_words = (change("the doc check", before["doc"], doc_after)
+    data_words = _data_words(before["data"], data_after, code)
+    doc_words = (_change("the doc check", before["doc"], doc_after)
                  if doc.ran else f"the doc check stays {doc_after}")
     result.lines.append(
         "Courtesy check: a recorded state was not clean, so prep ran the "
@@ -494,3 +608,98 @@ def courtesy_check(survey: Path | str, metadata_dir: Path | str,
             "The old doc check record stands.",
             "Prep decides on the old doc check record."))
     return result
+
+
+# The datacheck folder, for the data-check that runs in this process.
+DATACHECK_DIR = HERE.parent / "datacheck"
+
+
+def _data_check_here(survey: Path | str) -> tuple[str | None, list[str], str]:
+    """data-check in this process, into a temporary folder that is removed
+    after the run. (the state word, the stop keys above zero, "") or
+    (None, [], the error name) when the check could not run.
+
+    Added 2026-10-27 (check audit), for a survey with no
+    harmonization-readiness folder. The run writes nothing into the
+    survey, and its screen text and warnings are kept off the screen."""
+    import contextlib  # noqa: PLC0415
+    import io  # noqa: PLC0415
+    import tempfile  # noqa: PLC0415
+    import warnings  # noqa: PLC0415
+
+    try:
+        if str(DATACHECK_DIR) not in sys.path:
+            sys.path.insert(0, str(DATACHECK_DIR))
+        import data_check  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory() as scratch, \
+                contextlib.redirect_stdout(io.StringIO()), \
+                warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            summary = data_check.run_data_check(Path(survey).resolve(),
+                                                Path(scratch))
+        counts = summary.get("counts") or {}
+        keys = [key for key in readiness_rule.STOP_KEYS
+                if data_check.open_count(counts, key) > 0]
+        status = summary.get("status", "")
+        return data_check.STATUS_WORDS.get(status, status), keys, ""
+    except (Exception, SystemExit) as error:  # noqa: BLE001 - a flag
+        return None, [], type(error).__name__
+
+
+def _courtesy_without_folder(survey: Path | str, metadata_dir: Path,
+                             result: Courtesy) -> Courtesy:
+    """The courtesy check of a survey with no harmonization-readiness folder.
+
+    Added 2026-10-27 (check audit). Prep makes nothing under
+    Work/harmonization-readiness for its own outputs (the owner,
+    2026-09-19: "it should just be in harmonization-prep in Work"). So
+    data-check first runs in this process into a temporary folder. When it
+    finds two copies of one dataset, data-check runs again for its record
+    (rerun_data_check), which makes the metadata folder, so the rule sees
+    the stop that waits for the owner. Otherwise prep keeps no data-check
+    record, and the rule names the missing record as a flag. With no .dta
+    in Data/Stata, nothing runs, because the rule stops on that itself.
+    """
+    if not readiness_rule.has_stata_dta(readiness_rule.find_master(survey)):
+        return result
+    result.ran = True
+    state, keys, error = _data_check_here(survey)
+    head = f"Courtesy check: {GAP_NO_RECORD}, so prep ran data-check:"
+    if error:
+        result.after = {"data": None, "doc": result.before["doc"]}
+        result.lines.append(
+            f"{head} data-check could not run ({error}) and wrote no "
+            "record.")
+        return result
+    if not keys:
+        result.after = {"data": None, "doc": result.before["doc"]}
+        result.lines.append(
+            f"{head} data-check says {state} and found no second copy of "
+            "one dataset. The survey has no harmonization-readiness folder, "
+            "so prep keeps no data-check record. Run harmonization-readiness "
+            "to see the report.")
+        return result
+    code, data_after = rerun_data_check(survey, metadata_dir)
+    result.after = {"data": data_after, "doc": result.before["doc"]}
+    result.lines.append(f"{head} {_data_words(None, data_after, code)}.")
+    return result
+
+
+def _change(name: str, old: str | None, new: str | None) -> str:
+    """"data-check REVIEW -> OK", "data-check still REVIEW", or, with no
+    record before, "data-check now OK" (added 2026-10-27)."""
+    if old is None:
+        return (f"{name} now {new}" if new is not None
+                else f"{name} has no record")
+    return f"{name} {old} -> {new}" if old != new else f"{name} still {new}"
+
+
+def _data_words(old: str | None, new: str | None, code: int) -> str:
+    """The data part of the courtesy line. A data-check run that failed
+    says its exit code."""
+    if code in (0, 1):
+        return _change("data-check", old, new)
+    if new is None:
+        return f"data-check failed (exit {code}) and wrote no record"
+    return f"data-check failed (exit {code}) and stays {new}"

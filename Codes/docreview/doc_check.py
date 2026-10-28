@@ -246,7 +246,7 @@ def _first_sentence(text: str) -> str:
     return said if end < 0 else said[:end + 1]
 
 
-def review_items(screen: dict[str, Any]) -> list[str]:
+def review_items(screen: dict[str, Any], flags: bool = True) -> list[str]:
     """One sentence, with what to do, for each reason of a REVIEW or NOT
     RUN doc check that no row of the screen covers. The rows of the files
     for a person have their own lines, so "N file(s) need a person" adds
@@ -257,9 +257,16 @@ def review_items(screen: dict[str, Any]) -> list[str]:
     outside the GLD structure and a subfolder name clash, and the closing
     of harmonization-readiness dropped them. BRAINSTORM section 7: "A test
     checks that each REVIEW, BLOCKED and NOT RUN finding shows in the
-    closing." harmonization-readiness uses the same sentences."""
+    closing." harmonization-readiness uses the same sentences.
+
+    CHANGED (2026-10-27, check audit): the folder findings are flags now,
+    with their own sentences in screen["flags"]. With ``flags`` True, the
+    items end with those flags, so the closing of harmonization-readiness
+    names them for any state."""
+    found = [str(flag) for flag in screen.get("flags") or [] if flag] \
+        if flags else []
     if str(screen.get("state") or "") not in ("REVIEW", "NOT RUN"):
-        return []
+        return found
     rows = [row for row in screen.get("rows") or [] if isinstance(row, dict)]
     people = any(row.get("action") == "HR" for row in rows)
     notes = screen.get("notes") or {}
@@ -284,7 +291,7 @@ def review_items(screen: dict[str, Any]) -> list[str]:
             first = " ".join(note.split()).split(". ")[0].rstrip(".")
             said += f": {first}" if first else ""
         items.append(said + ".")
-    return items
+    return items + [flag for flag in found if flag not in items]
 
 
 def _print_block_report(screen: dict[str, Any],
@@ -329,10 +336,10 @@ def _print_block_report(screen: dict[str, Any],
     readme_note = str(notes.get(str(readme.get("note"))) or "") \
         if readme.get("note") is not None else ""
     if readme and readme_text == "MISSING":
-        name = readme_note.split(" does not exist")[0] or "the ReadMe"
-        view.fact("ReadMe", "missing", "r")
-        view.line(f"No ReadMe. Write {name} and put it in Doc/Technical. "
-                  "Nothing is filed until it is there.", "r")
+        # CHANGED (2026-10-27, check audit): the missing ReadMe stopped the
+        # filing, and the line was red. It is a flag now, and the flag
+        # lines below name it.
+        view.fact("ReadMe", "missing", "y")
     elif readme and readme_text != "in Doc/Technical":
         view.fact("ReadMe", readme_text, "r")
         if readme_note:
@@ -343,11 +350,18 @@ def _print_block_report(screen: dict[str, Any],
                 continue
             view.line(str(reason)[0].upper() + str(reason)[1:]
                       + ("" if str(reason).endswith(".") else "."), "r")
-    review = review_items(screen)
+    review = review_items(screen, flags=False)
     if review:
         view.blank()
     for said in review:
         view.line(said, "y")
+    # Added 2026-10-27 (check audit): the flags of the doc check, one flag
+    # line each. They do not change the state.
+    flags = [str(flag) for flag in screen.get("flags") or [] if flag]
+    if flags:
+        view.blank()
+    for flag in flags:
+        view.flag(flag)
     _SHOWN_PLAN.clear()
     if plan:
         view.blank()
@@ -492,9 +506,14 @@ def readme_answer(manifest: IntakeManifest, contracts: Any) -> Answer:
         return Answer("ReadMe", "in the wrong folder", "bold red",
                       f"{name} is in {where}. It belongs in Doc/Technical, "
                       "and the action plan offers the move.")
-    return Answer("ReadMe", "MISSING", "bold red",
-                  f"{name} does not exist. A person writes it. Nothing is filed until "
-                  "it is in Doc/Technical.")
+    # CHANGED (2026-10-27, check audit): the note said that nothing is
+    # filed until the ReadMe is in Doc/Technical. The other documents can
+    # be filed now, and the missing ReadMe is a flag. The owner: "checks
+    # flag, never block".
+    return Answer("ReadMe", "MISSING", "yellow",
+                  f"{name} does not exist. A person writes it in "
+                  "Doc/Technical. The doc check can file the other "
+                  "documents without it.")
 
 
 # --- the ReadMe writer ------------------------------------------------------
@@ -665,7 +684,10 @@ def offer_readme(doc_dir: Path | str, name: str, io: Any = None,
         if log is not None:
             log.record("consent", actor="person", outcome="declined",
                        answer="no", question=question)
-        io.dim("not written. Nothing is filed until the ReadMe is there.")
+        # CHANGED (2026-10-27, check audit): the line said that nothing is
+        # filed until the ReadMe is there. A missing ReadMe is a flag now,
+        # and the other documents are filed.
+        io.dim("not written. The missing ReadMe stays a flag.")
         return False
 
     if (Path(doc_dir) / Path(TECHNICAL).name / name).exists():
@@ -957,12 +979,10 @@ def load_waivers(waivers_path: Path | str | None,
 
     Waivers are the agent's waive tool's records in metadata/waivers.json:
     a person looked at a finding and set it aside, with a reason ("this is
-    fine because the questionnaire is reused"). Each is bound to the
-    file's sha256 by that tool, and the binding is verified again HERE:
-    ship a corrected file and its waiver voids itself instead of silencing
-    a finding about content nobody has looked at. The rule mirrors
-    survey_tools.waiver_status, and a test writes through the real waive
-    tool so the two cannot drift apart.
+    fine because the questionnaire is reused"). That tool records the
+    file's sha256 with each waiver, and voided_waivers compares it with
+    the file. The rule mirrors survey_tools.waiver_status, and a test
+    writes through the real waive tool so the two cannot drift apart.
 
     CHANGED (2026-10-27, check audit): a waiver counted only for a file
     directly in Doc. The intake also takes in a file from Doc/Questionnaires
@@ -972,6 +992,13 @@ def load_waivers(waivers_path: Path | str | None,
     place (intake_file). The rows are keyed by the file name, so the key
     stays the file name. The owner: "Override that! I'm already telling you
     what to do."
+
+    CHANGED (2026-10-27, check audit): a waiver whose file changed after
+    the waiver was dropped, and the finding came back. The waiver now
+    stays active, and voided_waivers names the file, so the screen and the
+    readiness verdict show the flag "the file changed after your waiver".
+    The owner's rule of 2026-10-17: a record follows its file, with a
+    flag.
     """
     if not waivers_path:
         return {}
@@ -997,24 +1024,30 @@ def load_waivers(waivers_path: Path | str | None,
         target = _waiver_file(root, doc_dir, entry)
         if target is None:
             continue
-        try:
-            if sha256_file(target) != entry.get("sha256"):
-                continue
-        except OSError:
-            continue
         active[target.name] = str(entry.get("reason") or "waived")
     return active
 
 
+def changed_waiver_sentence(name: str, reason: str) -> str:
+    """The flag of a waiver whose file changed after the waiver.
+
+    One sentence for the doc screen, the readiness board and the closing
+    of harmonization-readiness. Added 2026-10-27 (check audit)."""
+    return (f"{name} changed after your waiver. The waiver still counts. "
+            f"It said: {reason}")
+
+
 def voided_waivers(waivers_path: Path | str | None,
                    doc_dir: Path | str) -> dict[str, str]:
-    """{file name: the dead waiver's reason} for waivers the file outgrew.
+    """{file name: the waiver's reason} for waivers whose file changed.
 
-    A waiver binds to the file's sha256. When the file's content changes,
-    load_waivers drops the waiver and the finding comes back, which is
-    right, but silently: the person who waived it sees the finding return
-    with no word about the decision that used to cover it. This names
-    those, so the run can log them and the screen can explain the return.
+    A waiver records the file's sha256. CHANGED (2026-10-27, check audit):
+    when the file's content changed, load_waivers dropped the waiver and
+    the finding came back. The waiver now stays active (load_waivers),
+    and this function names each such file, so the run logs it and the
+    screen and the readiness verdict show the flag "the file changed
+    after your waiver". The owner's rule of 2026-10-17: a record follows
+    its file, with a flag. The function keeps its name for its callers.
 
     A waiver whose file is GONE from its place is not voided here:
     filing and archiving both remove files legitimately, and calling a
@@ -1168,7 +1201,11 @@ def rename_table(rows: list[dict[str, Any]],
         name = row["original_filename"]
         proposed = row.get("proposed_filename")
         action = actions.get(name)
-        if not proposed or action == "HR":
+        # CHANGED (2026-10-27, check audit): a file that collides waits as
+        # HR now, where it was BL. Its row stays in the table, so the
+        # letters still say which files collide.
+        collides = bool(set(NAME_TAKEN_CODES) & set(_codes_of(row)))
+        if not proposed or (action == "HR" and not collides):
             continue
         if action == "WA" and not row.get("waiver_cleared"):
             # A waived file stays exactly where the person left it; that
@@ -1426,6 +1463,11 @@ def action_plan(rows: list[dict[str, Any]], actions: dict[str, str],
     #    the ReadMe, whose move is the dedicated step above.
     for current, proposed, _flag in rename_table(rows, actions):
         if current in archived or current == readme:
+            continue
+        # Added 2026-10-27 (check audit): a file that collides is in the
+        # rename table for its letter, and it waits for a person. It gets
+        # no rename step, so nothing is overwritten.
+        if actions.get(current) == "HR":
             continue
         row = next((r for r in rows if r["original_filename"] == current), {})
         dest = row.get("destination") or "Doc"
@@ -1948,8 +1990,10 @@ def state_of(folders: FolderReport, manifest: IntakeManifest, rows: list[dict[st
         return "BLOCKED", [spoken]
 
     reasons: list[str] = []
-    if not folders.ok:
-        reasons.append("the folders do not follow the GLD structure")
+    # CHANGED (2026-10-27, check audit): the folders outside the GLD
+    # structure, an unread Doc subfolder and a name clash with a top-of-Doc
+    # file were REVIEW reasons. They are flags now (flags_of), and they do
+    # not change the state. The owner: "checks flag, never block".
     if any(action == "HR" for action in actions.values()):
         n = sum(1 for a in actions.values() if a == "HR")
         reasons.append(f"{n} file(s) need a person")
@@ -1967,15 +2011,83 @@ def state_of(folders: FolderReport, manifest: IntakeManifest, rows: list[dict[st
     # a person" above, as every such file does. ``questionnaire`` stays a
     # parameter for the callers.
     del questionnaire
+    return ("REVIEW", reasons) if reasons else ("PROCEED", [])
+
+
+# The codes of the doc flags, in the doc record (added 2026-10-27, check
+# audit). harmonization-prep reads "readme_missing" for its ReadMe offer.
+FLAG_FOLDERS = "folders_not_gld"
+FLAG_SUBFOLDERS = "subfolders_not_read"
+FLAG_NAME_CLASH = "subfolder_name_clash"
+FLAG_README = "readme_missing"
+FLAG_YEAR = "document_year_mismatch"
+FLAG_NAME_TAKEN = "proposed_name_taken"
+# The codes of a file that waits because its proposed name is taken. The
+# file is not filed, and nothing is overwritten.
+NAME_TAKEN_CODES = ("duplicate_proposed_filename", "target_filename_exists")
+
+
+def flags_of(folders: FolderReport, manifest: IntakeManifest,
+             rows: list[dict[str, Any]], summary: dict[str, Any],
+             contracts: Any) -> list[tuple[str, str]]:
+    """The flags of the doc check, as (code, sentence) pairs.
+
+    A flag does not change the state, and it holds no file. Added
+    2026-10-27 (check audit): these findings were REVIEW reasons or batch
+    stops. The owner: "checks flag, never block". The sentences hold file
+    names, years and counts, never document text.
+    """
+    flags: list[tuple[str, str]] = []
+    if not folders.ok:
+        first = " ".join(" ".join(folders.notes).split()).split(". ")[0]
+        flags.append((FLAG_FOLDERS, "The folders do not follow the GLD "
+                      "structure" + (f": {first.rstrip('.')}." if first
+                                     else ".")))
     if folders.unread_subfolders:
-        reasons.append(f"{len(folders.unread_subfolders)} Doc subfolder(s) were not read")
+        names = ", ".join(f"Doc/{name}" for name, _ in folders.unread_subfolders)
+        flags.append((FLAG_SUBFOLDERS, (
+            f"{len(folders.unread_subfolders)} Doc subfolder(s) were not "
+            f"read: {names}. Move their files to the top of Doc, so that "
+            "doc-review reads them.")))
     conflicts = getattr(manifest, "location_conflicts", None) or []
     if conflicts:
-        # A non-conforming subfolder file that could not be classified is
-        # still unsettled, and PROCEED must not say otherwise.
-        reasons.append(f"{len(conflicts)} subfolder file(s) share a name "
-                       "with a top-of-Doc file and were not classified")
-    return ("REVIEW", reasons) if reasons else ("PROCEED", [])
+        flags.append((FLAG_NAME_CLASH, (
+            f"{len(conflicts)} subfolder file(s) share a name with a "
+            "top-of-Doc file and were not classified. Settle the top-of-Doc "
+            "file first.")))
+    if FLAG_README in (summary.get("batch_flags") or []):
+        name = contracts.readme_filename()
+        flags.append((FLAG_README, (
+            f"The provenance ReadMe is missing. Write {name} in "
+            "Doc/Technical. The doc check can file the other documents "
+            "without it.")))
+    try:
+        from handover import parse_folder_year  # noqa: PLC0415
+
+        folder_year = parse_folder_year(manifest.survey_id)
+    except Exception:  # noqa: BLE001 - the sentence then names no year
+        folder_year = None
+    for row in sorted(rows, key=lambda r: str(r.get("original_filename"))):
+        if FLAG_YEAR not in (row.get("flags") or []):
+            continue
+        location = str(row.get("location") or "Doc")
+        name = str(row.get("original_filename") or "")
+        shown = name if location == "Doc" else f"{Path(location).name}/{name}"
+        stated = row.get("document_year_stated")
+        folder = f" and the survey folder says {folder_year}" \
+            if folder_year is not None else ""
+        flags.append((FLAG_YEAR, (
+            f"{shown}: the document says {stated}{folder}. It is filed under "
+            "the year of the survey folder.")))
+    taken = sorted(str(row.get("original_filename") or "") for row in rows
+                   if set(NAME_TAKEN_CODES)
+                   & set(row.get("blocking_conditions") or []))
+    if taken:
+        flags.append((FLAG_NAME_TAKEN, (
+            f"{len(taken)} file(s) wait, because another file has their "
+            f"proposed name: {', '.join(taken)}. No file is overwritten, and "
+            "the doc check can file the other documents.")))
+    return flags
 
 
 # --- the screen -----------------------------------------------------------
@@ -2059,24 +2171,33 @@ def _terminal_report_long(manifest: IntakeManifest,
     answers = [
         questionnaire_answer(rows, manifest, actions),
         readme_answer(manifest, contracts),
+        # CHANGED (2026-10-27, check audit): yellow, the color of a flag. It
+        # was bold red, and it no longer changes the state.
         Answer("folders", "GLD structure" if folders.ok else "NOT the GLD structure",
-               "green" if folders.ok else "bold red",
+               "green" if folders.ok else "yellow",
                " ".join(folders.notes + treated_notes)),
         classifier_answer(summary),
         history_answer(history, rows, Path(doc_dir).parent, waivers),
     ]
     state, why = state_of(folders, manifest, rows, actions, summary, answers[0])
+    flagged = (flags_of(folders, manifest, rows, summary, contracts)
+               if summary.get("classifier_mode") is not None
+               else flags_of(folders, manifest, [], {}, contracts))
 
     survey = folders.survey_id or Path(doc_dir).parent.name
     _line(ui, f"Doc check for {survey}: ", state, STATE_STYLES.get(state, ""))
     if why:
         _say(ui, "  " + "; ".join(why) + ".", "dim")
+    # Added 2026-10-27 (check audit): the flags, under the state. They do
+    # not change the state.
+    for _, sentence in flagged:
+        _say(ui, f"  Flag: {sentence}", "yellow")
     for name, reason in sorted(voided.items()):
-        # The finding is back and the reader deserves to know why: the
-        # file changed, so the waiver that covered it died with the old
-        # content. Without this line the return looks like a false alarm.
-        _say(ui, f"  The waiver for {name} is void: the file changed. "
-                 f"It said: {reason}", "yellow")
+        # CHANGED (2026-10-27, check audit): the waiver of a changed file
+        # was void, and the finding came back. The waiver still counts,
+        # and this yellow line is its flag. The owner's rule of
+        # 2026-10-17: a record follows its file, with a flag.
+        _say(ui, "  " + changed_waiver_sentence(name, reason), "yellow")
 
     # The solutions, directly under the issues. A person reads what is
     # wrong and what this run can do about it BEFORE the detail table,
@@ -2112,6 +2233,9 @@ def _terminal_report_long(manifest: IntakeManifest,
                 "the note numbers a person quotes are THESE numbers",
         "state": state, "reasons": why, "answers": [], "rows": [],
         "notes": {}, "renames": [],
+        # Added 2026-10-27 (check audit): the flags and their codes.
+        "flags": [sentence for _, sentence in flagged],
+        "flag_codes": sorted({code for code, _ in flagged}),
     }
     notes: list[str] = []
     pair_rows: list[tuple[str, Any]] = []

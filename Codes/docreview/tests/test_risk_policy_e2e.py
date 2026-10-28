@@ -214,17 +214,29 @@ class TestReviewFilesForRealOnALiveRun(RiskPolicyCase):
     def test_a_blocking_condition_still_beats_a_low_risk_sure_end_to_end(self):
         # The halting fixture's ISIC pair duplicates a proposed name. Both are
         # low-risk-adjacent, certainty sure, and both must still stop.
+        # CHANGED (2026-10-27, check audit): the duplicate name stopped the
+        # whole batch, so nothing was filed. It holds only the two files now:
+        # they still stop, are not filed and keep their bytes, and the other
+        # auto_file files are filed. The owner: "checks flag, never block".
         c = self.c
         with tempfile.TemporaryDirectory() as base:
             dest = Path(base) / "GEO_2024_LFS_V01_M"
             shutil.copytree(_support.SURVEY_ROOT, dest)
-            before = hash_tree(dest)
+            pair = ("GEO_2024_LFS_isic_codes.pdf",
+                    "GEO_2024_LFS_isic_codes_v2.pdf")
+            before = {name: sha256_file(dest / "Doc" / name) for name in pair}
             bundle = run_full.run_full(
                 dest / "Doc", _support.RESPONSES, c, "RISK", TS, live=True
             )
-            self.assertTrue(bundle["result"].summary["halted"])
-            self.assertEqual(bundle["filing"].records, [])
-            self.assertEqual(before, hash_tree(dest))
+            self.assertFalse(bundle["result"].summary["halted"])
+            rows = {r["original_filename"]: r
+                    for r in bundle["result"].rows}
+            for name in pair:
+                self.assertEqual("needs_human",
+                                 rows[name]["recommended_action"])
+                self.assertEqual(before[name],
+                                 sha256_file(dest / "Doc" / name), name)
+            self.assertTrue(bundle["filing"].records)
 
 
 class TestTheCommittedFixtureIsNeverTouched(unittest.TestCase):

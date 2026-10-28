@@ -163,14 +163,19 @@ class TestTheFolderCheckReadsALowercaseArchive(ArchiveCase):
 
     def test_another_stray_folder_is_still_unread(self):
         """The other direction: the case-blind match takes only the
-        archive. Any other folder still holds the survey in REVIEW."""
+        archive. Any other folder is still unread. CHANGED (2026-10-27,
+        check audit): the unread folder held the survey in REVIEW. It is a
+        flag now, and the state does not change. The owner: "checks flag,
+        never block"."""
         self.make_archive("archive")
         self.make_archive("Old")
         report = doc_check.folder_report(self.doc, self.contracts)
         self.assertEqual([("Old", 1)], report.unread_subfolders)
         self.assertEqual(1, report.archived_files)
         state, text = self.screen()
-        self.assertEqual("REVIEW", state)
+        self.assertEqual("PROCEED", state)
+        self.assertIn("Flag: 1 Doc subfolder(s) were not read: Doc/Old.",
+                      text)
         self.assertIn("Not looked in: Doc/Old (1 file(s) inside)", text)
         self.assertNotIn("Not looked in: Doc/archive", text)
 

@@ -167,13 +167,16 @@ class TestDocPendingItems(unittest.TestCase):
             True, [], screen, NO_ACTIONS, {})
         self.assertEqual(items, [])
 
+    # CHANGED (2026-10-27, check audit): the item said that the waiver is
+    # void. The waiver of a changed file still counts now, and the item is
+    # its flag. The owner's rule of 2026-10-17: a record follows its file.
     def test_a_void_waiver_is_listed_with_its_old_reason(self):
         items = run_readiness.doc_pending_items(
             True, [], proceed_screen(), NO_ACTIONS,
             {"scan.pdf": "the scan is legible enough"})
-        self.assertEqual(items, ["the waiver for scan.pdf is void, the file "
-                                 "changed; it said: the scan is legible "
-                                 "enough"])
+        self.assertEqual(items, ["scan.pdf changed after your waiver, and "
+                                 "the waiver still counts; it said: the scan "
+                                 "is legible enough"])
 
     def test_a_failed_filing_is_listed_from_the_board(self):
         board = [("FAIL", "doc-review",
@@ -354,7 +357,11 @@ class TestVoidedWaiverNames(unittest.TestCase):
         self.assertEqual({}, run_readiness.voided_waiver_names(
             self.meta, self.doc_dir))
         (technical / "raw scan.pdf").write_bytes(b"new bytes")
-        self.assertEqual(set(), run_readiness.active_waiver_names(
+        # CHANGED (2026-10-27, check audit): the changed file lost its
+        # waiver (set()). The waiver stays active now, and the file is
+        # named as changed. The owner's rule of 2026-10-17: a record
+        # follows its file, with a flag.
+        self.assertEqual({"raw scan.pdf"}, run_readiness.active_waiver_names(
             self.meta, self.doc_dir))
         self.assertEqual({"raw scan.pdf": "legible enough"},
                          run_readiness.voided_waiver_names(

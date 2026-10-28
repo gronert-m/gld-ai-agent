@@ -466,9 +466,14 @@ class TestWaiversInDocSubfolders(FlowCase):
         self.assertEqual({"raw_export.csv": "a person looked"},
                          doc_check.load_waivers(self.waivers, self.doc))
         self.assertEqual({}, doc_check.voided_waivers(self.waivers, self.doc))
-        # The other direction: a change of the bytes voids the waiver.
+        # The other direction: a change of the bytes is named. CHANGED
+        # (2026-10-27, check audit): the change voided the waiver. The
+        # waiver still counts now, and voided_waivers names the file for
+        # the flag. The owner's rule of 2026-10-17: a record follows its
+        # file, with a flag.
         path.write_bytes(b"code,label\n1,b\n")
-        self.assertEqual({}, doc_check.load_waivers(self.waivers, self.doc))
+        self.assertEqual({"raw_export.csv": "a person looked"},
+                         doc_check.load_waivers(self.waivers, self.doc))
         self.assertEqual({"raw_export.csv": "a person looked"},
                          doc_check.voided_waivers(self.waivers, self.doc))
 

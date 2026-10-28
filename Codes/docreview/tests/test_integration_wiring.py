@@ -290,20 +290,28 @@ class TestDocumentYearMismatch(unittest.TestCase):
             provider=FakeLiveProvider(answers),
         )
 
+    # CHANGED (2026-10-27, check audit): the contract said
+    # route_to_human_review, and the file went to a person. It says flag
+    # now: the file is filed under the folder year, and the row carries the
+    # flag and the stated year for the screen. The owner: "checks flag,
+    # never block". The test was
+    # test_mismatch_routes_to_a_human_without_halting_for_it.
     def test_action_comes_from_the_contract(self):
         self.assertEqual(
-            self.c.blocking_action("document_year_mismatch"), "route_to_human_review"
+            self.c.blocking_action("document_year_mismatch"), "flag"
         )
 
-    def test_mismatch_routes_to_a_human_without_halting_for_it(self):
+    def test_mismatch_is_a_flag_and_the_file_still_files(self):
         result = self._run({"confident_but_wrong.pdf": 2019})
-        self.assertIn(
-            "document_year_mismatch", result.blocking.per_file["confident_but_wrong.pdf"]
-        )
+        self.assertEqual([], result.blocking.per_file["confident_but_wrong.pdf"])
+        self.assertIn("document_year_mismatch",
+                      result.blocking.flags_per_file["confident_but_wrong.pdf"])
         row = next(r for r in result.rows if r["original_filename"] == "confident_but_wrong.pdf")
-        self.assertEqual(row["recommended_action"], "needs_human")
-        # It is a per-file hand-off, not a batch stop: the code is not among the
-        # batch conditions and it contributes nothing to the halt.
+        self.assertEqual(row["recommended_action"], "auto_file")
+        self.assertEqual(["document_year_mismatch"], row["flags"])
+        self.assertEqual(2019, row["document_year_stated"])
+        # It is no batch stop: the code is not among the batch conditions
+        # and it contributes nothing to the halt.
         self.assertNotIn("document_year_mismatch", result.blocking.batch)
 
     def test_matching_year_raises_nothing(self):

@@ -32,6 +32,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import flag_helpers  # noqa: E402
 import survey_tools  # noqa: E402
 from survey_tools import SurveyTools  # noqa: E402
 
@@ -193,15 +194,27 @@ class TestCreateFolderAndTheArchive(ArchiveChatCase):
                                                confirm=lambda _: "yes")
                 self.assertIn("created", out)
                 self.assertEqual(["Archive"], archive_like(self.doc / sub))
-        out = self.tools.create_folder("Doc/Archive", confirm=lambda _: "yes")
-        self.assertTrue(out.startswith("refusing:"), out)
-        self.assertIn("No tool creates a new Data/Archive or Doc/Archive.", out)
+        # CHANGED (2026-10-27, check audit): a new Doc/Archive was refused.
+        # It is a flag in the panel now, and a no changes nothing. The
+        # owner's rule of 2026-10-01: flag a file operation, and do not
+        # restrict it.
+        with flag_helpers.panel_lines() as lines:
+            out = self.tools.create_folder("Doc/Archive",
+                                           confirm=flag_helpers.no)
+        self.assertEqual(flag_helpers.DECLINED, out)
+        self.assertTrue(any(survey_tools.NEW_TOP_ARCHIVE_FLAG in line
+                            for line in lines), lines)
         self.assertEqual([], archive_like(self.doc))
 
     def test_the_lowercase_name_is_not_a_contract_folder(self) -> None:
-        out = self.tools.create_folder("Doc/archive", confirm=lambda _: "yes")
-        self.assertIn("refusing", out)
-        self.assertIn("Doc/Archive", out)
+        # CHANGED (2026-10-27, check audit): the lowercase name was refused.
+        # It is a flag of the archive rule in the panel now, and a no
+        # changes nothing.
+        with flag_helpers.panel_lines() as lines:
+            out = self.tools.create_folder("Doc/archive",
+                                           confirm=flag_helpers.no)
+        self.assertEqual(flag_helpers.DECLINED, out)
+        self.assertTrue(any("Doc/Archive" in line for line in lines), lines)
         self.assertEqual([], archive_like(self.doc))
 
 

@@ -234,7 +234,37 @@ class TestTheSyncedDescriptorIsWritable(unittest.TestCase):
                 "refuses that with EBADF and the filing halts")
 
 
+def old_collision_contract():
+    """The contract actions of the two collision codes before 2026-10-27.
+
+    CHANGED (2026-10-27, check audit): duplicate_proposed_filename and
+    target_filename_exists stopped the batch (block_batch). They hold only
+    their own files now (route_to_human_review), so this fixture no longer
+    halts with the default contract. The halt still exists for the codes
+    that keep block_batch, such as readme_would_be_renamed. These tests run
+    with the old actions, so they still prove that a halted batch files
+    nothing. TestTheCollisionFilesTheRest shows the new default."""
+    from unittest import mock  # noqa: PLC0415
+
+    import contracts as contracts_mod  # noqa: PLC0415
+
+    real = contracts_mod.Contracts.blocking_action
+
+    def action(self, code):
+        if code in ("duplicate_proposed_filename", "target_filename_exists"):
+            return "block_batch"
+        return real(self, code)
+
+    return mock.patch.object(contracts_mod.Contracts, "blocking_action",
+                             action)
+
+
 class TestHaltingFixtureFilesNothing(unittest.TestCase):
+    def setUp(self):
+        patch = old_collision_contract()
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_live_run_on_halting_fixture_moves_nothing(self):
         c = load_contracts()
         with tempfile.TemporaryDirectory() as base:
@@ -320,6 +350,39 @@ class TestHaltingFixtureFilesNothing(unittest.TestCase):
 
         # The committed fixtures are byte-for-byte unchanged.
         self.assertEqual(committed_before, hash_tree(_support.SURVEY_ROOT))
+
+
+class TestTheCollisionFilesTheRest(unittest.TestCase):
+    """Added 2026-10-27 (check audit): with the default contract, a
+    duplicate proposed name and a target name that exists hold only their
+    own files. A live run files the other auto_file rows, and every file
+    that was in Doc/Technical keeps its bytes. The owner: "checks flag,
+    never block"."""
+
+    def test_a_live_run_files_the_rest_and_overwrites_nothing(self):
+        import shutil
+
+        c = load_contracts()
+        with tempfile.TemporaryDirectory() as base:
+            dest_survey = Path(base) / "GEO_2024_LFS_V01_M"
+            shutil.copytree(_support.SURVEY_ROOT, dest_survey)
+            doc = dest_survey / "Doc"
+            technical = {p.name: sha256_file(p)
+                         for p in (doc / "Technical").iterdir()
+                         if p.is_file()}
+            bundle = run_full.run_full(
+                doc, _support.RESPONSES, c, "REST", "1970-01-01T00:00:00Z",
+                live=True)
+            self.assertFalse(bundle["result"].summary["halted"])
+            self.assertFalse(bundle["filing"].halted)
+            self.assertTrue(bundle["filing"].records)
+            for name in ("GEO_2024_LFS_isic_codes.pdf",
+                         "GEO_2024_LFS_isic_codes_v2.pdf",
+                         "GEO_2024_LFS_occupation_codes.pdf"):
+                self.assertTrue((doc / name).is_file(), name)
+            for name, digest in technical.items():
+                self.assertEqual(digest,
+                                 sha256_file(doc / "Technical" / name), name)
 
 
 class TestFilingMidBatchFailure(unittest.TestCase):

@@ -11,14 +11,27 @@ active waiver and read report rows. Prep read only the last state word of
 each run log. So the chat could say "ready" while prep refused the same
 survey. One function now decides, and every caller prints its reasons.
 
-A survey is ready when three things are true:
+CHANGED (2026-10-27, check audit): the rule stops harmonization-prep for
+two things only. Every other open item is a flag: the verdict names it in
+``flags``, and prep and the run go on. The owner, 2026-10-26: "Stop being
+so anal", and his rule "checks flag, never block". The two stops:
 
-  1. The last data-check run says OK, and the last doc check says PROCEED.
-  2. The last doc check left no classified document unfiled.
-  3. The waivers that the last doc check applied are still the active
-     waivers. A waiver counts only where a check applies it: the doc
-     check applies a waiver to each file that its intake takes in, at the
-     top of Doc, in Doc/Questionnaires or in Doc/Technical.
+  1. No .dta in Data/Stata (not_ready). The profile, the classification
+     and assembly.do have no dataset to read, so Stata would fail.
+  2. data-check found two copies of one dataset: a duplicate file group or
+     a group of possible alternate representations in Data/Stata
+     (needs_human). Prep can merge or append the same records twice. This
+     stop waits for the owner's decision.
+
+The flags are the items that stopped prep before: a data-check run that
+is not OK for another reason, a doc check that is not PROCEED or never
+ran, documents that the doc check left unfiled, waivers that changed after
+the last doc check, a file that changed after its waiver, a corrupt
+waivers.json, the doc tools that did not load, and a run log that the run
+cannot read. A waiver counts only where a check applies it: the doc check
+applies a waiver to each file that its intake takes in, at the top of Doc,
+in Doc/Questionnaires or in Doc/Technical. A waiver still counts when its
+file changed after the waiver, and a flag says so.
 
 A waiver on a data file applies to a file in Data/Original or Data/Stata,
 and it moves the file into the Archive of its own folder
@@ -34,12 +47,21 @@ file in Data/Stata moves it into Data/Stata/Archive, and a waiver on a
 document in Doc/Questionnaires or Doc/Technical counts. The owner:
 "Override that! I'm already telling you what to do."
 
-The module writes nothing. It never reads readiness_assessment.json or
-any other saved verdict. It reads the two run logs, waivers.json, the
-names of the waived files in Doc and its two subfolders and the names of
-the waived files in the data archives. The doc check's own waiver
-functions hash the waived files in Doc, which is the only file content
-that this module causes to be read.
+The module writes one file: the readiness record, readiness_assessment.json
+in the metadata folder (write_record). decide_readiness writes it when the
+caller gives record=True. The chat and harmonization-readiness give it, so
+the record holds the flags of the last readiness decision for a later
+step, such as the plan page of the harmonization run. harmonization-prep
+uses the default, record=False, so prep writes nothing into the folder of
+harmonization-readiness. CHANGED (2026-10-27, check audit): the module
+wrote nothing, and only the chat wrote the record. The module never reads readiness_assessment.json or any other
+saved verdict. It reads the two run logs, waivers.json, the names of the
+waived files in Doc and its two subfolders, the names of the waived files
+in the data archives, and the names of the .dta files in Data/Stata when
+the data log gives no state. The doc check's own waiver functions hash
+the waived files in Doc, which is the only file content that this module
+causes to be read. The record holds states, counts, names and the rule's
+sentences, never a data value.
 
 It never imports run_harmonization_prep or survey_tools: prep imports
 survey_tools, so either import would make a cycle.
@@ -47,8 +69,10 @@ survey_tools, so either import would make a cycle.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -74,6 +98,14 @@ DATA_STOP_WORDS = {
 
 READY, NEEDS_HUMAN, NOT_READY = "ready", "needs_human", "not_ready"
 
+# Added 2026-10-27 (check audit): the data-check counts that still stop
+# harmonization-prep. Two copies of one dataset can reach the assembly
+# twice. This stop waits for the owner's decision. Every other count is a
+# flag.
+STOP_KEYS = ("duplicate_file_groups", "possible_variant_groups")
+# The readiness record in the metadata folder (write_record).
+RECORD_FILENAME = "readiness_assessment.json"
+
 # The folders of the files that the intake of the doc check takes in, as a
 # waiver target names them. A waiver counts on a file in these folders
 # only. Added 2026-10-27 (check audit): before, only "Doc" counted.
@@ -81,10 +113,13 @@ DOC_WAIVER_FOLDERS = ("Doc", "Doc/Questionnaires", "Doc/Technical")
 _STRENGTH = {READY: 0, NEEDS_HUMAN: 1, NOT_READY: 2}
 
 # The text of the chat's assess_readiness answer, field "rule".
-RULE_TEXT = ("ready = the last data-check run says OK, the last doc check "
-             "says PROCEED and left no document unfiled, and the waivers "
-             "it applied are still active; harmonization-prep uses the "
-             "same rule")
+# CHANGED (2026-10-27, check audit): ready needed a clean record of both
+# checks, no unfiled document and the same waivers. Those items are flags
+# now. The owner: "checks flag, never block".
+RULE_TEXT = ("ready = a .dta is in Data/Stata, and data-check found no "
+             "second copy of one dataset. Every other open item is a flag: "
+             "the verdict names it, and harmonization-prep goes on. "
+             "harmonization-prep uses the same rule.")
 
 # Why a waiver does not count. The chat shows these with each target.
 # CHANGED (2026-10-06, archive rule): the advice named Data/Archive. A data
@@ -114,7 +149,12 @@ WHY_SUBFOLDER = ("the doc check reads waivers only for the files in Doc, "
 WHY_SHADOWED = ("the doc check reads another file of the same name, at the "
                 "top of Doc or in Doc/Questionnaires, so this waiver changes "
                 "nothing.")
-WHY_VOID = "void: the file changed after the waiver."
+# CHANGED (2026-10-27, check audit): WHY_VOID ("void: the file changed
+# after the waiver.") is gone. A waiver counts when its file changed, and
+# FLAG_CHANGED_FILE says so. The owner's rule of 2026-10-17: a record
+# follows its file, with a flag.
+FLAG_CHANGED_FILE = ("the file changed after your waiver, and the waiver "
+                     "still counts: {target}")
 WHY_SETTLED = ("settled: the file is no longer at the place of the waiver "
                "(filed or archived).")
 WHY_NEWER = "newer than the last doc check. Run the doc check."
@@ -156,6 +196,15 @@ STEP_BY_STOP = {
         "Move the alternates in each group to Data/Stata/Archive."),
 }
 STEP_BY_STOP["names_not_checked"] = STEP_BY_STOP["names_disagreed"]
+# Added 2026-10-27 (check audit): the step of a data disagreement that the
+# person settles with a decision. data-check reads the decision entries of
+# manual_conversions.json (data_check.decisions_for). A conversion record
+# there is a note only, and it settles nothing.
+STEP_BY_STOP["names_disagreed"] += (
+    " Or record your decision that the .dta is right: for each source that "
+    "disagrees, an entry in manual_conversions.json with the .dta in "
+    "\"produced\", the source in \"dta_is_right_over\" and the sha256 of "
+    "that source in \"source_sha256\".")
 # The order of the data steps on the screen.
 _STEP_ORDER = ("conversions_needed", "names_disagreed", "names_not_checked",
                "formats_not_read", "duplicate_file_groups",
@@ -214,6 +263,17 @@ class Readiness:
     # The reasons of the run logs that the run could not read (added
     # 2026-10-17, owner's report). Each one is also in state_reasons.
     unreadable: list[str] = field(default_factory=list)
+    # Added 2026-10-27 (check audit). ``reasons`` holds every open item.
+    # ``stops`` holds the items that stop harmonization-prep (no .dta, two
+    # copies of one dataset), and ``flags`` holds the sentence of each
+    # other item. prep and the run go on with flags. Each flag goes into
+    # the readiness record, for the plan page of the harmonization run.
+    flags: list[str] = field(default_factory=list)
+    stops: list[str] = field(default_factory=list)
+    # True when the doc check should run again before a decision, for
+    # example after a change of the waivers. The courtesy check of prep
+    # reads it.
+    rerun_doc: bool = False
 
     @property
     def reasons(self) -> list[str]:
@@ -227,6 +287,8 @@ class Readiness:
         return {
             "verdict": self.verdict,
             "reasons": self.reasons,
+            "stops": list(self.stops),
+            "flags": list(self.flags),
             "next_steps": list(self.next_steps),
             "data_state": self.data_state,
             "doc_state": self.doc_state,
@@ -235,6 +297,17 @@ class Readiness:
                                     for item in self.waivers_not_counted],
             "caveats": list(self.caveats),
         }
+
+    def _flag(self, text: str) -> None:
+        """One item that does not stop prep (added 2026-10-27)."""
+        if text and text not in self.flags:
+            self.flags.append(text)
+
+    def _stop(self, text: str, verdict: str) -> None:
+        """One item that stops prep, with its verdict (added 2026-10-27)."""
+        if text and text not in self.stops:
+            self.stops.append(text)
+        self._raise(verdict)
 
     def waiver_line(self) -> str:
         """The one line a ready result prints when it relies on waivers."""
@@ -274,13 +347,18 @@ def _read_last_run(metadata_dir: Path, which: str
 
 
 def _decide_unreadable(result: Readiness, which: str,
-                       error: runlog.LogReadError) -> None:
-    """The rows of a run log that the run cannot read: not ready.
+                       error: runlog.LogReadError,
+                       master: Path | None = None) -> None:
+    """The rows of a run log that the run cannot read.
 
-    The rule cannot see the last run of that check, so it never says
-    ready. The reason and the detail name the file and the error, and the
+    The reason and the detail name the file and the error, and the
     OneDrive sentences when they apply (runlog.online_only_note). Before
-    this, the error stopped the run before its verdict.
+    2026-10-17, the error stopped the run before its verdict.
+
+    CHANGED (2026-10-27, check audit): the rows gave not_ready. The rows
+    are a flag now. The data log is the only record of a .dta in
+    Data/Stata, so the rule then looks for a .dta itself (_no_dta_stop),
+    and no .dta still stops prep. The owner: "checks flag, never block".
     """
     name = "data-check" if which == "data" else "doc-review"
     text = error.strerror or str(error)
@@ -289,8 +367,42 @@ def _decide_unreadable(result: Readiness, which: str,
     result.details[which] = text
     result.state_reasons.append(reason)
     result.unreadable.append(reason)
-    result._raise(NOT_READY)
     result._step(STEP_READ_LOG)
+    if which == "data" and _no_dta_stop(result, reason, master):
+        return
+    result._flag(reason)
+    if which == "doc":
+        result.rerun_doc = True
+
+
+def has_stata_dta(master: Path | None) -> bool:
+    """Whether Data/Stata of the survey holds a .dta, by its file names.
+
+    The search of harmonization-prep (survey_paths.find_stata_dir) with the
+    folder that holds Data as the root. Added 2026-10-27 (check audit), for
+    a data log that gives no state.
+    """
+    if master is None:
+        return False
+    try:
+        from survey_paths import find_stata_dir  # noqa: PLC0415
+
+        return find_stata_dir(master) is not None
+    except Exception:  # noqa: BLE001 - no answer is no .dta
+        return False
+
+
+def _no_dta_stop(result: Readiness, reason: str,
+                 master: Path | None) -> bool:
+    """With no data-check state: stop when Data/Stata holds no .dta.
+
+    True when the rule stopped. The stop keeps the guard of a Stata fault:
+    prep has no dataset to read. Added 2026-10-27 (check audit)."""
+    if has_stata_dta(master):
+        return False
+    result._stop(f"{reason} Data/Stata holds no .dta.", NOT_READY)
+    result._step(STEP_NO_DTA)
+    return True
 
 
 def last_check_state(metadata_dir: Path | str, which: str) -> str | None:
@@ -397,12 +509,21 @@ def _doc_detail(entry: dict[str, Any]) -> str:
     return ""
 
 
-def _decide_data(result: Readiness, entry: dict[str, Any] | None) -> None:
+def _decide_data(result: Readiness, entry: dict[str, Any] | None,
+                 master: Path | None = None) -> None:
+    # CHANGED (2026-10-27, check audit): a data record that is not OK gave
+    # needs_human, and no record gave not_ready. Now only two items stop
+    # prep: no .dta (the guard of a Stata fault) and the counts of
+    # STOP_KEYS, two copies of one dataset, which wait for the owner. Each
+    # other item is a flag. With no record, the rule looks for a .dta
+    # itself. The owner: "checks flag, never block".
     if entry is None:
+        reason = _state_sentence("data", None)
         result.unclean.append("data")
-        result.state_reasons.append(_state_sentence("data", None))
-        result._raise(NOT_READY)
+        result.state_reasons.append(reason)
         result._step(STEP_RUN_READINESS)
+        if not _no_dta_stop(result, reason, master):
+            result._flag(reason)
         return
     state = entry.get("state")
     result.data_state = state
@@ -415,16 +536,24 @@ def _decide_data(result: Readiness, entry: dict[str, Any] | None) -> None:
         result.unclean.append("data")
         if detail:
             result.details["data"] = detail
-        result.state_reasons.append(_state_sentence("data", state, detail))
-        result._raise(NOT_READY if no_dta else NEEDS_HUMAN)
+        reason = _state_sentence("data", state, detail)
+        result.state_reasons.append(reason)
+        if no_dta:
+            result._stop(reason, NOT_READY)
+        elif any(key in keys for key in STOP_KEYS):
+            result._stop(reason, NEEDS_HUMAN)
+        else:
+            result._flag(reason)
     elif no_dta:
         # An OK state with no .dta: the state words are clean, so this
         # stop is said on its own.
-        result.other_reasons.append(
-            "data-check's last recorded run found no .dta in Data/Stata")
-        result._raise(NOT_READY)
+        reason = "data-check's last recorded run found no .dta in Data/Stata"
+        result.other_reasons.append(reason)
+        result._stop(reason, NOT_READY)
     else:
+        _data_flags(result, entry)
         return
+    _data_flags(result, entry)
     if no_dta:
         result._step(STEP_NO_DTA)
     for key in _STEP_ORDER:
@@ -435,12 +564,52 @@ def _decide_data(result: Readiness, entry: dict[str, Any] | None) -> None:
     result._step(STEP_RERUN_DATA)
 
 
+def _plain(value: Any) -> str:
+    """One line of printable text from a record field."""
+    text = " ".join(str(value or "").split())
+    return "".join(ch for ch in text if ch.isprintable())
+
+
+def _check_flags(result: Readiness, entry: dict[str, Any],
+                 name: str) -> None:
+    """The flags that a check wrote on its run entry, as verdict flags.
+
+    data-check and the doc check write "flags" on the run entry: names,
+    counts and short reasons, never a data value. Added 2026-10-27 (check
+    audit), so the readiness record holds every flag of both checks."""
+    flags = entry.get("flags")
+    if not isinstance(flags, list):
+        return
+    for item in flags:
+        text = _plain(item)
+        if text:
+            result._flag(f"{name}: {text}")
+
+
+def _data_flags(result: Readiness, entry: dict[str, Any]) -> None:
+    _check_flags(result, entry, "data-check")
+
+
+# The words of a doc record that classified no document (added 2026-10-27,
+# check audit). The owner said no to the billable doc review, gave
+# --no-docs, or the run had no model connection.
+FLAG_NOT_CLASSIFIED = "the documents are not classified ({reason})"
+
+
 def _decide_doc(result: Readiness, entry: dict[str, Any] | None) -> bool:
-    """The doc rows. True when a doc step asks for the doc check again."""
+    """The doc rows. True when a doc step asks for the doc check again.
+
+    CHANGED (2026-10-27, check audit): no doc record and a NOT RUN record
+    gave not_ready, and a REVIEW or BLOCKED record or an unfiled document
+    gave needs_human. Each of these is a flag now, and prep goes on. A no
+    to the billable doc review is a decision, and the agents read the
+    documents that are there. The owner: "checks flag, never block".
+    """
     if entry is None:
+        reason = _state_sentence("doc", None)
         result.unclean.append("doc")
-        result.state_reasons.append(_state_sentence("doc", None))
-        result._raise(NOT_READY)
+        result.state_reasons.append(reason)
+        result._flag(FLAG_NOT_CLASSIFIED.format(reason=reason))
         return True
     state = entry.get("state")
     result.doc_state = state
@@ -450,8 +619,10 @@ def _decide_doc(result: Readiness, entry: dict[str, Any] | None) -> bool:
         result.unclean.append("doc")
         if detail:
             result.details["doc"] = detail
-        result.state_reasons.append(_state_sentence("doc", state, detail))
-        result._raise(NOT_READY if state == "NOT RUN" else NEEDS_HUMAN)
+        reason = _state_sentence("doc", state, detail)
+        result.state_reasons.append(reason)
+        result._flag(FLAG_NOT_CLASSIFIED.format(reason=reason)
+                     if state == "NOT RUN" else reason)
         if state == "BLOCKED":
             result._step(STEP_BLOCKED)
         elif state != "NOT RUN":
@@ -461,16 +632,17 @@ def _decide_doc(result: Readiness, entry: dict[str, Any] | None) -> bool:
     # read as nothing recorded, so an older record is not stopped by it.
     unfiled = entry.get("unfiled")
     if unfiled == "unknown":
-        result.other_reasons.append(
-            "the last doc check did not record its unfiled documents")
-        result._raise(NEEDS_HUMAN)
+        reason = "the last doc check did not record its unfiled documents"
+        result.other_reasons.append(reason)
+        result._flag(reason)
         rerun = True
     elif isinstance(unfiled, int) and unfiled > 0:
-        result.other_reasons.append(
-            f"{unfiled} document(s) are classified but not filed")
-        result._raise(NEEDS_HUMAN)
+        reason = f"{unfiled} document(s) are classified but not filed"
+        result.other_reasons.append(reason)
+        result._flag(reason)
         result._step(STEP_FILE)
         rerun = True
+    _check_flags(result, entry, "doc check")
     return rerun
 
 
@@ -483,12 +655,21 @@ def _decide_waivers(result: Readiness, metadata_dir: Path,
     ``master`` is the folder that holds Data (find_master). The rule tests
     only that a moved data file is in the archive. It reads no data file.
     """
+    # CHANGED (2026-10-27, check audit): a corrupt store, doc tools that
+    # did not load and a change of the waivers gave needs_human. Each is a
+    # flag now. The chat still refuses to write to a corrupt store. A
+    # waiver whose file changed after the waiver still counts, with a
+    # flag, because a record follows its file (the owner's rule of
+    # 2026-10-17). A change of the waivers sets rerun_doc, so prep's
+    # courtesy check runs the free doc check again. The owner: "checks
+    # flag, never block".
     store = metadata_dir / "waivers.json"
     entries, store_error = _read_store(store)
     rerun = False
     if store_error:
-        result.other_reasons.append(f"waivers.json is corrupt: {store_error}")
-        result._raise(NEEDS_HUMAN)
+        reason = f"waivers.json is corrupt: {store_error}"
+        result.other_reasons.append(reason)
+        result._flag(reason)
     recorded = doc_entry.get("waived_files") if doc_entry else None
     if not isinstance(recorded, list):
         # An entry written before the field existed: the rule cannot say
@@ -502,7 +683,7 @@ def _decide_waivers(result: Readiness, metadata_dir: Path,
     voided: dict[str, str] = {}
     if needs_tools and tools is None:
         result.other_reasons.append("the check tools could not be loaded")
-        result._raise(NEEDS_HUMAN)
+        result._flag("the check tools could not be loaded")
     elif tools is not None:
         try:
             active = tools.load_waivers(store, doc_dir)
@@ -510,7 +691,7 @@ def _decide_waivers(result: Readiness, metadata_dir: Path,
         except Exception:  # noqa: BLE001 - said, never raised
             tools = None
             result.other_reasons.append("the check tools could not be loaded")
-            result._raise(NEEDS_HUMAN)
+            result._flag("the check tools could not be loaded")
     for entry in entries:
         if not isinstance(entry, dict):
             continue
@@ -544,13 +725,13 @@ def _decide_waivers(result: Readiness, metadata_dir: Path,
               and tools.intake_file(doc_dir, name)
               != _doc_file(doc_dir, target)):
             why = WHY_SHADOWED
-        elif name in voided:
-            why = WHY_VOID
         elif tools is None or name not in active:
             why = WHY_NO_TOOLS
         elif recorded is None or name in recorded:
             if target not in result.waivers_used:
                 result.waivers_used.append(target)
+            if name in voided:
+                result._flag(FLAG_CHANGED_FILE.format(target=target))
             continue
         else:
             why = WHY_NEWER
@@ -581,11 +762,12 @@ def _decide_waivers(result: Readiness, metadata_dir: Path,
                     places[name] = target
                 else:
                     places.setdefault(name, target)
-            result.other_reasons.append(
-                "the waivers changed after the last doc check: "
-                + ", ".join(places.get(name, f"Doc/{name}")
-                            for name in changed))
-            result._raise(NEEDS_HUMAN)
+            reason = ("the waivers changed after the last doc check: "
+                      + ", ".join(places.get(name, f"Doc/{name}")
+                                  for name in changed))
+            result.other_reasons.append(reason)
+            result._flag(reason)
+            result.rerun_doc = True
             rerun = True
     if store_error:
         result._step(STEP_REPAIR_STORE)
@@ -681,35 +863,42 @@ def _doc_file(doc_dir: Path, target: str) -> Path:
 
 
 def decide_readiness(metadata_dir: Path | str, survey: Path | str,
-                     doc_dir: Path | str | None = None) -> Readiness:
+                     doc_dir: Path | str | None = None, *,
+                     record: bool = False) -> Readiness:
     """The one decision: ready, needs_human or not_ready, with the reasons.
 
     ``metadata_dir`` is Work/harmonization-readiness/metadata, where the
     two run logs and waivers.json live. ``survey`` is the survey folder,
-    used only to find Doc when ``doc_dir`` is not given.
+    used to find Doc when ``doc_dir`` is not given, and to find Data.
+
+    CHANGED (2026-10-27, check audit): the decision writes the readiness
+    record (write_record), with each flag, when ``record`` is True and
+    the metadata folder exists. The chat and harmonization-readiness give
+    record=True. harmonization-prep and the courtesy check use the
+    default, so they write nothing into the metadata folder.
     """
     metadata_dir = Path(metadata_dir)
     result = Readiness()
-    # CHANGED (2026-10-17, owner's report): a run log that the run cannot
-    # read gives a not ready verdict that names the file. Before, the
-    # LogReadError stopped the run before its verdict.
-    data_entry, data_error = _read_last_run(metadata_dir, "data")
-    doc_entry, doc_error = _read_last_run(metadata_dir, "doc")
-    if data_error is None:
-        _decide_data(result, data_entry)
-    else:
-        _decide_unreadable(result, "data", data_error)
-    if doc_error is None:
-        rerun_doc = _decide_doc(result, doc_entry)
-    else:
-        _decide_unreadable(result, "doc", doc_error)
-        rerun_doc = False
     found = Path(doc_dir) if doc_dir else find_doc_dir(survey)
     if found is not None and not found.is_dir():
         found = None
     # The folder that holds Data: the one beside Doc, else find_master.
     master = (found.parent if found is not None
               and (found.parent / "Data").is_dir() else find_master(survey))
+    # CHANGED (2026-10-17, owner's report): a run log that the run cannot
+    # read gives a verdict that names the file. Before, the LogReadError
+    # stopped the run before its verdict.
+    data_entry, data_error = _read_last_run(metadata_dir, "data")
+    doc_entry, doc_error = _read_last_run(metadata_dir, "doc")
+    if data_error is None:
+        _decide_data(result, data_entry, master)
+    else:
+        _decide_unreadable(result, "data", data_error, master)
+    if doc_error is None:
+        rerun_doc = _decide_doc(result, doc_entry)
+    else:
+        _decide_unreadable(result, "doc", doc_error)
+        rerun_doc = False
     rerun_doc = _decide_waivers(result, metadata_dir, found,
                                 doc_entry, master) or rerun_doc
     if rerun_doc:
@@ -718,4 +907,61 @@ def decide_readiness(metadata_dir: Path | str, survey: Path | str,
     if STEP_REPAIR_STORE in result.next_steps:
         result.next_steps.remove(STEP_REPAIR_STORE)
         result.next_steps.append(STEP_REPAIR_STORE)
+    if record:
+        write_record(metadata_dir, result, survey)
     return result
+
+
+def record_of(result: Readiness, survey: Path | str) -> dict[str, Any]:
+    """The readiness record of one decision, as a dict.
+
+    The chat's assess_readiness gives the same dict. "unresolved" holds
+    the items that stop harmonization-prep, and "flags" holds every other
+    open item. The key name "unresolved" stays, because earlier answers
+    used it. Added 2026-10-27 (check audit)."""
+    return {
+        "survey": Path(str(survey)).name,
+        "assessed_on": datetime.now(timezone.utc).strftime(
+            "%Y-%m-%d %H:%M UTC"),
+        "verdict": result.verdict,
+        "unresolved": list(result.stops),
+        "flags": list(result.flags),
+        "next_steps": list(result.next_steps),
+        "data_state": result.data_state,
+        "doc_state": result.doc_state,
+        "waivers_used": list(result.waivers_used),
+        "waivers_not_counted": [dict(item)
+                                for item in result.waivers_not_counted],
+        # The moved data files, with the reason (added 2026-10-15).
+        "caveats": list(result.caveats),
+        "rule": RULE_TEXT,
+    }
+
+
+def write_record(metadata_dir: Path | str, result: Readiness,
+                 survey: Path | str) -> str:
+    """Write the readiness record. "" when it is written, else the problem.
+
+    The record is readiness_assessment.json in the metadata folder. The
+    rule never creates that folder, and a write that fails never stops a
+    run. The write goes through a temporary file, so a reader never sees
+    half a record. Added 2026-10-27 (check audit): the owner wants each
+    flag on the plan page of the harmonization run, and the record keeps
+    them for it.
+    """
+    folder = Path(metadata_dir)
+    if not folder.is_dir():
+        return "the metadata folder does not exist"
+    target = folder / RECORD_FILENAME
+    temporary = folder / f".{RECORD_FILENAME}.{os.getpid()}.tmp"
+    try:
+        temporary.write_text(json.dumps(record_of(result, survey), indent=2),
+                             encoding="utf-8")
+        os.replace(temporary, target)
+    except OSError as error:
+        try:
+            temporary.unlink()
+        except OSError:
+            pass
+        return error.strerror or str(error)
+    return ""

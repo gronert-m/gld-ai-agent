@@ -433,6 +433,12 @@ def run_read_path(
             "check_result": checks[rec.name],
             "name_already_aligned": aligned_by_file.get(rec.name, False),
             "suppressed_blocking": blocking_result.suppressed_per_file.get(rec.name, []),
+            # Added 2026-10-27 (check audit): the codes of this file whose
+            # contract action is flag, and the year the document states.
+            # They hold no file. The screen and the doc record show them.
+            "flags": blocking_result.flags_per_file.get(rec.name, []),
+            "document_year_stated": getattr(result, "document_year_stated",
+                                            None),
         })
 
     # 2.7 render (+ optional batch-stop audit entry)
@@ -483,6 +489,9 @@ def run_read_path(
         "needs_human": needs,
         "halted": blocking_result.halt,
         "batch_conditions": blocking_result.batch,
+        # Added 2026-10-27 (check audit): the batch codes whose contract
+        # action is flag, for example readme_missing.
+        "batch_flags": blocking_result.flags,
         # Classifier provenance: what answered, and what never got asked.
         "classifier_mode": getattr(config, "mode", None),
         "attribution": attribution,

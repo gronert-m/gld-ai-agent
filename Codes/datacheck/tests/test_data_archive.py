@@ -725,10 +725,20 @@ class TestWithoutTheFolderNothingChanges(ArchiveCase):
         (delivery / "extra.sav").write_bytes(b"x")
 
     def test_the_reports_are_byte_identical_to_the_old_module(self) -> None:
+        # CHANGED (2026-10-27, check audit): a scenario with a flag of
+        # data-check is left out of the byte comparison. The flags are new
+        # (a source or a format that no reader opens is a flag, and the
+        # state stays OK), so the old module cannot write them. Only S5 has
+        # a flag, and every other scenario is compared byte for byte as
+        # before. The owner: "checks flag, never block".
+        flagged: list[str] = []
         for scenario in self.SCENARIOS:
             with self.subTest(scenario=scenario):
                 container, master, meta = self.survey(scenario, scenario)
                 self.add_skipped_folder(master)
+                if run(container, meta).get("flags"):
+                    flagged.append(scenario)
+                    continue
                 old = run(container, meta, self.before)
                 old_md = markdown(old, meta / "old.md", self.before)
                 old_screen = screen(old, meta, self.before)
@@ -762,6 +772,7 @@ class TestWithoutTheFolderNothingChanges(ArchiveCase):
                 self.assertNotIn("likely_helper", json.dumps(new))
                 self.assertEqual(json.dumps(without_helper_flag(old), indent=2),
                                  json.dumps(new, indent=2))
+        self.assertEqual(["S5_unreadable_and_unverifiable"], flagged)
 
     def test_the_comparison_can_fail(self) -> None:
         """The other direction: the same comparison sees the new line."""

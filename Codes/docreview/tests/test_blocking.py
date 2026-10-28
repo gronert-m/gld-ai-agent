@@ -27,17 +27,24 @@ class TestBlocking(unittest.TestCase):
         )
         cls.blocking = cls.result.blocking
 
-    def test_duplicate_case7_halts(self):
+    # CHANGED (2026-10-27, check audit): the two tests were
+    # test_duplicate_case7_halts and test_target_exists_case8_halts, and the
+    # codes stopped the batch (block_batch). The contract routes only the
+    # files that collide to a person now, and the batch goes on. The owner:
+    # "checks flag, never block".
+    def test_duplicate_case7_holds_only_its_files(self):
         for name in ("GEO_2024_LFS_isic_codes.pdf", "GEO_2024_LFS_isic_codes_v2.pdf"):
             self.assertIn("duplicate_proposed_filename", self.blocking.per_file[name])
-        self.assertIn("duplicate_proposed_filename", self.blocking.batch)
-        self.assertEqual(self.c.blocking_action("duplicate_proposed_filename"), "block_batch")
-        self.assertTrue(self.blocking.halt)
+        self.assertNotIn("duplicate_proposed_filename", self.blocking.batch)
+        self.assertEqual(self.c.blocking_action("duplicate_proposed_filename"),
+                         "route_to_human_review")
+        self.assertFalse(self.blocking.halt)
+        self.assertEqual([], self.blocking.batch)
 
-    def test_target_exists_case8_halts(self):
+    def test_target_exists_case8_holds_only_its_file(self):
         codes = self.blocking.per_file["GEO_2024_LFS_occupation_codes.pdf"]
         self.assertIn("target_filename_exists", codes)
-        self.assertIn("target_filename_exists", self.blocking.batch)
+        self.assertNotIn("target_filename_exists", self.blocking.batch)
 
     def test_classified_unknown_case5_routes(self):
         codes = self.blocking.per_file["mystery_document.pdf"]
@@ -52,15 +59,26 @@ class TestBlocking(unittest.TestCase):
     def test_confident_but_wrong_has_no_per_file_block(self):
         self.assertEqual(self.blocking.per_file["confident_but_wrong.pdf"], [])
 
-    def test_readme_missing_blocks_batch(self):
+    # CHANGED (2026-10-27, check audit): the test was
+    # test_readme_missing_blocks_batch. A missing ReadMe is a batch flag now,
+    # and the other documents are filed. The renamed ReadMe still stops the
+    # batch (test_readme_would_be_renamed_still_blocks).
+    def test_readme_missing_is_a_batch_flag(self):
         with tempfile.TemporaryDirectory() as tmp:
             doc = _support.copy_survey_with_parent(Path(tmp), "GEO_2024_LFS_V01_M")
             readme = doc / "Technical" / self.c.readme_filename()
             readme.unlink()
             result = run_read_path.run_read_path(doc, _support.RESPONSES, self.c, RUN_ID, TS)
-            self.assertIn("readme_missing", result.blocking.batch)
-            self.assertEqual(self.c.blocking_action("readme_missing"), "block_batch")
-            self.assertTrue(result.blocking.halt)
+            self.assertNotIn("readme_missing", result.blocking.batch)
+            self.assertIn("readme_missing", result.blocking.flags)
+            self.assertEqual(["readme_missing"],
+                             result.summary["batch_flags"])
+            self.assertEqual(self.c.blocking_action("readme_missing"), "flag")
+            self.assertFalse(result.blocking.halt)
+
+    def test_readme_would_be_renamed_still_blocks(self):
+        self.assertEqual(self.c.blocking_action("readme_would_be_renamed"),
+                         "block_batch")
 
     def test_unreadable_files_route(self):
         for name in ("broken.pdf", "encrypted.pdf", "empty.pdf", "notes.xyz"):

@@ -59,9 +59,17 @@ class TestReview(unittest.TestCase):
             self.assertEqual(entry["verification"], "")
             self.assertEqual(entry["decided_by"], "auto")
 
-    def test_batch_stop_entry_present(self):
+    # CHANGED (2026-10-27, check audit): the test was
+    # test_batch_stop_entry_present, and cases 7 and 8 halted the batch, so
+    # the audit held a "blocked" entry. They hold only their own files now
+    # (routed_to_human), and no batch stop entry is written.
+    def test_no_batch_stop_entry_for_a_collision(self):
         actions = [e["action"] for e in self.result.render.audit_entries]
-        self.assertIn("blocked", actions)  # cases 7 & 8 halt
+        self.assertNotIn("blocked", actions)
+        by_file = {e["file"]: e["action"]
+                   for e in self.result.render.audit_entries}
+        self.assertEqual("routed_to_human",
+                         by_file["GEO_2024_LFS_occupation_codes.pdf"])
 
     def test_action_mapping(self):
         by_file = {e["file"]: e for e in self.result.render.audit_entries if e["action"] != "blocked"}

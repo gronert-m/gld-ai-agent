@@ -158,7 +158,9 @@ any of them, and the pipeline deletes nothing in them.
 A folder with the same name in other capitals, such as `archive`, is the
 same folder. The check adds a note that asks for a rename, and the note
 never puts the survey in REVIEW. No tool creates a new `Data/Archive` or
-`Doc/Archive` (see Legacy archive folder). That rule is about the `Data`
+`Doc/Archive` on its own (see Legacy archive folder): a chat tool flags it
+and asks "Are you sure you want to proceed?", and it makes the folder only
+after a typed yes (since 2026-10-27). That rule is about the `Data`
 and `Doc` folders directly inside the master or harmonized folder. The
 tools find these two by the folders around them, whatever the master
 folder is called. A folder named data or doc below `Data`, `Doc`,
@@ -176,9 +178,9 @@ below them as it is.
 `Data/Archive` or `Doc/Archive`, that a survey already has. Before
 2026-10-06 the tools made these two. It stays: the checks still skip it and
 count its files, no step moves a file out of it, and the label steps do not
-read it. No tool creates a new one, and the pipeline puts no new archived
-file in it. `move_file` can still put a file into one that exists, after a
-typed yes. The GFFS contract lists the two in
+read it. The pipeline puts no new archived file in it. A chat tool makes
+a new one only after a flag and a typed yes (since 2026-10-27). `move_file`
+can still put a file into one that exists, after a typed yes. The GFFS contract lists the two in
 `legacy_archive_folders`.
 
 **Numbered archive name.** The name that a file takes when it moves into an
@@ -240,10 +242,12 @@ themselves are archive folders (2026-10-02). A misplaced archive is not an
 archive folder, so do not create one. The data check does not look in
 it, and its line tells the person to move the files to the Archive of that
 folder, such as `Data/Stata/Archive`.
-The chat refuses to put a file or a folder into it with
+The chat flags a file or a folder that goes into it with
 `rename_file`, `move_file`, `copy_file`, `create_folder`,
-`convert_document`, `split_pdf`, `merge_pdfs`, or
-`convert_nesstar_to_dta`. The chat has
+`convert_document`, `split_pdf`, `merge_pdfs` or `write_readme`, and asks
+"Are you sure you want to proceed?". It acts on a typed yes. Until
+2026-10-27 these tools refused it. `convert_nesstar_to_dta` still refuses
+it. The chat has
 no free-form Stata, and `run_assembly_do` saves only under `Work`, so no
 Stata run puts a file there. Until the files move, it is an ordinary
 folder for the label steps, and they can read its files. One exception
@@ -826,9 +830,11 @@ one additional request inside the attempt's one model session, not a second
 session.
 
 **Waiver.** A person's recorded decision that a finding is acceptable,
-with the reason. The file then shows `WA` on the screen. A waiver is
-tied to the file's exact content: change the file and the waiver dies
-by itself. A person can also revoke a waiver in the chat, behind a
+with the reason. The file then shows `WA` on the screen. A waiver records
+the sha256 of the file. When the file changes later, the waiver still
+counts, and a flag says that the file changed after the waiver (since
+2026-10-27; before, the waiver died). A person can also revoke a waiver in
+the chat, behind a
 typed yes: the entry is removed from the store, the removal is
 recorded in the run log with the original reason, and the finding
 returns on the next run. A waiver counts for the **readiness rule** only
@@ -861,6 +867,18 @@ Stata file." When another program holds the file, nothing is waived and
 nothing moves. A revoked waiver leaves the file in the archive. Added
 2026-10-15.
 
+**`dta_is_right_over`.** The field of a person's decision that the `.dta`
+is right where a source disagrees with it. The decision is one entry in
+`manual_conversions.json`: `produced` names the `.dta`,
+`dta_is_right_over` names the source that disagrees, and `source_sha256`
+is the sha256 of that source. When each source that disagrees has a
+decision, data-check counts the disagreement as settled, and the row
+names who decided. A decision ends when its source changes. A conversion
+record in the same file is a note only and settles nothing, and an entry
+that a tool wrote is never a decision. A decision cannot settle a second
+`.dta` in `Data/Stata`, because harmonization-prep reads every `.dta`
+there. Added 2026-10-27.
+
 **Finding context.** The findings that the doc check showed before it
 opened the doc-check agent. Each one is a file, its finding in words, and
 the reason that the screen showed. The doc check gives them to the chat
@@ -877,14 +895,37 @@ data value.
 harmonization-prep: `readiness_rule.decide_readiness`. The chat's
 `assess_readiness`, the harmonization-prep gate and the closing lines of
 harmonization-readiness all call it, so they give the same verdict and
-the same reasons. A survey is ready when the last data-check run says
-`OK`, the last doc check says `PROCEED` and left no classified document
-unfiled, and the waivers that the last doc check applied are still
-active. The verdict is ready, needs_human or not_ready, with the reasons
-and the next steps. A missing questionnaire is a flag on the doc screen
-and never stops the rule. A scanned questionnaire and a waived
+the same reasons. Two things stop harmonization-prep: no .dta in
+`Data/Stata` (not_ready), and two copies of one dataset that data-check
+found, a duplicate file group or a group of possible alternate
+representations (needs_human). Every other open item is a **readiness
+flag**, and the verdict is ready. The verdict gives the reasons, the
+flags and the next steps. A missing questionnaire is a flag on the doc
+screen and never stops the rule. A scanned questionnaire and a waived
 questionnaire are flags too: the doc check gives no reason for them, and
-the agents read a scanned page as an image. The rule writes nothing.
+the agents read a scanned page as an image. The rule writes the
+**readiness record**. Until 2026-10-27 a data record that was not `OK`, a
+doc record that was not `PROCEED`, an unfiled document and a change of the
+waivers stopped prep too.
+
+**Readiness flag.** An open item of the **readiness rule** that does not
+stop harmonization-prep: one sentence in the `flags` of the verdict.
+Examples are a data-check run that is not `OK` for a reason other than two
+copies of one dataset, a doc check that is not `PROCEED` or never ran ("the
+documents are not classified"), an unfiled document, a change of the
+waivers after the last doc check, a file that changed after its waiver, a
+corrupt `waivers.json` and a run log that the run cannot read. The flags
+that data-check and the doc check write on their run entries are readiness
+flags too, with "data-check:" or "doc check:" in front. Added 2026-10-27.
+
+**Readiness record.** `readiness_assessment.json` in the readiness
+metadata folder. The **readiness rule** writes it on each decision of the
+chat and at the end of harmonization-readiness. harmonization-prep writes
+nothing into that folder. The record holds the verdict, the stops
+(`unresolved`), the **readiness flags**, the next steps, the two states,
+the waivers and the caveats, never a data value. A later step reads the
+flags from it for the plan page of the harmonization run. Added
+2026-10-27; before, only the chat wrote it.
 
 **Fresh checks.** The checks that run again after an agent of
 harmonization-readiness changed something (`fresh_checks.py`). The data
@@ -903,19 +944,29 @@ last recorded state of a check is not clean (`REVIEW`, `BLOCKED`, `NOT RUN`
 or another word): data-check runs again, the doc check runs again (free
 from the answer cache, or after a typed yes for paid calls), and the
 **readiness rule** then decides on the fresh records. One line says what
-changed. A state that was never recorded runs nothing: prep says to run
-harmonization-readiness first. A doc check that cannot run is said in one
-line, and the rule decides on the old record. `--force` still overrides.
+changed. When the data-check record cannot answer the rule (no record, a
+data log that the run cannot read, or a record that is not OK and has no
+`stops` field), data-check runs alone, and the rule decides on its new
+record (since 2026-10-27). So two copies of one dataset still stop prep.
+For a survey with no `Work/harmonization-readiness` folder, data-check
+runs into a temporary folder, and prep makes that folder only for a
+record of two copies of one dataset. When data-check fails again, the
+rule names the gap as a **readiness flag**. A doc record that was never written or that the run cannot read
+runs nothing. The rule names it as a **readiness flag**, and prep goes on
+(since 2026-10-27; before, prep said to run harmonization-readiness
+first). A doc check that cannot run is said in one line, and the rule
+decides on the old record. `--force` passes the two stops of the rule.
 When no live doc-review run wrote `live_config.yaml`, the doc check writes
 that file from the classifier defaults and runs (since 2026-10-27).
 
 **`copy_file`.** The chat's gated copy. It copies one file, data files
-included, into an existing folder of the survey, after a typed yes. The
-source does not change, nothing is overwritten, the provenance ReadMe is
-never copied, a misplaced archive is refused, and the copy is recorded in
+included, into a folder of the survey, after a typed yes. The source does
+not change, nothing is overwritten, the provenance ReadMe is never copied,
+and the copy is recorded in
 the doc log or the data log. The panel flags a copy into `Doc` and a copy
-into `Data`, where a second copy can make a check stop, and asks "Are you
-sure you want to proceed?". A name that exists at the destination is
+into `Data`, where a second copy can make a check stop, a misplaced
+archive, and a folder that does not exist (the copy makes it), and asks
+"Are you sure you want to proceed?". A name that exists at the destination is
 flagged, and the copy takes the free name `<stem>-copy<suffix>`. Compare
 `move_file`, which moves one file and keeps no copy.
 
@@ -4077,10 +4128,15 @@ survey with no log entry reads "never run". Built by
 `survey_board.py`, by the chat's survey_board tool, or through a
 run request rooted at a contributor folder.
 
-**The gate.** `harmonization-prep` refuses to run until the logs say
-the data check and the document check both ended clean. When a recorded
-state is not clean, the **courtesy check** runs both checks again first.
-`--force` overrides it, on the person's responsibility.
+**The gate.** The **readiness rule** at the start of
+`harmonization-prep`. It stops prep only when `Data/Stata` holds no .dta
+or data-check found two copies of one dataset. Every other open item is a
+**readiness flag**, and prep goes on (since 2026-10-27; before, prep
+refused to run until the logs said that both checks ended clean). When a
+recorded state is not clean, the **courtesy check** runs both checks
+again first. When the data-check record is missing or cannot answer the
+rule, it runs data-check alone first. `--force` overrides the two stops,
+on the person's responsibility.
 
 ## What a label is
 
