@@ -30,6 +30,22 @@ import template_adapter
 from test_automatic_run import AutomaticRunCase
 
 
+def no_standard_name():
+    """A patch of template_locals.lines in the export: level_2_harm and
+    path_output are empty, as for a survey with no _A_GLD folder and no
+    master folder name. The other lines stay, so Stata reads the real data
+    folder. Added (2026-10-27, check audit)."""
+    real = export_do.template_locals.lines
+
+    def lines(stata_dir, save_dir):
+        setup, prep, work = real(stata_dir, save_dir)
+        blank = [re.sub(r'^(local\s+(?:level_2_harm|path_output)\s+)".*"$', r'\1""', line)
+                 for line in setup]
+        return blank, prep, work
+
+    return mock.patch.object(export_do.template_locals, "lines", side_effect=lines)
+
+
 class ExportTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -251,6 +267,60 @@ class ExportTests(unittest.TestCase):
         self.assertEqual("draft", exported.status)
         self.assertNotIn(variable, exported.stale)
 
+    def test_the_draft_in_work_has_the_gld_file_name(self):
+        # Added (2026-10-27, check audit): the loop of the do-file notes
+        # replaced the file name with the last template block, so the draft
+        # in Work had the name "laborincome". The standard name has no flag.
+        name = "TST_2024_LFS_V01_M_V01_A_GLD_ALL.do"
+        self.assertEqual(name, self.result.path.name)
+        self.assertEqual(name, self.result.programs_path.name)
+        self.assertEqual("", self.result.name_flag)
+        manifest = json.loads(self.result.manifest_path.read_text())
+        self.assertEqual(name, manifest["candidate"])
+        self.assertNotIn("name_flag", manifest)
+        self.assertRegex(self.result.path.read_text(),
+                         rf"<_Program name_>\s+{re.escape(name)} </_Program name_>")
+        self.assertNotIn("## " + export_do.NAME_HEAD, self.result.report_path.read_text())
+
+    def test_folder_names_with_no_standard_name_give_a_draft_with_a_flag(self):
+        # Added (2026-10-27, check audit): the export stopped with no draft.
+        # Now the draft goes in Work under a fallback name, with the flag,
+        # and publication refuses it.
+        import export_verify
+        with no_standard_name():
+            exported = export_do.export_survey(self.fixture.survey)
+        fallback = "TST_2024_LFS_ALL.do"
+        self.assertEqual(fallback, exported.path.name)
+        self.assertEqual(self.fixture.work / "full-test-run",
+                         exported.path.parent.parent.parent)
+        self.assertEqual(export_do.NAME_FLAG.format(name=fallback), exported.name_flag)
+        self.assertIsNone(exported.programs_path)
+        self.assertEqual((), exported.output_dirs)
+        self.assertEqual(self.result.status, exported.status)
+        self.assertEqual(self.result.included, exported.included)
+        text = exported.path.read_text()
+        self.assertNotIn(export_do.OUTPUT_SETUP_BEGIN, text)
+        self.assertEqual(1, text.count(export_do.FINAL_SAVE_MARKER))
+        manifest = json.loads(exported.manifest_path.read_text())
+        self.assertEqual(exported.name_flag, manifest["name_flag"])
+        self.assertIsNone(manifest["programs_path"])
+        self.assertEqual(fallback, manifest["candidate"])
+        report = exported.report_path.read_text()
+        self.assertIn(f"## {export_do.NAME_HEAD}\n\n- {exported.name_flag}", report)
+        self.assertEqual(set(exported.included), set(export_do.replay_export(exported)))
+        with self.assertRaisesRegex(export_verify.ExportVerificationError,
+                                    re.escape(export_verify.NAME_REFUSAL)):
+            export_verify.publish_export(exported)
+
+    def test_a_survey_with_no_data_stata_folder_still_stops(self):
+        # Added (2026-10-27, check audit): the stop for a missing Data/Stata
+        # folder stays, and it writes no draft.
+        before = sorted((self.fixture.work / "full-test-run").glob("*/*"))
+        with mock.patch.object(export_do.survey_paths, "find_stata_dir", return_value=None):
+            with self.assertRaisesRegex(export_do.ExportError, "no raw Data/Stata folder"):
+                export_do.export_survey(self.fixture.survey)
+        self.assertEqual(before, sorted((self.fixture.work / "full-test-run").glob("*/*")))
+
     def test_preserved_aliases_survive_final_keep_and_order(self):
         template = template_adapter.Template.from_path()
         record = next(r for r in self.result.records if r.variable == 'age')
@@ -302,6 +372,47 @@ class ExportTests(unittest.TestCase):
         block.write_text(block.read_text() + '\n* changed\n')
         refused = export_do.export_survey(self.fixture.survey)
         self.assertNotIn('educat5', refused.included)
+
+
+class OutputNameTests(unittest.TestCase):
+    """The file name of the do-file from the folder names (Added 2026-10-27,
+    check audit). The folders are invented and need not exist."""
+
+    def name(self, survey, stata, prep):
+        setup, _, _ = export_do.template_locals.lines(Path(stata), Path(prep) / "assembly")
+        return export_do.output_name(export_do.setup_locals(setup), Path(survey))
+
+    def test_the_standard_folders_give_the_standard_name_with_no_flag(self):
+        root = "/tmp/TST_2024_LFS"
+        self.assertEqual(("TST_2024_LFS_V01_M_V01_A_GLD_ALL.do", ""), self.name(
+            root, f"{root}/TST_2024_LFS_V01_M/Data/Stata",
+            f"{root}/TST_2024_LFS_V01_M_V01_A_GLD/Work/harmonization-prep"))
+        # A survey with no _A_GLD folder yet gets the first version.
+        self.assertEqual(("TST_2024_LFS_V01_M_V01_A_GLD_ALL.do", ""), self.name(
+            root, f"{root}/TST_2024_LFS_V01_M/Data/Stata",
+            f"{root}/Work/harmonization-prep"))
+
+    def test_no_harmonized_and_no_master_folder_give_a_fallback_with_a_flag(self):
+        root = "/tmp/TST_2024_LFS"
+        name, flag = self.name(root, f"{root}/Data/Stata", f"{root}/Work/harmonization-prep")
+        self.assertEqual("TST_2024_LFS_ALL.do", name)
+        self.assertEqual(export_do.NAME_FLAG.format(name=name), flag)
+        self.assertIn("do not give the standard GLD file name", flag)
+
+    def test_a_harmonized_folder_name_with_a_space_gives_a_safe_fallback(self):
+        root = "/tmp/TST_2024_LFS"
+        name, flag = self.name(root, f"{root}/TST_2024_LFS_V01_M/Data/Stata",
+                               f"{root}/TST_2024_LFS_V01_M_V02 copy_A_GLD/Work/harmonization-prep")
+        self.assertEqual("TST_2024_LFS_V01_M_V02_copy_A_GLD_ALL.do", name)
+        self.assertEqual(export_do.NAME_FLAG.format(name=name), flag)
+        self.assertRegex(name, r"\A[A-Za-z0-9_-]+\.do\Z")
+
+    def test_no_out_file_and_no_survey_name_still_give_a_name(self):
+        self.assertEqual("survey_ALL.do", export_do.output_name({}, Path("/tmp/$$$"))[0])
+        self.assertEqual(("X_ALL.do", ""), export_do.output_name(
+            {"out_file": "X_ALL.dta", "path_output": "/out"}, Path("/tmp/s")))
+        # A standard out_file with no path_output is a fallback too.
+        self.assertTrue(export_do.output_name({"out_file": "X_ALL.dta"}, Path("/tmp/s"))[1])
 
 
 class ComposeTests(unittest.TestCase):

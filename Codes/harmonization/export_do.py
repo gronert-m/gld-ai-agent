@@ -67,7 +67,10 @@ class ExportResult:
     status: str
     survey: Path
     dataset_path: Path
-    programs_path: Path
+    # CHANGED (2026-10-27, check audit): None when the folder names give no
+    # standard GLD file name (name_flag), because that draft never goes to
+    # Programs.
+    programs_path: Path | None
     records: tuple[ExportRecord, ...] = ()
     columns: tuple[str, ...] = ()
     aliases: Mapping[str, str] = field(default_factory=dict)
@@ -82,6 +85,10 @@ class ExportResult:
     # Added (2026-10-27, check audit): each stale approval of the do-file
     # with the inputs whose result changed after it. report.md lists them.
     stale: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    # Added (2026-10-27, check audit): the flag of a draft whose folder names
+    # give no standard GLD file name, or "" for the standard name. A draft
+    # with a flag stays in Work, and publication refuses it.
+    name_flag: str = ""
 
 
 def _read(path: Path) -> dict:
@@ -393,6 +400,49 @@ NOTES_CHANGED = ("the do-file notes changed after its decision. The do-file has 
 STALE_HEAD = "Stale approvals"
 STALE_LINE = ("the approval used an earlier result of {inputs}. The replay gives "
               "the approved result, so the do-file has its block.")
+# Added (2026-10-27, check audit): the standard GLD file name of the do-file
+# is <level_2_harm>_ALL.do. Before, a survey whose folder names do not give
+# it (for example no _A_GLD folder and no master folder) stopped the export
+# with no draft. Now the draft goes in Work under a fallback name with
+# NAME_FLAG, and only a do-file with the standard name goes to Programs
+# (export_verify.publish_export). A missing Data/Stata folder still stops
+# the export. Owner, 2026-10-26: "checks flag, never block".
+STANDARD_NAME = re.compile(r"[A-Za-z0-9_-]+_ALL\.do")
+_UNSAFE_NAME = re.compile(r"[^A-Za-z0-9_-]+")
+NAME_HEAD = "File name"
+NAME_FLAG = ("The folder names do not give the standard GLD file name, which is "
+             "the name of the _A_GLD folder with _ALL.do. The draft has the name "
+             "{name} and stays in Work.")
+
+
+def setup_locals(setup: list[str]) -> dict[str, str]:
+    """The locals of the lines of sections 1.1 and 1.2
+    (template_locals.lines), expanded in order. Added (2026-10-27, check
+    audit): the loop of _export, as a function for output_name."""
+    found: dict[str, str] = {}
+    for line in setup:
+        match = re.fullmatch(r'local\s+(\w+)\s+"(.*)"', line)
+        if match:
+            found[match[1]] = template_locals.expand(match[2], found)
+    return found
+
+
+def output_name(locals_: Mapping[str, str], survey: Path) -> tuple[str, str]:
+    """(the file name of the do-file, its flag) from the expanded locals of
+    section 1.2 (template_locals.lines).
+
+    Added (2026-10-27, check audit). The flag is "" for the standard GLD
+    name, the out_file local with .do, when the do-file also has a
+    path_output. Otherwise the name is a fallback: the level_2_harm local,
+    or else the survey folder name, with only letters, digits, "_" and "-",
+    and then _ALL.do. The flag (NAME_FLAG) names it."""
+    name = Path(locals_.get("out_file", "")).stem + ".do"
+    if STANDARD_NAME.fullmatch(name) and locals_.get("path_output"):
+        return name, ""
+    base = (_UNSAFE_NAME.sub("_", locals_.get("level_2_harm", "")).strip("_-")
+            or _UNSAFE_NAME.sub("_", survey.name).strip("_-") or "survey")
+    fallback = f"{base}_ALL.do"
+    return fallback, NAME_FLAG.format(name=fallback)
 
 
 def _notes(survey: Path, variable: str) -> list[str]:
@@ -909,16 +959,17 @@ def _export(survey: Path, *, run_dir: Path | None = None) -> ExportResult:
     if stata_dir is None:
         raise ExportError("The survey has no raw Data/Stata folder.")
     setup, _prep, _work = template_locals.lines(stata_dir, inputs.dataset.parent)
-    locals_ = {}
-    for line in setup:
-        match = re.fullmatch(r'local\s+(\w+)\s+"(.*)"', line)
-        if match:
-            locals_[match[1]] = template_locals.expand(match[2], locals_)
-    name = Path(locals_.get("out_file", "")).stem + ".do"
-    if not re.fullmatch(r"[A-Za-z0-9_-]+_ALL\.do", name):
-        raise ExportError("The folder names do not give a standard GLD output filename.")
-    output_home = Path(locals_["path_output"]).parent.parent
-    programs_path = output_home / "Programs" / name
+    locals_ = setup_locals(setup)
+    # CHANGED (2026-10-27, check audit): folder names that give no standard
+    # GLD file name no longer stop the export. The draft gets a fallback
+    # name and the flag, and it has no Programs path. With no path_output,
+    # the do-file also creates no output folder. Owner, 2026-10-26: "checks
+    # flag, never block".
+    name, name_flag = output_name(locals_, survey)
+    output = locals_.get("path_output", "")
+    output_home = Path(output).parent.parent if output else None
+    programs_path = (output_home / "Programs" / name
+                     if output_home is not None and not name_flag else None)
     body = assembly.compact_assembly(inputs.plan)
     # CHANGED (2026-10-27, do-file notes): the do-file notes of each
     # variable go into its block. The control snapshot pins each notes file.
@@ -931,25 +982,33 @@ def _export(survey: Path, *, run_dir: Path | None = None) -> ExportResult:
     # variable, so a note of a reopened card that the person left with no
     # decision went into the old approved block in silence. An automatic
     # card has no talk, so it gets no note.
+    # CHANGED (2026-10-27, check audit): the loop variable is "variable".
+    # It was "name", so the loop replaced the file name of the do-file with
+    # the last template block, for example "laborincome". The draft in Work,
+    # its preamble and export.json had that name. Only the Programs path had
+    # the GLD name.
     notes, notes_changed = {}, []
-    for name in template.blocks:
-        if name not in scopes["active"]:
+    for variable in template.blocks:
+        if variable not in scopes["active"]:
             continue
-        kept = _decided_notes(survey, name)
+        kept = _decided_notes(survey, variable)
         if kept is None:
-            found = _notes(survey, name)
+            found = _notes(survey, variable)
         else:
             found = kept
             try:
-                if _notes(survey, name) != kept:
-                    notes_changed.append(name)
+                if _notes(survey, variable) != kept:
+                    notes_changed.append(variable)
             except ExportError:
-                notes_changed.append(name)
+                notes_changed.append(variable)
         if found:
-            notes[name] = found
+            notes[variable] = found
     text = _compose(template, records, pending, raw_names, setup, body, aliases, notes)
-    output_dirs = (output_home, output_home / "Data", Path(locals_["path_output"]))
-    text = text.replace(FINAL_SAVE_MARKER, output_setup(output_dirs) + "\n\n" + FINAL_SAVE_MARKER)
+    output_dirs = ((output_home, output_home / "Data", Path(output))
+                   if output_home is not None else ())
+    if output_dirs:
+        text = text.replace(FINAL_SAVE_MARKER,
+                            output_setup(output_dirs) + "\n\n" + FINAL_SAVE_MARKER)
     preamble_end = text.index("/*%%", text.index("/*%%") + 4)
     preamble = text[:preamble_end]
     preamble = preamble.replace("[Name of your do file]", name)
@@ -987,7 +1046,8 @@ def _export(survey: Path, *, run_dir: Path | None = None) -> ExportResult:
                 "dataset_sha256": inputs.input_revision["assembled_dataset"]["sha256"],
                 "input_revision": inputs.input_revision, "template": dict(template.provenance or {}),
                 "control_sha256": controls,
-                "programs_path": str(programs_path), "included": list(selected),
+                "programs_path": str(programs_path) if programs_path is not None else None,
+                "included": list(selected),
                 "pending": pending, "pending_counts": {
                     "skipped": sum(value == "skipped" for value in pending.values()),
                     "deferred": sum(value == "outside active scope" for value in pending.values()),
@@ -1012,9 +1072,14 @@ def _export(survey: Path, *, run_dir: Path | None = None) -> ExportResult:
     stale = {name: stale[name] for name in selected if name in stale}
     if stale:
         manifest["stale"] = stale
+    # CHANGED (2026-10-27, check audit): the flag of a fallback name, when
+    # there is one, so a manifest with the standard name keeps its keys.
+    if name_flag:
+        manifest["name_flag"] = name_flag
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     report = [f"# {survey.name} do-file export", "", f"Status: **{status}**.", "",
               f"Candidate: `{name}`. Stata verification has not run.", "",
+              *([f"## {NAME_HEAD}", "", f"- {name_flag}", ""] if name_flag else []),
               f"Included {len(records)} current approved blocks. Pending variables receive typed missing placeholders.", "",
               "## Included", "", *[f"- {name}" for name in selected], "", "## Pending", "",
               *[f"- {name}: {reason}" for name, reason in pending.items()], "",
@@ -1031,4 +1096,5 @@ def _export(survey: Path, *, run_dir: Path | None = None) -> ExportResult:
                         survey, inputs.dataset, programs_path, records, raw_names, aliases,
                         row_key, inputs.plan, control_paths, output_dirs,
                         tuple(notes_changed),
-                        {name: tuple(inputs) for name, inputs in stale.items()})
+                        {name: tuple(inputs) for name, inputs in stale.items()},
+                        name_flag=name_flag)

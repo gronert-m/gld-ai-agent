@@ -20,6 +20,51 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The do-file export flags labels, a repair log gap and the file name (hash: pending)
+
+What changed: three stops of the do-file export are flags now. The export
+goes on, and a do-file that passes Stata goes to Programs.
+
+- A label difference in the final dataset is a flag. Before, it failed the
+  Stata check and started the paid repair, but the repair cannot write a
+  label line. Now the check passes, and the do-file goes to Programs. The
+  report lists each label that differs, for example "age: the variable
+  label differs from the GLD template." No repair starts for a label.
+- A gap in the request log of the repair is a flag. Before, a do-file that
+  passed Stata stayed in Work. Now it goes to Programs, and the screen
+  shows the gap, for example "The repair request log is incomplete. It has
+  0 of 1 requests." `repair-summary.json` keeps the gap in `log_flags`. A
+  log that cannot be saved still stops the repair, so no paid request goes
+  unrecorded.
+- Folder names that give no standard GLD file name are a flag. The
+  standard name is the name of the _A_GLD folder with `_ALL.do`. Before,
+  the export stopped with no draft. Now the draft goes in Work under a
+  fallback name, for example `TST_2024_LFS_ALL.do`, and Stata checks it
+  for free. The draft does not go to Programs, and no paid repair starts
+  for it. A survey with no `Data/Stata` folder still stops the export.
+- The draft in Work has the GLD file name again. Before, a loop of the
+  do-file notes gave it the name of the last template block, for example
+  `laborincome`, with no `.do`. Its preamble and `export.json` had that
+  name too. Only the copy in Programs had the right name.
+- The line about the budget of the paid repair shows only when a repair
+  can start.
+
+These stops stay: a do-file that Stata cannot run and a value that differs
+from the approved result. A repair keeps the ban on file functions and the
+command allow list. A do-file with an open variable stays a draft, as
+before.
+
+Why: you asked for the audit of every check that blocks you ("Stop being
+so anal") and set the rule "checks flag, never block". A label difference,
+a gap in the request log and a file name do not make Stata fail and do not
+change a value.
+
+What you see differently: a do-file with a label difference or a log gap
+goes to Programs. The screen shows flag lines, and the report lists the
+flags. A survey with unusual folder names gives a draft in Work, and the
+export ends with the flag "The do-file stays in Work". Fewer exports start
+the paid repair.
+
 ## The checks of a card flag and no longer refuse [a] (hash: pending)
 
 What changed: the content checks of a card that refused [a], and the rules

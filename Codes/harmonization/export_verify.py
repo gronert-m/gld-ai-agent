@@ -329,14 +329,49 @@ def _expected_labels(result, manifest: Mapping, approved_meta) -> dict[str, tupl
     return expected
 
 
-def _compare_labels(expected: Mapping[str, tuple[str, dict]], actual, meta) -> None:
+# Added (2026-10-27, check audit): the flags of a label difference. The
+# origin is ORIGIN_TEMPLATE for a variable of the template and ORIGIN_SOURCE
+# for a preserved raw-column alias.
+VARIABLE_LABEL_FLAG = "{name}: the variable label differs from {origin}."
+VALUE_LABELS_FLAG = "{name}: the value labels differ from {origin} in {count} {codes}."
+ORIGIN_TEMPLATE = "the GLD template"
+ORIGIN_SOURCE = "its source column"
+LABEL_FLAGS_HEAD = "Label flags"
+LABEL_FLAGS_NOTE = ("The do-file keeps these labels. A label difference does not "
+                    "change a value, so the do-file can go to Programs.")
+# Added (2026-10-27, check audit): the refusal of a draft with no standard
+# GLD file name (export_do.NAME_FLAG).
+NAME_REFUSAL = "The do-file has no standard GLD file name, so it stays in Work."
+
+
+def _compare_labels(expected: Mapping[str, tuple[str, dict]], actual, meta,
+                    template_names=frozenset()) -> list[str]:
+    """The flags of the labels of the final dataset that differ from
+    ``expected``, in the order of ``expected``. An empty list means that
+    every label matches.
+
+    CHANGED (2026-10-27, check audit): a difference is a flag. Before, it
+    failed the verification as repairable, so a paid repair started that
+    cannot write a label line, and the do-file stayed in Work. A label
+    difference does not make Stata fail and changes no value, so the
+    verification passes and the report lists the flags. The flags hold the
+    variable name and a count of codes, and no label text. Owner,
+    2026-10-26: "checks flag, never block"."""
+    flags = []
     for name, (label, values) in expected.items():
         if name not in actual:  # The value checks already require nonmissing outputs.
             continue
+        origin = ORIGIN_TEMPLATE if name in template_names else ORIGIN_SOURCE
         if (meta.column_names_to_labels.get(name) or "") != label:
-            raise ExportVerificationError(f"The final dataset has different variable-label metadata for {name}.")
-        if meta.variable_value_labels.get(name, {}) != values:
-            raise ExportVerificationError(f"The final dataset has different value-label metadata for {name}.")
+            flags.append(VARIABLE_LABEL_FLAG.format(name=name, origin=origin))
+        found = meta.variable_value_labels.get(name, {})
+        if found != values:
+            count = sum(found.get(code) != values.get(code)
+                        for code in {*found, *values})
+            flags.append(VALUE_LABELS_FLAG.format(
+                name=name, origin=origin, count=count,
+                codes="code" if count == 1 else "codes"))
+    return flags
 
 
 def _iteration_scratch(result, name: str) -> Path:
@@ -511,6 +546,10 @@ def _write_report(result, report: dict) -> None:
     start, end = "<!-- export-verification -->", "<!-- /export-verification -->"
     section = [start, "## Verification", "", f"Status: **{report['status']}**.", "",
                report["reason"], "", f"[Verification record]({_report_path(result).as_posix()})"]
+    # Added (2026-10-27, check audit): the label flags of a passed report.
+    if report.get("label_flags"):
+        section += ["", f"### {LABEL_FLAGS_HEAD}", "", LABEL_FLAGS_NOTE, "",
+                    *[f"- {flag}" for flag in report["label_flags"]]]
     for run in report.get("runs", []):
         if run.get("log_path"):
             section += ["", f"[{run['phase']} log]({Path(run['log_path']).as_posix()})"]
@@ -600,7 +639,10 @@ def verify_export(result, stata_exe: str | None = None, *,
             compared = _compare_final(expected_values, final, final_meta, approved, keys,
                                       _get(result, "aliases", {}) or {}, aliases)
             _compare_pending(_get(result, "pending", {}) or {}, final, final_meta)
-            _compare_labels(labels, final, final_meta)
+            # CHANGED (2026-10-27, check audit): a label difference is a
+            # flag of a passed report (_compare_labels).
+            label_flags = _compare_labels(labels, final, final_meta,
+                                          frozenset(_get(result, "included", ())))
             report["phase"] = "input_recheck"
             if before != _snapshots(result, text):
                 raise ExportVerificationError("An export input changed during verification.")
@@ -608,6 +650,8 @@ def verify_export(result, stata_exe: str | None = None, *,
                           phase="complete",
                           inputs=before, assembly_path=str(assembly_path),
                           final_path=str(final_path), **compared)
+            if label_flags:
+                report["label_flags"] = label_flags
     except ExportVerificationError as error:
         report.update(status="failed", reason=str(error))
         if error.details:
@@ -650,6 +694,10 @@ def publish_export(result) -> Path:
     """Publish the exact verified bytes without replacing an existing program."""
     if _get(result, "status") != "ready_for_verification":
         raise ExportVerificationError("The export is a draft with unresolved variables; it remains in Work.")
+    # Added (2026-10-27, check audit): only a do-file with the standard GLD
+    # file name goes to Programs. A draft with a fallback name stays in Work.
+    if _get(result, "name_flag") or not _get(result, "programs_path"):
+        raise ExportVerificationError(NAME_REFUSAL)
     candidate = Path(_get(result, "path"))
     try:
         report = json.loads(_report_path(result).read_text(encoding="utf-8"))
