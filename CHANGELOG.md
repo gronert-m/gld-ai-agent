@@ -46,8 +46,9 @@ that refused a fill or a find, now give a flag with a count. [a] stays open.
   rule, and a proposal that cites no question. Each one gets a flag in
   NOTES. A route or a construction that you directed gets no flag.
 - A data step no longer stops the fill. A step where more than 2% of the
-  people outside its condition answered, and a step with no column, show
-  their counts with a flag in LOGIC. A step of a route that you directed
+  people outside its condition answered shows its counts with a flag in
+  LOGIC. A step with no column shows the flag "no column of a question is
+  in the data". A step of a route that you directed
   shows the count with no flag. The do-file runs the same routes, because
   the do-file never reads a data step.
 - One bad item no longer refuses the whole find. The check drops an
