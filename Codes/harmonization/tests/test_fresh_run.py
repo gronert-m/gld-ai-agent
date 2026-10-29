@@ -52,6 +52,7 @@ import fresh_run  # noqa: E402
 import harmonize  # noqa: E402
 import plan_fixtures as fx  # noqa: E402
 import plan_page  # noqa: E402
+import proposal_review as review  # noqa: E402
 import resume_scan  # noqa: E402
 import run_fixtures as rf  # noqa: E402
 import schema_catalog  # noqa: E402
@@ -153,6 +154,29 @@ class TheListTests(FreshCase):
             count=f"{session_limits.max_requests():,}"), "\n".join(lines))
         self.assertIn(fresh_run.PROMPT + "no", lines)
         self.assertIn(fresh_run.KEPT, "\n".join(lines))
+
+    def test_a_card_set_to_missing_counts_with_the_decided_cards(self) -> None:
+        """Added (2026-10-28, set to missing). A card that the person set to
+        missing ([m]) is decided, so the row of its agent counts it."""
+        self.first_run()
+        # (W) The other direction first: no card set to missing, no words.
+        self.assertNotIn("set to missing", fresh_run.agent_work(self.work, "DEM").row())
+        unresolved = [name for name in fresh_run.agent_variables("DEM")
+                      if fresh_run._outcome(self.work, name) == "unresolved"]
+        self.assertTrue(unresolved)
+        attempt = fresh_run.current_attempt(self.work, unresolved[0])
+        review.save_missing(attempt)
+        self.assertEqual("missing", fresh_run._outcome(self.work, unresolved[0]))
+        work = fresh_run.agent_work(self.work, "DEM")
+        # (C) The card counts once, as a card set to missing, and no longer
+        # as unresolved.
+        self.assertEqual((1, 1, len(unresolved) - 1),
+                         (work.approved, work.missing, work.unresolved))
+        outcome, lines, held = self.confirm("no")
+        self.assertEqual(("kept", []), (outcome.status, held))
+        self.assertIn(f"DEM   1 approved card, 1 set to missing, {len(unresolved) - 1} "
+                      "unresolved, 1 saved find, 1 saved fill",
+                      [line.strip() for line in lines])
 
     def test_with_no_saved_run_nothing_is_asked(self) -> None:
         screen = plan_page.Screen(say=(lines := []).append, ask=trap)

@@ -217,6 +217,13 @@ all its keys; the new decision replaces the code approval. When a parent
 changes, a code-approved card runs again by the rule of recheck: the same
 numbers keep the approval (with its record), and other numbers show the
 card for the person. A --section run and a tier 1 run show every card.
+
+CHANGED (2026-10-28, the section run): a --section run and a tier 1 run end
+with section_end: the count line names a code approval of an earlier whole
+run, and the question of a review opens it by its name. The error of the
+last group of a --section run gives unresolved cards (agent_failed), and the
+run goes on to section_end, as an error of an agent of the whole run goes on
+to end_review.
 """
 from __future__ import annotations
 
@@ -623,8 +630,14 @@ def earlier_review(screen: plan_page.Screen, state: "RunState") -> str:
 SKIPPED_ONE = "1 card was {skipped}. It shows again now, with all its keys:"
 SKIPPED_MANY = ("{count} cards were {skipped}. They show again now, in run order, "
                 "with all their keys:")
-REVIEW_QUESTION = ("Would you like to review other variables, approved or set to "
-                   "missing? Type a name, or press Enter to make the do-file: ")
+# CHANGED (2026-10-28, the review question): the question is two lines, the
+# head and the prompt, each folded at the line limit (ask_folded). It was one
+# prompt of 119 columns that did not wrap.
+REVIEW_HEAD = "Would you like to review other variables, approved or set to missing?"
+REVIEW_QUESTION = "Type a name, or press Enter to make the do-file: "
+# Added (2026-10-28, the section run): the prompt of a --section run and a
+# tier 1 run (section_end), which make no do-file after the question.
+REVIEW_SECTION = "Type a name, or press Enter to end the run: "
 REVIEW_NAMES = "Type one of these names: "
 NO_CARD = "{variable} has no card in this run."
 KEPT_SAME = "{variable} keeps its approval: its numbers did not change."
@@ -683,6 +696,29 @@ def _hanging(screen: plan_page.Screen, head: str, words: Sequence[str], *,
 def survey_width() -> int:
     """The widest line of the screens of the run, in columns."""
     return proposal_review.LINE_LIMIT
+
+
+def ask_folded(screen: plan_page.Screen, head: str, prompt: str) -> str | None:
+    """One question in the question color: ``head`` on its own lines, then
+    ``prompt``, which the person answers on its line. Each part folds at the
+    line limit of the card screen (survey_width), and no word is cut. A
+    prompt that folds asks on its last piece. The answer of screen.ask, or
+    None at the end of input.
+
+    Added (2026-10-28, the review question). The question of a review was one
+    prompt of 119 columns."""
+    color = plan_page.theme.QUESTION_COLOR
+    width = survey_width()
+
+    def fold(text: str) -> list[str]:
+        return textwrap.wrap(text, width, break_long_words=False,
+                             break_on_hyphens=False) or [text]
+
+    lines = (fold(head) if head.strip() else []) + fold(prompt.rstrip())
+    for piece in lines[:-1]:
+        screen.emit(screen.c(color, piece))
+    tail = prompt[len(prompt.rstrip()):]
+    return screen.ask(lines[-1] + tail, color=color)
 
 
 def _bullet_rows(screen: plan_page.Screen,
@@ -847,7 +883,8 @@ def benchmark_table(screen: plan_page.Screen, state: RunState) -> None:
     proposal_review._block(screen, "BENCHMARKS", lines)
 
 
-def review_question(screen: plan_page.Screen, state: RunState) -> str:
+def review_question(screen: plan_page.Screen, state: RunState, *,
+                    prompt: str = REVIEW_QUESTION) -> str:
     """The third part of the end of the run: the question of a review.
 
     A name opens the card of that variable with its keys. The new decision
@@ -855,13 +892,16 @@ def review_question(screen: plan_page.Screen, state: RunState) -> str:
     again (recalculate). Then the question comes again. An unknown name
     gives one line with the names that can be reviewed. Enter, an empty
     line and the end of input go on to the do-file step. "end" after the
-    end of input at a card, else "done"."""
+    end of input at a card, else "done".
+
+    CHANGED (2026-10-28, the section run): ``prompt`` is the line that the
+    person answers, REVIEW_SECTION in a --section run."""
     while True:
         names = [name for name, item in state.reviews.items() if item.has_card()]
         if not names:
             return "done"
         screen.blank()
-        answer = screen.ask(REVIEW_QUESTION, color=plan_page.theme.QUESTION_COLOR)
+        answer = ask_folded(screen, REVIEW_HEAD, prompt)
         if answer is None:
             screen.end_prompt_line()
             return "done"
@@ -881,13 +921,17 @@ def review_question(screen: plan_page.Screen, state: RunState) -> str:
             return "end"
 
 
-def code_line(screen: plan_page.Screen, state: RunState) -> None:
+def code_line(screen: plan_page.Screen, state: RunState) -> int:
     """The one count line of the code approvals of the reused cards, in
     green, before the skipped cards (Added 2026-10-27, from the comparison
     to the run). It counts the current approvals with a record of
     reuse_cards.code_approval, and it names their reference surveys. With
     none, nothing prints. A wrapped line starts under the first letter of
-    the text."""
+    the text.
+
+    CHANGED (2026-10-28, the section run): it returns the count, 0 with no
+    line, so section_end asks the question of a review only after the
+    line."""
     names: list[str] = []
     references: list[str] = []
     for name, item in state.reviews.items():
@@ -904,7 +948,7 @@ def code_line(screen: plan_page.Screen, state: RunState) -> None:
         if reference and reference not in references:
             references.append(reference)
     if not names:
-        return
+        return 0
     count = len(names)
     text = CODE_APPROVED_LINE.format(
         count=count, s="s" if count != 1 else "",
@@ -918,6 +962,7 @@ def code_line(screen: plan_page.Screen, state: RunState) -> None:
     screen.mark("done", pieces[0], whole=True)
     for piece in pieces[1:]:
         screen.line(screen.c("g", " " * lead + piece))
+    return count
 
 
 def end_review(screen: plan_page.Screen, state: RunState) -> str:
@@ -937,6 +982,28 @@ def end_review(screen: plan_page.Screen, state: RunState) -> str:
     benchmark_table(screen, state)
     if not ended:
         review_question(screen, state)
+    return "done"
+
+
+def section_end(screen: plan_page.Screen, state: RunState) -> str:
+    """The end of a --section run and of a tier 1 run, after the last card:
+    the green count line of the code approvals (code_line), the list of the
+    cards of an earlier run (earlier_review), then the question of a review
+    when the count line showed, so a code-approved card opens by its name.
+    "paused" when a card of earlier_review waits for a decision, else
+    "done".
+
+    Added (2026-10-28, the section run). card_pass leaves a code approval
+    of an earlier whole run off the list of earlier_review, because the
+    count line names it. These runs called earlier_review only, so the
+    person could not see or open such a card. The prompt is REVIEW_SECTION,
+    because no do-file step follows these runs. A run with no code approval
+    ends as before."""
+    shown = code_line(screen, state)
+    if earlier_review(screen, state) == "paused":
+        return "paused"
+    if shown:
+        review_question(screen, state, prompt=REVIEW_SECTION)
     return "done"
 
 
@@ -1018,6 +1085,9 @@ REBUILD_MIDRUN = resume_scan.REBUILD_MIDRUN
 MIDRUN_FLAG = ("The saved {code} payload stopped loading during the run: "
                "{cause}.")
 MIDRUN_STOP = "stop"
+# Added (2026-10-28, the resume question): the dim line of a later stale agent
+# when the person typed yes for an earlier one in the same run.
+MIDRUN_COVERED = "Your yes above keeps the saved {code} work too. It is free."
 # CHANGED (2026-10-20, saved profile): the words of the payload step. The
 # line names the dataset and its size, its clock ticks (the payload step is
 # the first step of the line), and the last line gives the time of the
@@ -1200,6 +1270,11 @@ class RunState:
         # the second looks of the run (second_look.RunLooks): the stop after
         # 3 sessions in a row with no answer or after a gateway error.
         self.looks = second_look.RunLooks()
+        # CHANGED (2026-10-28, the resume question): True after a yes to the
+        # resume question during the run (ask_midrun). The yes then keeps the
+        # saved work of every later stale agent of the run, with no new
+        # question.
+        self.midrun_yes = False
 
 
 def draft_step(survey: Path, payload: Any, section: str, *, state: RunState,
@@ -2764,6 +2839,9 @@ AGENT_STOPPED_KEPT = ("The {code} agent stopped. Its variables keep their cards,
 AGENT_STOPPED_NO_CARD = ("The {code} agent stopped before its payload was built, "
                          "so its variables have no card in this run. The run "
                          "goes on with the next agent.")
+# Added (2026-10-28, the section run): the words that the line of the last
+# group of a --section run leaves out.
+NEXT_AGENT = " with the next agent"
 
 
 def error_name(error: BaseException) -> str:
@@ -2812,7 +2890,7 @@ def unresolved_after_error(survey: Path, code: str, state: RunState,
 
 def agent_failed(screen: plan_page.Screen, survey: Path, state: RunState,
                  code: str, error: BaseException, *,
-                 run: str = "harmonization") -> int | None:
+                 run: str = "harmonization", last: bool = False) -> int | None:
     """The lines of an agent that stopped with an error, and its unresolved
     cards (unresolved_after_error). It returns the count of the new cards,
     or None when the agent had no payload, so it has no card.
@@ -2820,7 +2898,11 @@ def agent_failed(screen: plan_page.Screen, survey: Path, state: RunState,
     Added (2026-10-27, check audit). The fail line is the safe line of
     run_common._safe_error, as before. "Saved work" names the open card,
     when one was open. Each other line is one dim line, folded at words.
-    Owner, 2026-10-26: "Stop being so anal"."""
+    Owner, 2026-10-26: "Stop being so anal".
+
+    CHANGED (2026-10-28, the section run): ``last`` True is the last group
+    of a --section run. Its dim line ends "the run goes on", because no
+    agent comes next."""
     if screen.asking:
         screen.end_prompt_line()
     screen.asking = False
@@ -2837,6 +2919,8 @@ def agent_failed(screen: plan_page.Screen, survey: Path, state: RunState,
     else:
         text = AGENT_STOPPED.format(code=code,
                                     cards=progress.count(written, "open variable"))
+    if last:
+        text = text.replace(NEXT_AGENT, "")
     for piece in textwrap.wrap(text, plan_page.LINE_LIMIT - 4):
         screen.dim(piece)
     return written
@@ -3359,6 +3443,29 @@ def run_agent(
         live.close()
         screen.blank()
         flag_line(screen, MIDRUN_FLAG.format(code=section, cause=cause))
+        # CHANGED (2026-10-28, the resume question): one yes covers every
+        # stale agent of the run. A later stale agent gets the flag line and
+        # one dim line, and its saved work stays, with no new question. The
+        # start log and the card log record the yes for that agent too. A
+        # fresh or a stop asks again at the next stale agent, as before.
+        if getattr(state, "midrun_yes", False):
+            screen.dim(MIDRUN_COVERED.format(code=section))
+            try:
+                import resume_change  # noqa: PLC0415
+
+                scan = resume_scan.scan(survey, confirmation=confirmation,
+                                        codes=(section,))
+                try:
+                    changes = resume_change.detect(survey, scan,
+                                                   confirmation=confirmation)
+                except Exception:  # noqa: BLE001 - the words of each cause
+                    changes = resume_change.from_scan(scan)
+                run_start.record_answer(survey, run_start.YES, None, changes, screen)
+            except Exception:  # noqa: BLE001 - a record never stops the run
+                pass
+            state.rebuild = frozenset({*(state.rebuild or ()), section})
+            state.carry = frozenset({*state.carry, section})
+            return run_start.YES
         try:
             scan = resume_scan.scan(survey, confirmation=confirmation,
                                     codes=(section,))
@@ -3376,6 +3483,7 @@ def run_agent(
         state.rebuild = frozenset({*(state.rebuild or ()), section})
         if choice == run_start.YES:
             state.carry = frozenset({*state.carry, section})
+            state.midrun_yes = True
         return choice
 
     def ask_exports() -> None:
@@ -6747,8 +6855,11 @@ def run(
                 # CHANGED (2026-10-27, check audit): an error inside a
                 # prerequisite agent gives its open variables unresolved
                 # cards (agent_failed), and the run goes on with the next
-                # group. The error of the last group still ends the run, as
-                # before. Owner, 2026-10-26: "Stop being so anal".
+                # group. Owner, 2026-10-26: "Stop being so anal".
+                # CHANGED (2026-10-28, the section run): the error of the last
+                # group does the same, as in the whole run. It ended the run
+                # with the FAIL line and gave its open variables no card. A
+                # gateway error and a Ctrl-C still stop the run.
                 try:
                     result = run_agent(
                         survey, group.section, screen=screen, state=state,
@@ -6756,12 +6867,12 @@ def run(
                         runner_factory=runner_factory, **injectables)
                 except RebuildNotConfirmed:
                     raise
-                except Exception as error:  # noqa: BLE001 - one prerequisite, then go on
-                    if not group.prerequisite \
-                            or section_session.gateway_fault(error) is not None:
+                except Exception as error:  # noqa: BLE001 - one group, then go on
+                    if section_session.gateway_fault(error) is not None:
                         raise
                     agent_failed(screen, survey, state, group.section, error,
-                                 run=group.section)
+                                 run=group.section,
+                                 last=group is selection.groups[-1])
                     result = "done"
                     continue
                 if result == "paused":
@@ -6774,8 +6885,13 @@ def run(
         # CHANGED (2026-10-20, the earlier decisions): the list of the
         # cards that an earlier run decided, at the end of a run with no
         # pause (earlier_review).
+        # CHANGED (2026-10-28, the section run): section_end gives the count
+        # line of the code approvals before that list, and the question of a
+        # review after it when the line showed. The run called
+        # earlier_review only, so a code approval of an earlier whole run had
+        # no line and no way to open it.
         if result != "paused":
-            result = earlier_review(screen, state)
+            result = section_end(screen, state)
         if result == "paused":
             screen.dim(f"The {section} review is waiting for your "
                        "decision. Run the command again to resume.")

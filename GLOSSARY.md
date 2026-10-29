@@ -3044,7 +3044,11 @@ or it keeps the proposal of the fill with a reason. For an ILOSTAT gap it
 reads the **total check** first, then it tries to recreate the ILOSTAT
 figure from the data, then it sorts the cause: a valid inclusion changes the
 proposal, and an assumption or a definition of ILOSTAT keeps the coding with
-a flag and a do-file note. It has the fill limit of its agent and the stop
+a flag and a do-file note. The figure that the data can recreate, as a share
+with its way in one line, goes in the optional field `recreated` of the
+submit or the keep, and the card shows it on the line "recreated"
+(2026-10-28). The second look refuses a submit after a keep of the same
+variable. It has the fill limit of its agent and the stop
 after 3 requests with no progress. It uses no WDI figure, approves nothing
 and sets no mark of the person. The card shows its lines first in NOTES, and
 the card log has one event for each flagged variable. The code is

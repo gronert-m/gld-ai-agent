@@ -183,6 +183,44 @@ class TheCodeApprovalTests(CodeCase):
         for variable in ("subnatid1", "urban"):
             self.assertEqual(1, self.titles(lines, variable))
             self.assertIsNone(reuse_cards.code_approval(self.attempt(variable)))
+        # Added (2026-10-28, the section run): with no code approval, the
+        # run ends as before, with no count line and no question of a review.
+        self.assertEqual(-1, self.code_line(lines))
+        self.assertFalse(any(line.startswith(section_run.REVIEW_SECTION) for line in lines))
+
+    def test_a_section_run_names_and_opens_the_code_approvals_of_before(self):
+        """Added (2026-10-28, the section run). A --section run after a whole
+        run that approved two reused cards by code. The run showed no count
+        line and asked no review question, so the person could not see or
+        open those cards."""
+        self.write_plan(gated(URBAN), gated(SUBNATID1))
+        code, lines, held = self.whole_run(*self.answers_without(("subnatid1", "urban")))
+        self.assertEqual((0, []), (code, held), "\n".join(lines))
+        self.assertIsNotNone(reuse_cards.code_approval(self.attempt("urban")))
+        ask, lines, held = self.answers("urban", "m", "")
+        code = section_run.run(self.survey, section="GEO", say=lines.append, ask=ask,
+                               runner_factory=rf.refuse, with_prerequisites=True)
+        text = "\n".join(lines)
+        self.assertEqual((0, []), (code, held), text)
+        # (C) The count line names the code approvals once, before the
+        # question of a review.
+        at = self.code_line(lines)
+        self.assertGreater(at, 0, text)
+        self.assertEqual(1, text.count("Code approved"))
+        self.assertLess(at, next(index for index, line in enumerate(lines)
+                                 if line.startswith(section_run.REVIEW_SECTION)))
+        # (W) No do-file step follows a --section run, so its prompt does
+        # not name one.
+        self.assertFalse(any(line.startswith(QUESTION) for line in lines))
+        # (C) The question opens the code-approved urban card with its keys,
+        # and [m] replaces the code approval in a copy of the attempt.
+        self.assertEqual(1, self.titles(lines, "urban"), text)
+        self.assertEqual("missing", review.outcome(self.attempt("urban")))
+        self.assertIsNone(reuse_cards.code_approval(self.attempt("urban")))
+        self.assertIn(section_run.REOPENED_FROM, self.task("urban"))
+        # (W) subnatid1 keeps its code approval and shows no card.
+        self.assertEqual(0, self.titles(lines, "subnatid1"), text)
+        self.assertIsNotNone(reuse_cards.code_approval(self.attempt("subnatid1")))
 
 
 class TheRecordsTests(CodeCase):

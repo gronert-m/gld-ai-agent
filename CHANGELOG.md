@@ -20,6 +20,121 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## Fifteen small fixes to the run and the second look (hash: pending)
+
+What changed:
+
+- **A resume between two files of one attempt.** A run that stopped after
+  rendered-block.do and before checker.json now goes on with the saved
+  block and writes the missing files. Before, the resume rendered the block
+  again, and the second write refused other bytes, for example after a
+  change of the Stata writer. A saved block that cannot be read stays a
+  refusal: "The saved Stata block of this attempt (rendered-block.do) cannot
+  be read, so the attempt cannot go on." A complete attempt still refuses a
+  block with other bytes.
+- **The end of a --section run.** A --section run and a tier 1 run now show
+  the green count line of the code approvals before the list of the cards
+  of an earlier run, as the whole run does. After the list, the question of
+  a review comes, so you can open a code-approved card by its name. Its
+  prompt is "Type a name, or press Enter to end the run: ", because no
+  do-file step follows these runs. Before, these runs showed only the list,
+  so a card that code approved in an earlier whole run had no line and no
+  way to open it. A run with no code approval ends as before.
+- **An error in the last group of a --section run.** It now gives the FAIL
+  line, one dim line and an unresolved card for each open variable, and the
+  run goes on to its end lines, as an error of an agent of the whole run
+  does. The command then ends with exit 0, as the whole run does. The
+  dim line ends "and the run goes on.", because no agent comes next.
+  Before, the run stopped with "The <agent> run stopped safely before
+  review was completed." and exit 1. A gateway error and Ctrl-C still stop
+  the run.
+- **The question of a review.** It is two lines now, each within the line
+  limit of the card screen: "Would you like to review other variables,
+  approved or set to missing?" and "Type a name, or press Enter to make the
+  do-file: ". It was one line of 119 columns.
+- **A fresh run counts the cards set to missing.** The row of an agent says
+  "N set to missing" after the approved cards, for example "DEM   1 approved
+  card, 1 set to missing, 4 unresolved, 1 saved find, 1 saved fill". Before,
+  such a card counted nowhere.
+- **One yes covers every stale agent.** When a saved payload stops loading
+  during the run, a yes to the resume question now keeps the saved work of
+  every later stale agent of that run too. Each later agent shows its flag
+  line and the dim line "Your yes above keeps the saved DEM work too. It is
+  free.", and the run asks no new question. The start log and the card log
+  record the yes for each agent. The answers fresh and stop work as before:
+  the next stale agent gets its own question.
+- **One place for each count.** The hsize card showed the row "two sizes
+  or no size" and the flag "two or more sizes in one household". The row
+  counts more (the households with two sizes, with no size and with a size
+  outside the bands), so the row stays, with the flag mark, and the flag
+  line goes. The keys card showed the row "blank hhid" and the flag "hhid: a
+  blank identifier: 2 people". The flag carries the count, the unit and the
+  mark, so the flag stays, and the row goes when the flag shows. A count of
+  0 keeps its row "blank hhid 0". pid has the same rule.
+- **The colors of the code.** On [c], the other Stata commands of a block
+  are cyan too, for example egen, bysort, local, quietly, sort and keep. A
+  command after a prefix gets the color too: `capture confirm`, `quietly
+  replace` and `bysort hhid: gen`. Before, only the first word of a line
+  could be cyan.
+- **The requests on the compare page.** The expected count now holds the
+  user lens and the second look after each fill, as the ceiling does. The
+  invented plan of the tests now reads "The plan expects at most 376
+  requests, with the user lens and the second look after each fill. The
+  ceiling is 418, because code can refuse a card or a source at run time,
+  and then a find or a fill can run for it." It read "at most 270 requests"
+  against 418.
+- **The recreated figure.** The submit and the keep of the second look take
+  the optional field `recreated`: the figure that the data can recreate
+  under the ILOSTAT definition, as a share, with the way in one line. This
+  is step 2 of your procedure for an ILOSTAT gap. second-look.json keeps
+  it, the card shows the line "recreated: ..." after "found", and [s] gets
+  it. The prompt says where the figure goes.
+- **A citation of metadata.** A changed part of the second look that cites
+  a metadata item now counts as cited, as for the documents of the fill.
+  Before, it got the flag that it cites no question or data fact.
+- **A submit after a keep.** The second look now refuses a submit or a
+  repair of a variable that it kept, with "This variable already has a
+  proposal or a keep.", as it refuses a keep after a keep. Before, it
+  accepted the submit, and the keep reason was lost.
+- **The note of a repaired implied answer.** When a repair of an
+  implied-answer proposal drops the note of the implied value, code adds
+  the note again. So the do-file always gets the "* Note: Coded from the
+  skip pattern" line.
+- **The cause of a keep for a definition.** The line "cause" now says what
+  is true of the keep. With an ILOSTAT gap: "a definition or an assumption
+  of ILOSTAT that our coding does not use". With a flag of the user lens and
+  no ILOSTAT gap, it names "the published figures" in place of ILOSTAT. It
+  adds "The do-file notes it" only when code added the note. Before, every
+  such keep said "of ILOSTAT, which the second look flagged with a do-file
+  note".
+- **The words of the second look.** The card lines and the screen lines are
+  shorter and plainer. Some examples: "changed on a second look: now matches
+  ILOSTAT" (it was "second look changed this card: aligned with ILOSTAT"),
+  "kept on a second look: <reason> (a real difference from ILOSTAT)", "second
+  look did not finish (it used all 10 requests). The fill's coding stays.",
+  "unemployment rate is 16.7 against 33.3 in ILOSTAT 2024, a gap of -16.7
+  points (limit 0.3).", "total: ours and ILOSTAT 2024 are equal within 0.1%
+  for the people aged 15 and older" and "LS user lens gave no answer. The
+  run goes on." The do-file notes of the second look do not change.
+
+Why: on 2026-10-28 you said "Yes, good Lets try to do everything" about the
+later list, and "Avoid ai sounding comments or prose." The recreated figure
+follows your procedure: "whether the existing data can recreate the
+unemployment in ILO".
+
+What you see differently: a resumed run goes on past a saved block. A
+--section run after a whole run with code approvals ends with the count line
+and the question of a review, and an error of its last group gives cards in
+place of a stop. The question of a
+review has two lines. A fresh run counts the cards set to missing. One yes
+during a run covers every stale agent. The hsize and keys cards show each
+count once. [c] colors more Stata commands. The compare page expects 376
+requests for the invented plan of the tests. A card of the second look can
+show "recreated", and its words are plainer. The tests also hold a whole run
+with our unemployment at 20% against 4% in ILOSTAT, with equal totals: the
+second look keeps the coding for a definition of ILOSTAT, and the card and
+the do-file record the cause.
+
 ## The operations, the household fill and the head rule are plain Stata too (hash: pending)
 
 What changed: a new execution writes the **plain form (Stata block)** for

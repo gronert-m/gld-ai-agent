@@ -41,6 +41,13 @@ refusal.
 No text of this module holds a value of one person. The lens and the
 opening hold codes, labels, counts and shares, and a code with fewer than
 MIN_PEOPLE people has no count and no share.
+
+CHANGED (2026-10-28, second look follow-up): the submit and the keep take
+the optional field ``recreated`` (step 2 of an ILOSTAT gap), and
+second-look.json keeps it. A metadata item counts as a citation. A submit or
+a repair after a keep is refused. The repair of an implied answer gets the
+note of the implied value. The card lines and the screen lines use short
+plain words. Owner, 2026-10-28: "Avoid ai sounding comments or prose."
 """
 from __future__ import annotations
 
@@ -118,7 +125,11 @@ KEPT = proposal_review.SECOND_LOOK_KEPT
 STOPPED = proposal_review.SECOND_LOOK_STOPPED
 # The evidence kinds that cite a question, a page or a data fact. An item of
 # another kind cites one only with a page.
-CITED_KINDS = frozenset({"questionnaire", "codebook", "survey_document", "profile"})
+# CHANGED (2026-10-28, second look follow-up): "metadata" counts, as it does
+# for a document citation of schema_catalog. A changed part that cited only
+# a metadata item got the flag "cites no question or data fact".
+CITED_KINDS = frozenset({"questionnaire", "codebook", "survey_document", "metadata",
+                         "profile"})
 # The fixed words. They name no person and no value.
 NO_ROWS = "no ILOSTAT rows in this run"
 NO_SERIES = "no stored ILOSTAT series for this variable"
@@ -128,6 +139,7 @@ WDI_ANSWER = ("The answer came from WDI, and this session uses no WDI figure. "
               "Use the ILOSTAT rows of the first message.")
 REASON_SHORT = "Give a reason in plain words."
 REASON_LONG = "The reason has {count} characters. Give at most {limit}."
+RECREATED_LONG = "The recreated figure has {count} characters. Give at most {limit}."
 CAUSE_UNKNOWN = "Give cause_kind, one of: {names}."
 ALREADY_CLOSED = "This variable already has a proposal or a keep."
 NOT_IN_BATCH = "This variable is not in this batch."
@@ -146,30 +158,43 @@ DEFINITION_PLAIN = ("Differs from published figures because of a difference in "
 IMPLIED_NOTE = "Coded from the skip pattern, not from an answer: {reason}"
 NOTE_EVIDENCE = "the questions of the survey and the ILOSTAT definition"
 IMPLIED_EVIDENCE = "the skip of the questionnaire and the count of the people that it skips"
-NOTE_FAULT = ("Code could not add the do-file note of this keep, because the copy of "
-              "the proposal did not pass the check ({error}).")
+# CHANGED (2026-10-28, second look follow-up): the card lines and the screen
+# lines below use short plain words, as a harmonizer writes them. Owner,
+# 2026-10-28: "Avoid ai sounding comments or prose." For example NOTE_FAULT
+# said "Code could not add the do-file note of this keep, because the copy of
+# the proposal did not pass the check ({error})." and LOOK_FAULT said "{agent}:
+# the second look stopped with an error ({error}). The fill's proposals stay.
+# The run goes on."
+NOTE_FAULT = ("No do-file note for this keep: code could not save the coding with the "
+              "note ({error}). [s] can add the note.")
 # The screen lines of the run. They follow the style of the fill lines.
 LENS_STEP = "user lens"
 LOOK_STEP = "second look"
-NOTHING_FLAGGED = "{agent} user lens: no result to look at again"
-LENS_NO_ANSWER = "{agent} user lens: no answer. The run goes on."
+NOTHING_FLAGGED = "{agent} user lens: nothing to look at again"
+LENS_NO_ANSWER = "{agent} user lens gave no answer. The run goes on."
 FLAGGED_LINE = "{agent} second look on {names}"
 LOOK_DONE = "{agent} second look: {changed} changed, {kept} kept"
-LOOK_NOTHING = ("{agent} second look: no change and no keep ({stop}). The fill's "
-                "proposals stay.")
-LOOK_FAULT = ("{agent}: the second look stopped with an error ({error}). The fill's "
-              "proposals stay. The run goes on.")
-RUN_STOP = ("The user lens and the second look stop for the rest of this run: "
-            "{reason}. The fills and the cards go on.")
+LOOK_NOTHING = "{agent} second look did not finish ({stop}). The fill's coding stays."
+LOOK_FAULT = ("{agent} second look stopped on an error ({error}). The fill's coding "
+              "stays, and the run goes on.")
+RUN_STOP = ("No more user lens or second look in this run: {reason}. The fills and "
+            "the cards go on.")
 STOP_NO_ANSWER = f"{STOP_AFTER} sessions in a row gave no answer"
 STOP_GATEWAY = "the gateway gave an error ({status})"
 STOP_WORDS = {
-    "no_progress": "it stopped after {count} requests with no progress",
-    "request_limit": "it used its {limit}-request limit",
-    "ended": "it ended with no proposal and no keep",
-    "error": "it stopped with an error ({error})",
+    "no_progress": "{count} requests in a row made no progress",
+    "request_limit": "it used all {limit} requests",
+    "ended": "it ended with no change and no keep",
+    "error": "it stopped on an error ({error})",
     "interrupted": "the run stopped during it",
 }
+# The verdict of a second look on an ILOSTAT gap (verdict). The card shows it
+# after the first NOTES line.
+VERDICT_ALIGNED = "now matches ILOSTAT"
+VERDICT_NARROWED = "the gap to ILOSTAT is smaller"
+VERDICT_STAYS = "the gap to ILOSTAT stays"
+VERDICT_REAL = "a real difference from ILOSTAT"
+VERDICT_NO_FIX = "no fix found"
 
 
 class SecondLookError(RuntimeError):
@@ -403,23 +428,28 @@ def _number(value: Any) -> str:
 def gap_words(row: Mapping[str, Any]) -> str:
     """One gap row of a trigger in plain words, with no figure of ours when
     code hides it."""
+    # CHANGED (2026-10-28, second look follow-up): shorter words. A rate said
+    # "<label> is 16.7, and ILOSTAT 2024 gives 33.3. The gap of -16.7 points
+    # is above the limit of 0.3 points."
     label = str(row.get("label") or row.get("key") or "a row")
     year = row.get("year")
     if row.get("kind") == "count":
         if row.get("hidden"):
             return (f"{label}: ours is {row.get('direction')} ILOSTAT {year} by more "
                     f"than {stored_compare.COUNT_LIMIT:g}%.")
-        return (f"{label}: ours differs from ILOSTAT {year} by {row.get('percent'):+.1f}%, "
-                f"above the limit of {stored_compare.COUNT_LIMIT:g}%.")
+        percent = row.get("percent")
+        side = "below" if isinstance(percent, (int, float)) and percent < 0 else "above"
+        size = abs(percent) if isinstance(percent, (int, float)) else 0.0
+        return (f"{label}: ours is {size:.1f}% {side} ILOSTAT {year} "
+                f"(limit {stored_compare.COUNT_LIMIT:g}%).")
     limit = row.get("limit")
     limit_text = f"{limit:.1f}" if isinstance(limit, (int, float)) else "-"
     if row.get("hidden"):
         return (f"{label}: ours is {row.get('direction')} ILOSTAT {year} "
-                f"({_number(row.get('ilostat'))}) by more than the limit of "
-                f"{limit_text} points.")
-    return (f"{label} is {_number(row.get('ours'))}, and ILOSTAT {year} gives "
-            f"{_number(row.get('ilostat'))}. The gap of {row.get('gap'):+.1f} points is "
-            f"above the limit of {limit_text} points.")
+                f"({_number(row.get('ilostat'))}) by more than {limit_text} points.")
+    return (f"{label} is {_number(row.get('ours'))} against {_number(row.get('ilostat'))} "
+            f"in ILOSTAT {year}, a gap of {row.get('gap'):+.1f} points (limit "
+            f"{limit_text}).")
 
 
 def found_words(triggers: Sequence[Mapping[str, Any]]) -> list[str]:
@@ -441,27 +471,34 @@ def found_words(triggers: Sequence[Mapping[str, Any]]) -> list[str]:
 def total_words(check: Mapping[str, Any]) -> str:
     """One total check in plain words, with our count only when the check
     shows it."""
+    # CHANGED (2026-10-28, second look follow-up): shorter words, with our
+    # count first. An equal check said "our people aged 15 and older
+    # (400,000) equal the ILOSTAT population aged 15 and older of 2024
+    # (400,000) within 0.1%".
     year = check.get("year")
     status = check.get("status")
-    what = f"the ILOSTAT population aged 15 and older of {year}"
     ours, ilostat = check.get("ours"), check.get("ilostat")
+    shown = isinstance(ours, int) and isinstance(ilostat, int)
+    cause = "so the weights or the ages may explain the gap"
+    who = "the people aged 15 and older"
     if status == "equal":
-        if isinstance(ours, int) and isinstance(ilostat, int):
-            return (f"our people aged 15 and older ({ours:,}) equal {what} ({ilostat:,}) "
-                    "within 0.1%")
-        return f"our people aged 15 and older equal {what} within 0.1%"
+        if shown:
+            return (f"{ours:,} people aged 15 and older in ours and {ilostat:,} in "
+                    f"ILOSTAT {year}, equal within 0.1%")
+        return f"ours and ILOSTAT {year} are equal within 0.1% for {who}"
     if status == "different":
-        if isinstance(ours, int) and isinstance(ilostat, int):
-            return (f"our people aged 15 and older ({ours:,}) differ from {what} "
-                    f"({ilostat:,}) by {check.get('percent'):+.2f}%, so the weights or "
-                    "the age universe can cause the gap")
-        return (f"our people aged 15 and older differ from {what} by more than 0.1%, so "
-                "the weights or the age universe can cause the gap")
-    reason = {"no_weight": "the weight has no draft and no approval",
-              "no_age": "age has no draft and no approval",
-              "no_population": "the fetch stored no ILOSTAT population of that year",
-              "small": "fewer than 30 people are aged 15 or older"}.get(status, "unknown")
-    return f"code could not compare our people aged 15 and older with {what}: {reason}"
+        percent = check.get("percent")
+        if shown and isinstance(percent, (int, float)):
+            side = "below" if percent < 0 else "above"
+            return (f"{ours:,} people aged 15 and older in ours and {ilostat:,} in "
+                    f"ILOSTAT {year}: ours is {abs(percent):.2f}% {side}, {cause}")
+        return f"ours and ILOSTAT {year} differ by more than 0.1% for {who}, {cause}"
+    reason = {"no_weight": "the weight has no draft or approval",
+              "no_age": "age has no draft or approval",
+              "no_population": "the stored ILOSTAT data has no population for that year",
+              "small": "fewer than 30 people are aged 15 or older"}.get(
+                  status, "the reason is not known")
+    return f"code cannot compare ours with ILOSTAT {year} for {who}, because {reason}"
 
 
 def summary_words(summary: Mapping[str, Any] | None) -> str:
@@ -478,9 +515,14 @@ def summary_words(summary: Mapping[str, Any] | None) -> str:
             label or code)
         share = row.get("share")
         parts.append(f"{name} {share:.1f}%" if isinstance(share, (int, float)) else name)
+    # CHANGED (2026-10-28, second look follow-up): plain words for the hidden
+    # codes and the hidden share. They said "N codes of fewer than 30 people
+    # together" and "fewer than 30 people of <universe> have no value, or
+    # have a value".
     hidden = summary.get("hidden")
     if isinstance(hidden, Mapping) and hidden.get("codes"):
-        parts.append(f"{hidden['codes']} codes of fewer than {MIN_PEOPLE} people together")
+        parts.append(f"{hidden['codes']} codes not shown, to hide counts under "
+                     f"{MIN_PEOPLE}")
     if isinstance(summary.get("mean"), (int, float)):
         parts.append(f"mean {summary['mean']:,}")
     text = ", ".join(parts)
@@ -488,11 +530,12 @@ def summary_words(summary: Mapping[str, Any] | None) -> str:
     if isinstance(summary.get("no_value"), (int, float)):
         text += ("; " if text else "") + f"no value for {summary['no_value']:.1f}% of {universe}"
     elif summary.get("no_value_small"):
-        text += ("; " if text else "") + (f"fewer than {MIN_PEOPLE} people of {universe} "
-                                          "have no value, or have a value")
+        text += ("; " if text else "") + (f"the share of {universe} with no value is not "
+                                          f"shown, because one side has fewer than "
+                                          f"{MIN_PEOPLE} people")
     elif summary.get("status") == "empty":
         text = f"no one in {universe}"
-    return text or "no shown code"
+    return text or "no code to show"
 
 
 def _max_gap(rows: Sequence[Mapping[str, Any]]) -> float | None:
@@ -504,25 +547,29 @@ def _max_gap(rows: Sequence[Mapping[str, Any]]) -> float | None:
 def verdict(triggers: Sequence[Mapping[str, Any]], after: Mapping[str, Any] | None,
             *, outcome: str, cause_kind: str | None) -> str | None:
     """The verdict of a second look on an ILOSTAT trigger, or None for a
-    second look with no such trigger: "aligned with ILOSTAT", "narrowed the
-    gap" or "the gap stays" for a change, and "real difference" or "not
-    fixable" for a keep."""
+    second look with no such trigger: VERDICT_ALIGNED, VERDICT_NARROWED or
+    VERDICT_STAYS for a change, and VERDICT_REAL or VERDICT_NO_FIX for a
+    keep.
+
+    CHANGED (2026-10-28, second look follow-up): the words read as a
+    harmonizer's words. They were "aligned with ILOSTAT", "narrowed the gap",
+    "the gap stays", "real difference" and "not fixable"."""
     gap = next((item for item in triggers if item.get("kind") == draft_results.ILOSTAT_GAP),
                None)
     if gap is None:
         return None
     if outcome == KEPT:
-        return "not fixable" if cause_kind == NO_FIX else "real difference"
+        return VERDICT_NO_FIX if cause_kind == NO_FIX else VERDICT_REAL
     keys = {(row.get("kind"), row.get("key")) for row in gap.get("rows") or []}
     part = after.get("ilostat") if isinstance(after, Mapping) else None
     left = [row for row in (part.get("gaps") or [] if isinstance(part, Mapping) else [])
             if (row.get("kind"), row.get("key")) in keys]
     if not left:
-        return "aligned with ILOSTAT"
+        return VERDICT_ALIGNED
     before, now = _max_gap(gap.get("rows") or []), _max_gap(left)
     if before is not None and now is not None and now < before:
-        return "narrowed the gap"
-    return "the gap stays"
+        return VERDICT_NARROWED
+    return VERDICT_STAYS
 
 
 def _evidence_cites(proposal: Mapping[str, Any], refs: Any) -> bool:
@@ -778,6 +825,18 @@ SUBMIT_FIELDS = {
                         "survey assumes its answer. other_fault: another fault of the "
                         "fill's proposal.")},
 }
+# Added (2026-10-28, second look follow-up): the optional field of step 2 of
+# the owner's procedure for an ILOSTAT gap, on the submit and on the keep.
+# Owner, 2026-10-28: "whether the existing data can recreate the
+# unemployment in ILO". second-look.json keeps it, and the card shows it on
+# one NOTES line.
+RECREATED = "recreated"
+RECREATED_FIELD = {
+    "type": "string", "minLength": 1, "maxLength": MAX_REASON,
+    "description": ("Step 2 of an ILOSTAT gap: the figure that the data can recreate "
+                    "under the ILOSTAT definition, as a share, with the way in one line. "
+                    "No respondent value.")}
+SUBMIT_FIELDS[RECREATED] = RECREATED_FIELD
 
 
 def keep_schema(variables: Sequence[str]) -> dict[str, Any]:
@@ -799,6 +858,7 @@ def keep_schema(variables: Sequence[str]) -> dict[str, Any]:
                         "ILOSTAT causes the gap. total_gap: our people aged 15 and older "
                         "differ from the ILOSTAT population. true_result: the result is "
                         "right. no_fix: the documents and the data give no fix.")},
+                RECREATED: copy.deepcopy(RECREATED_FIELD),
             },
             "required": ["variable", "reason", "cause_kind"],
             "additionalProperties": False,
@@ -889,8 +949,9 @@ class SecondLookSession(section_session.SectionFillSession):
     It is the fill session of those variables with three changes. The
     opening has its own message type and the part ``second_look``. The
     tools have no search_wdi, the submit tool takes reason_for_change,
-    cause and cause_kind, and keep_proposal keeps the fill's proposal of one
-    variable. lookup_benchmark refuses a WDI id and a WDI answer. After the
+    cause, cause_kind and recreated, and keep_proposal keeps the fill's
+    proposal of one variable (CHANGED 2026-10-28: with the optional
+    recreated too). lookup_benchmark refuses a WDI id and a WDI answer. After the
     runtime accepts a proposal, code runs its draft at once, and the reply
     gives the new shares, the new gap and the total check. The calculation
     tool is mounted, and with no person a flagged calculation does not run,
@@ -953,6 +1014,13 @@ class SecondLookSession(section_session.SectionFillSession):
             return self._ilostat_only(super().dispatch(name, arguments))
         variable = None
         if name in {SUBMIT_TOOL, REPAIR_TOOL}:
+            # CHANGED (2026-10-28, second look follow-up): a submit or a
+            # repair of a variable that keep_proposal closed gets the
+            # refusal of a keep after a keep. The fill's slot does not read
+            # the keep, so the submit was accepted and the keep reason was
+            # lost.
+            if self._kept(arguments):
+                return self._refused(ALREADY_CLOSED)
             arguments, variable = self._take_fields(name, arguments)
         reply = super().dispatch(name, arguments)
         if variable is not None:
@@ -973,12 +1041,30 @@ class SecondLookSession(section_session.SectionFillSession):
             return self._refused(WDI_ANSWER)
         return reply
 
+    def _kept(self, arguments: Any) -> bool:
+        """True when the call names a variable that keep_proposal closed
+        (Added 2026-10-28, second look follow-up)."""
+        held = arguments
+        if isinstance(held, str):
+            try:
+                held = json.loads(held)
+            except ValueError:
+                return False
+        variable = held.get("variable") if isinstance(held, Mapping) else None
+        slot = self.slots.get(variable) if isinstance(variable, str) else None
+        return slot is not None and getattr(slot, "kept_by_look", False) is True
+
     def _take_fields(self, name: str, arguments: Any) -> tuple[Any, str | None]:
         """The submit arguments with no field of the second look, which the
         envelope check would refuse, and the variable of the call. The
         fields are kept for the record. A proposal with the cause
         implied_answer and no new limitation gets IMPLIED_NOTE, so the
-        do-file names the implied value."""
+        do-file names the implied value.
+
+        CHANGED (2026-10-28, second look follow-up): a repair of such a
+        proposal gets the note too (_repair_with_note). The repair of a
+        refused submit could drop the note, and the accepted proposal then
+        had no note of the implied value."""
         held = arguments
         if isinstance(held, str):
             try:
@@ -991,6 +1077,9 @@ class SecondLookSession(section_session.SectionFillSession):
         if not isinstance(variable, str) or variable not in self.slots:
             return arguments, None
         if name == REPAIR_TOOL:
+            fields = self.fields.get(variable) or {}
+            if fields.get("cause_kind") == IMPLIED_ANSWER:
+                return self._repair_with_note(variable, held, fields.get("cause")), variable
             return arguments, variable
         held = dict(held)
         fields: dict[str, Any] = {}
@@ -1007,6 +1096,36 @@ class SecondLookSession(section_session.SectionFillSession):
             held["proposal"] = with_implied_note(proposal, self.fill_proposals.get(variable),
                                                  fields.get("cause"))
         return held, variable
+
+    def _repair_with_note(self, variable: str, held: Mapping[str, Any],
+                          cause: str | None) -> Mapping[str, Any]:
+        """The repair arguments with one more patch step that adds
+        IMPLIED_NOTE, when the draft after the patch would hold no new
+        limitation (with_implied_note). A patch that does not apply, or that
+        has no room for one more step, goes as it is, and the transport
+        gives its own reply (Added 2026-10-28, second look follow-up)."""
+        slot = self.slots[variable]
+        transport = getattr(slot, "draft", None)
+        draft = getattr(transport, "_draft", None)
+        patch = held.get("patch")
+        if not isinstance(draft, Mapping) or not isinstance(patch, list):
+            return held
+        limit = getattr(transport, "_max_patch_operations",
+                        proposal_transport.DEFAULT_MAX_PATCH_OPERATIONS)
+        if len(patch) >= limit:
+            return held
+        try:
+            candidate = proposal_transport._apply_patch(draft, patch)
+        except Exception:  # noqa: BLE001 - the transport refuses it with its reason
+            return held
+        noted = with_implied_note(candidate, self.fill_proposals.get(variable), cause)
+        if noted == candidate:
+            return held
+        note = noted["limitations"][-1]
+        step = ({"op": "add", "path": "/limitations/-", "value": note}
+                if isinstance(candidate.get("limitations"), list)
+                else {"op": "add", "path": "/limitations", "value": [note]})
+        return {**held, "patch": [*patch, step]}
 
     def _with_draft(self, variable: str, reply: Any) -> Any:
         """The reply of an accepted proposal, with its draft. Code runs the
@@ -1059,9 +1178,18 @@ class SecondLookSession(section_session.SectionFillSession):
         cause = arguments.get("cause_kind")
         if cause not in KEEP_CAUSES:
             return self._refused(CAUSE_UNKNOWN.format(names=", ".join(KEEP_CAUSES)))
+        # CHANGED (2026-10-28, second look follow-up): the optional figure of
+        # the recreation, with the limit of a reason.
+        recreated = arguments.get(RECREATED)
+        figure = " ".join(recreated.split()) if isinstance(recreated, str) else ""
+        if len(figure) > MAX_REASON:
+            return self._refused(RECREATED_LONG.format(
+                count=len(figure), limit=MAX_REASON))
         with self._stop_lock:
             slot.kept_by_look = True
             self.kept[variable] = {"reason": text, "cause_kind": cause}
+            if figure:
+                self.kept[variable][RECREATED] = figure
             self._note_request_variable(variable)
             self._made_progress()
         return section_session._canonical_json({"status": "kept", "variable": variable})
@@ -1264,6 +1392,8 @@ def run_look(survey: Path, payload: Any, *, section: str,
                       "before_ilostat": before_ilostat[name]}
             if after.get("totals"):
                 record["totals_after"] = list(after["totals"])
+            if fields.get(RECREATED):
+                record[RECREATED] = fields[RECREATED]
             _finish_change(survey, payload, root, roots[name], name, section, batch,
                            started_at, fill_attempts[name], record)
             records[name] = record
@@ -1275,6 +1405,8 @@ def run_look(survey: Path, payload: Any, *, section: str,
                       "reason": keep["reason"],
                       "verdict": verdict(triggers, None, outcome=KEPT,
                                          cause_kind=keep["cause_kind"])}
+            if keep.get(RECREATED):
+                record[RECREATED] = keep[RECREATED]
             target = fill_attempts[name]
             if keep["cause_kind"] == DEFINITION and fill_proposals[name] is not None \
                     and error is None:

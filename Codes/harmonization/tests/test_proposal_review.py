@@ -699,6 +699,81 @@ class ProposalReviewTests(unittest.TestCase):
         self.assertEqual(checked.prepared.rendered_block,
                          (self.root / review.RENDERED_BLOCK).read_text())
 
+    # Added (2026-10-28, resume gap): a run that stopped between two saved
+    # files of one attempt goes on with the saved block. (C) marks an
+    # assertion that a check catches the fault, (W) an assertion that
+    # correct work gets through. Every block here is invented.
+    SAVED_BLOCK = "*<_lstatus_>\n* an invented block of an earlier render\n*</_lstatus_>\n"
+
+    def changed_render(self, checked, block="*<_lstatus_>\ngen byte lstatus = 1\n*</_lstatus_>\n",
+                       note=None):
+        return replace(checked, prepared=replace(checked.prepared, rendered_block=block,
+                                                 render_note=note))
+
+    def test_a_resume_after_the_block_goes_on_with_the_saved_block(self):
+        (self.root / review.RENDERED_BLOCK).write_text(self.SAVED_BLOCK, encoding="utf-8")
+        self.assertEqual("result", review.next_resume_action(self.root))
+        checked = self.checked()
+        self.assertNotEqual(self.SAVED_BLOCK, checked.prepared.rendered_block)
+        # (W) The new render differs, and the attempt goes on: the saved
+        # block stays, and result.json and checker.json are written.
+        state = review.persist_checked_attempt(self.root, checked)
+        self.assertEqual("review", state.next_action)
+        self.assertEqual(self.SAVED_BLOCK,
+                         (self.root / review.RENDERED_BLOCK).read_text(encoding="utf-8"))
+        result = json.loads((self.root / review.RESULT_RECORD).read_text())
+        self.assertEqual(pointer(self.root / review.RENDERED_BLOCK), result["rendered_block"])
+        self.assertNotIn("render_note", result)
+        self.assertTrue((self.root / review.CHECKER_RECORD).is_file())
+
+    def test_a_resume_between_the_result_and_the_checker_record_goes_on(self):
+        checked = self.checked()
+        review.persist_checked_attempt(self.root, checked)
+        result = (self.root / review.RESULT_RECORD).read_bytes()
+        (self.root / review.CHECKER_RECORD).unlink()
+        self.assertEqual("checker", review.next_resume_action(self.root))
+        # (W) A new render with other bytes writes only the missing
+        # checker.json, and result.json keeps its bytes.
+        state = review.persist_checked_attempt(self.root, self.changed_render(checked))
+        self.assertEqual("review", state.next_action)
+        self.assertEqual(result, (self.root / review.RESULT_RECORD).read_bytes())
+        self.assertEqual(checked.prepared.rendered_block,
+                         (self.root / review.RENDERED_BLOCK).read_text())
+
+    def test_the_render_note_comes_from_the_saved_block(self):
+        saved = "* The Stata template cannot write this proposal: an invented reason.\n"
+        (self.root / review.RENDERED_BLOCK).write_text(saved, encoding="utf-8")
+        review.persist_checked_attempt(self.root, self.checked())
+        result = json.loads((self.root / review.RESULT_RECORD).read_text())
+        # (W) The saved block could not be written, so result.json says so,
+        # although the new render wrote a block.
+        self.assertEqual("The Stata template cannot write this proposal (an invented "
+                         "reason). The numbers come from the Python executor.",
+                         result["render_note"])
+        # (C) A saved block of Stata lines and a new render with a note: the
+        # note of the new render does not describe the saved block.
+        other = self.root.parent / "attempt-2"
+        other.mkdir()
+        for name in ("task.json", "proposal.json", "acceptance.json"):
+            (other / name).write_bytes((self.root / name).read_bytes())
+        (other / review.RENDERED_BLOCK).write_text(self.SAVED_BLOCK, encoding="utf-8")
+        review.persist_checked_attempt(other, self.changed_render(
+            self.checked(), block=saved, note="An invented note of the new render."))
+        self.assertNotIn("render_note",
+                         json.loads((other / review.RESULT_RECORD).read_text()))
+
+    def test_a_saved_block_that_cannot_be_read_stays_a_refusal(self):
+        for content in (b"\xff\xfe not text", b"", b"  \n"):
+            with self.subTest(content=content):
+                (self.root / review.RENDERED_BLOCK).write_bytes(content)
+                # (C) The refusal has a plain reason, and no later file is
+                # written.
+                with self.assertRaises(review.ProposalReviewError) as raised:
+                    review.persist_checked_attempt(self.root, self.checked())
+                self.assertEqual(review.SAVED_BLOCK_UNREADABLE, str(raised.exception))
+                self.assertFalse((self.root / review.RESULT_RECORD).exists())
+                self.assertFalse((self.root / review.CHECKER_RECORD).exists())
+
     def test_resume_helper_reports_each_durable_boundary(self):
         empty = self.root.parent / "empty"
         empty.mkdir()

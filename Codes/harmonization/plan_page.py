@@ -292,9 +292,14 @@ REUSE_WORDS = {
 }
 REUSE_NOT_USED = "The run uses no reuse plan: {why}"
 REQUESTS_LABEL = "REQUESTS"
-REQUESTS_TEXT = ("The plan expects at most {expected} requests. The ceiling is "
-                 "{ceiling}, because code can refuse a card or a source at run "
-                 "time.")
+# CHANGED (2026-10-28, second look): the expected count holds the user lens
+# and the second look after each fill, as the ceiling does, so the sentence
+# says so. The rest of the gap comes from a card or a source that code
+# refuses at run time: a find or a fill can then run for it.
+REQUESTS_TEXT = ("The plan expects at most {expected} requests, with the user lens "
+                 "and the second look after each fill. The ceiling is {ceiling}, "
+                 "because code can refuse a card or a source at run time, and then "
+                 "a find or a fill can run for it.")
 REQUESTS_NONE = ("The plan expects no request. The ceiling is {ceiling}, because "
                  "code can refuse a card or a source at run time.")
 ASKS_LABEL = "ASKS LATER"

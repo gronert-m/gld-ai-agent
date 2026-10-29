@@ -892,6 +892,14 @@ def _finding(checker: Mapping[str, Any], name: str) -> Mapping[str, Any] | None:
     return None
 
 
+def _blank_flagged(checker: Mapping[str, Any]) -> bool:
+    """True when the keys card shows the flag line of identifier_blank for
+    this member, with its count (proposal_review.content_review_text). Added
+    (2026-10-28, one place for each count)."""
+    found = _finding(checker, "identifier_blank")
+    return found is not None and proposal_review.content_review_text(found, {}) is not None
+
+
 def render_keys_card(screen: plan_page.Screen,
                      records: Sequence[tuple[str, Path, dict, dict, dict]]) -> None:
     """The keys card: the parts with their prep roles and widths, the
@@ -937,10 +945,16 @@ def render_keys_card(screen: plan_page.Screen,
     # CHANGED (2026-10-01, B3 short fixes, F5): a count of one says "1 row".
     numbers = []
     by_name = {name: (result, checker) for name, _root, _p, result, checker in records}
+    # CHANGED (2026-10-28, one place for each count): the row "blank hhid" or
+    # "blank pid" shows only when the flag line of identifier_blank does not
+    # show the same count ("hhid: a blank identifier: 2 people"). The flag
+    # carries the count, the unit and the mark, so it stays. A count of 0
+    # has no flag line, so its row stays.
     if "hhid" in by_name:
         rows, blank, distinct = _summary_rows(by_name["hhid"][0])
         numbers.append(f"{'households (distinct hhid)':<34}{distinct or 0:>10,}")
-        numbers.append(f"{'blank hhid':<34}{blank:>10,}")
+        if not _blank_flagged(by_name["hhid"][1]):
+            numbers.append(f"{'blank hhid':<34}{blank:>10,}")
     if "pid" in by_name:
         rows, blank, distinct = _summary_rows(by_name["pid"][0])
         found = _finding(by_name["pid"][1], "pid_unique")
@@ -948,7 +962,8 @@ def render_keys_card(screen: plan_page.Screen,
                                           .get("affected_rows"))
         numbers.append(f"{'people (distinct pid)':<34}{distinct or 0:>10,}"
                        f"  of {proposal_review._rows(rows)}")
-        numbers.append(f"{'blank pid':<34}{blank:>10,}")
+        if not _blank_flagged(by_name["pid"][1]):
+            numbers.append(f"{'blank pid':<34}{blank:>10,}")
         if found is None:
             numbers.append(proposal_review._flagged(
                 screen, "flag", "pid uniqueness: not checked"))

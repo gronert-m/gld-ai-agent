@@ -2309,6 +2309,43 @@ def _validate_checked(root: Path, checked: proposal_runtime.CheckedProposal) -> 
             f"The checked execution has no {variable} result column")
 
 
+# Added (2026-10-28, resume gap): the refusal of a saved block that cannot be
+# read, and the first line of the block of a proposal that the Stata template
+# cannot write (proposal_runtime.prepare_submission writes it).
+SAVED_BLOCK_UNREADABLE = ("The saved Stata block of this attempt (rendered-block.do) "
+                          "cannot be read, so the attempt cannot go on.")
+_NO_TEMPLATE_BLOCK = re.compile(
+    r"\* The Stata template cannot write this proposal: (?P<reason>.+)\.\n?")
+
+
+def _saved_block(root: Path, path: Path) -> bytes | None:
+    """The bytes of the saved rendered block of an attempt that stopped
+    before checker.json, or None when the attempt has no saved block or is
+    complete (Added 2026-10-28, resume gap). A block that cannot be read,
+    that is not UTF-8 text or that is empty raises SAVED_BLOCK_UNREADABLE."""
+    if not path.exists() or _artifact_path(root, CHECKER_RECORD).exists():
+        return None
+    try:
+        content = path.read_bytes()
+        text = content.decode("utf-8")
+    except (OSError, UnicodeError):
+        raise ProposalReviewError(SAVED_BLOCK_UNREADABLE) from None
+    if not text.strip():
+        raise ProposalReviewError(SAVED_BLOCK_UNREADABLE)
+    return content
+
+
+def _saved_render_note(content: bytes) -> str | None:
+    """The render note of a saved block: the reason of a block that the
+    Stata template could not write, else None (Added 2026-10-28, resume
+    gap)."""
+    match = _NO_TEMPLATE_BLOCK.fullmatch(content.decode("utf-8"))
+    if match is None:
+        return None
+    return (f"The Stata template cannot write this proposal ({match['reason']}). "
+            "The numbers come from the Python executor.")
+
+
 def persist_checked_attempt(
     attempt_root: Path | str,
     checked: proposal_runtime.CheckedProposal,
@@ -2321,6 +2358,11 @@ def persist_checked_attempt(
     The function is restart-safe: after a partial write, passing the same checked
     result again verifies the completed files and creates only the missing next
     file.  A different result must use a new attempt directory.
+
+    CHANGED (2026-10-28, resume gap): before checker.json exists, a saved
+    rendered-block.do stays, also when the new render gives other bytes, and
+    the function writes the missing files. A saved block that cannot be read
+    raises SAVED_BLOCK_UNREADABLE.
 
     CHANGED (2026-09-30, B1 run loop): ``approved_inputs`` gives the result
     revision of each approved GLD column that the executor took (the declared
@@ -2392,7 +2434,20 @@ def persist_checked_attempt(
         # CHANGED (2026-10-08, the arithmetic operation).
         _check_arithmetic(diagnostics, summary, checked.prepared.proposal)
     rendered_path = _artifact_path(root, RENDERED_BLOCK)
-    _write_immutable(rendered_path, checked.prepared.rendered_block.encode("utf-8"))
+    rendered = checked.prepared.rendered_block.encode("utf-8")
+    render_note = getattr(checked.prepared, "render_note", None)
+    # CHANGED (2026-10-28, resume gap): an attempt that stopped after
+    # rendered-block.do and before checker.json goes on with the saved block.
+    # A new render can give other bytes, for example after a change of the
+    # Stata writer, and the immutable write refused them. The executor does
+    # not read the block, so the result and the checks do not change. The
+    # render note then comes from the saved block. A complete attempt keeps
+    # the refusal of different bytes.
+    saved = _saved_block(root, rendered_path)
+    if saved is not None and saved != rendered:
+        render_note = _saved_render_note(saved)
+    else:
+        _write_immutable(rendered_path, rendered)
     # CHANGED (2026-10-03, household list): the file goes before result.json,
     # so a result with head counts always has its file. Owner, 2026-10-03:
     # "if i pull it up i should be able to see the hhid." With no change and
@@ -2419,7 +2474,6 @@ def persist_checked_attempt(
         result[_HOUSEHOLD_LIST_POINTER] = _pointer(household_path)
     # CHANGED (2026-09-29, check cleanup): the reason when the Stata
     # template cannot write the proposal. The card shows it as one note.
-    render_note = getattr(checked.prepared, "render_note", None)
     if isinstance(render_note, str) and render_note:
         result["render_note"] = render_note
     if pins:
@@ -2905,7 +2959,8 @@ class DimNote(str):
 NOTE_TAGS = ("needed", "limit", "basis", "version basis", "Stata", "routes",
              "rename", "head rule", "Own-use production",
              SET_BY_YOU.rstrip(": "), DO_FILE_TAG,
-             "found", "cause", "change", "before", "after", "total")
+             "found", "cause", "change", "before", "after", "total",
+             "recreated")
 SHORT_TAG = 6
 TAG_COLUMN = 8
 LONG_TAG = 20
@@ -6780,17 +6835,49 @@ def _pair_lines(screen: plan_page.Screen, variable: str,
     return lines
 
 
+SIZE_CHECK = "household_size_consistency"
+
+
+def _size_row_flagged(variable: str, checker: Mapping[str, Any] | None) -> bool:
+    """True when the hsize table shows the row "two sizes or no size" and the
+    check household_size_consistency gives review (Added 2026-10-28, one
+    place for each count). The row then has the flag mark, and the card
+    shows no flag line of the check."""
+    if variable != "hsize":
+        return False
+    report = checker.get("report") if isinstance(checker, Mapping) else None
+    finding = next((item for item in (report if isinstance(report, Mapping) else {})
+                    .get("findings") or []
+                    if isinstance(item, Mapping) and item.get("check") == SIZE_CHECK),
+                   None)
+    if not isinstance(finding, Mapping) or finding.get("status") != "review" \
+            or not isinstance(finding.get("metrics"), Mapping):
+        return False
+    metrics = finding["metrics"]
+    sizes = metrics.get("sizes")
+    return _count(metrics.get("affected_households")) > 0 \
+        and isinstance(sizes, Mapping) and isinstance(sizes.get("bands"), list) \
+        and _count(sizes.get("other_households")) > 0
+
+
 def _household_size_lines(variable: str,
-                          checker: Mapping[str, Any] | None) -> list[str]:
+                          checker: Mapping[str, Any] | None,
+                          screen: plan_page.Screen | None = None) -> list[str]:
     """The households by size on the hsize card, with the bands of
     CARD-RULES.md section 4 (1, 2, 3, 4, 5, 6, 7-9, 10+): the households and
     their people in each band, then the households in all. Counts only.
 
     Added (2026-10-04, build D2a). The counts come from the metric ``sizes``
-    of the check household_size_consistency."""
+    of the check household_size_consistency.
+
+    CHANGED (2026-10-28, one place for each count): the row "two sizes or no
+    size" has the flag mark when the check gives review (_size_row_flagged),
+    and the card shows no flag line "two or more sizes in one household".
+    The row counts more than the flag: the households with two sizes, with
+    no size and with a size outside the bands. So the row stays."""
     if variable != "hsize":
         return []
-    metrics = _finding_metrics(checker, "household_size_consistency")
+    metrics = _finding_metrics(checker, SIZE_CHECK)
     sizes = metrics.get("sizes") if isinstance(metrics, Mapping) else None
     if not isinstance(sizes, Mapping) or not isinstance(sizes.get("bands"), list):
         return []
@@ -6805,7 +6892,13 @@ def _household_size_lines(variable: str,
                             ([f"{_count(item.get('households')):>12,}"
                               f"{_count(item.get('people')):>10,}"], None)])
     other = _count(sizes.get("other_households"))
-    if other:
+    if other and screen is not None and _size_row_flagged(variable, checker):
+        # The mark takes the place of the indent of 2, so the counts stay in
+        # their column (the plain mark "flag " takes 3 more columns).
+        lead = len(screen.marks["flag"]) + 1
+        lines.append(_flagged(screen, "flag", f"{'two sizes or no size':<{width - lead}}")
+                     + f"{other:>12,}")
+    elif other:
         lines.append(f"  {'two sizes or no size':<{width - 2}}{other:>12,}")
     lines.append(f"  {'households':<{width - 2}}"
                  f"{_count(sizes.get('households')):>12,}")
@@ -6913,16 +7006,19 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
         # whose count no band line shows.
         # CHANGED (2026-10-04, build D2a): the band flag "0 or below" of
         # hsize shows the count of household_size_positive.
+        # CHANGED (2026-10-28, one place for each count): the flagged row of
+        # the households by size holds the count of household_size_consistency.
         lines += check_flag_lines(
             screen, proposal, checker,
-            shown=_BAND_CHECKS if summary.get("flags") else ())
+            shown=(*(_BAND_CHECKS if summary.get("flags") else ()),
+                   *((SIZE_CHECK,) if _size_row_flagged(variable, checker) else ())))
         for name, label in _DIAGNOSTIC_FLAGS:
             count = _count(diagnostics.get(name))
             if count:
                 lines.append(_flagged(screen, "flag", f"{label}: {_rows(count)}"))
         # CHANGED (2026-10-04, build D2a): the households by size of hsize.
         return (lines + _pair_lines(screen, variable, checker)
-                + _household_size_lines(variable, checker))
+                + _household_size_lines(variable, checker, screen))
     # CHANGED (2026-09-30, universe rule): the block of CARD-RULES section 1
     # replaces the rows-checked line and the rows, and "not asked" replaces
     # the line of the people outside the scope. "Blank" is a row inside the
@@ -9318,12 +9414,62 @@ def conversation_facts(attempt_root: Path | str) -> dict[str, Any]:
 # CHANGED (2026-09-29, card): the owner asked for the code "color code like
 # that too". Comments are dim, Stata commands cyan, functions bold, and
 # numbers and strings green. A plain screen prints no color codes.
-_STATA_COMMANDS = frozenset({"gen", "generate", "replace", "label", "la",
-                             "clonevar", "rename", "confirm", "tempvar", "drop",
-                             "capture", "assert"})
+# CHANGED (2026-10-28, code colors): the list holds the other Stata commands
+# of the blocks (egen, bysort, local, quietly, sort and more), and a command
+# after a prefix (capture, quietly, noisily, by and bysort with its colon)
+# or after a closing brace gets the color too. Before, only the first word of
+# a line got the color, so "bysort hhid: gen ..." and "capture confirm ..."
+# had one cyan word or none.
+_STATA_PREFIXES = frozenset({"capture", "cap", "quietly", "qui", "quie", "noisily",
+                             "noi"})
+_STATA_BY = frozenset({"by", "bys", "bysort"})
+_STATA_COMMANDS = frozenset({
+    "gen", "generate", "replace", "label", "la", "lab", "clonevar", "rename",
+    "ren", "confirm", "conf", "tempvar", "tempname", "tempfile", "drop", "keep",
+    "capture", "cap", "assert", "egen", "bysort", "bys", "by", "local", "loc",
+    "global", "quietly", "qui", "quie", "noisily", "noi", "sort", "gsort",
+    "order", "recode", "destring", "tostring", "encode", "decode", "format",
+    "merge", "append", "preserve", "restore", "foreach", "forvalues", "while",
+    "if", "else", "exit", "error", "display", "di", "count", "summarize", "sum",
+    "tabulate", "tab", "isid", "duplicates", "levelsof", "scalar", "matrix",
+    "set", "use", "save", "compress", "describe", "mvdecode", "mvencode",
+    "expand", "collapse", "reshape", "xtile", "inspect", "codebook", "notes",
+    "note", "char", "macro", "return", "program", "end", "putmata", "mata",
+})
 _CODE_TOKEN = re.compile(
     r'(?P<string>"[^"]*")|(?P<word>[A-Za-z_][A-Za-z0-9_]*)(?P<call>\()?'
     r'|(?P<number>(?<![\w.])\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?![\w.]))')
+_CODE_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _command_starts(text: str) -> set[int]:
+    """The columns of the command words of one Stata line: the first word,
+    the word after a prefix (capture, quietly, noisily), the word after the
+    colon of by or bysort, and the first word after a closing brace (Added
+    2026-10-28, code colors)."""
+    starts: set[int] = set()
+    position = len(text) - len(text.lstrip())
+    if text.startswith("}", position):
+        position += 1
+        position += len(text[position:]) - len(text[position:].lstrip())
+    while True:
+        match = _CODE_WORD.match(text, position)
+        if match is None:
+            return starts
+        starts.add(position)
+        word = match.group(0)
+        if word in _STATA_PREFIXES:
+            position = match.end()
+            if text.startswith(":", position):
+                position += 1
+        elif word in _STATA_BY:
+            colon = text.find(":", match.end())
+            if colon < 0:
+                return starts
+            position = colon + 1
+        else:
+            return starts
+        position += len(text[position:]) - len(text[position:].lstrip())
 
 
 def _code_line(screen: plan_page.Screen, line: str) -> str:
@@ -9333,7 +9479,7 @@ def _code_line(screen: plan_page.Screen, line: str) -> str:
         return text
     if text.lstrip().startswith(("*", "//")):
         return screen.c("dim", text)
-    first = len(text) - len(text.lstrip())
+    starts = _command_starts(text)
 
     def paint(match: re.Match) -> str:
         if match.group("string") is not None or match.group("number") is not None:
@@ -9341,7 +9487,7 @@ def _code_line(screen: plan_page.Screen, line: str) -> str:
         word = match.group("word")
         if match.group("call"):
             return screen.c("b", word) + "("
-        if match.start() == first and word in _STATA_COMMANDS:
+        if match.start() in starts and word in _STATA_COMMANDS:
             return screen.c("c", word)
         return match.group(0)
 
@@ -9908,22 +10054,61 @@ SECOND_LOOK_FILE = "second-look.json"
 SECOND_LOOK_CHANGED = "changed"
 SECOND_LOOK_KEPT = "kept"
 SECOND_LOOK_STOPPED = "stopped"
-SECOND_LOOK_UNCITED = "the second look cites no question or data fact for this change"
-SECOND_LOOK_CHANGE = "second look changed this card"
-SECOND_LOOK_KEEP = "second look kept this card: {reason}"
-SECOND_LOOK_STOP = ("second look stopped: {stop}. The fill's proposal stays.")
-# The words of the kind of cause, for the line "cause".
+# CHANGED (2026-10-28, second look follow-up): the lines use short plain
+# words, as a harmonizer writes them. Owner, 2026-10-28: "Avoid ai sounding
+# comments or prose." They were "second look changed this card", "second look
+# kept this card: {reason}", "second look stopped: {stop}. The fill's
+# proposal stays." and "the second look cites no question or data fact for
+# this change".
+SECOND_LOOK_UNCITED = "no question, page or data fact backs this change"
+SECOND_LOOK_CHANGE = "changed on a second look"
+SECOND_LOOK_KEEP = "kept on a second look: {reason}"
+SECOND_LOOK_STOP = "second look did not finish ({stop}). The fill's coding stays."
+# The label of the line of the figure that the data can recreate (Added
+# 2026-10-28, second look follow-up).
+SECOND_LOOK_RECREATED = "recreated"
+# The words of the kind of cause, for the line "cause". A keep for an
+# assumption or a definition takes its words from second_look_definition.
 SECOND_LOOK_CAUSES = {
-    "valid_inclusion": "a valid inclusion that the second look added",
-    "implied_answer": "an answer that the survey implies, which the second look added",
-    "other_fault": "a fault of the fill's proposal",
-    "assumption_or_definition": "an assumption or a definition of ILOSTAT, which the "
-                                "second look flagged with a do-file note",
+    "valid_inclusion": "people that the fill left out, who belong here by the "
+                       "questions and the data",
+    "implied_answer": "the value that the skip of the questionnaire implies",
+    "other_fault": "a mistake in the fill's coding",
+    "assumption_or_definition": "a definition or an assumption of ILOSTAT that our "
+                                "coding does not use",
     "total_gap": ("our people aged 15 and older differ from the ILOSTAT population, so "
-                  "the weights or the age universe can cause the gap"),
-    "true_result": "the result is right",
-    "no_fix": "the documents and the data give no fix",
+                  "the weights or the ages may explain the gap"),
+    "true_result": "the numbers are right",
+    "no_fix": "nothing in the documents or the data fixes it",
 }
+# CHANGED (2026-10-28, second look follow-up): a keep for an assumption or a
+# definition gets its own true words. The line said "an assumption or a
+# definition of ILOSTAT, which the second look flagged with a do-file note"
+# for every such keep, also for a keep with no ILOSTAT gap (a flag of the
+# lens) and for a keep whose note code could not add.
+SECOND_LOOK_DEFINITION = {
+    (True, True): "a definition or an assumption of ILOSTAT that our coding does not "
+                  "use. The do-file notes it",
+    (True, False): "a definition or an assumption of ILOSTAT that our coding does not "
+                   "use",
+    (False, True): "a definition or an assumption of the published figures that our "
+                   "coding does not use. The do-file notes it",
+    (False, False): "a definition or an assumption of the published figures that our "
+                    "coding does not use",
+}
+
+
+def second_look_definition(record: Mapping[str, Any]) -> str:
+    """The words of a keep for an assumption or a definition: ILOSTAT when an
+    ILOSTAT gap started the second look, else the published figures, and
+    the do-file note only when code added it (Added 2026-10-28, second look
+    follow-up)."""
+    ilostat = any(isinstance(item, Mapping) and item.get("kind") == "ilostat_gap"
+                  for item in record.get("triggers") or [])
+    noted = isinstance(record.get("note"), str) and bool(record["note"].strip())
+    return SECOND_LOOK_DEFINITION[(ilostat, noted)]
+
+
 # The kinds of a keep that give the flag mark (the others give a plain line).
 _FLAGGED_KEEPS = frozenset({"assumption_or_definition", "total_gap", "no_fix"})
 
@@ -9955,14 +10140,18 @@ def second_look_lines(attempt_root: Path | str) -> list[str]:
     """The NOTES lines of the second look of a card, first in NOTES, or []
     for a card with no second look.
 
-    A changed card has the flag "second look changed this card", with the
-    verdict of an ILOSTAT gap, then found, cause, change, before and after,
-    the total check of an ILOSTAT gap, and one flag for the changed parts
-    that cite no question or data fact. A kept card has "second look kept
-    this card: <reason>", with the flag mark for an assumption or a
-    definition, a total gap or no fix, then found, cause and the total
-    check. A second look that did not finish gives one dim line. Each text
-    holds names, codes, labels, shares, counts and fixed words only."""
+    A changed card has the flag SECOND_LOOK_CHANGE, with the verdict of an
+    ILOSTAT gap, then found, recreated, cause, change, before and after, the
+    total check of an ILOSTAT gap, and one flag for the changed parts that
+    cite no question or data fact. A kept card has SECOND_LOOK_KEEP with its
+    reason, with the flag mark for an assumption or a definition, a total
+    gap or no fix, then found, recreated, cause and the total check. A
+    second look that did not finish gives one dim line. Each text holds
+    names, codes, labels, shares, counts and fixed words only.
+
+    CHANGED (2026-10-28, second look follow-up): the line "recreated" and
+    the words of a keep for an assumption or a definition
+    (second_look_definition)."""
     record = second_look_record(attempt_root)
     if record is None:
         return []
@@ -9991,8 +10180,16 @@ def second_look_lines(attempt_root: Path | str) -> list[str]:
         return []
     if found:
         notes.append("found: " + " ".join(found))
+    # CHANGED (2026-10-28, second look follow-up): the figure that the data
+    # can recreate under the ILOSTAT definition, with its way (step 2 of the
+    # owner's procedure), when the second look gave it.
+    recreated = _terminal_text(record.get(SECOND_LOOK_RECREATED)).strip()
+    if recreated:
+        notes.append(f"{SECOND_LOOK_RECREATED}: {recreated}")
     cause = _terminal_text(record.get("cause")).strip()
     words = SECOND_LOOK_CAUSES.get(kind) if isinstance(kind, str) else None
+    if kind == "assumption_or_definition":
+        words = second_look_definition(record)
     if words and cause:
         notes.append(f"cause: {words}: {cause}")
     elif words:

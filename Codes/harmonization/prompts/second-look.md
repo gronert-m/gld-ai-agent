@@ -16,6 +16,10 @@ For each variable, do one of two things:
   right, or when the documents and the data cannot fix the result. Give a
   reason of at most 300 characters and `cause_kind`.
 
+For an ILOSTAT gap, both tools also take `recreated`, the figure of step 2
+below. Code refuses a call for a variable that already has an accepted
+proposal or a keep.
+
 Work as the fill works. Read the questionnaire, the universe, the skip
 pattern and the data with the tools. Keep each part of the proposal of the
 fill that the trigger does not touch, unless new evidence shows that the
@@ -41,7 +45,11 @@ result by more than its limit, work in this order:
 2. The recreation. With equal totals, try to recreate the ILOSTAT figure
    from the data, on the people aged 15 and older, by the questions of the
    survey. Use the cross-tab, the column profiles and the calculation
-   tool. Name the figure that you can recreate.
+   tool. Put the figure that you can recreate in `recreated` of the
+   submit or of the keep: the share, then the way in one line. An
+   invented example: "4.1% unemployed: Q2 = 1 or Q4 = 1 among the labor
+   force aged 15 and older". When the data cannot recreate the ILOSTAT
+   figure, give the closest share and say what the data lack.
 3. The cause. Sort each part of the gap into one of two kinds:
    - A valid inclusion: a group of people that the data and the questions
      identify, and that belongs in the category by the GLD rules, but that

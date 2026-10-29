@@ -281,7 +281,10 @@ class Summary:
     ``expected`` is the most requests that the plan needs: a find for each
     agent with a variable of Find and Fill, and a fill for each agent with a
     variable that Fill writes. ``ceiling`` is the most requests of a first
-    run (session_limits.max_requests)."""
+    run (session_limits.max_requests).
+
+    CHANGED (2026-10-28, second look): each fill of ``expected`` also counts
+    the user lens and one second look (session_limits.after_fill_requests)."""
 
     reference: str
     made: str
@@ -338,7 +341,12 @@ def summary(survey: Path) -> tuple[Summary | None, str | None]:
         writes = {name for name in agent.variables
                   if by_variable.get(name, FIND_AND_FILL) in (FILL_ONLY, NEW_SOURCE,
                                                               FIND_AND_FILL)}
-        expected += session_limits.fill_requests(agent.code) * sum(
+        # CHANGED (2026-10-28, second look): each fill also counts the user
+        # lens and one second look (session_limits.after_fill_requests), as
+        # the ceiling counts them. The page said "at most 270" against a
+        # ceiling of 418, and the gap was mostly these requests.
+        expected += (session_limits.fill_requests(agent.code)
+                     + session_limits.after_fill_requests(agent.code)) * sum(
             1 for group in session_limits._fill_groups(agent)
             if any(name in writes for name in group))
     return Summary(reference=plan.reference, made=plan.made, assessed=plan.assessed_plan,

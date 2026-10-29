@@ -34,7 +34,9 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
         sys.path.insert(0, str(_folder))
 
 import code_built  # noqa: E402
+import code_cards  # noqa: E402
 import constructions  # noqa: E402
+import plan_page  # noqa: E402
 import proposal_review as review  # noqa: E402
 import run_fixtures as rf  # noqa: E402
 import section_run  # noqa: E402
@@ -394,6 +396,44 @@ class TheKeysCardTests(KeysRunCase):
                 self.assertEqual("pass", found["person_key"])
                 self.assertEqual("pass", found["hhid_household" if variable == "hhid"
                                                else "pid_unique"])
+
+    def test_a_blank_key_count_shows_in_one_place(self):
+        """Added (2026-10-28, one place for each count). The keys card
+        showed the row "blank hhid" and the flag "hhid: a blank identifier"
+        with the same count. The flag stays, because it carries the count,
+        the unit and the mark. Every count here is invented."""
+        self.findings(master(KEY, ROLES))
+        code, lines = self.sur("a", "k", "a", *AFTER)
+        self.assertEqual(0, code, "\n".join(lines))
+        records = code_cards._group_records([self.attempt("hhid"), self.attempt("pid")])
+
+        def blank(record, count):
+            name, root, proposal, result, checker = copy.deepcopy(record)
+            result["summary"]["missing_rows"] = count
+            for item in checker["report"]["findings"]:
+                if item["check"] == "identifier_blank":
+                    item["status"] = "review" if count else "pass"
+                    item["metrics"]["affected_rows"] = count
+            return name, root, proposal, result, checker
+
+        def card(found):
+            shown: list[str] = []
+            code_cards.render_keys_card(plan_page.Screen(say=shown.append), found)
+            return "\n".join(shown)
+
+        # (C) A blank hhid: the count shows once, in the flag line.
+        text = card([blank(records[0], 2), records[1]])
+        self.assertIn("hhid: a blank identifier: 2 people", " ".join(text.split()))
+        self.assertNotRegex(text, r"blank hhid +\d")
+        self.assertRegex(text, r"blank pid +0")
+        # (W) With no blank hhid, the row of 0 stays and no flag shows.
+        text = card([blank(records[0], 0), records[1]])
+        self.assertRegex(text, r"blank hhid +0")
+        self.assertNotIn("a blank identifier", text)
+        # (C) The same rule for pid.
+        text = card([records[0], blank(records[1], 3)])
+        self.assertIn("pid: a blank identifier: 3 people", " ".join(text.split()))
+        self.assertNotRegex(text, r"blank pid +\d")
 
     def test_an_unclear_key_gives_two_unresolved_cards_and_no_code_attempt(self):
         self.findings(master(KEY, {**ROLES, "hhid": "interview"}))

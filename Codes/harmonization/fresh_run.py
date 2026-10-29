@@ -238,7 +238,12 @@ class AgentWork:
     POSIX form. ``approved``, ``skipped`` and ``unresolved`` count the
     decisions of its variables, as the summary line counts them
     (proposal_review.outcome). ``fills`` and ``talks`` count sessions (one fill batch or
-    one card conversation each); ``lstatus`` counts lstatus attempts."""
+    one card conversation each); ``lstatus`` counts lstatus attempts.
+
+    CHANGED (2026-10-28, set to missing): ``missing`` counts the cards that
+    the person set to missing ([m]), and the row says "N set to missing"
+    after the approved cards, as the summary line does. The row of an agent
+    with no such card does not change."""
 
     code: str
     entries: tuple[str, ...] = ()
@@ -249,6 +254,7 @@ class AgentWork:
     fills: int = 0
     lstatus: int = 0
     talks: int = 0
+    missing: int = 0
 
     @property
     def saved(self) -> bool:
@@ -257,6 +263,8 @@ class AgentWork:
     def row(self) -> str:
         """"SUR   14 approved cards, 2 saved finds, 3 saved fills"."""
         parts = [progress.count(self.approved, "approved card")]
+        if self.missing:
+            parts.append(f"{self.missing:,} set to missing")
         if self.skipped:
             parts.append(f"{self.skipped:,} skipped")
         if self.unresolved:
@@ -453,12 +461,15 @@ def _agent_entries(work: Path, code: str) -> list[str]:
 def agent_work(work: Path, code: str) -> AgentWork:
     """What one agent has saved: its entries and its counts."""
     agent = _agent(code)
-    approved = skipped = unresolved = fills = lstatus = talks = 0
+    approved = skipped = unresolved = fills = lstatus = talks = missing = 0
     batches: set[str] = set()
     conversations: set[str] = set()
     for variable in agent.variables:
         kind = _outcome(work, variable)
         approved += kind == "approved"
+        # CHANGED (2026-10-28, set to missing): a card set to missing counts
+        # too. It counted nowhere, so a decided card looked like no card.
+        missing += kind == "missing"
         skipped += kind == "skipped"
         unresolved += kind == "unresolved"
         for attempt_id, task in _attempts(work, variable):
@@ -477,7 +488,8 @@ def agent_work(work: Path, code: str) -> AgentWork:
         finds += _json_files(work / VARIABLES_FOLDER / resume_scan.EXTRACT_VARIABLE
                              / resume_scan.EXTRACT_FOLDER)
     return AgentWork(agent.code, tuple(_agent_entries(work, agent.code)),
-                     approved, skipped, unresolved, finds, fills, lstatus, talks)
+                     approved, skipped, unresolved, finds, fills, lstatus, talks,
+                     missing)
 
 
 def dependents(work: Path, code: str) -> tuple[tuple[str, str], ...]:

@@ -656,10 +656,17 @@ class TheRunPageTests(rf.RunCase):
         # CHANGED (2026-10-28, second look): the ceiling is the maximum of a
         # first run (session_limits.max_requests), 418 with the user lens and
         # the second look after each fill. It asserted "The ceiling is 300".
-        # The expected count (270) comes from reuse_cards.summary, which this
-        # change does not touch.
-        self.assertIn("REQUESTS The plan expects at most 270 requests. The ceiling is 418, "
-                      "because code can refuse a card or a source at run time.", words)
+        # CHANGED (2026-10-28, second look follow-up): the expected count
+        # holds the user lens and the second look after each of the 8 fills
+        # too (session_limits.after_fill_requests): 2 + 10 for 7 agents and
+        # 2 + 20 for JOB, so 270 + 7 x 12 + 22 = 376. The sentence names
+        # them. The test asserted "at most 270 requests" with the reason
+        # "because code can refuse a card or a source at run time."
+        self.assertEqual(376, 270 + 7 * (2 + 10) + (2 + 20))
+        self.assertIn("REQUESTS The plan expects at most 376 requests, with the user lens "
+                      "and the second look after each fill. The ceiling is 418, because "
+                      "code can refuse a card or a source at run time, and then a find "
+                      "or a fill can run for it.", words)
         self.assertIn("ASKS LATER * The questionnaire question comes, because 2 files go "
                       "to every find.", words)
         self.assertIn(plan_page.ASK_FETCH, words)

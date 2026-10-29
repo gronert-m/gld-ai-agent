@@ -225,7 +225,10 @@ def answer(asked: list[str], lines: list[str], approve=APPROVE):
         # skipped card that shows again gets [k] again, as on the first
         # pass. Owner, 2026-10-26: "Then it should ask would you like to
         # review other variables approved or set to missing?".
-        elif prompt.startswith("Would you like to review other variables"):
+        # CHANGED (2026-10-28, the review question): the prompt is the second
+        # line of the question, after the head line "Would you like to review
+        # other variables, approved or set to missing?". It matched the head.
+        elif prompt.startswith("Type a name, or press Enter to make the do-file"):
             reply = ""
         else:
             name = prompt.rstrip().rsplit(" ", 1)[0]
