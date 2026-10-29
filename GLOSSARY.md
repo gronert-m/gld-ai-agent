@@ -4927,8 +4927,26 @@ variable with the **compare mark**, the **verdict**, the reason, the
 **lesson** and the two blocks.
 
 **Summary page.** `summary.md` in the **batch folder**. It has one row for
-each survey, with the counts of the verdicts, the requests of the judge and
-the status or the stop of the survey.
+each survey, with the counts of the verdicts, the requests and the tokens of
+the survey from its **token logs**, and the status or the stop of the
+survey. The table "Tokens by step" gives the requests and the tokens of
+prep, the run and the **judge** of the whole batch. Since 2026-10-29 the
+Requests column counts the requests of all the steps. Before, it counted the
+requests of the judge only.
+
+**Token log.** The file that GLD_TOKEN_LOG names. It has one JSON line for
+each model request: recorded_at_utc, input_tokens, output_tokens,
+cached_input_tokens and usage. The usage is "reported", or "missing" for a
+request that got no usage from the gateway (an error, a Ctrl-C or an answer
+with no usage block), with 0 tokens. The input tokens include the cached
+input tokens. The **evaluation** gives each start of prep, the run and the
+**judge** its own token log, `results/<survey>/tokens/<step>-<UTC
+time>.jsonl` in the **batch folder**, and adds up its lines into batch.json.
+When the lines of a token log differ from the requests that the step
+counted, one flag line says so, and the batch goes on. The token log is
+separate from the daily meter of the home folder and from the **request
+log**. Added on 2026-10-29 (owner: "Can we also calculate the tokens for
+each request religiously so we have the total tokens").
 
 **Lessons page.** `lessons.md` in the **batch folder**. It lists the lessons
 for the agents and the notes for the team, by variable, with the surveys of

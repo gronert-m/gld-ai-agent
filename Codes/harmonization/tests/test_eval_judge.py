@@ -698,6 +698,19 @@ class TheReviewTests(Case):
         self.assertIn("replace empstat = 4 if q_status == 3", section)
 
 
+def tokens(requests: int, input_tokens: int, cached: int, output: int,
+           missing: int = 0) -> dict:
+    """The sums of a token log as batch.json keeps them for one stage."""
+    return {"requests": requests, "input": input_tokens, "cached_input": cached,
+            "output": output, "no_usage": missing}
+
+
+def write_batch(batch: Path, surveys: list[dict]) -> None:
+    """batch.json with the given survey entries."""
+    batch.mkdir(parents=True, exist_ok=True)
+    (batch / "batch.json").write_text(json.dumps({"surveys": surveys}), encoding="utf-8")
+
+
 class TheSummaryTests(Case):
     def write(self, batch: Path, survey: str, verdicts: list[tuple], status="done",
               requests=4, agents=None) -> None:
@@ -727,14 +740,38 @@ class TheSummaryTests(Case):
         (batch / "results" / "CCC_2022_LFS").mkdir(parents=True)
         (batch / "results" / "CCC_2022_LFS" / "compare.json").write_text(
             json.dumps({"status": "no key", "entries": []}), encoding="utf-8")
+        # CHANGED (2026-10-29, token log): the Requests column and the token
+        # columns come from the token sums of batch.json, over all the steps
+        # of a survey. Before, Requests was requests_total of judge.json
+        # (6 and 2). The invented sums give 9 and 5 requests, so the test
+        # tells the two counts apart.
+        write_batch(batch, [
+            {"survey": "AAA_2020_LFS", "state": "judged", "stop": None, "stages": {
+                "prep": {"tokens": tokens(3, 3000, 1000, 200)},
+                "propose": {"tokens": tokens(4, 40000, 30000, 2500, missing=1)},
+                "judge": {"tokens": tokens(2, 1500, 0, 100)}}},
+            {"survey": "BBB_2021_LFS", "state": "proposed", "stop": "request limit",
+             "stages": {"judge": {"tokens": tokens(5, 2000, 500, 300)}}},
+            {"survey": "CCC_2022_LFS", "state": "new", "stop": "no key", "stages": {}}])
         with contextlib.redirect_stdout(io.StringIO()):
             code = ej.main(["--summary", str(batch)])
         self.assertEqual(0, code)
         summary = (batch / "summary.md").read_text(encoding="utf-8")
-        self.assertIn("| AAA_2020_LFS | 3 | 1 | 1 | 0 | 1 | 0 | 0 | 0 | 6 | done |", summary)
-        self.assertIn("| BBB_2021_LFS | 3 | 0 | 0 | 0 | 0 | 1 | 0 | 1 | 2 | limit |", summary)
-        self.assertIn("| CCC_2022_LFS | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | no key |", summary)
-        self.assertIn("| Total | 6 | 1 | 1 | 0 | 1 | 1 | 0 | 1 | 8 | |", summary)
+        self.assertIn("| AAA_2020_LFS | 3 | 1 | 1 | 0 | 1 | 0 | 0 | 0 | 9 | 44,500 | 31,000 "
+                      "| 2,800 | done |", summary)
+        self.assertIn("| BBB_2021_LFS | 3 | 0 | 0 | 0 | 0 | 1 | 0 | 1 | 5 | 2,000 | 500 "
+                      "| 300 | limit |", summary)
+        self.assertIn("| CCC_2022_LFS | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 "
+                      "| no key |", summary)
+        self.assertIn("| Total | 6 | 1 | 1 | 0 | 1 | 1 | 0 | 1 | 14 | 46,500 | 31,500 | 3,100 "
+                      "| |", summary)
+        # The steps of the whole batch, and the request with no usage.
+        steps = summary.split("## Tokens by step", 1)[1]
+        self.assertIn("| Prep | 3 | 3,000 | 1,000 | 200 |", steps)
+        self.assertIn("| The run (the doc map, the agents and the second look) | 4 | 40,000 "
+                      "| 30,000 | 2,500 |", steps)
+        self.assertIn("| The judge | 7 | 3,500 | 500 | 400 |", steps)
+        self.assertIn("1 request got no usage from the gateway", steps)
         lessons = (batch / "lessons.md").read_text(encoding="utf-8")
         self.assertIn("- Map each answer by its label. (AAA_2020_LFS, BBB_2021_LFS)", lessons)
         self.assertIn("Keep the people who wait for a job. (AAA_2020_LFS)", lessons)
@@ -757,26 +794,37 @@ class TheStoppedSurveyRowTests(Case):
         # DDD stopped at prep and has a results folder with only its logs.
         (batch / "results" / "DDD_2023_LFS").mkdir(parents=True)
         (batch / "results" / "DDD_2023_LFS" / "prep-log.txt").write_text("log", encoding="utf-8")
+        # CHANGED (2026-10-29, token log): the entries hold the token sums
+        # of their stages. The steps of AAA made 4 requests, and the prep of
+        # DDD made 3 before it stopped, so the stopped survey shows its
+        # tokens too.
         (batch / "batch.json").write_text(json.dumps({"surveys": [
-            {"survey": "AAA_2020_LFS", "state": "judged", "stop": None},
-            {"survey": "DDD_2023_LFS", "state": "copied", "stop": "prep stopped"},
+            {"survey": "AAA_2020_LFS", "state": "judged", "stop": None,
+             "stages": {"judge": {"tokens": tokens(4, 1800, 600, 90)}}},
+            {"survey": "DDD_2023_LFS", "state": "copied", "stop": "prep stopped",
+             "stages": {"prep": {"tokens": tokens(3, 2100, 0, 150)}}},
             {"survey": "EEE_2024_LFS", "state": "new", "stop": "no key"},
             {"survey": "FFF_2025_LFS", "state": "prep done", "stop": None},
         ]}), encoding="utf-8")
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(0, ej.main(["--summary", str(batch)]))
         summary = (batch / "summary.md").read_text(encoding="utf-8")
-        rows = [line for line in summary.splitlines() if line.startswith("| ")
+        # CHANGED (2026-10-29, token log): the rows of the first table only,
+        # because the page now has the table of the steps below it.
+        first = summary.split("## Tokens by step", 1)[0]
+        rows = [line for line in first.splitlines() if line.startswith("| ")
                 and not line.startswith("| Survey") and not line.startswith("| Total")]
         # (C) Each survey of batch.json has one row, with its stop.
         self.assertEqual([
-            "| AAA_2020_LFS | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 2 | done |",
-            "| DDD_2023_LFS | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | prep stopped |",
-            "| EEE_2024_LFS | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | no key |",
-            f"| FFF_2025_LFS | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | {ej.NOT_JUDGED} |",
+            "| AAA_2020_LFS | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 4 | 1,800 | 600 | 90 | done |",
+            "| DDD_2023_LFS | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 2,100 | 0 | 150 "
+            "| prep stopped |",
+            "| EEE_2024_LFS | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | no key |",
+            f"| FFF_2025_LFS | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | {ej.NOT_JUDGED} |",
         ], rows)
         # (W) The totals and the lessons are as before.
-        self.assertIn("| Total | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 2 | |", summary)
+        self.assertIn("| Total | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 7 | 3,900 | 600 | 240 | |",
+                      summary)
         self.assertIn("- A lesson. (AAA_2020_LFS)",
                       (batch / "lessons.md").read_text(encoding="utf-8"))
 

@@ -43,8 +43,19 @@ again. A limit stop and Ctrl-C are not such stops, and a new start goes on
 after them. The batch checker found that each start paid again for the
 same stop.
 
+CHANGED (2026-10-29, token log): each start of prep, the run and the judge
+gets its own token log, <results>/tokens/<stage>-<UTC time>.jsonl, through
+the environment value GLD_TOKEN_LOG. Each model request of the stage adds
+one line (usage_ledger.add). After the stage ends, the batch adds up the
+lines into batch.json: the tokens of each stage, of each survey and of the
+batch. A start whose token log has another count of lines than the
+requests that the stage counted gets one flag line, and the batch goes on.
+The survey line and the last lines give the tokens. Owner, 2026-10-29: "Can
+we also calculate the tokens for each request religiously so we have the
+total tokens".
+
 The batch reads no data row. It reads the names of files, the JSON records
-of the stages and their exit codes.
+of the stages, the token logs and their exit codes.
 """
 from __future__ import annotations
 
@@ -112,6 +123,14 @@ JUDGE_PER_VARIABLE = 2
 
 BATCH_FILE = "batch.json"
 
+# The token log (usage_ledger.TOKEN_LOG_VARIABLE): the environment value
+# that names it, its folder in the results of a survey, and the sums that
+# the batch keeps. "requests" counts the lines, and "no_usage" the lines
+# with the usage "missing".
+TOKEN_LOG_VARIABLE = "GLD_TOKEN_LOG"
+TOKEN_FOLDER = "tokens"
+TOKEN_KEYS = ("input", "output", "cached_input", "requests", "no_usage")
+
 # The stops of a stage that ran and did not end well, with the words of the
 # skip line. A new start skips a survey with one of these stops, so the
 # same stop is not paid again by itself. --retry starts the stage again.
@@ -159,7 +178,13 @@ LINE_RUN_FAILED = ("{survey}: the run failed. It approved no card and saved no "
                    "draft. See {log}.")
 LINE_REFUSED = "{survey}: the run did not start. {why}"
 LINE_JUDGE_STOPPED = "{survey}: the judge stopped. {why}"
-LINE_JUDGED = "{survey}: judged. The survey used {used} requests."
+LINE_JUDGED = ("{survey}: judged. The survey used {used} requests, {input} "
+               "input tokens and {output} output tokens.")
+# The flag lines of a start whose token log does not agree with the count of
+# requests of the stage.
+GAP_NO_COUNT = "{survey}: {requests} of {stage} {verb} no token count."
+GAP_EXTRA = ("{survey}: the token log of {stage} has {lines} more than the "
+             "requests that {stage} counted.")
 SEE_LOG = "Exit {code}. See {log}."
 LIMIT_LINE = ("Stopped at the request limit. {survey} needs {need} requests "
               "for {steps}, and {left} of {requests} are left. To go on, run "
@@ -170,6 +195,11 @@ CHILD_LIMIT = ("Stopped at the request limit. {stage} of {survey} needs more "
 INTERRUPTED_LINE = ("The batch stopped (Ctrl-C). Run the same command again "
                     "to go on.")
 USED_LINE = "Used {used} of {requests} requests."
+# The input tokens of the gateway include the cached input tokens, so the
+# cached count is a part of the input count.
+TOKENS_LINE = "Tokens: {input} input ({cached} of them cached) and {output} output."
+ALL_STARTS_LINE = ("Tokens of all starts: {input} input ({cached} of them "
+                   "cached) and {output} output.")
 SUMMARY_LINE = "Summary: {path}"
 LESSONS_LINE = "Lessons: {path}"
 SUMMARY_FAILED = "The summary stopped with exit {code}. See {log}."
@@ -195,7 +225,8 @@ def join_words(words: list[str]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def start_stage(argv: list[str], stdin_text: str | None, log: Path) -> int:
+def start_stage(argv: list[str], stdin_text: str | None, log: Path,
+                token_log: Path | None = None) -> int:
     """Start one stage as a child process and wait for it.
 
     ``argv`` is the script of the stage and its arguments. The child is
@@ -203,10 +234,18 @@ def start_stage(argv: list[str], stdin_text: str | None, log: Path) -> int:
     ``log``. ``stdin_text`` goes to its input, and None gives it an input
     that is closed at once. A Ctrl-C reaches the child too, so the batch
     waits for the child to end and gives 130.
+
+    CHANGED (2026-10-29, token log): ``token_log`` goes to the child as
+    GLD_TOKEN_LOG, so each model request of the child adds one line to it.
+    A stage with no token log gets no GLD_TOKEN_LOG, so it never writes into
+    the token log of another stage.
     """
     log = Path(log)
     log.parent.mkdir(parents=True, exist_ok=True)
     environment = dict(os.environ, PYTHONIOENCODING="utf-8")
+    environment.pop(TOKEN_LOG_VARIABLE, None)
+    if token_log is not None:
+        environment[TOKEN_LOG_VARIABLE] = str(token_log)
     with log.open("a", encoding="utf-8") as handle:
         handle.write(f"\n{now()} start: {' '.join(str(part) for part in argv)}"
                      "\n")
@@ -226,6 +265,92 @@ def start_stage(argv: list[str], stdin_text: str | None, log: Path) -> int:
                 process.wait()
             return INTERRUPTED
     return process.returncode
+
+
+# ---------------------------------------------------------------------------
+# the token log
+# ---------------------------------------------------------------------------
+
+
+def no_tokens() -> dict[str, int]:
+    return {key: 0 for key in TOKEN_KEYS}
+
+
+def add_tokens(total: dict[str, Any], more: dict[str, Any]) -> dict[str, Any]:
+    """Add the sums of ``more`` to ``total`` and give ``total``."""
+    for key in TOKEN_KEYS:
+        total[key] = int(total.get(key) or 0) + int(more.get(key) or 0)
+    return total
+
+
+def token_log_path(results: Path, stage: str) -> Path:
+    """A new token log for one start of ``stage``:
+    <results>/tokens/<stage>-<UTC time>.jsonl. The name of each start is
+    new, so a second start never adds the lines of the first one again."""
+    folder = Path(results) / TOKEN_FOLDER
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    path = folder / f"{stage}-{stamp}.jsonl"
+    number = 2
+    while path.exists():
+        path = folder / f"{stage}-{stamp}-{number}.jsonl"
+        number += 1
+    return path
+
+
+def _token_count(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return 0
+    return value
+
+
+def read_token_log(path: Path) -> dict[str, int]:
+    """The sums of one token log. Each line is one request. A line with the
+    usage "missing", and a line that is not a JSON object (a write that a
+    stop cut), counts as a request with no usage and no token."""
+    sums = no_tokens()
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return sums
+    for raw in text.splitlines():
+        if not raw.strip():
+            continue
+        sums["requests"] += 1
+        try:
+            item = json.loads(raw)
+        except ValueError:
+            item = None
+        if not isinstance(item, dict) or item.get("usage") != "reported":
+            sums["no_usage"] += 1
+            continue
+        sums["input"] += _token_count(item.get("input_tokens"))
+        sums["output"] += _token_count(item.get("output_tokens"))
+        sums["cached_input"] += _token_count(item.get("cached_input_tokens"))
+    return sums
+
+
+def entry_tokens(entry: dict[str, Any]) -> dict[str, int]:
+    """The tokens of one survey: the sum of the tokens of its stages."""
+    total = no_tokens()
+    for stage in entry.get("stages", {}).values():
+        if isinstance(stage, dict) and isinstance(stage.get("tokens"), dict):
+            add_tokens(total, stage["tokens"])
+    return total
+
+
+def record_tokens(record: dict[str, Any]) -> dict[str, int]:
+    """The tokens of the batch: the sum over its surveys and all starts."""
+    total = no_tokens()
+    for entry in record.get("surveys", []):
+        add_tokens(total, entry_tokens(entry))
+    return total
+
+
+def token_words(tokens: dict[str, Any]) -> dict[str, str]:
+    """The counts of a token line, with a comma between the thousands."""
+    return {"input": f"{int(tokens.get('input') or 0):,}",
+            "cached": f"{int(tokens.get('cached_input') or 0):,}",
+            "output": f"{int(tokens.get('output') or 0):,}"}
 
 
 # ---------------------------------------------------------------------------
@@ -329,11 +454,14 @@ class Batch:
 
     folder: Path
     requests: int
-    start: Callable[[list[str], str | None, Path], int]
+    # start(argv, stdin_text, log), and token_log=<path> for a paid stage.
+    start: Callable[..., int]
     say: Callable[[str], None]
     record: dict[str, Any]
     # The requests that this start used.
     used: int = 0
+    # The sums of the token logs of this start (TOKEN_KEYS).
+    tokens: dict[str, int] = field(default_factory=no_tokens)
     # --retry: start again the stage that stopped in an earlier start.
     retry: bool = False
     # Whether prep lists --keep-suggested, once it is known.
@@ -360,11 +488,17 @@ class Batch:
         return entry
 
     def save(self) -> None:
+        """Write batch.json. CHANGED (2026-10-29, token log): each survey
+        keeps the sum of the tokens of its stages, and the batch keeps the
+        sum over its surveys, both over all starts."""
         self.record["updated_utc"] = now()
         self.record["used_all_starts"] = sum(
             int(stage.get("used") or 0)
             for entry in self.record["surveys"]
             for stage in entry["stages"].values())
+        for entry in self.record["surveys"]:
+            entry["tokens"] = entry_tokens(entry)
+        self.record["tokens"] = record_tokens(self.record)
         write_json(self.folder / BATCH_FILE, self.record)
 
 
@@ -449,6 +583,23 @@ def run_used(eval_record: dict[str, Any] | None) -> int:
         number = count(held.get("used")) if isinstance(held, dict) else None
         used += reserve if number is None else number
     return used
+
+
+def run_counted(eval_record: dict[str, Any] | None) -> int | None:
+    """The requests that the run counted in eval.json (the doc map and the
+    run), or None when a part has no count. Added (2026-10-29, token log):
+    the count that the token log of the run must agree with."""
+    requests = (eval_record or {}).get("requests")
+    if not isinstance(requests, dict):
+        return None
+    total = 0
+    for part in ("doc_map", "run"):
+        held = requests.get(part)
+        number = count(held.get("used")) if isinstance(held, dict) else None
+        if number is None:
+            return None
+        total += number
+    return total
 
 
 # ---------------------------------------------------------------------------
@@ -640,6 +791,61 @@ def stop_survey(batch: Batch, entry: dict[str, Any], reason: str,
     return "stopped"
 
 
+def start_paid(batch: Batch, entry: dict[str, Any], record: dict[str, Any],
+               stage: str, argv: list[str], stdin_text: str | None,
+               log: Path) -> tuple[int, dict[str, int]]:
+    """Start a stage that can call the model, with a new token log.
+
+    Added (2026-10-29, token log). After the stage ends, with any exit
+    code, also after a Ctrl-C or a start that fails, the batch reads the
+    token log of this start and adds its sums to the tokens of the stage
+    and of this start. It gives the exit code and the sums."""
+    path = token_log_path(batch.results(entry["survey"]), stage)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        code = batch.start(argv, stdin_text, log, token_log=path)
+    finally:
+        sums = read_token_log(path)
+        add_tokens(record.setdefault("tokens", no_tokens()), sums)
+        add_tokens(batch.tokens, sums)
+        if path.is_file():
+            record.setdefault("token_logs", []).append(path.name)
+    return code, sums
+
+
+def check_tokens(batch: Batch, entry: dict[str, Any], record: dict[str, Any],
+                 stage: str, counted: int | None,
+                 sums: dict[str, int]) -> None:
+    """Compare the lines of the token log of one start with the requests
+    that the stage counted in that start.
+
+    Added (2026-10-29, token log). When the two differ, the batch prints
+    one flag line and keeps the gap in ``token_gaps`` of the stage. It never
+    stops the batch (the owner's rule: checks flag and go on). A stage with
+    no count of its own (prep, or a stage that wrote no record) gives no
+    compare."""
+    if counted is None:
+        return
+    lines = int(sums.get("requests") or 0)
+    if lines == counted:
+        return
+    record.setdefault("token_gaps", []).append(
+        {"started_utc": record.get("started_utc"), "counted": counted,
+         "lines": lines})
+    words = STAGE_WORDS[stage]
+    if counted > lines:
+        missing = counted - lines
+        batch.say(GAP_NO_COUNT.format(
+            survey=entry["survey"], stage=words,
+            requests=f"{missing} request" + ("" if missing == 1 else "s"),
+            verb="has" if missing == 1 else "have"))
+    else:
+        extra = lines - counted
+        batch.say(GAP_EXTRA.format(
+            survey=entry["survey"], stage=words,
+            lines=f"{extra} line" + ("" if extra == 1 else "s")))
+
+
 def why(record: dict[str, Any] | None, code: int, log: Path) -> str:
     stop = (record or {}).get("stop")
     if isinstance(stop, dict) and stop.get("line"):
@@ -656,7 +862,10 @@ def run_prep(batch: Batch, entry: dict[str, Any], record: dict[str, Any],
     if keep:
         argv.append(KEEP_FLAG)
     batch.say(STAGE_START.format(survey=name, stage="prep", log=log))
-    code = batch.start(argv, None if keep else KEEP_LINES, log)
+    # CHANGED (2026-10-29, token log): prep gets a token log. Prep counts no
+    # requests of its own, so there is no compare.
+    code, _sums = start_paid(batch, entry, record, "prep", argv,
+                             None if keep else KEEP_LINES, log)
     end_stage(record, code)
     # Prep writes no count of its calls, so the whole reservation counts.
     record["used"] += record["reserved"]
@@ -679,13 +888,18 @@ def run_propose(batch: Batch, entry: dict[str, Any], record: dict[str, Any],
     before = file_time(eval_file)
     left = batch.requests - batch.used
     batch.say(STAGE_START.format(survey=name, stage="the run", log=log))
-    code = batch.start([str(RUN_SCRIPT), str(copy), "--results", str(results),
-                        "--requests-left", str(left)], None, log)
+    # CHANGED (2026-10-29, token log): the run gets a token log, and its
+    # lines must agree with the requests of eval.json.
+    code, sums = start_paid(
+        batch, entry, record, "propose",
+        [str(RUN_SCRIPT), str(copy), "--results", str(results),
+         "--requests-left", str(left)], None, log)
     end_stage(record, code)
     held = fresh_json(eval_file, before)
     used = run_used(held)
     record["used"] += used
     batch.used += used
+    check_tokens(batch, entry, record, "propose", run_counted(held), sums)
     if code == INTERRUPTED:
         raise Interrupted
     if code == LIMIT:
@@ -721,19 +935,22 @@ def run_judge(batch: Batch, entry: dict[str, Any], record: dict[str, Any],
     before = file_time(judge_file)
     left = batch.requests - batch.used
     batch.say(STAGE_START.format(survey=name, stage="the judge", log=log))
-    code = batch.start([str(JUDGE_SCRIPT), str(copy), "--survey",
-                        entry["folder"], "--results", str(results),
-                        "--requests-left", str(left)], None, log)
+    # CHANGED (2026-10-29, token log): the judge gets a token log, and its
+    # lines must agree with requests_used of judge.json.
+    code, sums = start_paid(
+        batch, entry, record, "judge",
+        [str(JUDGE_SCRIPT), str(copy), "--survey", entry["folder"],
+         "--results", str(results), "--requests-left", str(left)], None, log)
     end_stage(record, code)
     held = fresh_json(judge_file, before)
     # requests_used counts the requests of this start only. The judge keeps
     # the sum over all starts in requests_total, and the batch adds each
     # start to its own count.
-    used = count((held or {}).get("requests_used"))
-    if used is None:
-        used = record["reserved"]
+    counted = count((held or {}).get("requests_used"))
+    used = record["reserved"] if counted is None else counted
     record["used"] += used
     batch.used += used
+    check_tokens(batch, entry, record, "judge", counted, sums)
     if code == INTERRUPTED:
         raise Interrupted
     if code == LIMIT:
@@ -808,7 +1025,12 @@ def run_survey(batch: Batch, entry: dict[str, Any]) -> str:
             return outcome
     used = sum(int(stage.get("used") or 0)
                for stage in entry["stages"].values())
-    batch.say(LINE_JUDGED.format(survey=name, used=used))
+    # CHANGED (2026-10-29, token log): the line also gives the tokens of the
+    # survey, over all its starts.
+    tokens = token_words(entry_tokens(entry))
+    batch.say(LINE_JUDGED.format(survey=name, used=used,
+                                 input=tokens["input"],
+                                 output=tokens["output"]))
     return "done"
 
 
@@ -855,7 +1077,14 @@ def run_summary(batch: Batch) -> None:
 
 
 def end_lines(batch: Batch, *, summary: bool) -> None:
+    """The last lines of a start. CHANGED (2026-10-29, token log): the
+    tokens of this start follow the used line, and the tokens of all starts
+    of the batch follow them when earlier starts also used tokens."""
     batch.say(USED_LINE.format(used=batch.used, requests=batch.requests))
+    batch.say(TOKENS_LINE.format(**token_words(batch.tokens)))
+    every = record_tokens(batch.record)
+    if any(every[key] != batch.tokens[key] for key in TOKEN_KEYS):
+        batch.say(ALL_STARTS_LINE.format(**token_words(every)))
     if summary:
         batch.say(SUMMARY_LINE.format(path=batch.folder / "summary.md"))
         batch.say(LESSONS_LINE.format(path=batch.folder / "lessons.md"))

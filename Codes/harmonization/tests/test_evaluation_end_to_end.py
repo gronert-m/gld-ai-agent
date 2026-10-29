@@ -29,17 +29,27 @@ Two tokens check what each model reads:
   dataset and in the Doc file. It reaches no model and no file of the copy.
 * CODE_TOKEN is in a code line of the team do-file. It reaches the judge
   only.
+
+CHANGED (2026-10-29, token log): each scripted model counts each of its
+requests with the hook of the real transport: readiness_chat._tally for the
+key agent, the sessions of the run and the judge, and
+gateway_adapter.count_tokens for the classification. The doc map uses the
+gateway adapter of the map with a scripted Responses client, so its sends go
+through GatewayAdapter.call_once. The token counts are invented.
 """
 from __future__ import annotations
 
 import builtins
 import contextlib
+import dataclasses
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -47,7 +57,7 @@ HERE = Path(__file__).resolve().parent
 CODES = HERE.parents[1]
 for _folder in (HERE, HERE.parent, CODES / "readiness", CODES / "readiness" / "tests",
                 CODES / "assembly", CODES / "assembly" / "tests", CODES / "benchmarks",
-                CODES / "docmap", CODES / "docmap" / "tests"):
+                CODES / "docmap", CODES / "docmap" / "tests", CODES / "docreview"):
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
@@ -56,15 +66,20 @@ import pyreadstat  # noqa: E402
 
 import assembly_fixtures  # noqa: E402
 import benchmark_tools  # noqa: E402
+import classifier_config  # noqa: E402
 import dataset_classification  # noqa: E402
 import doc_map_step  # noqa: E402
 import docmap_fakes  # noqa: E402
+import docmap_mapper  # noqa: E402
 import document_access  # noqa: E402
 import duplicate_agent  # noqa: E402
 import eval_judge  # noqa: E402
 import eval_run  # noqa: E402
 import evaluation_batch  # noqa: E402
+import gateway_adapter  # noqa: E402
 import key_agent  # noqa: E402
+import model_adapter  # noqa: E402
+import readiness_chat  # noqa: E402
 import run_fixtures  # noqa: E402
 import run_harmonization_prep as prep  # noqa: E402
 import section_session  # noqa: E402
@@ -74,6 +89,27 @@ import test_doc_map_step as map_fixtures  # noqa: E402
 import test_eval_judge as judge_fixtures  # noqa: E402
 import test_eval_run as eval_fixtures  # noqa: E402
 import test_prep_assembly as prep_fixtures  # noqa: E402
+
+# The invented usage of one request of each scripted model.
+CLASSIFY_USAGE = model_adapter.Usage(input_tokens=400, output_tokens=50,
+                                     cache_read_input_tokens=100)
+KEY_USAGE = SimpleNamespace(input_tokens=700, output_tokens=30,
+                            input_tokens_details=SimpleNamespace(cached_tokens=500))
+MAP_USAGE = SimpleNamespace(input_tokens=1000, output_tokens=200,
+                            input_tokens_details=SimpleNamespace(cached_tokens=600))
+RUN_USAGE = SimpleNamespace(input_tokens=2000, output_tokens=150,
+                            input_tokens_details=SimpleNamespace(cached_tokens=1500))
+JUDGE_USAGE = SimpleNamespace(input_tokens=900, output_tokens=60,
+                              input_tokens_details=SimpleNamespace(cached_tokens=0))
+
+
+def counted(observer, usage):
+    """The observer of a scripted session that also counts each request with
+    readiness_chat._tally, as the gateway runner does."""
+    def tell(record):
+        readiness_chat._tally(usage)
+        observer(record)
+    return tell
 
 SURVEY = assembly_fixtures.SURVEY_NAME
 GLD = f"{assembly_fixtures.MASTER_FOLDER}_V01_A_GLD"
@@ -155,7 +191,8 @@ def no_input(*_args, **_kwargs):
 
 
 class ClassifyAdapter(prep_fixtures.FakeAdapter):
-    """The classification fake of prep. ``packets`` keeps each packet."""
+    """The classification fake of prep. ``packets`` keeps each packet. Each
+    call counts its usage with the hook of the gateway adapter."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -163,20 +200,31 @@ class ClassifyAdapter(prep_fixtures.FakeAdapter):
 
     def classify(self, packet):
         self.packets.append(json.dumps(packet, default=str, ensure_ascii=False))
+        gateway_adapter.count_tokens(CLASSIFY_USAGE)
         return super().classify(packet)
 
 
 class KeyRunners:
     """The greedy key agent of prep. ``built`` keeps each runner, and
-    ``texts`` the tools that each one got."""
+    ``texts`` the tools that each one got. Each call of a runner is one
+    request, and readiness_chat._tally counts it. ``requests`` counts them."""
 
     def __init__(self) -> None:
         self.built: list = []
         self.texts: list[str] = []
+        self.requests = 0
 
     def __call__(self, provider, tools, dispatch):
         self.texts.append(json.dumps(tools, default=str))
         runner = prep_fixtures.greedy_runner(provider, tools, dispatch)
+        call = runner._call
+
+        def counted_call(name, arguments):
+            self.requests += 1
+            readiness_chat._tally(KEY_USAGE)
+            return call(name, arguments)
+
+        runner._call = counted_call
         self.built.append(runner)
         return runner
 
@@ -217,7 +265,8 @@ class RecordingScript(eval_fixtures.EvalScript):
             self.texts.append(str(reply))
             return reply
 
-        runner = super().factory(provider, system, tools, recorded, observer=observer)
+        runner = super().factory(provider, system, tools, recorded,
+                                 observer=counted(observer, RUN_USAGE))
         turn = runner.run_turn
 
         def run_turn(text, **options):
@@ -228,6 +277,63 @@ class RecordingScript(eval_fixtures.EvalScript):
         return runner
 
     factory.second_look = True
+
+
+class CountedJudge(judge_fixtures.Model):
+    """The scripted judge of test_eval_judge. readiness_chat._tally counts
+    each of its requests."""
+
+    def factory(self, provider, system, tools, dispatch, *, observer=None):
+        return super().factory(provider, system, tools, dispatch,
+                               observer=counted(observer, JUDGE_USAGE))
+
+
+class ResponsesScript:
+    """A scripted Responses client: each create takes the next answer. An
+    exception is raised, as a transport failure is. ``requests`` keeps each
+    request."""
+
+    def __init__(self, answers) -> None:
+        self.answers = list(answers)
+        self.requests: list[dict] = []
+        self.responses = SimpleNamespace(create=self.create)
+
+    def create(self, **request):
+        self.requests.append(request)
+        if not self.answers:
+            raise AssertionError("the script has no answer left")
+        answer = self.answers.pop(0)
+        if isinstance(answer, BaseException):
+            raise answer
+        return SimpleNamespace(output_text=answer, output=[], status="completed",
+                               incomplete_details=None, error=None, usage=MAP_USAGE)
+
+
+class GatewayMapAdapters:
+    """The doc map adapters of the gateway (docmap_mapper.gateway_adapter_class)
+    with a scripted Responses client, so each send goes through
+    GatewayAdapter.call_once and its token count. As in
+    test_eval_run.MapAdapters, each one first gets a server error, which the
+    adapter sends again, then answers that are no JSON."""
+
+    def __init__(self) -> None:
+        self.built: list = []
+
+    def __call__(self, limit: int):
+        config = dataclasses.replace(classifier_config.default_config(), mode="live")
+        config = dataclasses.replace(config, retry=dataclasses.replace(
+            config.retry, repair_attempts=docmap_mapper.REPAIRS,
+            transient_attempts=docmap_mapper.SERVER_RETRIES, backoff_seconds=0.0))
+        client = ResponsesScript([docmap_fakes.ServerError("invented")] + ["not JSON"] * 30)
+        adapter = docmap_mapper.gateway_adapter_class()(
+            config, docmap_mapper.MapContracts(), client=client, sleep=lambda _s: None,
+            budget=model_adapter.CallBudget(limit), prompt_text=docmap_mapper.prompt_text())
+        adapter.scripted = client
+        self.built.append(adapter)
+        return adapter
+
+    def sends(self) -> int:
+        return sum(len(adapter.scripted.requests) for adapter in self.built)
 
 
 class EndToEnd:
@@ -251,9 +357,9 @@ class EndToEnd:
             root / "fake stata", {**prep_fixtures.FOUR_COUNTS, "copy_from": str(save)}))
         self.classify = ClassifyAdapter()
         self.keys = KeyRunners()
-        self.maps = eval_fixtures.MapAdapters()
+        self.maps = GatewayMapAdapters()
         self.script = RecordingScript()
-        self.judge = judge_fixtures.Model(
+        self.judge = CountedJudge(
             lambda opening: [[judge_fixtures.verdict_call("both_wrong")]])
         self.keep_answers: list[str] = []
         self.stages: list[tuple[str, int]] = []
@@ -299,12 +405,18 @@ class EndToEnd:
         with mock.patch.object(eval_judge, "RUNNER_FACTORY", self.judge.factory):
             return eval_judge.main(args)
 
-    def start(self, argv, stdin_text, log) -> int:
-        """start_stage of the batch, in this process."""
+    def start(self, argv, stdin_text, log, token_log=None) -> int:
+        """start_stage of the batch, in this process. As start_stage gives a
+        child, the stage has GLD_TOKEN_LOG only when the batch gives it a
+        token log."""
         script = Path(argv[0]).name
         args = [str(part) for part in argv[1:]]
         screen = io.StringIO()
-        with contextlib.redirect_stdout(screen), contextlib.redirect_stderr(screen):
+        with contextlib.redirect_stdout(screen), contextlib.redirect_stderr(screen), \
+                mock.patch.dict(os.environ):
+            os.environ.pop("GLD_TOKEN_LOG", None)
+            if token_log is not None:
+                os.environ["GLD_TOKEN_LOG"] = str(token_log)
             if script == "run_harmonization_prep.py":
                 code = self.prep(args, stdin_text)
             elif script == "eval_run.py":
@@ -326,9 +438,12 @@ class EndToEnd:
         lines: list[str] = []
         document_access.clear_cache()
         benchmark_tools.clear()
+        # The hooks also write the daily meter, so it goes to the folder of
+        # the test and not to the home folder.
         with mock.patch.object(builtins, "input", side_effect=no_input), \
                 mock.patch.object(benchmark_tools, "OPENER", eval_fixtures.refuse_web), \
-                mock.patch.object(evaluation_batch, "settle_sign_in", return_value=None):
+                mock.patch.object(evaluation_batch, "settle_sign_in", return_value=None), \
+                mock.patch.dict(os.environ, {"GLD_USAGE_LEDGER": str(self.root / "meter.json")}):
             code = evaluation_batch.main(
                 ["--list", str(self.list_file), "--requests", "100000"],
                 start=self.start, ask=lambda prompt: "yes", say=lines.append)
@@ -441,6 +556,67 @@ class TheEvaluationEndToEndTests(unittest.TestCase):
                 self.assertIn(SURVEY, path.read_text(encoding="utf-8"))
         self.assertIn(f"Summary: {folder / 'summary.md'}", self.lines)
         self.assertIn(f"Lessons: {folder / 'lessons.md'}", self.lines)
+
+    def test_the_token_totals_equal_the_lines_of_the_token_logs(self):
+        """Added (2026-10-29, token log). Owner, 2026-10-29: "Can we also
+        calculate the tokens for each request religiously so we have the
+        total tokens"."""
+        case, entry = self.run_case, self.entry()
+        results = case.folder / "results" / SURVEY
+        total = evaluation_batch.no_tokens()
+        lines_of = {}
+        for stage in ("prep", "propose", "judge"):
+            files = sorted((results / "tokens").glob(f"{stage}-*.jsonl"))
+            found = [json.loads(line) for path in files
+                     for line in path.read_text(encoding="utf-8").splitlines()]
+            lines_of[stage] = found
+            reported = [item for item in found if item["usage"] == "reported"]
+            sums = {"input": sum(item["input_tokens"] for item in reported),
+                    "output": sum(item["output_tokens"] for item in reported),
+                    "cached_input": sum(item["cached_input_tokens"] for item in reported),
+                    "requests": len(found), "no_usage": len(found) - len(reported)}
+            with self.subTest(stage=stage):
+                # One token log for the one start of the stage, with lines.
+                self.assertEqual(1, len(files))
+                self.assertGreater(len(reported), 0)
+                # (C) batch.json holds the sums of the lines, with no gap.
+                self.assertEqual(sums, entry["stages"][stage]["tokens"])
+                self.assertNotIn("token_gaps", entry["stages"][stage])
+            evaluation_batch.add_tokens(total, sums)
+        self.assertEqual(total, entry["tokens"])
+        self.assertEqual(total, self.record["tokens"])
+        self.assertFalse([line for line in self.lines
+                          if "no token count" in line or "more than the requests" in line],
+                         self.text())
+        # Each request of each scripted model has one line. Prep: each
+        # classification and each call of the key agent. The run: each send
+        # of the doc map (the server error has a line with no usage) and
+        # each request of the sessions, as eval.json counts them. The judge:
+        # requests_used of judge.json.
+        self.assertEqual(case.classify.calls + case.keys.requests, len(lines_of["prep"]))
+        held = json.loads((results / "eval.json").read_text(encoding="utf-8"))["requests"]
+        self.assertEqual(held["doc_map"]["used"] + held["run"]["used"],
+                         len(lines_of["propose"]))
+        self.assertEqual(case.maps.sends(), held["doc_map"]["used"])
+        self.assertEqual(len(case.maps.built), entry["stages"]["propose"]["tokens"]["no_usage"])
+        judge = json.loads((results / "judge.json").read_text(encoding="utf-8"))
+        self.assertEqual(judge["requests_used"], len(lines_of["judge"]))
+        # The screen and the pages show the same totals.
+        words = evaluation_batch.token_words(total)
+        self.assertIn(f"Tokens: {words['input']} input ({words['cached']} of them cached) "
+                      f"and {words['output']} output.", self.lines)
+        self.assertTrue(any(line.startswith(f"{SURVEY}: judged. The survey used ")
+                            and line.endswith(f", {words['input']} input tokens and "
+                                              f"{words['output']} output tokens.")
+                            for line in self.lines), self.text())
+        page = (case.folder / "summary.md").read_text(encoding="utf-8")
+        self.assertIn(f"| {total['requests']:,} | {words['input']} | {words['cached']} | "
+                      f"{words['output']} | |", page)
+        self.assertIn(f"{eval_judge._count(total['no_usage'], 'request')} got no usage "
+                      "from the gateway", page)
+        review = (results / "review.md").read_text(encoding="utf-8")
+        self.assertIn(f"Tokens of the steps: Prep used {len(lines_of['prep'])} requests, ",
+                      review)
 
 
 if __name__ == "__main__":
