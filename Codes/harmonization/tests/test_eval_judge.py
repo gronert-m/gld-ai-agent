@@ -745,6 +745,244 @@ class TheSummaryTests(Case):
         self.assertNotIn("urban", lessons)
 
 
+class TheStoppedSurveyRowTests(Case):
+    """Added (2026-10-29, evaluation landing). summary.md has one row for
+    each survey of batch.json, also for a survey that stopped before the
+    judge."""
+
+    def test_a_survey_that_stopped_before_the_judge_gets_its_row(self):
+        batch = self.root / "surveys-eval"
+        TheSummaryTests.write(self, batch, "AAA_2020_LFS",
+                              [("empstat", "team right", "A lesson.", "agents")], requests=2)
+        # DDD stopped at prep and has a results folder with only its logs.
+        (batch / "results" / "DDD_2023_LFS").mkdir(parents=True)
+        (batch / "results" / "DDD_2023_LFS" / "prep-log.txt").write_text("log", encoding="utf-8")
+        (batch / "batch.json").write_text(json.dumps({"surveys": [
+            {"survey": "AAA_2020_LFS", "state": "judged", "stop": None},
+            {"survey": "DDD_2023_LFS", "state": "copied", "stop": "prep stopped"},
+            {"survey": "EEE_2024_LFS", "state": "new", "stop": "no key"},
+            {"survey": "FFF_2025_LFS", "state": "prep done", "stop": None},
+        ]}), encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(0, ej.main(["--summary", str(batch)]))
+        summary = (batch / "summary.md").read_text(encoding="utf-8")
+        rows = [line for line in summary.splitlines() if line.startswith("| ")
+                and not line.startswith("| Survey") and not line.startswith("| Total")]
+        # (C) Each survey of batch.json has one row, with its stop.
+        self.assertEqual([
+            "| AAA_2020_LFS | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 2 | done |",
+            "| DDD_2023_LFS | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | prep stopped |",
+            "| EEE_2024_LFS | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | no key |",
+            f"| FFF_2025_LFS | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | {ej.NOT_JUDGED} |",
+        ], rows)
+        # (W) The totals and the lessons are as before.
+        self.assertIn("| Total | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 2 | |", summary)
+        self.assertIn("- A lesson. (AAA_2020_LFS)",
+                      (batch / "lessons.md").read_text(encoding="utf-8"))
+
+
+class TheStaleDraftTests(Case):
+    """Added (2026-10-29, evaluation landing). The compare reads a draft only
+    when run-index.json names it."""
+
+    def test_a_draft_that_the_index_does_not_name_is_not_read(self):
+        index = dict(INDEX, industrycat10={**INDEX["industrycat10"], "draft": None})
+        tree = build(self.root, index=index)
+        stage(tree, Model())
+        # (C) drafts/industrycat10.do is there, but the index names no draft.
+        self.assertTrue((tree.results / "drafts" / "industrycat10.do").is_file())
+        self.assertEqual(("no proposal", "none"),
+                         (entries(tree)["industrycat10"]["mark"],
+                          entries(tree)["industrycat10"]["proposal_source"]))
+        # (W) The index that names the draft reads it.
+        tree = build(Path(tempfile.mkdtemp(dir=self.root)))
+        stage(tree, Model())
+        self.assertEqual(("different", "draft"),
+                         (entries(tree)["industrycat10"]["mark"],
+                          entries(tree)["industrycat10"]["proposal_source"]))
+
+
+class TheKeyLineTests(unittest.TestCase):
+    """Added (2026-10-29, evaluation landing). A line that compares a key
+    name with a value of 4 or more characters that holds a digit is left
+    out of the request. Every name and value here is invented.
+
+    CHANGED (2026-10-29, evaluation landing): the zone_ref and lot_code
+    lines moved from the fix-line test to the test of the lines that stay.
+    A long literal now needs a key name, because a rule on a literal of 6
+    or more characters alone hid 923 lines of real region, missing and
+    industry codes. A key
+    name with a value of 4 or more characters that holds a digit is a fix
+    line, and so is a line with "in" and a row number. The hhnum, serial
+    and s1 lines copy the forms of real team lines with invented values."""
+
+    def test_a_key_name_with_a_long_literal_makes_the_line_a_fix_line(self):
+        for line in ('replace lstatus = 1 if Famrec_key == "QX40417A"',
+                     "replace age = 34 if IDSAM == 7340912",
+                     "replace age = 34 if num_hh != 7340912",
+                     'drop if "QX40417A" == Famrec_key',
+                     "replace urban = 2 if inlist(ea_code, 12, 8834017)",
+                     'replace urban = 2 if inlist(Person_key, "A", "Q7A9B2")',
+                     'replace empstat = 2 if hhid == "QZ77"',
+                     "drop if hhnum == 4417 & personno == 2 & sex == .",
+                     'replace age = 30 if Famrec_key ~= "QX40"',
+                     "replace serial_new = 4471 in 88",
+                     "replace s1 = 3 in 1204",
+                     "replace q_form = q_form + 9 in 10/12, nopromote",
+                     "replace age = 30 if personid == 7340912"):
+            with self.subTest(line=line):
+                block = ej.Block(text=line, code=[line])
+                self.assertEqual(ej.FIX_LINE, ej.shown(block))  # (C)
+
+    def test_a_short_literal_a_threshold_or_a_code_stays(self):
+        for line in ("replace lstatus = 1 if q_work == 1",
+                     'replace region = 1 if q_region == "North"',
+                     'replace code = 1 if q_code == "A1"',
+                     "replace wage = . if wage > 1000000",
+                     "replace urban = 2 if inlist(q_area, 1, 2, 3)",
+                     'label define lblx 1 "Code 123456"',
+                     "replace age = 34 if zone_ref == 7340912",
+                     "replace urban = 2 if inlist(lot_code, 12, 8834017)",
+                     'replace subnatid1 = "4 - East" if q_prov == "040000000"',
+                     "replace wage = . if wage == 9999999",
+                     "replace head = 1 if personno == 1",
+                     "replace lstatus = 1 if paid == 1",
+                     "foreach v in 1 2 3 {",
+                     'label var moved "Moved in 1990"',
+                     "replace minlaborage = 15 if inlist(q_year, 2010, 2011)",
+                     'label var moved "Moved in 12, then left"',
+                     'replace lstatus = 1 if Famrec_key == "none"'):
+            with self.subTest(line=line):
+                block = ej.Block(text=line, code=[line])
+                self.assertEqual(line, ej.shown(block))  # (W)
+
+
+class TheKeyPartTests(Case):
+    """Added (2026-10-29, evaluation landing). A line that sets every raw
+    part of the household or person key equal to a value reaches no model.
+    The judge checker found a team line of this form that sets the month of
+    one household. Every name and value here is invented."""
+
+    TEAM = ("*<_hhid_>\n\ttostring q_grp, gen(grp_str) format(%03.0f)\n"
+            "\tgen hh_str = string(q_hh, \"%02.0f\")\n\tgen hhid = grp_str + hh_str\n"
+            "*</_hhid_>\n*<_pid_>\n\tegen pid = concat(hhid q_line), punct(\"-\")\n*</_pid_>\n"
+            "*<_int_month_>\n\tgen q_month_s = q_month\n"
+            "\treplace q_month_s = \"07\" if q_grp == 731 & q_hh == 58\n"
+            "\treplace q_month_s = \"03\" if q_hh == 58 & q_line == 2 & q_grp == 731\n"
+            "\treplace q_month_s = \"01\" if q_grp == 731\n"
+            "\tdestring q_month_s, gen(int_month)\n*</_int_month_>\n")
+    PROPOSED = "*<_int_month_>\n\tgen int_month = q_month\n*</_int_month_>\n"
+
+    def test_the_parts_follow_the_helpers_of_the_do_file(self):
+        self.assertEqual((frozenset({"q_grp", "q_hh"}), frozenset({"q_grp", "q_hh", "q_line"})),
+                         ej.key_parts(self.TEAM))
+        # (W) A do-file with no hhid and no pid gives no parts.
+        self.assertEqual((), ej.key_parts(self.PROPOSED))
+
+    def test_a_line_that_picks_one_record_reaches_no_model(self):
+        index = {"int_month": {"kind": "agent", "decision": "approved"}}
+        tree = build(self.root, team_do=self.TEAM, proposed_do=self.PROPOSED, index=index)
+        model = Model()
+        stage(tree, model)
+        sent = "\n".join(model.sent)
+        # (C) The household line and the person line are left out.
+        self.assertNotIn("q_grp == 731 & q_hh == 58", sent)
+        self.assertNotIn("q_line == 2", sent)
+        coding = "\n".join(model.openings()["int_month"][key] for key in ("coding_a", "coding_b"))
+        self.assertEqual(2, coding.count(ej.FIX_LINE))
+        # (W) A line that names only one part of the key stays.
+        self.assertIn('replace q_month_s = "01" if q_grp == 731', coding)
+        self.assertIn("destring q_month_s, gen(int_month)", coding)
+
+
+class TheSameMarkTests(Case):
+    """Added (2026-10-29, evaluation landing). Spaces around an operator or
+    a comma do not count as a difference."""
+
+    def test_spaces_around_operators_do_not_count(self):
+        team = ("*<_urban_>\n\tgen byte urban = q_area + 1 if q_a >= 2 & q_b != 3\n"
+                "\treplace urban = . if inlist(q_c, 1, 2) | q_d < 0\n*</_urban_>\n")
+        proposed = ("*<_urban_>\n\tgen byte urban=q_area+1 if q_a>=2&q_b!=3\n"
+                    "\treplace urban=. if inlist(q_c,1,2)|q_d<0\n*</_urban_>\n")
+        index = {"urban": {"kind": "agent", "decision": "approved"}}
+        tree = build(self.root, team_do=team, proposed_do=proposed, index=index)
+        model = Model()
+        stage(tree, model)
+        # (W) Same, with no request.
+        self.assertEqual("same", entries(tree)["urban"]["mark"])
+        self.assertEqual([], model.sessions)
+
+    def test_a_change_of_code_or_of_a_quoted_text_still_counts(self):
+        index = {"urban": {"kind": "agent", "decision": "approved"}}
+        base = '*<_urban_>\n\tgen byte urban = q_area\n\tlabel var urban "Urban, rural"\n*</_urban_>\n'
+        for proposed in (base.replace("q_area", "q_area * 2"),
+                         base.replace('"Urban, rural"', '"Urban,rural"'),
+                         base.replace("gen byte", "gen  int")):
+            with self.subTest(proposed=proposed):
+                tree = build(Path(tempfile.mkdtemp(dir=self.root)), team_do=base,
+                             proposed_do=proposed, index=index)
+                stage(tree, Model())
+                self.assertEqual("different", entries(tree)["urban"]["mark"])  # (C)
+
+
+class TheTagTailTests(Case):
+    """Added (2026-10-29, evaluation landing). A team tag line with a //
+    comment or a run of dashes after the tag still opens or closes its
+    block. The do-files are invented."""
+
+    INDEX = {"wave": {"kind": "agent", "decision": "approved"},
+             "urban": {"kind": "agent", "decision": "approved"}}
+    PROPOSED = ("*<_wave_>\n\tgen wave = q_wave\n*</_wave_>\n"
+                "*<_urban_>\n\tgen byte urban = q_area\n*</_urban_>\n")
+
+    def test_a_comment_after_a_tag_keeps_the_block(self):
+        teams = (
+            "*<_wave_> // the wave of the panel\n\tgen wave = q_wave\n*</_wave_>\n",
+            "*<_wave_>// the wave of the panel\n\tgen wave = q_wave\n*</_wave_>\n",
+            "*<_wave_> ---------------\n\tgen wave = q_wave\n*</_wave_> -----\n",
+            # The close tag with a tail ends the block, so the next line is
+            # not wave code.
+            "*<_wave_>\n\tgen wave = q_wave\n*</_wave_> // end\n\tgen byte helper = 1\n")
+        for team in teams:
+            with self.subTest(team=team):
+                tree = build(Path(tempfile.mkdtemp(dir=self.root)),
+                             team_do=team + "*<_urban_>\n\tgen byte urban = q_area\n"
+                             "*</_urban_>\n", proposed_do=self.PROPOSED, index=self.INDEX)
+                model = Model()
+                stage(tree, model)
+                # (W) Same, with no request.
+                self.assertEqual("same", entries(tree)["wave"]["mark"])
+                self.assertEqual([1, 3], entries(tree)["wave"]["team_lines"])
+                self.assertEqual([], model.sessions)
+                # The review shows the team tag line as it is.
+                review = (tree.results / "review.md").read_text(encoding="utf-8")
+                self.assertIn(team.splitlines()[0], review)
+
+    def test_a_comment_after_a_tag_does_not_hide_a_change_of_code(self):
+        team = ("*<_wave_> // the wave of the panel\n\tgen wave = q_wave + 1\n"
+                "*</_wave_> -----\n*<_urban_>\n\tgen byte urban = q_area\n*</_urban_>\n")
+        tree = build(self.root, team_do=team, proposed_do=self.PROPOSED, index=self.INDEX)
+        model = Model()
+        stage(tree, model)
+        # (C) Different, and the judge reads the team code.
+        self.assertEqual("different", entries(tree)["wave"]["mark"])
+        wave = model.openings()["wave"]
+        self.assertNotIn(ej.NO_CODE, (wave["coding_a"], wave["coding_b"]))
+        self.assertIn("gen wave = q_wave + 1", (wave["coding_a"], wave["coding_b"]))
+        # The comment after the tag stays out of the request.
+        self.assertNotIn("the wave of the panel", wave["coding_a"] + wave["coding_b"])
+
+    def test_other_text_after_a_tag_still_hides_the_tag(self):
+        # The rule stays narrow. A "*" or a word after the tag does not open
+        # the block, as before.
+        for tail in (" * a note", " a note"):
+            with self.subTest(tail=tail):
+                text = f"*<_wave_>{tail}\n\tgen wave = q_wave\n*</_wave_>\n"
+                self.assertNotIn("wave", ej.blocks_of(text))
+        self.assertIn("wave", ej.blocks_of("*<_wave_> // a note\n\tgen wave = q_wave\n"
+                                           "*</_wave_>\n"))
+
+
 class TheDefinitionTests(Case):
     def test_the_definition_leaves_out_the_parts_about_the_proposal(self):
         folder = self.root / ej.CONTRACT_FOLDER

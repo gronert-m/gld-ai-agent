@@ -36,13 +36,22 @@ command again goes on from the first open stage of the first open survey.
 stage and the later stages of the same survey must fit in the requests
 that are left, so a survey does not start when it cannot finish.
 
+CHANGED (2026-10-29, evaluation landing): a survey whose prep, run or
+judge stopped in an earlier start is skipped with one line, so a stop that
+repeats is not paid again by itself. --retry starts the stopped stage
+again. A limit stop and Ctrl-C are not such stops, and a new start goes on
+after them. The batch checker found that each start paid again for the
+same stop.
+
 The batch reads no data row. It reads the names of files, the JSON records
 of the stages and their exit codes.
 """
 from __future__ import annotations
 
 import argparse
+import codecs
 import json
+import locale
 import os
 import shutil
 import subprocess
@@ -103,12 +112,28 @@ JUDGE_PER_VARIABLE = 2
 
 BATCH_FILE = "batch.json"
 
+# The stops of a stage that ran and did not end well, with the words of the
+# skip line. A new start skips a survey with one of these stops, so the
+# same stop is not paid again by itself. --retry starts the stage again.
+# A limit stop and Ctrl-C are not in this list.
+STAGE_STOPS = {"prep stopped": "Prep stopped",
+               "run stopped": "The run stopped",
+               "run failed": "The run failed",
+               "run refused": "The run did not start",
+               "judge stopped": "The judge stopped"}
+
 # The lines on the screen.
 CHECK_START = ("The free check reads the team folder of each survey. It makes "
                "no model call.")
 LIST_MISSING = "The list file {path} does not exist."
+LIST_UNREADABLE = "The list file {path} cannot be read ({error})."
+LIST_CODE_PAGE = ("The list file is not UTF-8 text, so the batch reads it with "
+                  "the code page {encoding}.")
 NO_SURVEYS = "The list names no survey folder."
+LINE_NO_FOLDER = "{line}: left out. The folder does not exist."
 LINE_NOT_SURVEY = "{line}: left out. This is not a GLD survey folder."
+LINE_SKIPPED = ("{survey}: skipped. {reason} in an earlier start. To start it "
+                "again, add --retry.")
 LINE_TWICE = "{survey}: left out. The list names this survey twice."
 LINE_NO_MASTER = "{survey}: left out. The survey has no raw master folder."
 LINE_FOUND = ("{survey}: team do-file found ({do_file}). {datasets} in "
@@ -119,6 +144,7 @@ LINE_CHECK_FAILED = ("{survey}: left out. The check stopped with exit {code}. "
                      "See {log}.")
 LINE_DONE_BEFORE = "{survey}: judged in an earlier start."
 NOTHING_OPEN = "No survey of the list can start. Nothing paid ran."
+ALL_JUDGED = "Every survey of the list is judged. Nothing paid ran."
 YES_PROMPT = ("Type yes to start: up to {requests} requests on {count} "
               "{surveys} (Enter stops). ")
 DRY_RUN = "Nothing was copied and no paid step ran. The check was free."
@@ -241,11 +267,41 @@ def fresh_json(path: Path, before: int | None) -> dict[str, Any] | None:
     return read_json(path)
 
 
-def read_list(path: Path) -> list[Path]:
+def code_page() -> str:
+    """The Windows code page of the machine for a list file that is not
+    UTF-8: the preferred encoding of Python, else the encoding of the locale
+    (Python in UTF-8 mode), else cp1252. A UTF-8 name never counts, because
+    the file is not UTF-8."""
+    for found in (locale.getpreferredencoding(False),
+                  getattr(locale, "getencoding", lambda: "")()):
+        try:
+            if found and codecs.lookup(found).name != "utf-8":
+                return found
+        except LookupError:
+            continue
+    return "cp1252"
+
+
+def list_text(path: Path, say: Callable[[str], None] | None = None) -> str:
+    """The text of the list file. UTF-8 first, with or without a BOM. A file
+    that Notepad saved in the Windows code page gets one line, and the code
+    page reads it. An OSError goes up."""
+    data = Path(path).read_bytes()
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    encoding = code_page()
+    if say is not None:
+        say(LIST_CODE_PAGE.format(encoding=encoding))
+    return data.decode(encoding, errors="replace")
+
+
+def read_list(path: Path, say: Callable[[str], None] | None = None) -> list[Path]:
     """The survey folders of the list file, each one once."""
     folders: list[Path] = []
     seen: set[str] = set()
-    for raw in path.read_text(encoding="utf-8-sig").splitlines():
+    for raw in list_text(path, say).splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
@@ -278,6 +334,8 @@ class Batch:
     record: dict[str, Any]
     # The requests that this start used.
     used: int = 0
+    # --retry: start again the stage that stopped in an earlier start.
+    retry: bool = False
     # Whether prep lists --keep-suggested, once it is known.
     keep_flag: bool | None = None
     # The survey, its raw master and its GLD folder, by survey name.
@@ -422,6 +480,9 @@ def check_survey(batch: Batch, folder: Path,
                  names: set[str]) -> dict[str, Any] | None:
     """The free check of one list line. Returns the survey entry when the
     survey has open work, else None."""
+    if not folder.is_dir():
+        batch.say(LINE_NO_FOLDER.format(line=folder))
+        return None
     survey = compare_inventory.resolve_survey(folder)
     if survey is None:
         batch.say(LINE_NOT_SURVEY.format(line=folder))
@@ -434,6 +495,10 @@ def check_survey(batch: Batch, folder: Path,
     entry = batch.entry(name, folder)
     if entry["state"] == "judged":
         batch.say(LINE_DONE_BEFORE.format(survey=name))
+        return None
+    if entry.get("stop") in STAGE_STOPS and not batch.retry:
+        batch.say(LINE_SKIPPED.format(survey=name,
+                                      reason=STAGE_STOPS[entry["stop"]]))
         return None
     gld = compare_inventory.newest_gld(survey)
     master = (compare_inventory.reference_master(survey, gld) if gld
@@ -461,7 +526,10 @@ def check_survey(batch: Batch, folder: Path,
     record["status"] = status
     if code == OK and status in (None, "key found"):
         set_state(entry, "check")
-        entry["stop"] = None
+        # The stop of a stage stays until the stage starts again, so a dry
+        # run with --retry keeps it.
+        if entry.get("stop") not in STAGE_STOPS:
+            entry["stop"] = None
         team_do = check.get("team_do")
         entry["team_do"] = team_do
         datasets = entry["datasets"]
@@ -793,6 +861,22 @@ def end_lines(batch: Batch, *, summary: bool) -> None:
         batch.say(LESSONS_LINE.format(path=batch.folder / "lessons.md"))
 
 
+def nothing_open(batch: Batch, names: set[str]) -> None:
+    """The end of a start with no open survey. When every survey of the list
+    is judged, the lines give the pages of the earlier starts. The summary
+    is free, so it runs again when its page is missing."""
+    entries = [entry for entry in batch.record["surveys"]
+               if entry["survey"] in names]
+    summary = batch.folder / "summary.md"
+    if entries and all(entry["state"] == "judged" for entry in entries):
+        batch.say(ALL_JUDGED)
+        if not summary.is_file():
+            run_summary(batch)
+    else:
+        batch.say(NOTHING_OPEN)
+    end_lines(batch, summary=summary.is_file())
+
+
 def parse(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="harmonization evaluate",
@@ -807,6 +891,10 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
         help="answer the sign-in question with no prompt: app (client "
              "credentials; World Bank network only, not on the VPN) or "
              "desktop (the bank's desktop sign-in)")
+    parser.add_argument(
+        "--retry", action="store_true",
+        help="start again a prep, a run or a judge that stopped in an "
+             "earlier start (with no --retry, such a survey is skipped)")
     args = parser.parse_args(argv)
     if args.requests < 1:
         parser.error("--requests must be 1 or more")
@@ -826,7 +914,12 @@ def main(argv: list[str] | None = None, *,
     if not list_file.is_file():
         say(LIST_MISSING.format(path=list_file))
         return 1
-    folders = read_list(list_file)
+    try:
+        folders = read_list(list_file, say)
+    except OSError as error:
+        say(LIST_UNREADABLE.format(path=list_file,
+                                   error=error.strerror or type(error).__name__))
+        return 1
     if not folders:
         say(NO_SURVEYS)
         return 1
@@ -835,7 +928,8 @@ def main(argv: list[str] | None = None, *,
     record = load_record(folder, list_file)
     record["requests"] = args.requests
     batch = Batch(folder=folder, requests=args.requests,
-                  start=start or start_stage, say=say, record=record)
+                  start=start or start_stage, say=say, record=record,
+                  retry=args.retry)
     try:
         say(CHECK_START)
         names: set[str] = set()
@@ -846,7 +940,7 @@ def main(argv: list[str] | None = None, *,
             if entry is not None:
                 open_entries.append(entry)
         if not open_entries:
-            say(NOTHING_OPEN)
+            nothing_open(batch, names)
             return 0
         question = YES_PROMPT.format(
             requests=args.requests, count=len(open_entries),

@@ -65,6 +65,7 @@ import doc_map_step  # noqa: E402
 import eval_screen  # noqa: E402
 import export_do  # noqa: E402
 import export_run  # noqa: E402
+import file_retry  # noqa: E402
 import payload_builder  # noqa: E402
 import plan_choices  # noqa: E402
 import progress  # noqa: E402
@@ -112,6 +113,16 @@ EXPORT_WORDS = {
 }
 EXPORT_STOPPED = "The export stopped, so there is no do-file: {line}"
 EXPORT_NO_FILE = "The export made no do-file."
+# The words of a second export of a copy, when Programs of the copy already
+# holds a do-file with the name of the new one.
+EXPORT_HELD_SAME = ("The do-file passed Stata. Programs of the copy already holds "
+                    "the same do-file from an earlier start, and proposed.do is a "
+                    "copy of it.")
+EXPORT_HELD_OTHER = ("The do-file passed Stata. Programs of the copy holds another "
+                     "do-file with this name from an earlier start, so the new "
+                     "do-file stays in Work, and proposed.do is a copy of it.")
+# A date in a do-file (export_do writes the date of the export).
+DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 # The draft reasons of run-index.json.
 NO_PROPOSAL = "no proposal"
 RENDER_FAILED = "the render failed ({name})"
@@ -503,12 +514,24 @@ def _empty_entry(variable: str, reason: str) -> dict[str, Any]:
             "draft_reason": None if automatic else reason}
 
 
+def clear_drafts(folder: Path) -> None:
+    """Remove the .do files of an earlier start from the drafts folder."""
+    if folder.is_dir():
+        for path in folder.glob("*.do"):
+            file_retry.remove(path)
+
+
 def write_drafts(copy: Path, state: section_run.RunState,
                  index: dict[str, dict[str, Any]], results: Path) -> None:
     """The draft of each agent variable with no approval and a proposal:
     <results>/drafts/<variable>.do. A draft that cannot be rendered gets no
-    file and its reason in the index."""
+    file and its reason in the index.
+
+    CHANGED (2026-10-29, evaluation landing): the step first removes the
+    drafts of an earlier start, so a variable that is approved now keeps
+    no old draft."""
     folder = results / DRAFTS
+    clear_drafts(folder)
     inputs = None
     for variable, entry in index.items():
         if entry["kind"] != "agent" or entry["decision"] == "approved":
@@ -564,11 +587,45 @@ def _inside(path: Path, folder: Path) -> bool:
     return path.is_file()
 
 
+def _held_program(candidate: Path, copy: Path) -> Path | None:
+    """The do-file in Programs of the copy whose name stopped the
+    publication of ``candidate`` (export_verify.publish_export publishes
+    no file over a file of the same name). None when there is none."""
+    try:
+        manifest = json.loads((candidate.parent / "export.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    target = manifest.get("programs_path") if isinstance(manifest, dict) else None
+    if not isinstance(target, str) or not target:
+        return None
+    target = Path(target)
+    if not target.parent.is_dir():
+        return None
+    return next((path for path in target.parent.iterdir()
+                 if path.name.casefold() == target.name.casefold() and _inside(path, copy)),
+                None)
+
+
+def _undated(path: Path) -> str:
+    """The text of a do-file with each date as one mark. Two exports of the
+    same approvals on two days differ only in their dates."""
+    return DATE.sub("[date]", path.read_text(encoding="utf-8", errors="replace"))
+
+
 def export(copy: Path, screen: Any, results: Path, *,
            stata_exe: str | None = None) -> tuple[str | None, str]:
     """The export of the approved blocks with no repair, and its copy in
     <results>/proposed.do. It gives (the file name or None, the export
-    status in words)."""
+    status in words).
+
+    CHANGED (2026-10-29, evaluation landing): the proposed.do of an earlier
+    start goes first, so a failed export leaves no old proposal for the
+    judge. When Stata passes the do-file and the publication stops because
+    Programs of the copy already holds a do-file of that name from an
+    earlier start, proposed.do is that do-file when it is the same (its
+    dates aside), else the new do-file in Work. The export words say so.
+    Before, a second export of a copy gave no proposed.do."""
+    file_retry.remove(results / PROPOSED_FILE)
     before = _export_runs(copy)
     status = export_run.run(copy, screen, stata_exe=stata_exe, repair=False)
     if status == INTERRUPTED:
@@ -588,6 +645,15 @@ def export(copy: Path, screen: Any, results: Path, *,
                       and isinstance(item.get("path"), str)
                       and _inside(Path(item["path"]), copy)), None)
     source = published or source
+    checked = next((item.get("status") for item in reversed(events)
+                    if item.get("event") == "verification_finished"), None)
+    held = (_held_program(source, copy)
+            if status == 1 and source is not None and checked == "passed" else None)
+    if held is not None:
+        same = _undated(held) == _undated(source)
+        results.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(held if same else source, results / PROPOSED_FILE)
+        return PROPOSED_FILE, EXPORT_HELD_SAME if same else EXPORT_HELD_OTHER
     if status == 1 or source is None:
         line = screen.last_stop or EXPORT_NO_FILE
         return None, (EXPORT_STOPPED.format(line=line) if status == 1 else EXPORT_NO_FILE)
@@ -595,8 +661,6 @@ def export(copy: Path, screen: Any, results: Path, *,
     shutil.copyfile(source, results / PROPOSED_FILE)
     last = next((item["event"] for item in reversed(events)
                  if item.get("event") in EXPORT_WORDS), None)
-    checked = next((item.get("status") for item in reversed(events)
-                    if item.get("event") == "verification_finished"), None)
     if last == "needs_attention" and checked == "unavailable":
         last = "unavailable"
     return PROPOSED_FILE, EXPORT_WORDS.get(last or "", EXPORT_NO_FILE)

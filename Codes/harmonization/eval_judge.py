@@ -35,8 +35,8 @@ The batch starts each command of this module as a child process:
 The judge reads no data row. The facts of a raw variable are its label and
 its value labels from the metadata of the assembled dataset of the copy, and
 the question text of the saved finds of the copy. A line of a coding that
-fixes records by their ID is left out of the request, and a path in a coding
-reads "<path>".
+picks single records, by their ID, by the parts of their key or by their row
+number, is left out of the request, and a path in a coding reads "<path>".
 """
 from __future__ import annotations
 
@@ -95,6 +95,8 @@ INDEX_FILE = "run-index.json"
 DRAFTS = "drafts"
 SUMMARY_FILE = "summary.md"
 LESSONS_FILE = "lessons.md"
+# The record of the batch (evaluation_batch.BATCH_FILE).
+BATCH_FILE = "batch.json"
 
 # The statuses of check.json, compare.json and judge.json.
 KEY_FOUND = "key found"
@@ -141,7 +143,7 @@ FOR_TEAM = "team"
 # The words that a person or the model reads. They name no person and no
 # value.
 NO_CODE = "no code: the variable stays missing"
-FIX_LINE = "[a line that fixes records by their ID, left out]"
+FIX_LINE = "[a line that fixes single records, left out]"
 PATH_WORD = "<path>"
 NO_ANSWER = "The judge gave no valid answer."
 REPAIR_ASK = "Answer with one call of give_verdict."
@@ -278,6 +280,11 @@ class Block:
     code: list[str]
     lines: tuple[int, int] | None = None
 
+    @property
+    def form(self) -> list[str]:
+        """The code in the form that the compare reads (same_form)."""
+        return [same_form(line) for line in self.code]
+
 
 def code_lines(text: str) -> list[str]:
     """The code of a piece of a do-file: no comment line, no inline comment,
@@ -285,12 +292,49 @@ def code_lines(text: str) -> list[str]:
     return [" ".join(line.code.split()) for line in compare_logic.logical_lines(text)]
 
 
+# The operators and the comma whose spaces do not count in the compare. The
+# operators of two signs come first, so "==" stays one operator.
+OPERATOR = re.compile(r"\s*(==|!=|~=|<=|>=|[=<>+\-*/&|,])\s*")
+STRING = re.compile(r'"[^"\n]*"')
+
+
+def same_form(line: str) -> str:
+    """A code line with no space around an operator or a comma. The text
+    inside quotes stays as it is.
+
+    Added (2026-10-29, evaluation landing). "gen x = y" and "gen x=y" are
+    the same code, and before this they got the mark different and a paid
+    request of the judge."""
+    parts, start = [], 0
+    for match in STRING.finditer(line):
+        parts.append(OPERATOR.sub(r"\1", line[start:match.start()]))
+        parts.append(match.group(0))
+        start = match.end()
+    parts.append(OPERATOR.sub(r"\1", line[start:]))
+    return "".join(parts)
+
+
+# A tag line with a // comment or a run of dashes after the tag, such as
+# "*<_wave_> // the wave" or "*</_wave_> -----". compare_logic reads a tag
+# only when no text comes after it.
+TAG_TAIL = re.compile(r"^(\s*\*</?_" + compare_logic.NAME + r"_>)\s*(?://|-{2,}).*$")
+
+
 def blocks_of(text: str) -> dict[str, Block]:
     """One block for each ``*<_name_>`` tag of a do-file. A name with two
-    parts gets the text of both."""
+    parts gets the text of both.
+
+    CHANGED (2026-10-29, evaluation landing): the cut reads a tag line with
+    a // comment or a run of dashes after the tag (TAG_TAIL) as a tag. The
+    block keeps the tag line as it is. Before, such a team block was lost,
+    and the variable got the mark "proposal only" and a paid request in
+    which the team side had no code. Other text after a tag, such as
+    "* a note", still hides the tag. compare_logic stays as it is, because
+    harmonize-compare also reads it."""
     rows = text.splitlines()
+    cut = "\n".join(TAG_TAIL.sub(r"\1", row) for row in rows)
     found: dict[str, Block] = {}
-    for name, spans in compare_logic.cut_blocks(text).items():
+    for name, spans in compare_logic.cut_blocks(cut).items():
         body = "\n".join(row for start, end in spans for row in rows[start - 1:end])
         found[name] = Block(text=body, code=code_lines(body),
                             lines=(spans[0][0], spans[-1][1]))
@@ -344,10 +388,15 @@ def read_index(path: Path) -> dict[str, dict[str, Any]] | None:
 
 
 def _draft(folder: Path, variable: str, entry: Mapping[str, Any]) -> Block | None:
-    """The draft block of a variable from <results>/drafts, or None."""
+    """The draft block of a variable from <results>/drafts, or None.
+
+    CHANGED (2026-10-29, evaluation landing): only the file that
+    run-index.json names counts. The read of <variable>.do with no name in
+    the index is gone, because a draft of an earlier start can have that
+    name."""
     name = entry.get("draft")
     if not isinstance(name, str) or not name or Path(name).name != name:
-        name = f"{variable}.do"
+        return None
     path = folder / name
     if not path.is_file():
         return None
@@ -369,6 +418,9 @@ class Entry:
     source: str
     team: Block | None
     proposal: Block | None
+    # The parts of the household and person keys of both do-files
+    # (key_parts). shown() leaves out a line that picks one record by them.
+    keys: tuple[frozenset[str], ...] = ()
 
     def record(self) -> dict[str, Any]:
         return {"variable": self.variable, "kind": self.kind, "mark": self.mark,
@@ -378,10 +430,11 @@ class Entry:
 
     @property
     def sha256(self) -> str:
-        """The fingerprint of what the judge reads of this variable."""
+        """The fingerprint of what the judge reads of this variable. A change
+        of the spaces around an operator does not change it."""
         text = json.dumps([self.mark, self.source,
-                           self.team.code if self.team else None,
-                           self.proposal.code if self.proposal else None])
+                           self.team.form if self.team else None,
+                           self.proposal.form if self.proposal else None])
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -392,6 +445,7 @@ def compare(team_text: str, proposed_text: str, index: Mapping[str, Mapping[str,
     name that neither lists is no GLD variable of the template."""
     team = blocks_of(team_text)
     proposed = blocks_of(proposed_text)
+    keys = tuple(dict.fromkeys([*key_parts(team_text), *key_parts(proposed_text)]))
     names = list(dict.fromkeys([*proposed, *index]))
     entries = []
     for variable in names:
@@ -408,7 +462,7 @@ def compare(team_text: str, proposed_text: str, index: Mapping[str, Mapping[str,
         if theirs is not None and not theirs.code:
             theirs = None
         if block is not None and theirs is not None:
-            mark = SAME if block.code == theirs.code else DIFFERENT
+            mark = SAME if block.form == theirs.form else DIFFERENT
         elif block is not None:
             mark = PROPOSAL_ONLY
         elif kind == AGENT_KIND:
@@ -417,7 +471,7 @@ def compare(team_text: str, proposed_text: str, index: Mapping[str, Mapping[str,
             mark = TEAM_ONLY
         else:
             continue
-        entries.append(Entry(variable, kind, mark, source, theirs, block))
+        entries.append(Entry(variable, kind, mark, source, theirs, block, keys))
     return entries
 
 
@@ -447,34 +501,130 @@ FILE_END = re.compile(r"\.(?:dta|do|ado|csv|txt|xlsx?|sav|log|smcl|dct|json|zip|
                       r"|docx?)\s*$", re.IGNORECASE)
 PATH_START = re.compile(r"^\s*(?:[A-Za-z]:|[/\\~]|\.\.?[/\\])")
 COMPARED_TO = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)\s*==\s*("[^"]*"|-?\d+(?:\.\d+)?)')
+# A name compared with a literal (==, != or ~=), in either order.
+LITERAL = r'"[^"\n]*"|-?\d+(?:\.\d+)?'
+NAME_THEN_LITERAL = re.compile(r"(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*(?:==|!=|~=)\s*("
+                               + LITERAL + r")")
+LITERAL_THEN_NAME = re.compile(r"(" + LITERAL + r")\s*(?:==|!=|~=)\s*([A-Za-z_][A-Za-z0-9_]*)")
+# A name that equals a literal (==), in either order.
+EQUALS = re.compile(r"(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*==\s*(?:" + LITERAL + r")")
+EQUALS_BACK = re.compile(r"(?:" + LITERAL + r")\s*==\s*([A-Za-z_][A-Za-z0-9_]*)")
+# A key name that ID_LIKE misses: Hhold_key, IDSAM, hhnum, num_hh, ea_code.
+KEY_NAME = re.compile(r"key|^id|id$|^hh|_hh($|_)|(^|_)ea($|_)")
+# The in qualifier with a row number or a range of rows: "in 12", "in 5/9",
+# "in 7/l", at the end of the command or before its options.
+IN_ROWS = re.compile(r"(?<![A-Za-z0-9_`'])in\s+-?\d+(?:\s*/\s*(?:-?\d+|[fFlL]))?\s*(?:,|$)")
 
 
 def _path_like(text: str) -> bool:
     return bool("\\" in text or PATH_START.match(text) or FILE_END.search(text))
 
 
+def _key_name(name: str) -> bool:
+    name = name.casefold()
+    return bool(compare_inventory.ID_LIKE.search(name) or KEY_NAME.search(name))
+
+
+def _key_value(value: str) -> bool:
+    """True for a literal that a key name can hold: 4 or more characters
+    with a digit."""
+    text = value.strip().strip('"')
+    return len(text) >= 4 and any(char.isdigit() for char in text)
+
+
 def _fixes_records(line: str) -> bool:
     """True for a line that names a record by its ID: an identifier (the
     rule of compare_inventory.ID_LIKE) compared with a value of 4 or more
-    characters."""
+    characters.
+
+    CHANGED (2026-10-29, evaluation landing): also a key name (_key_name)
+    compared (==, != or ~=) with a literal of 4 or more characters that
+    holds a digit, also inside inlist(), and a line that names rows with the
+    in qualifier. The judge checker found real key names that ID_LIKE
+    misses, such as a name that ends in "_key" or starts with "hh", and
+    team lines that set the serial of one household by its row number. The
+    name must look like a key: on the real team do-files, a rule on a
+    literal of 6 or more characters alone also hid 923 lines of region
+    codes, missing codes and industry codes."""
+    if IN_ROWS.search(QUOTED.sub('""', line)):
+        return True
     for name, value in COMPARED_TO.findall(line):
         if compare_inventory.ID_LIKE.search(name.casefold()) and len(value.strip('"')) >= 4:
             return True
     for name, values in compare_logic.INLIST.findall(line):
+        items = [item.strip() for item in values.split(",")]
         if compare_inventory.ID_LIKE.search(name.casefold()) and any(
-                len(item.strip().strip('"')) >= 4 for item in values.split(",")):
+                len(item.strip('"')) >= 4 for item in items):
             return True
-    return False
+        if _key_name(name) and any(_key_value(item) for item in items):
+            return True
+    pairs = NAME_THEN_LITERAL.findall(line) + [
+        (name, value) for value, name in LITERAL_THEN_NAME.findall(line)]
+    return any(_key_name(name) and _key_value(value) for name, value in pairs)
 
 
-def shown(block: Block | None) -> str:
+def key_parts(text: str) -> tuple[frozenset[str], ...]:
+    """The raw names that make hhid and pid in a do-file: one set for each,
+    or one set when the two are equal.
+
+    Added (2026-10-29, evaluation landing). A helper such as hh_str in
+    "gen hhid = psu_str + hh_str" counts as the names that make it, from the
+    first line that creates it. A name that comes back to itself, as in
+    "rename hhid hh_raw" and "gen hhid = hh_raw", adds no part. A replace
+    line adds parts only to a name
+    that its create line made empty, as in "gen hhid = ." and then "replace
+    hhid = ...". The judge checker found a team line that picks one
+    household by two short codes, "if grappe == <n> & menage == <n>", where
+    hhid is made of grappe and menage."""
+    makes: dict[str, list[str]] = {}
+    for line in compare_logic.logical_lines(text):
+        parsed = compare_logic.parse_line(line)
+        for name in parsed.creates:
+            makes.setdefault(name, list(parsed.values))
+        for name in parsed.assigns:
+            if name in makes and not makes[name]:
+                makes[name] = [value for value in parsed.values if value != name]
+
+    def raw(name: str, seen: set[str]) -> set[str]:
+        if name in seen or name not in makes:
+            return {name}
+        seen.add(name)
+        found: set[str] = set()
+        for part in makes[name]:
+            found |= raw(part, seen)
+        return found
+
+    sets = []
+    for variable in sorted(compare_logic.ID_BLOCKS):
+        if variable in makes:
+            parts = frozenset(raw(variable, set()) - {variable})
+            if parts and parts not in sets:
+                sets.append(parts)
+    return tuple(sets)
+
+
+def _picks_one_record(line: str, keys: Sequence[frozenset[str]]) -> bool:
+    """True for a line that sets each part of a key (key_parts) equal to a
+    literal, also inside inlist()."""
+    if not keys:
+        return False
+    plain = QUOTED.sub('""', line)
+    equal = set(EQUALS.findall(line)) | set(EQUALS_BACK.findall(line))
+    equal |= {name for name, _ in compare_logic.INLIST.findall(plain)}
+    return any(parts <= equal for parts in keys)
+
+
+def shown(block: Block | None, keys: Sequence[frozenset[str]] = ()) -> str:
     """A coding as the judge sees it: the code with no comment, a line that
-    fixes records by their ID left out, and each path as <path>."""
+    fixes single records left out, and each path as <path>.
+
+    CHANGED (2026-10-29, evaluation landing): also a line that sets every
+    part of the household or person key (``keys``) equal to a literal."""
     if block is None or not block.code:
         return NO_CODE
     lines = []
     for line in block.code:
-        if _fixes_records(line):
+        if _fixes_records(line) or _picks_one_record(line, keys):
             lines.append(FIX_LINE)
             continue
         lines.append(QUOTED.sub(lambda match: f'"{PATH_WORD}"' if _path_like(match.group(1))
@@ -636,7 +786,7 @@ def opening(survey: str, entry: Entry, definition: Mapping[str, Any],
     return {"message_type": TASK, "survey": survey, "variable": entry.variable,
             "request_limit": REQUESTS_PER_VARIABLE,
             "gld_definition": dict(definition), "raw_variables": list(facts),
-            "coding_a": shown(first), "coding_b": shown(second)}
+            "coding_a": shown(first, entry.keys), "coding_b": shown(second, entry.keys)}
 
 
 # ---------------------------------------------------------------------------
@@ -1049,16 +1199,41 @@ def write_review(results: Path, survey: str, entries: Sequence[Entry],
 # ---------------------------------------------------------------------------
 
 
+def batch_stops(batch: Path) -> dict[str, str]:
+    """The stop of each survey of batch.json, in words: the stop reason, or
+    "not judged yet" for a survey with no stop. {} with no batch.json."""
+    record = read_json(batch / BATCH_FILE)
+    surveys = record.get("surveys") if isinstance(record, Mapping) else None
+    found: dict[str, str] = {}
+    for entry in surveys if isinstance(surveys, list) else []:
+        if not isinstance(entry, Mapping) or not isinstance(entry.get("survey"), str):
+            continue
+        stop = entry.get("stop")
+        found[entry["survey"]] = (str(stop) if stop else
+                                  "judged" if entry.get("state") == "judged" else NOT_JUDGED)
+    return found
+
+
 def run_summary(batch: Path) -> int:
-    """summary.md and lessons.md of a batch folder, from results/<SURVEY>."""
+    """summary.md and lessons.md of a batch folder, from results/<SURVEY>.
+
+    CHANGED (2026-10-29, evaluation landing): a survey of batch.json with no
+    compare and no judge gets its row too, with its stop in the Status
+    column. Before, a survey that stopped at prep or at the run had no
+    row. SIMPLE.md asks for one row for each survey."""
     folder = batch / "results"
     rows: list[list[Any]] = []
     lessons: dict[str, dict[str, dict[str, list[Any]]]] = {}
-    for survey in sorted(folder.iterdir() if folder.is_dir() else [],
-                         key=lambda path: path.name):
+    stops = batch_stops(batch)
+    found = {path.name: path for path in (folder.iterdir() if folder.is_dir() else [])
+             if path.is_dir()}
+    for name in sorted(set(found) | set(stops)):
+        survey = found.get(name) or folder / name
         judge = read_json(survey / JUDGE_FILE)
         compared = read_json(survey / COMPARE_FILE)
         if not isinstance(judge, Mapping) and not isinstance(compared, Mapping):
+            if name in stops:
+                rows.append([name, 0, *(0 for _ in COLUMNS), 0, stops[name]])
             continue
         judge = judge if isinstance(judge, Mapping) else {}
         compared = compared if isinstance(compared, Mapping) else {}
@@ -1083,7 +1258,8 @@ def run_summary(batch: Path) -> int:
     lines = ["# Evaluation summary", "",
              "One row for each survey. Compared counts the agent variables of the compare. "
              "The verdict columns count the verdicts so far, so a survey that stopped at the "
-             "request limit has fewer verdicts than variables.", "",
+             "request limit has fewer verdicts than variables. A survey that stopped before "
+             "the judge has its stop in the Status column.", "",
              "| " + " | ".join(heads) + " |",
              "|---|" + "---:|" * (len(heads) - 2) + "---|"]
     for row in rows:

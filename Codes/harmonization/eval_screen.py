@@ -76,6 +76,11 @@ CARD = re.compile(r"(?P<name>[A-Za-z][A-Za-z0-9_]*(?: [a-z]+)*) [>▶►] ")
 # GATEWAY_STOP_NO_STEP).
 GATEWAY = re.compile(r".*the gateway gave .+\. Run the command again to "
                      r"retry it\.")
+# The count line at the end of the run (survey_run.summary_line, with the
+# counts of section_run.counts_text). It is a flag line when a variable is
+# open, but it names no cause, so it is never the stop line.
+SUMMARY = re.compile(r".+: \d+ approved(?: \(\d+ stale\))?(?:, \d+ set to missing)?, "
+                     r"\d+ skipped, \d+ unresolved, \d+ open\b.*")
 
 
 def pattern(template: str) -> re.Pattern[str]:
@@ -122,16 +127,32 @@ class AnswerScreen(plan_page.Screen):
         self._refused: str | None = None
         self._card: str | None = None
         self._asks = 0
+        # The whole text of a flag line that mark_wrapped folds.
+        self._whole_line: str | None = None
+
+    def mark_wrapped(self, kind: str, text: str, **options: Any) -> None:
+        """plan_page.Screen.mark_wrapped. The stop line keeps the whole
+        text, and not only the first piece of the fold."""
+        self._whole_line = " ".join(str(text).split())
+        try:
+            super().mark_wrapped(kind, text, **options)
+        finally:
+            self._whole_line = None
 
     def mark(self, kind: str, text: str, detail: str | None = None, *,
              whole: bool = False, indent: int = 2) -> None:
         """The mark line of plan_page.Screen. A fail line after "a" at a
         card is a refusal of the approval, and a done line is the
-        approval."""
-        if kind in ("flag", "fail"):
-            self.last_stop = str(text)
-            if GATEWAY.fullmatch(str(text)):
-                self.gateway = str(text)
+        approval.
+
+        CHANGED (2026-10-29, evaluation landing): the count line of the run
+        is never the stop line, so the stop line of eval.json names the
+        cause of a pause or an error. The check of the propose step found
+        that it named the count line."""
+        if kind in ("flag", "fail") and not SUMMARY.fullmatch(str(text)):
+            self.last_stop = self._whole_line or str(text)
+            if GATEWAY.fullmatch(self.last_stop):
+                self.gateway = self.last_stop
         if self._waiting is not None and kind == "fail":
             self._refused, self._waiting = self._waiting, None
         elif self._waiting is not None and kind == "done":

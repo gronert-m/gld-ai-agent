@@ -308,6 +308,21 @@ class TheAnswerScreenTests(unittest.TestCase):
         self.assertFalse(self.screen.styled)
         self.assertFalse(self.screen.reads_terminal)
 
+    def test_the_count_line_is_never_the_stop_line(self):
+        """Added (2026-10-29, evaluation landing)."""
+        cause = ("The run stopped at an invented point, and this line is long "
+                 "enough to fold on the plain screen of the evaluation run.")
+        self.screen.mark_wrapped("flag", cause)
+        # (W) A folded flag line is the stop line as a whole.
+        self.assertEqual(cause, self.screen.last_stop)
+        count = ("TST_2024_LFS: 4 approved, 1 skipped, 0 unresolved, 2 open, "
+                 "18 deferred by the plan")
+        self.screen.mark("flag", count, whole=True)
+        # (C) The count line of the run does not replace the cause.
+        self.assertEqual(cause, self.screen.last_stop)
+        self.screen.mark("fail", "An invented fault.", whole=True)
+        self.assertEqual("An invented fault.", self.screen.last_stop)
+
 
 # ---------------------------------------------------------------------------
 # the end review switch of survey_run
@@ -475,6 +490,8 @@ class TheFitCheckTests(unittest.TestCase):
         self.adapters = MapAdapters()
         self.step = doc_map_step.Step(backend=lambda: "wb_gateway",
                                       adapter=self.adapters)
+        # What the recorder of the run shows on its screen, if anything.
+        self.during_run = None
 
     def evaluate(self, left: int) -> tuple[int, dict]:
         def before_finds(*_args, **_kwargs):
@@ -483,6 +500,8 @@ class TheFitCheckTests(unittest.TestCase):
         def run(*_args, **options):
             self.calls.append("run")
             self.options = options
+            if self.during_run is not None:
+                self.during_run(options["screen"])
             return self.status
 
         results = self.case.root / "results" / SURVEY
@@ -543,6 +562,28 @@ class TheFitCheckTests(unittest.TestCase):
         self.assertEqual((eval_run.INTERRUPTED, "interrupted"),
                          (code, record["stop"]["kind"]))
         self.assertIsNone(record["proposed_do"])
+
+    def test_the_stop_line_names_the_cause_and_not_the_count_line(self):
+        """Added (2026-10-29, evaluation landing). The check of the propose
+        step found the count line of the run in the stop line of a pause."""
+        question = "What should the invented agent change? "
+
+        def pause(screen):
+            screen.answer(question)
+            survey_run.summary_line(screen, self.case.survey, section_run.RunState())
+
+        self.during_run = pause
+        code, record = self.evaluate(self.need())
+        # (C) The stop line is the flag line of the cause.
+        self.assertEqual((eval_run.STOPPED, "pause"), (code, record["stop"]["kind"]))
+        self.assertEqual(eval_screen.UNKNOWN_LINE.format(prompt=question.strip()),
+                         record["stop"]["line"])
+        self.assertEqual([question], record["unknown_prompts"])
+        # (W) With only the count line, the stop line is still no count line.
+        self.during_run = lambda screen: survey_run.summary_line(
+            screen, self.case.survey, section_run.RunState())
+        code, record = self.evaluate(self.need())
+        self.assertNotIn(" approved, ", record["stop"]["line"])
 
     def test_a_fault_of_the_export_keeps_the_exit_of_the_run(self):
         self.status = 0
@@ -685,6 +726,79 @@ class TheScriptedRunTests(ScriptedRun):
         self.assertEqual("urban.do", index["urban"]["draft"])
         self.assertEqual(self.draft("urban"), (again / eval_run.DRAFTS / "urban.do")
                          .read_text(encoding="utf-8"))
+
+    def test_a_draft_of_an_earlier_start_does_not_stay(self):
+        """Added (2026-10-29, evaluation landing)."""
+        again = self.root / "results-stale"
+        drafts = again / eval_run.DRAFTS
+        drafts.mkdir(parents=True)
+        for name in ("age.do", "zz_old.do"):
+            (drafts / name).write_text("*<_age_>\n\tgen age = 1\n*</_age_>\n",
+                                       encoding="utf-8")
+        (drafts / "notes.txt").write_text("An invented note.", encoding="utf-8")
+        index = eval_run.build_index(self.copy, None, again)
+        # (C) The approved age keeps no old draft, and the other old draft goes.
+        self.assertEqual(("approved", None), (index["age"]["decision"],
+                                              index["age"]["draft"]))
+        self.assertFalse((drafts / "age.do").exists())
+        self.assertFalse((drafts / "zz_old.do").exists())
+        # (W) The draft of this start is there, and a file that is no draft stays.
+        self.assertEqual("urban.do", index["urban"]["draft"])
+        self.assertEqual(self.draft("urban"), (drafts / "urban.do").read_text(encoding="utf-8"))
+        self.assertTrue((drafts / "notes.txt").is_file())
+
+    def second_export(self, results: Path) -> tuple:
+        screen = eval_screen.AnswerScreen(say=[].append)
+        with mock.patch("builtins.input", side_effect=no_input):
+            found = eval_run.export(self.copy, screen, results)
+        newest = sorted(eval_run._export_runs(self.copy))[-1]
+        events = eval_run._events(eval_run.question_index.harmonization_folder(self.copy)
+                                  / "full-test-run" / newest)
+        candidate = next(Path(item["candidate"]) for item in events
+                         if item.get("event") == "draft_created")
+        return found, candidate
+
+    def test_a_second_export_of_the_copy_gives_proposed_do(self):
+        """Added (2026-10-29, evaluation landing). The first export of the run
+        published the do-file into Programs of the copy, so the publication
+        of a second export stops."""
+        if self.record["export"] != eval_run.EXPORT_WORDS["published"]:
+            self.skipTest("Stata did not run here, so the export published nothing.")
+        held = [path for path in self.copy.rglob("*.do") if path.parent.name == "Programs"]
+        self.assertEqual(1, len(held), held)
+        held = held[0]
+        results = self.root / "results-second"
+        results.mkdir()
+        (results / eval_run.PROPOSED_FILE).write_text("* An old proposal.\n", encoding="utf-8")
+        found, candidate = self.second_export(results)
+        # (W) The same do-file: proposed.do is the do-file in Programs.
+        self.assertEqual((eval_run.PROPOSED_FILE, eval_run.EXPORT_HELD_SAME), found)
+        self.assertEqual(held.read_bytes(), (results / eval_run.PROPOSED_FILE).read_bytes())
+        # (C) Programs holds another do-file of that name: proposed.do is the
+        # new do-file in Work.
+        original = held.read_bytes()
+        try:
+            held.write_bytes(original + b"* An invented line of an earlier start.\n")
+            found, candidate = self.second_export(results)
+        finally:
+            held.write_bytes(original)
+        self.assertEqual((eval_run.PROPOSED_FILE, eval_run.EXPORT_HELD_OTHER), found)
+        self.assertEqual(candidate.read_bytes(),
+                         (results / eval_run.PROPOSED_FILE).read_bytes())
+        self.assertNotIn(b"An invented line", (results / eval_run.PROPOSED_FILE).read_bytes())
+
+    def test_a_stopped_export_leaves_no_old_proposed_do(self):
+        """Added (2026-10-29, evaluation landing)."""
+        results = self.root / "results-stopped"
+        results.mkdir()
+        (results / eval_run.PROPOSED_FILE).write_text("* An old proposal.\n", encoding="utf-8")
+        screen = eval_screen.AnswerScreen(say=[].append)
+        with mock.patch.object(export_do, "export_survey",
+                               side_effect=export_do.ExportError("An invented stop.")):
+            found = eval_run.export(self.copy, screen, results)
+        # (C) No do-file, and the old proposed.do is gone.
+        self.assertIsNone(found[0])
+        self.assertFalse((results / eval_run.PROPOSED_FILE).exists())
 
     def test_the_second_look_still_runs(self):
         self.assertTrue(self.script.kinds_of(sl.LENS_TASK))

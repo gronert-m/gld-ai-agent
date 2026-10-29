@@ -16,6 +16,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -27,10 +28,12 @@ for _folder in (HERE, HERE.parent):
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
+import eval_judge  # noqa: E402
 import evaluation_batch as batch_module  # noqa: E402
 import harmonize  # noqa: E402
 import progress  # noqa: E402  (Codes/readiness, through evaluation_batch)
 import question_index  # noqa: E402  (Codes/questionnaire_index)
+import test_eval_judge as judge_fixtures  # noqa: E402
 
 SURVEY_A = "GEO_2023_LFS"
 SURVEY_B = "ARM_2019_LFS"
@@ -193,7 +196,7 @@ class _Batch(unittest.TestCase):
             "\n".join(str(survey) for survey in surveys) + "\n",
             encoding="utf-8")
 
-    def run_batch(self, *, answers=("yes",), requests=100000):
+    def run_batch(self, *, answers=("yes",), requests=100000, extra=()):
         lines: list[str] = []
         replies = list(answers)
 
@@ -206,7 +209,8 @@ class _Batch(unittest.TestCase):
         with mock.patch.object(batch_module, "settle_sign_in",
                                return_value=None) as sign_in:
             code = batch_module.main(
-                ["--list", str(self.list_file), "--requests", str(requests)],
+                ["--list", str(self.list_file), "--requests", str(requests),
+                 *extra],
                 start=self.stages, ask=ask, say=lines.append)
         self.sign_in = sign_in
         return code, lines
@@ -523,6 +527,383 @@ class TestTheRealFolder(_Batch):
         self.assertEqual(0, code)
         self.assertEqual("judged", self.entry(SURVEY_A)["state"])
         self.assertEqual(before, hashes(survey))
+
+
+class TestTheStoppedStages(_Batch):
+    """Added (2026-10-29, evaluation landing). A stage that stopped is not
+    started again by a new start, so the same stop is not paid again. The
+    start with --retry starts it again. A limit stop and Ctrl-C go on."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.survey = make_survey(self.root, SURVEY_A)
+        self.write_list(self.survey)
+
+    def stage_calls(self, script: str) -> list[list[str]]:
+        return [argv for argv, _, _ in self.stages.calls
+                if Path(argv[0]).name == script
+                and not argv[1].startswith("--")]
+
+    def test_a_stopped_prep_is_skipped_and_retry_starts_it_again(self):
+        self.stages.prep_fails.add(SURVEY_A)
+        self.run_batch()
+        self.assertEqual("prep stopped", self.entry(SURVEY_A)["stop"])
+        self.stages.prep_fails.clear()
+        self.stages.calls.clear()
+        # (C) With no --retry: one line, and no stage starts.
+        code, lines = self.run_batch()
+        self.assertEqual(0, code)
+        self.assertIn(f"{SURVEY_A}: skipped. Prep stopped in an earlier start. "
+                      "To start it again, add --retry.", lines)
+        self.assertEqual([], self.stages.names())
+        self.assertIn(batch_module.NOTHING_OPEN, lines)
+        self.assertEqual("prep stopped", self.entry(SURVEY_A)["stop"])
+        # (W) --retry starts prep again, and the survey goes to its end.
+        code, lines = self.run_batch(extra=("--retry",))
+        self.assertEqual(0, code)
+        self.assertEqual(1, len(self.stage_calls("run_harmonization_prep.py")))
+        self.assertEqual(("judged", None), (self.entry(SURVEY_A)["state"],
+                                            self.entry(SURVEY_A)["stop"]))
+
+    def test_a_failed_or_refused_run_and_a_stopped_judge_are_skipped(self):
+        failed_run = {"decisions": {"approved": 0, "skipped": 3}}
+        cases = (
+            ("run stopped", "The run stopped", "eval_run.py",
+             lambda code: self.stages.run_code.__setitem__(SURVEY_A, code), 1),
+            ("run refused", "The run did not start", "eval_run.py",
+             lambda code: self.stages.run_code.__setitem__(SURVEY_A, code), 4),
+            ("judge stopped", "The judge stopped", "eval_judge.py",
+             lambda code: self.stages.judge_code.__setitem__(SURVEY_A, code), 1),
+            ("run failed", "The run failed", "eval_run.py",
+             lambda code: self.stages.eval_record.__setitem__(
+                 SURVEY_A, failed_run if code else {}), 1),
+        )
+        for reason, words, script, set_code, code_value in cases:
+            with self.subTest(reason=reason):
+                (self.folder / "batch.json").unlink(missing_ok=True)
+                self.stages.run_index[SURVEY_A] = [
+                    {"variable": "age", "kind": "agent", "draft": None}]
+                set_code(code_value)
+                self.run_batch()
+                self.assertEqual(reason, self.entry(SURVEY_A)["stop"])
+                set_code(0)
+                self.stages.calls.clear()
+                # (C) No --retry: the stage does not start again.
+                _, lines = self.run_batch()
+                self.assertEqual([], self.stages.names())
+                self.assertIn(f"{SURVEY_A}: skipped. {words} in an earlier "
+                              "start. To start it again, add --retry.", lines)
+                # (W) --retry starts the stage again.
+                code, _ = self.run_batch(extra=("--retry",))
+                self.assertEqual(0, code)
+                self.assertEqual(1, len(self.stage_calls(script)))
+                self.assertEqual(("judged", None),
+                                 (self.entry(SURVEY_A)["state"],
+                                  self.entry(SURVEY_A)["stop"]))
+                self.stages.calls.clear()
+
+    def test_a_limit_stop_and_ctrl_c_go_on_with_no_retry(self):
+        for name, codes, script, first in (
+                ("the judge limit", self.stages.judge_code, "eval_judge.py", 3),
+                ("Ctrl-C in the run", self.stages.run_code, "eval_run.py", 130)):
+            with self.subTest(stop=name):
+                (self.folder / "batch.json").unlink(missing_ok=True)
+                codes[SURVEY_A] = first
+                code, _ = self.run_batch()
+                self.assertEqual(first, code)
+                self.assertNotIn(self.entry(SURVEY_A)["stop"],
+                                 batch_module.STAGE_STOPS)
+                codes[SURVEY_A] = 0
+                self.stages.calls.clear()
+                # (W) The next start goes on at the same stage.
+                code, _ = self.run_batch()
+                self.assertEqual(0, code)
+                self.assertEqual(1, len(self.stage_calls(script)))
+                self.assertEqual("judged", self.entry(SURVEY_A)["state"])
+
+    def test_a_dry_run_keeps_the_stop(self):
+        self.stages.prep_fails.add(SURVEY_A)
+        self.run_batch()
+        self.stages.prep_fails.clear()
+        # Enter at the yes of a start with --retry.
+        _, lines = self.run_batch(answers=("",), extra=("--retry",))
+        self.assertIn(batch_module.DRY_RUN, lines)
+        # (C) The stop stays, so the next start with no --retry skips it.
+        self.assertEqual("prep stopped", self.entry(SURVEY_A)["stop"])
+        self.stages.calls.clear()
+        self.run_batch()
+        self.assertEqual([], self.stages.names())
+
+
+class TestTheStageArguments(_Batch):
+    """Added (2026-10-29, evaluation landing): the gaps that the batch
+    checker found."""
+
+    def test_the_judge_gets_the_copy_and_the_real_survey_folder(self):
+        survey = make_survey(self.root, SURVEY_A)
+        self.write_list(survey)
+        self.run_batch()
+        argv = next(argv for argv, _, _ in self.stages.calls
+                    if Path(argv[0]).name == "eval_judge.py"
+                    and not argv[1].startswith("--"))
+        copy = self.folder / "copies" / SURVEY_A
+        results = self.folder / "results" / SURVEY_A
+        # (C) --survey is the real survey folder, and the first argument is
+        # the copy. The real judge gives exit 4 on a copy as --survey.
+        self.assertEqual([str(batch_module.JUDGE_SCRIPT), str(copy), "--survey",
+                          str(survey), "--results", str(results),
+                          "--requests-left", argv[-1]], argv)
+
+    def test_a_run_exit_4_stops_the_survey_and_is_not_proposed(self):
+        survey = make_survey(self.root, SURVEY_A)
+        self.write_list(survey)
+        self.stages.run_code[SURVEY_A] = 4
+        line = "Prep did not assemble the dataset, so the agents cannot run."
+        self.stages.eval_record[SURVEY_A] = {
+            "requests": {"doc_map": {"used": 0}, "run": {"used": 0}},
+            "stop": {"kind": "refused", "line": line}}
+        code, lines = self.run_batch()
+        self.assertEqual(0, code)
+        # (C) The state stays before "proposed", and the judge does not start.
+        self.assertEqual(("prep done", "run refused"),
+                         (self.entry(SURVEY_A)["state"],
+                          self.entry(SURVEY_A)["stop"]))
+        self.assertNotIn(f"eval_judge.py {SURVEY_A}", self.stages.names())
+        self.assertIn(f"{SURVEY_A}: the run did not start. {line}", lines)
+        self.assertEqual(0, self.entry(SURVEY_A)["stages"]["propose"]["used"])
+
+
+class TestTheFreshFileRule(_Batch):
+    """Added (2026-10-29, evaluation landing). The batch reads a record of a
+    stage only when the stage wrote it, by the file time."""
+
+    def test_a_file_that_the_stage_did_not_write_gives_nothing(self):
+        path = self.root / "eval.json"
+        path.write_text(json.dumps({"exit": 0}), encoding="utf-8")
+        before = batch_module.file_time(path)
+        # (C) The same file time: the stage did not write the file.
+        self.assertIsNone(batch_module.fresh_json(path, before))
+        self.assertIsNone(batch_module.fresh_json(self.root / "none.json",
+                                                  None))
+        # (W) A new file time: the stage wrote it.
+        os.utime(path, ns=(before, before + 10 ** 9))
+        self.assertEqual({"exit": 0}, batch_module.fresh_json(path, before))
+        new = self.root / "judge.json"
+        new.write_text(json.dumps({"status": "done"}), encoding="utf-8")
+        self.assertEqual({"status": "done"}, batch_module.fresh_json(new, None))
+
+    def test_an_old_eval_json_is_not_the_count_of_this_start(self):
+        survey = make_survey(self.root, SURVEY_A)
+        self.write_list(survey)
+        results = self.folder / "results" / SURVEY_A
+        results.mkdir(parents=True)
+        (results / "eval.json").write_text(json.dumps({
+            "requests": {"doc_map": {"used": 7}, "run": {"used": 40}},
+            "decisions": {"approved": 2}}), encoding="utf-8")
+        self.run_batch()
+        # (C) The run wrote no eval.json in this start, so the batch counts
+        # the whole reservation and not the 47 of the old file.
+        self.assertEqual(718, self.entry(SURVEY_A)["stages"]["propose"]["used"])
+
+
+class TestTheListFile(_Batch):
+    """Added (2026-10-29, evaluation landing): the code page of the list, a
+    folder that does not exist and a list that is all judged."""
+
+    def test_a_list_in_the_windows_code_page_gets_one_line(self):
+        survey = make_survey(self.root / "Encuestas Año", SURVEY_A)
+        text = f"{survey}\n"
+        lines: list[str] = []
+        self.list_file.write_bytes(text.encode("cp1252"))
+        with mock.patch.object(batch_module.locale, "getpreferredencoding",
+                               return_value="cp1252"):
+            # (C) Not UTF-8: one line, and the code page reads the name.
+            self.assertEqual([survey], batch_module.read_list(self.list_file,
+                                                              lines.append))
+            self.assertEqual([batch_module.LIST_CODE_PAGE.format(
+                encoding="cp1252")], lines)
+            code, screen = self.run_batch()
+        self.assertEqual(0, code)
+        self.assertIn(batch_module.LIST_CODE_PAGE.format(encoding="cp1252"),
+                      screen)
+        self.assertEqual("judged", self.entry(SURVEY_A)["state"])
+        # (C) Python in UTF-8 mode names UTF-8, which cannot read the file,
+        # so cp1252 reads it.
+        lines.clear()
+        with mock.patch.object(batch_module.locale, "getpreferredencoding",
+                               return_value="UTF-8"), \
+                mock.patch.object(batch_module.locale, "getencoding",
+                                  return_value="utf-8", create=True):
+            self.assertEqual([survey], batch_module.read_list(self.list_file,
+                                                              lines.append))
+        self.assertEqual([batch_module.LIST_CODE_PAGE.format(encoding="cp1252")],
+                         lines)
+        # (W) UTF-8 with a BOM gives no line.
+        lines.clear()
+        self.list_file.write_bytes(b"\xef\xbb\xbf" + text.encode("utf-8"))
+        self.assertEqual([survey], batch_module.read_list(self.list_file,
+                                                          lines.append))
+        self.assertEqual([], lines)
+
+    def test_a_folder_that_does_not_exist_gets_its_own_line(self):
+        missing = self.root / "NOPE_2020_LFS"
+        plain = self.root / "a plain folder"
+        plain.mkdir()
+        self.write_list(missing, plain, make_survey(self.root, SURVEY_A))
+        code, lines = self.run_batch()
+        self.assertEqual(0, code)
+        # (C) A missing folder gets its own line.
+        self.assertIn(f"{missing}: left out. The folder does not exist.", lines)
+        # (W) A folder that is not a survey keeps its line.
+        self.assertIn(f"{plain}: left out. This is not a GLD survey folder.",
+                      lines)
+        self.assertEqual("judged", self.entry(SURVEY_A)["state"])
+
+    def test_a_list_that_is_all_judged_gives_the_pages_and_the_used_line(self):
+        self.write_list(make_survey(self.root, SURVEY_A))
+        self.run_batch()
+        self.stages.calls.clear()
+        code, lines = self.run_batch(requests=500)
+        self.assertEqual(0, code)
+        self.assertEqual([], self.stages.names())
+        self.assertEqual([
+            batch_module.CHECK_START, f"{SURVEY_A}: judged in an earlier start.",
+            batch_module.ALL_JUDGED, "Used 0 of 500 requests.",
+            f"Summary: {self.folder / 'summary.md'}",
+            f"Lessons: {self.folder / 'lessons.md'}"], lines)
+        # The summary is free, so it runs again when its page is gone.
+        (self.folder / "summary.md").unlink()
+        code, lines = self.run_batch()
+        self.assertEqual(["eval_judge.py --summary"], self.stages.names())
+        self.assertIn(f"Summary: {self.folder / 'summary.md'}", lines)
+        # (C) A survey that is not judged gives the other line.
+        self.stages.calls.clear()
+        self.stages.prep_fails.add(SURVEY_B)
+        self.write_list(self.root / SURVEY_A, make_survey(self.root, SURVEY_B))
+        self.run_batch()
+        _, lines = self.run_batch()
+        self.assertIn(batch_module.NOTHING_OPEN, lines)
+        self.assertNotIn(batch_module.ALL_JUDGED, lines)
+
+
+# The do-files of the test with the real judge. All the names are invented.
+JUDGE_TEAM_DO = """*<_empstat_>
+\tgen byte empstat = q_status
+*</_empstat_>
+*<_urban_>
+\tgen byte urban = q_area
+*</_urban_>
+*<_ocusec_>
+\tgen byte ocusec = q_sector
+*</_ocusec_>
+"""
+JUDGE_PROPOSED_DO = JUDGE_TEAM_DO.replace("q_status", "q_status2").replace(
+    "q_area", "q_area2").replace("q_sector", "q_sector2")
+# The variable whose repair turn gets the Ctrl-C in the first start.
+STOP_VARIABLE = "urban"
+
+
+class StoppingModel(judge_fixtures.Model):
+    """The scripted judge of test_eval_judge. While ``stop`` is True, the
+    repair turn of STOP_VARIABLE gets a Ctrl-C. ``requests`` counts every
+    request that the model answered, over all starts."""
+
+    def __init__(self) -> None:
+        super().__init__(self.answer)
+        self.stop = True
+        self.requests = 0
+
+    def answer(self, opening):
+        if self.stop and opening["variable"] == STOP_VARIABLE:
+            return [[judge_fixtures.BAD_CALL]]
+        return [[judge_fixtures.BAD_CALL], [judge_fixtures.verdict_call()]]
+
+    def factory(self, provider, system, tools, dispatch, *, observer=None):
+        runner = super().factory(provider, system, tools, dispatch,
+                                 observer=observer)
+        turn = runner.run_turn
+
+        def run_turn(text, *, retry_text=None):
+            opening = (runner.record["openings"] or [json.loads(text)])[0]
+            if self.stop and runner.record["openings"] \
+                    and opening["variable"] == STOP_VARIABLE:
+                raise KeyboardInterrupt
+            before = runner.requests
+            try:
+                return turn(text, retry_text=retry_text)
+            finally:
+                self.requests += runner.requests - before
+
+        runner.run_turn = run_turn
+        return runner
+
+
+class RealJudgeStages(FakeStages):
+    """FakeStages with the real judge stage: eval_judge.main in this
+    process, with the scripted model. The fake run writes a proposed.do."""
+
+    def __init__(self, model: StoppingModel) -> None:
+        super().__init__()
+        self.model = model
+
+    def __call__(self, argv, stdin_text, log):
+        script, args = Path(argv[0]).name, [str(part) for part in argv[1:]]
+        if script == "eval_judge.py" and not args[0].startswith("--"):
+            self.calls.append((list(argv), stdin_text, Path(log)))
+            with mock.patch.object(eval_judge, "RUNNER_FACTORY",
+                                   self.model.factory), \
+                    mock.patch.object(eval_judge, "gld_definition",
+                                      judge_fixtures.definition), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                return eval_judge.main(args)
+        code = super().__call__(argv, stdin_text, log)
+        if script == "eval_run.py":
+            results = Path(args[2])
+            (results / "proposed.do").write_text(JUDGE_PROPOSED_DO,
+                                                 encoding="utf-8")
+            (results / "run-index.json").write_text(json.dumps({
+                name: {"variable": name, "kind": "agent",
+                       "decision": "approved", "draft": None}
+                for name in ("empstat", "urban", "ocusec")}), encoding="utf-8")
+        return code
+
+
+class TestTheJudgeCountOverTwoStarts(_Batch):
+    """Added (2026-10-29, evaluation landing). The real judge counts the
+    requests of each start in requests_used, and the batch adds each start
+    once. The judge checker found an undercount on a second start."""
+
+    def test_the_batch_counts_each_request_of_the_judge_once(self):
+        survey = make_survey(self.root, SURVEY_A)
+        gld = survey / f"{SURVEY_A}_V01_M_V01_A_GLD"
+        (gld / "Programs" / f"{gld.name}_ALL.do").write_text(JUDGE_TEAM_DO,
+                                                             encoding="utf-8")
+        self.write_list(survey)
+        model = StoppingModel()
+        self.stages = RealJudgeStages(model)
+        self.stages.eval_record[SURVEY_A] = {
+            "requests": {"doc_map": {"used": 0}, "run": {"used": 10}},
+            "decisions": {"approved": 3, "skipped": 0}}
+        # The first start: empstat uses 2 requests, urban 1, then Ctrl-C.
+        code, lines = self.run_batch()
+        self.assertEqual(130, code)
+        self.assertEqual(3, model.requests)
+        self.assertEqual(3, self.entry(SURVEY_A)["stages"]["judge"]["used"])
+        self.assertIn(f"Used {162 + 10 + 3} of 100000 requests.", lines)
+        # The second start judges urban and ocusec with 2 requests each,
+        # and keeps the verdict of empstat.
+        model.stop = False
+        code, lines = self.run_batch()
+        self.assertEqual(0, code)
+        judge = json.loads((self.folder / "results" / SURVEY_A / "judge.json")
+                           .read_text(encoding="utf-8"))
+        self.assertEqual(7, model.requests)
+        self.assertEqual((4, 7), (judge["requests_used"],
+                                  judge["requests_total"]))
+        # (C) The batch counts 7, the requests of both starts.
+        self.assertEqual(7, self.entry(SURVEY_A)["stages"]["judge"]["used"])
+        self.assertIn("Used 4 of 100000 requests.", lines)
+        self.assertEqual("judged", self.entry(SURVEY_A)["state"])
 
 
 class TestTheStageStart(unittest.TestCase):
