@@ -46,10 +46,13 @@ compared. See archived_data and folder_archives. An archive directly inside
 Data/Original or Data/Stata is not a skipped folder. A folder named archive
 deeper inside Data/Original or Data/Stata is misplaced. It stays skipped and
 counted like any subfolder, and its line tells the person to move the files
-to the Archive of that folder. See skipped_pointer. A file that a person
-waived in the readiness chat was moved into Data/Original/Archive by the
-waiver, and the report names it with the reason from waivers.json. See
-waived_data_files (added 2026-10-15).
+to the Archive of that folder. See skipped_pointer. A data file that a
+person waived in the readiness chat was moved by the waiver into the Archive
+of its own folder, Data/Original/Archive or Data/Stata/Archive, and the
+report names it with the reason from waivers.json. See waived_data_files
+(added 2026-10-15). CHANGED (2026-10-28, stale texts): this paragraph named
+Data/Original/Archive only. A waiver on a file in Data/Stata moves it into
+Data/Stata/Archive since 2026-10-27.
 
 ONE DATASET STORED IN TWO WAYS IS A FINDING. Two .dta files in Data/Stata
 under different names can hold one dataset, for example raw codes in one and
@@ -75,6 +78,10 @@ around it: gate, inventory, routing, output. It never imports pyreadstat.
 
 Usage:
     python3 app/scripts/data_check.py <survey_dir> [--metadata-dir DIR]
+    python3 app/scripts/data_check.py <survey_dir> --copy-counts
+
+--copy-counts prints the two counts of copy_counts as one JSON line and
+writes nothing (added 2026-10-28, for the courtesy check of prep).
 
 Exit codes:
     0  the check ran and wrote its report, whatever it found
@@ -620,8 +627,10 @@ def waived_data_files(metadata_dir: Path, raw_folder: Path) -> list[str]:
     Added 2026-10-15 (data waiver). The owner, 2026-10-15: "the waived data
     file is only in Original... and the waived data file goes to Archive".
     The readiness chat moves a waived file from Data/Original into
-    Data/Original/Archive and records the waiver in waivers.json in the
-    metadata folder. The archive keeps the file out of this check (see
+    Data/Original/Archive, and a waived file from Data/Stata into
+    Data/Stata/Archive, and records the waiver in waivers.json in the
+    metadata folder. CHANGED (2026-10-28, stale texts): this docstring named
+    Data/Original only. The archive keeps the file out of this check (see
     archived_data), so the lines only say why it is there, for example
     "LFS_2019.sav: waived by you on 2026-10-15 and moved to
     Data/Original/Archive: unreadable copy of the Stata file." The line
@@ -2475,6 +2484,13 @@ def copy_counts(survey_dir: Path) -> dict[str, int]:
     (process_stem) do not change the list of files or their names, sizes
     and digests, so they are left out. They are the slow part of the check.
     Nothing is written, and no data value is kept.
+
+    CHANGED (2026-10-28, copy count limit): the courtesy check runs the
+    count in a child process (main with --copy-counts) and stops the child
+    when the time of data-check is used up. Before, the count ran in the
+    process of prep with no time limit, also after a data-check timeout,
+    and on large data it hashes the files of equal size and profiles the
+    .dta files that look alike.
     """
     raw_folder, _harm = infer_folders(survey_dir, need_harmonized=False)
     original_dir = raw_folder / "Data" / "Original"
@@ -3570,6 +3586,15 @@ def main() -> None:
         default=None,
         help="Write outputs here instead of <_A_GLD>/Work/ai_run/metadata",
     )
+    # Added 2026-10-28 (copy count limit): the courtesy check of prep runs
+    # copy_counts in this mode, in a child that it can stop at its time
+    # limit (fresh_checks._copies_here).
+    parser.add_argument(
+        "--copy-counts",
+        action="store_true",
+        help="Print the two counts of two copies of one dataset as one JSON "
+             "line and write nothing",
+    )
     args = parser.parse_args()
 
     # A dataset name outside the console's code page must not end the run.
@@ -3591,6 +3616,18 @@ def main() -> None:
         survey_dir = survey_dir.parent
         print(f"The given folder is the {kind} folder; using its parent "
               f"{survey_dir.name} as the survey folder.")
+    if args.copy_counts:
+        # The counts are the last line on stdout. A fault exits
+        # EXIT_RUN_FAILED with the traceback on stderr, as a run does.
+        try:
+            counts = copy_counts(survey_dir)
+        except Exception:
+            import traceback  # noqa: PLC0415 - only needed on this path
+
+            traceback.print_exc()
+            raise SystemExit(EXIT_RUN_FAILED) from None
+        print(json.dumps(counts))
+        return
     override = args.metadata_dir.resolve() if args.metadata_dir else None
     # CHANGED (2026-10-27, check audit): the *_A_GLD folder is needed only
     # for the default report folder. With --metadata-dir it is optional.

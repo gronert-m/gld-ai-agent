@@ -22,8 +22,11 @@ Five rules shape every line below.
    constraint is a cost saving, never a replacement for validation.
 4. **Never fabricate a passing object.** When the repair cap is exhausted the
    LAST INVALID object is returned. ``classify.py`` then raises
-   ``schema_validation_failed``, whose contract action is ``block_batch``. No
-   code path here builds a dict that would satisfy the validator.
+   ``schema_validation_failed``, whose contract action is
+   ``route_to_human_review``: that file waits for a person, and the other
+   files of the batch go on. No code path here builds a dict that would
+   satisfy the validator. CHANGED (2026-10-28, stale texts): the action was
+   ``block_batch`` before the check audit of 2026-10-27.
 5. **One retry mechanism.** The SDK's own retry loop is turned off with
    ``max_retries=0``; the two bounded loops in :meth:`ModelAdapter.classify`
    (repair, transient) are the only retries in the system.
@@ -83,8 +86,8 @@ PLACEHOLDER_RE = re.compile(r"\{\{[A-Z0-9_]+\}\}")
 
 # The marker returned when the model never produced anything parseable. It
 # fails the schema twice over (additionalProperties:false, plus nine missing
-# required fields), so it reaches the same schema_validation_failed stop and
-# carries the raw text into the audit for diagnosis. It is an honest marker of
+# required fields), so it reaches the same schema_validation_failed route to a
+# person and carries the raw text into the audit for diagnosis. It is an honest marker of
 # failure, not a fabricated pass.
 UNPARSEABLE_KEY = "model_output_unparseable"
 
@@ -250,7 +253,8 @@ class AdapterResult:
 
     ``obj`` is the last object the model produced. When ``valid`` is False it is
     an INVALID object (or the unparseable marker) and is returned deliberately,
-    so the existing schema_validation_failed -> block_batch path fires.
+    so the existing schema_validation_failed -> route_to_human_review path
+    fires for that file.
     """
 
     obj: dict[str, Any]
@@ -376,7 +380,7 @@ def assert_no_sampling_params(request: dict[str, Any]) -> None:
 # afterwards. That ordering matters. The sanitised schema is a generation hint;
 # the frozen schema is the gate. Dropping a rule here cannot weaken the gate,
 # because a reply that breaks the dropped rule still fails validation and still
-# raises schema_validation_failed -> block_batch.
+# raises schema_validation_failed -> route_to_human_review.
 _SCHEMA_DROP_KEYS = frozenset({
     # metadata the decoder has no use for
     "$schema", "$id", "title", "default", "$comment", "examples",
@@ -1167,9 +1171,10 @@ class ModelAdapter:
 
         After the caps are exhausted this returns the LAST INVALID OBJECT. That
         is deliberate: ``classify.py`` then records schema_validation_failed,
-        whose contract action is block_batch, and the stop fires through the
-        existing machinery with no special-casing. Nothing here ever constructs
-        an object that would pass validation.
+        whose contract action is route_to_human_review, and that file goes to
+        a person through the existing machinery with no special-casing. The
+        other files of the batch go on. Nothing here ever constructs an object
+        that would pass validation.
         """
         repair_errors: list[str] = []
         history: list[dict[str, Any]] = []

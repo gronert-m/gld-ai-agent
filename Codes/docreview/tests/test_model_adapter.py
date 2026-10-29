@@ -531,7 +531,8 @@ class TestClassifyLoops(AdapterTestBase):
 
     def test_repair_cap_returns_the_last_invalid_object(self):
         """Never an exception, never a fabricated pass: the invalid object goes
-        back so classify.py raises schema_validation_failed -> block_batch."""
+        back so classify.py raises schema_validation_failed ->
+        route_to_human_review (block_batch before 2026-10-27)."""
         adapter, client = self.make_adapter(
             [FakeResponse(invalid_json()), FakeResponse(invalid_json())]
         )

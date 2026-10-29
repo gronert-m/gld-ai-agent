@@ -415,6 +415,7 @@ class AssessmentPageTests(unittest.TestCase):
             hc.show_assessment(plan_page.Screen(stream=stream), result, assessment, folder)
         cls.styled = stream.getvalue()
         cls.container = str(result.new.container)
+        cls.result, cls.assessment = result, assessment
 
     @classmethod
     def tearDownClass(cls):
@@ -523,6 +524,52 @@ class AssessmentPageTests(unittest.TestCase):
         mid = "/" + "folder/" * 4 + "reuse"
         self.assertEqual(["         Assessment and reuse plan saved in " + mid + "."],
                          self.path_page(mid))
+
+    def next_lines(self, container: str, *, styled: bool = False) -> list[str]:
+        """The closing lines of show_assessment from the line "Next", for an
+        invented container."""
+        result = dataclasses.replace(self.result)
+        result.new = dataclasses.replace(self.result.new, container=Path(container))
+        if styled:
+            stream = _Tty()
+            with mock.patch.dict(os.environ, STYLED):
+                hc.show_assessment(plan_page.Screen(stream=stream), result,
+                                   self.assessment, Path("XYZ/reuse"))
+            lines = stream.getvalue().split("\n")
+        else:
+            lines = []
+            hc.show_assessment(plan_page.Screen(say=lines.append), result,
+                               self.assessment, Path("XYZ/reuse"))
+        at = next(index for index, line in enumerate(lines)
+                  if "Next" in line and "harmonization" in line)
+        return lines[at:]
+
+    def test_a_long_container_stays_whole_on_its_own_line(self):
+        """Added (2026-10-28, the next line). The line 'Next: harmonization
+        "<container>"' folds as the saved line does: a container that does
+        not fit goes whole on its own line, in its quotes. Before, the line
+        broke a long path inside a word. The folder names are invented."""
+        for container in ("/" + "a_long_folder_name/" * 6 + "XYZ_2031_LFS",
+                          "C:/Users/someone/OneDrive - Invented Org/"
+                          + "folder/" * 8 + "XYZ_2031_LFS"):
+            with self.subTest(container=container):
+                self.assertGreater(len(container) + hc.INDENT, hc.LINE_LIMIT)
+                self.assertEqual(["         Next: harmonization",
+                                  f'         "{container}"', "",
+                                  "         Assessment and reuse plan saved in "
+                                  "XYZ/reuse."], self.next_lines(container))
+        styled = self.next_lines("/" + "a_long_folder_name/" * 6 + "XYZ_2031_LFS",
+                                 styled=True)
+        self.assertEqual("         \x1b[36mNext\x1b[0m: harmonization", styled[0])
+        self.assertEqual(f'         "/{"a_long_folder_name/" * 6}XYZ_2031_LFS"',
+                         styled[1])
+
+    def test_a_container_that_fits_stays_on_the_line_of_its_words(self):
+        # The other direction: a container that fits keeps the one line.
+        mid = "/" + "folder/" * 4 + "XYZ_2031_LFS"
+        self.assertEqual([f'         Next: harmonization "{mid}"',
+                          "         Assessment and reuse plan saved in XYZ/reuse."],
+                         self.next_lines(mid))
 
     def test_a_long_folder_wraps_under_its_line_with_a_blank_line_before_it(self):
         lines: list[str] = []

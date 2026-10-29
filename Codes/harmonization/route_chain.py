@@ -871,16 +871,26 @@ def _write_saved(path: Path, documents: list[list[Any]], held: Mapping[str, Any]
 
 def runtime_facts(chain: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """The part of the fill runtime: None with a questionnaire (the fill
-    works as before), else the codebook rules or pages, or the data rule."""
+    works as before), else the codebook rules or pages, or the data rule.
+
+    CHANGED (2026-10-28, stale texts): the data rule said "Each route needs
+    chain_source data and data_steps." Since the check audit, a route
+    without them gets a flag on the card and no refusal (chain_problems),
+    so the rule says that."""
     if not isinstance(chain, Mapping) or chain.get("source") not in (CODEBOOK, DATA):
         return None
     facts = {key: chain[key] for key in ("source", "kind", "codebook", "rules",
                                          "pages", "reason") if key in chain}
     facts["rule"] = (
-        "Each route needs chain_source data and data_steps." if chain["source"] == DATA
+        DATA_CHAIN_RULE if chain["source"] == DATA
         else "A step that these lines or pages print is a questionnaire step. "
              "A step that they do not print is a data step.")
     return facts
+
+
+# The data rule of runtime_facts (added 2026-10-28, stale texts).
+DATA_CHAIN_RULE = ("Give each route with a step chain_source data and its "
+                   "data_steps. A route without them gets a flag on the card.")
 
 
 # CHANGED (2026-10-07, small [s] context): the short description of a column

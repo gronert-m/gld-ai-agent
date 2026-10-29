@@ -218,8 +218,14 @@ QUESTION_RULE = (
     "`questions` of a proposed or partial proposal. A proposal with no question "
     "gets a flag on the card. This holds for a fixed value too, for example "
     "ed_mod_age: cite the question or the printed filter that gives the value.")
+# CHANGED (2026-10-28, stale texts): the second sentence was "The runtime
+# refuses a list without every level." The runtime accepts a short list
+# since the check audit (test_the_runtime_accepts_a_list_without_every_digit_level),
+# and the check counts the digit matches only at the levels that the list
+# names (specialized_checks, classification_digit_matches).
 DIGIT_RULE = ("For a numeric code, set `domain.inspection_request.digit_levels` to "
-              "[1, 2, 3, 4]. The runtime refuses a list without every level.")
+              "[1, 2, 3, 4]. The runtime counts the code matches only at the "
+              "levels in the list.")
 
 
 def flat(text):
@@ -270,8 +276,8 @@ class ThePromptRuleTests(unittest.TestCase):
     # CHANGED (2026-10-27, check audit): the refusal "Request numeric
     # classification matches at each digit level" is gone. The test was
     # test_the_runtime_refuses_a_list_without_every_digit_level. A short
-    # list is a description; the card shows the digit matches of the levels
-    # that the list names. Owner, 2026-10-26: "Stop being so anal."
+    # list is a description; the check counts the digit matches of the
+    # levels that the list names. Owner, 2026-10-26: "Stop being so anal."
     def test_the_runtime_accepts_a_list_without_every_digit_level(self):
         proposal = classification("occup_isco")
         self.assertEqual([1, 2, 3, 4],

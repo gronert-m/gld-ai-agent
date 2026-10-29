@@ -85,6 +85,67 @@ male, so the do-file uses the saved block of the approval." [c] on a card
 shows the block of its approval, as before. A new run writes the new
 comments.
 
+## The copy count of prep has a time limit, and old texts say what the code does now (hash: pending)
+
+What changed:
+
+- **The copy count at the gate of harmonization-prep.** When data-check
+  fails again and leaves no record that the readiness rule can read, the
+  courtesy check counts two copies of one dataset itself. The count now
+  runs in a separate process and gets the time that data-check left of its
+  15 minutes. When that time ends, prep stops the count. The count then
+  gives no stop, and one line says so: "Courtesy check: the copy count did
+  not finish in the 15 minutes that prep gives data-check, so prep cannot
+  tell if a dataset has two copies. The flag of the data-check record
+  stays." After a data-check timeout, no time is left, so the count does
+  not start. The time of a doc check that runs after data-check does not
+  count. Before, the copy count had no time limit. On large data it
+  hashes the files of equal size and reads the .dta files that look alike,
+  so prep could wait a long time after a timeout of 15 minutes.
+- **The next line of the compare page.** The line
+  `Next: harmonization "<folder>"` now folds as the line "Assessment and
+  reuse plan saved in <folder>" does. A folder that does not fit goes whole
+  on its own line, in its quotes, so you can copy it. Before, a long folder
+  path broke inside a word.
+- **A test of the vertical screen.** The tests of the stop for two copies
+  ran only on the long screen. One test now runs the stop and its courtesy
+  line on the default vertical screen of prep.
+- **Old texts.** Some texts still described stops that are flags since
+  2026-10-27, or a module that is gone. They now say what the code does:
+  - The fill prompt said that the runtime refuses a list of digit levels
+    without every level. It now says that the runtime counts the code
+    matches only at the levels in the list.
+  - The rule of a data chain that the fill agent reads said "Each route
+    needs chain_source data and data_steps." It now says that a route
+    without them gets a flag on the card.
+  - The board of harmonization-readiness said that the waiver of a changed
+    file is void. The footnote now reads "[1] As of the last doc run. A
+    waiver of a changed file still counts. This count does not show its
+    flag."
+  - The README of Codes/readiness said that a waiver voids itself when its
+    file changes, that a survey is ready only with a clean record of both
+    checks, and that a missing record stops prep. It now gives the two stops
+    of the rule, the flags, the copy count and its time limit, and an example
+    from a run on an invented survey.
+  - The comments of the doc check said that a schema failure stops the
+    whole batch. Such a failure sends only its own file to a person since
+    2026-10-27. Other comments said that a data waiver moves a file to
+    Data/Original/Archive only (it also moves a file of Data/Stata into
+    Data/Stata/Archive), that a waiver counts only at the top of Doc, and
+    that four places add the reply rules. Now they are correct.
+  - In GLOSSARY.md, **Fill session** names the one progress rule in place of
+    the repair budget, and **Formula** names the limits that Stata sets.
+
+Why: you said on 2026-10-28 "Yes, good Lets try to do everything" about the
+later list of the night. The time limit follows your rule "checks flag,
+never block": a count that does not finish gives a flag, and prep goes on.
+
+What you see differently: prep can show the new line when the copy count
+runs out of time, and prep then goes on with the flag. The compare page
+keeps a long folder whole on the line after "Next: harmonization". The
+board of harmonization-readiness shows the new footnote. The fill agent
+reads the two new sentences. No result and no card changes.
+
 ## The operations, the household fill and the head rule are plain Stata too (hash: pending)
 
 What changed: a new execution writes the **plain form (Stata block)** for

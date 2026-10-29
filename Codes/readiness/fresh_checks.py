@@ -30,7 +30,12 @@ Two callers use this module.
     dataset in this process (data_check.copy_counts) and holds counts
     above zero for the rule (readiness_rule.hold_found_copies). So two
     copies still stop prep after an unreadable log, a crash or a timeout.
-    Every other gap stays a flag. A survey with no
+    Every other gap stays a flag. CHANGED (2026-10-28, copy count limit):
+    the copy count runs in a child process and gets the time that
+    data-check left of its DATA_TIMEOUT_SECONDS. When that time ends, the
+    count gives no stop, and one courtesy line says that it did not
+    finish. So the flag of the gap stays. After a data-check timeout, no
+    time is left, and the count does not start. A survey with no
     harmonization-readiness folder gets no new folder for a clean result:
     data-check runs into a temporary folder, and only a record of two
     copies of one dataset goes into the metadata folder. A missing or
@@ -55,6 +60,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -98,7 +104,12 @@ KIND_WORDS = {
 UNKNOWN = "unknown:"
 CHANGES_FILENAME = "chat_changes.json"
 CONVERSIONS_FILENAME = "conversion_history.json"
+# The time that data-check may take. Since 2026-10-28 (copy count limit),
+# the copy count of the courtesy check gets what data-check left of it.
 DATA_TIMEOUT_SECONDS = 900
+# The clock of that time. A test replaces this name, not the clock of the
+# whole process.
+_clock = time.monotonic
 
 
 # ---------------------------------------------------------------------------
@@ -450,8 +461,8 @@ class Courtesy:
     """The answer of courtesy_check. ``lines`` go on the screen.
 
     CHANGED (2026-10-28, the stop for two copies): ``copies`` holds the
-    counts of two copies of one dataset that the courtesy check found in
-    this process when data-check left no record that the rule can read
+    counts of two copies of one dataset that the copy count of the courtesy
+    check found when data-check left no record that the rule can read
     (readiness_rule.hold_found_copies). It is {} otherwise."""
 
     ran: bool = False
@@ -594,7 +605,11 @@ def courtesy_check(survey: Path | str, metadata_dir: Path | str,
     if gap == GAP_NO_RECORD and not metadata_dir.is_dir():
         return _courtesy_without_folder(survey, metadata_dir, result)
     result.ran = True
+    data_started = _clock()
     code, data_after = rerun_data_check(survey, metadata_dir)
+    # Added 2026-10-28 (copy count limit): the time that data-check left
+    # for the copy count. The doc check below does not use it.
+    left = _time_left(data_started)
     if gap:
         # Added 2026-10-27 (check audit): data-check alone. The doc record
         # stays as it is.
@@ -602,7 +617,7 @@ def courtesy_check(survey: Path | str, metadata_dir: Path | str,
         result.lines.append(
             f"Courtesy check: {gap}, so prep ran data-check: "
             f"{_data_words(before['data'], data_after, code)}.")
-        _hold_copies_without_record(survey, metadata_dir, result)
+        _hold_copies_without_record(survey, metadata_dir, result, left)
         return result
     doc_dir = Path(doc_dir) if doc_dir else readiness_rule.find_doc_dir(survey)
     doc = rerun_doc_check(
@@ -626,35 +641,75 @@ def courtesy_check(survey: Path | str, metadata_dir: Path | str,
     # Added 2026-10-28 (the stop for two copies): a record from before
     # 2026-10-02 has no "stops" field. When data-check fails again, that
     # record stays, and it cannot tell two copies either.
-    _hold_copies_without_record(survey, metadata_dir, result)
+    _hold_copies_without_record(survey, metadata_dir, result, left)
     return result
 
 
 # The courtesy line of two copies of one dataset that data-check found in
 # this process with no record (added 2026-10-28, the stop for two copies).
 COPIES_FOUND_LINE = ("Courtesy check: data-check left no record that the "
-                     "readiness rule can read. A copy count in this process "
+                     "readiness rule can read. A copy count in this run "
                      "found {detail}, so prep stops until you decide.")
+# The error word of a copy count that the time limit stopped, and its
+# courtesy line (added 2026-10-28, copy count limit). {limit} is the time
+# of DATA_TIMEOUT_SECONDS in words, for example "15 minutes".
+COPY_COUNT_LATE = "time limit"
+COPY_COUNT_LATE_LINE = ("Courtesy check: the copy count did not finish in "
+                        "the {limit} that prep gives data-check, so prep "
+                        "cannot tell if a dataset has two copies. The flag "
+                        "of the data-check record stays.")
+
+
+def _time_left(started: float) -> float:
+    """The seconds of DATA_TIMEOUT_SECONDS that are left after a data-check
+    run that started at ``started`` (added 2026-10-28, copy count limit).
+    Zero or less after a timeout."""
+    return DATA_TIMEOUT_SECONDS - (_clock() - started)
+
+
+def _limit_words() -> str:
+    """DATA_TIMEOUT_SECONDS in words: "15 minutes", or "90 seconds" when
+    the time is not a whole number of minutes (added 2026-10-28)."""
+    seconds = DATA_TIMEOUT_SECONDS
+    if seconds >= 60 and seconds % 60 == 0:
+        minutes = int(seconds // 60)
+        return f"{minutes} minute{'s' if minutes != 1 else ''}"
+    return f"{seconds:g} second{'s' if seconds != 1 else ''}"
 
 
 def _hold_copies_without_record(survey: Path | str, metadata_dir: Path,
-                                result: Courtesy) -> None:
+                                result: Courtesy, seconds: float) -> None:
     """Look for two copies of one dataset when the new data record still
     cannot tell them (added 2026-10-28, the stop for two copies).
 
     data-check ran again, and the record of the rule still has a gap
     (_data_gap): the log cannot be read, data-check crashed or timed out
     and wrote no record, or the old record has no "stops" field. Then the
-    two counts of data_check.copy_counts run in this process. They read the
+    two counts of data_check.copy_counts run (_copies_here). They read the
     names, the sizes, the digests and the headers of the data files, and
     the profiles of the .dta files that look alike. Counts above zero go to
     readiness_rule.hold_found_copies, so the rule stops prep in this
     process, and one courtesy line says so. When the counts are zero or
-    cannot be found, nothing changes: the rule names the gap as a flag."""
+    cannot be found, nothing changes: the rule names the gap as a flag.
+
+    CHANGED (2026-10-28, copy count limit): the count gets ``seconds``, the
+    time that data-check left. Before, it had no time limit."""
     if not _data_gap(_read_records(metadata_dir)):
         return
-    counts, error = _copies_here(survey)
-    if not error:
+    _count_and_hold(survey, metadata_dir, result, seconds)
+
+
+def _count_and_hold(survey: Path | str, metadata_dir: Path,
+                    result: Courtesy, seconds: float) -> None:
+    """Run the copy count with ``seconds`` and hold counts above zero
+    (_hold). A count that the time limit stopped holds nothing and adds
+    the one courtesy line COPY_COUNT_LATE_LINE. A count that fails in
+    another way holds nothing and adds no line, as before. Added
+    2026-10-28 (copy count limit)."""
+    counts, error = _copies_here(survey, seconds)
+    if error == COPY_COUNT_LATE:
+        result.lines.append(COPY_COUNT_LATE_LINE.format(limit=_limit_words()))
+    elif not error:
         _hold(metadata_dir, counts, result)
 
 
@@ -672,33 +727,54 @@ def _hold(metadata_dir: Path, counts: dict[str, int],
     result.lines.append(COPIES_FOUND_LINE.format(detail=detail))
 
 
-def _copies_here(survey: Path | str) -> tuple[dict[str, int], str]:
-    """(the counts of STOP_KEYS above zero, "") from data_check.copy_counts
-    in this process, or ({}, the error name) when it could not run. It
-    writes nothing, and its warnings stay off the screen. Added 2026-10-28
-    (the stop for two copies)."""
-    import contextlib  # noqa: PLC0415
-    import io  # noqa: PLC0415
-    import warnings  # noqa: PLC0415
+def _copies_here(survey: Path | str,
+                 seconds: float) -> tuple[dict[str, int], str]:
+    """(the counts of STOP_KEYS above zero, "") from data_check.copy_counts,
+    or ({}, COPY_COUNT_LATE) when ``seconds`` ran out, or ({}, the error
+    words) when the count could not run. It writes nothing, and its screen
+    text and warnings stay off the screen. Added 2026-10-28 (the stop for
+    two copies).
 
+    CHANGED (2026-10-28, copy count limit): the count runs in a child
+    process (data_check.py --copy-counts) with ``seconds`` as its time
+    limit, and the child stops when the time ends. Before, it ran in this
+    process with no time limit. With no time left, no child starts. The
+    counts still go to the rule in this process. As before, any other
+    fault of the count gives ({}, the error words) and never stops prep."""
+    if seconds <= 0:
+        return {}, COPY_COUNT_LATE
     try:
-        if str(DATACHECK_DIR) not in sys.path:
-            sys.path.insert(0, str(DATACHECK_DIR))
-        import data_check  # noqa: PLC0415
-
-        with contextlib.redirect_stdout(io.StringIO()), \
-                warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            counts = data_check.copy_counts(Path(survey).resolve())
+        done = subprocess.run(
+            [sys.executable, str(COPY_COUNT_SCRIPT),
+             str(Path(survey).resolve()), "--copy-counts"],
+            capture_output=True, text=True, errors="replace",
+            timeout=seconds)
+    except subprocess.TimeoutExpired:
+        return {}, COPY_COUNT_LATE
+    except Exception as error:  # noqa: BLE001 - a fault of the count is a flag
+        return {}, type(error).__name__
+    code = getattr(done, "returncode", None)
+    if code != 0:
+        return {}, f"exit {code}"
+    stdout = done.stdout if isinstance(done.stdout, str) else ""
+    said = [line for line in stdout.splitlines() if line.strip()]
+    try:
+        counts = json.loads(said[-1])
+        if not isinstance(counts, dict):
+            raise ValueError("the counts are not an object")
         return ({key: int(counts.get(key) or 0)
                  for key in readiness_rule.STOP_KEYS
                  if int(counts.get(key) or 0) > 0}, "")
-    except (Exception, SystemExit) as error:  # noqa: BLE001 - a flag
-        return {}, type(error).__name__
+    except (IndexError, TypeError, ValueError):
+        return {}, "no counts"
 
 
 # The datacheck folder, for the data-check that runs in this process.
 DATACHECK_DIR = HERE.parent / "datacheck"
+# The script of the copy count (added 2026-10-28, copy count limit). It is
+# the script of DATA_CHECK, named apart so that a test can make data-check
+# fail and keep the copy count.
+COPY_COUNT_SCRIPT = DATACHECK_DIR / "data_check.py"
 
 
 def _data_check_here(survey: Path | str
@@ -758,10 +834,14 @@ def _courtesy_without_folder(survey: Path | str, metadata_dir: Path,
     the run in this process are held (readiness_rule.hold_found_copies), so
     the rule still stops prep. Before, the rule then had no record, and the
     two copies gave only a flag.
+
+    CHANGED (2026-10-28, copy count limit): that count gets the time that
+    the run in this process left of DATA_TIMEOUT_SECONDS (_count_and_hold).
     """
     if not readiness_rule.has_stata_dta(readiness_rule.find_master(survey)):
         return result
     result.ran = True
+    started = _clock()
     state, copies, error = _data_check_here(survey)
     head = f"Courtesy check: {GAP_NO_RECORD}, so prep ran data-check:"
     if error:
@@ -772,9 +852,7 @@ def _courtesy_without_folder(survey: Path | str, metadata_dir: Path,
         # Added 2026-10-28 (the stop for two copies): the two counts alone
         # skip the slow steps of the check, so they can run when the whole
         # check crashed.
-        copies, scan_error = _copies_here(survey)
-        if not scan_error:
-            _hold(metadata_dir, copies, result)
+        _count_and_hold(survey, metadata_dir, result, _time_left(started))
         return result
     if not copies:
         result.after = {"data": None, "doc": result.before["doc"]}

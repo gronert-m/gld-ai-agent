@@ -969,10 +969,13 @@ def filed_count(log_path: Path | None) -> int:
 def active_waiver_names(metadata_dir: Path, doc_dir: Path) -> set[str]:
     """The files whose HR finding a person waived, still binding.
 
-    The same sha256 rule doc_check.load_waivers applies: a waiver dies
-    with the content it described. Read here too, so the board and the
-    doc-check screen printed in the same run cannot disagree about who
-    still needs a person.
+    The same rule doc_check.load_waivers applies: a waiver counts for each
+    file that the intake takes in, also when the file changed after the
+    waiver (voided_waiver_names names those files for their flag). Read
+    here too, so the board and the doc-check screen printed in the same
+    run cannot disagree about who still needs a person. CHANGED
+    (2026-10-28, stale texts): this said that a waiver dies with the
+    content it described, which was the rule before 2026-10-27.
 
     CHANGED (2026-10-27, check audit): this function had its own copy of
     the rule, and the copy counted a waiver only on a file directly in
@@ -994,14 +997,17 @@ def active_waiver_names(metadata_dir: Path, doc_dir: Path) -> set[str]:
 
 
 def voided_waiver_names(metadata_dir: Path, doc_dir: Path) -> dict[str, str]:
-    """{file name: the dead waiver's reason} for waivers the file outgrew.
+    """{file name: the waiver's reason} for waivers whose file changed.
 
-    The same sha256 rule as active_waiver_names, read the other way: an
-    entry whose target still sits at its place in Doc with different bytes
-    is a decision that no longer covers the file. A target that is gone
-    is not voided, because filing and archiving remove files
-    legitimately. The closing summary lists these, so a finding that
-    returned does not look like a false alarm.
+    The sha256 that the waive tool recorded, compared with the file: an
+    entry whose target still sits at its place with different bytes is a
+    waiver of a changed file. The waiver still counts, and the closing
+    summary names the file with the flag "changed after your waiver". A
+    target that is gone is not named, because filing and archiving remove
+    files legitimately. The function keeps its name for its callers.
+    CHANGED (2026-10-28, stale texts): this said that such a waiver is
+    dead and no longer covers the file, which was the rule before
+    2026-10-27.
 
     CHANGED (2026-10-27, check audit): the function calls
     doc_check.voided_waivers in place of its own copy of the rule, as
@@ -1155,8 +1161,11 @@ def doc_pending_items(ran_docs: bool,
     """The document-side items that keep harmonization-prep waiting.
 
     An empty list means the document check ran this run, ended PROCEED,
-    left no proposed action open, no waiver died, and no settled-Doc
-    promotion is waiting. A waived finding adds no item: the doc check
+    left no proposed action open, no waived file changed after its waiver,
+    and no settled-Doc promotion is waiting. CHANGED (2026-10-28, stale
+    texts): "no waiver died" was the rule before 2026-10-27. A waiver of a
+    changed file still counts, and its item is a flag. A waived finding
+    adds no item: the doc check
     already reads a waived file as settled, so a survey whose every
     remaining finding is waived ends PROCEED.
 
