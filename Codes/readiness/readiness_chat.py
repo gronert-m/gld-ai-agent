@@ -76,7 +76,15 @@ SESSION_USAGE = {"requests": 0, "input_tokens": 0, "output_tokens": 0}
 
 
 def _tally(usage) -> None:
+    """Count one reply in SESSION_USAGE, the daily meter and the token log.
+
+    CHANGED (2026-10-29, token log): the token log also gets the cached
+    input tokens of the reply. A reply with no usage block gets one line
+    with the usage "missing" in the token log only, so the request still
+    counts there. SESSION_USAGE and the daily meter do not change for it.
+    """
     if usage is None:
+        usage_ledger.add(0, 0, usage_reported=False)
         return
     SESSION_USAGE["requests"] += 1
     # The chat-completions protocol says prompt/completion; Responses says
@@ -93,7 +101,18 @@ def _tally(usage) -> None:
                     counted[ours] = 0
                 SESSION_USAGE[ours] += counted[ours]
                 break
-    usage_ledger.add(counted["input_tokens"], counted["output_tokens"])
+    cached = _usage_numbers(usage).get("cached_tokens") or 0
+    usage_ledger.add(counted["input_tokens"], counted["output_tokens"],
+                     cached_input_tokens=cached)
+
+
+def _tally_unanswered() -> None:
+    """One line with the usage "missing" in the token log for a request
+    that got no reply: an error of the gateway, a lost connection or a
+    Ctrl-C. Added (2026-10-29, token log). The request counts in the token
+    log as in the request control. SESSION_USAGE and the daily meter do not
+    change, as before."""
+    usage_ledger.add(0, 0, usage_reported=False)
 
 
 def usage_line() -> str:
@@ -1753,20 +1772,28 @@ def _create_completion(client, kwargs, control, observer, names,
 
     CHANGED (2026-10-03, hotfix): the wait hook hears the start and the end
     of the request (_waiting). The error record of a request that has a
-    server retry left says so (_error_record)."""
+    server retry left says so (_error_record).
+
+    CHANGED (2026-10-29, token log): a request that gets no reply (an
+    error or a Ctrl-C) gets one line in the token log (_tally_unanswered).
+    The turn counts a reply with _tally."""
     request_client = control.client_for_request(client) if control else client
     _waiting(control, _request_number(control) or 0)
     # CHANGED (2026-10-08, s-start-speed): the send of request 1.
     _sent(control)
     started = time.monotonic()
+    replied = False
     try:
-        return (request_client.chat.completions.create(**kwargs),
-                time.monotonic() - started)
+        reply = request_client.chat.completions.create(**kwargs)
+        replied = True
+        return reply, time.monotonic() - started
     except Exception as exc:
         _notify(observer, _error_record(
             control, started, names, exc, retries, spent))
         raise
     finally:
+        if not replied:
+            _tally_unanswered()
         _waiting(control, 0)
 
 
@@ -1821,6 +1848,10 @@ def turn_openai(client, model, messages, tools, dispatch, *, control=None,
     CHANGED (2026-10-27, the card agent): ``interim``, when given, gets the
     text of a reply that also holds tool calls, before the calls run. With
     no hook the turn behaves exactly as before.
+
+    CHANGED (2026-10-29, token log): a reply whose choice the turn cannot
+    read (for example a reply with usage and no choice) gets its line in
+    the token log before the error leaves the turn.
     """
     oa_tools = to_openai_tools(tools)
     names = _tool_names(tools)
@@ -1845,25 +1876,35 @@ def turn_openai(client, model, messages, tools, dispatch, *, control=None,
                 lambda spent: _create_completion(
                     client, kwargs, control, observer, names, retries, spent),
                 exc, retries, control)
-        choice = resp.choices[0]
-        msg = choice.message
-        # The reply goes into the history before anything else runs, so an
-        # exception after this append leaves tool calls the repair can see.
-        messages.append(
-            {
-                # "or \"\"": the gateway's content filter can return content
-                # null with no tool calls, and a replayed null-content
-                # assistant message is rejected by the protocol on every
-                # later request.
-                "role": "assistant",
-                "content": msg.content or "",
-                **(
-                    {"tool_calls": [tc.model_dump() for tc in msg.tool_calls]}
-                    if msg.tool_calls
-                    else {}
-                ),
-            }
-        )
+        # CHANGED (2026-10-29, token log): a reply that the turn cannot read,
+        # such as a reply with usage and no choice, counts once (_tally)
+        # before its error leaves the turn. Before, it got no line in the
+        # token log. A reply that the turn reads counts once below, after it
+        # is in the history, as before.
+        try:
+            choice = resp.choices[0]
+            msg = choice.message
+            # The reply goes into the history before anything else runs, so
+            # an exception after this append leaves tool calls the repair can
+            # see.
+            messages.append(
+                {
+                    # "or \"\"": the gateway's content filter can return
+                    # content null with no tool calls, and a replayed
+                    # null-content assistant message is rejected by the
+                    # protocol on every later request.
+                    "role": "assistant",
+                    "content": msg.content or "",
+                    **(
+                        {"tool_calls": [tc.model_dump() for tc in msg.tool_calls]}
+                        if msg.tool_calls
+                        else {}
+                    ),
+                }
+            )
+        except BaseException:
+            _tally(getattr(resp, "usage", None))
+            raise
         usage = getattr(resp, "usage", None)
         _tally(usage)
         if control is not None:
@@ -2016,20 +2057,28 @@ def _create_response(client, kwargs, control, observer, names,
 
     CHANGED (2026-10-03, hotfix): the wait hook hears the start and the end
     of the request (_waiting). The error record of a request that has a
-    server retry left says so (_error_record)."""
+    server retry left says so (_error_record).
+
+    CHANGED (2026-10-29, token log): a request that gets no reply (an
+    error or a Ctrl-C) gets one line in the token log (_tally_unanswered).
+    The turn counts a reply with _tally."""
     request_client = control.client_for_request(client) if control else client
     _waiting(control, _request_number(control) or 0)
     # CHANGED (2026-10-08, s-start-speed): the send of request 1.
     _sent(control)
     started = time.monotonic()
+    replied = False
     try:
-        return (request_client.responses.create(**kwargs),
-                time.monotonic() - started)
+        reply = request_client.responses.create(**kwargs)
+        replied = True
+        return reply, time.monotonic() - started
     except Exception as exc:
         _notify(observer, _error_record(
             control, started, names, exc, retries, spent))
         raise
     finally:
+        if not replied:
+            _tally_unanswered()
         _waiting(control, 0)
 
 

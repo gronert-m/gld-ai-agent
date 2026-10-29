@@ -20,6 +20,76 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The evaluation counts the tokens of each request (hash: pending)
+
+What changed:
+
+- Each paid step of `harmonization evaluate` (prep, the run and the judge)
+  gets its own **token log** for each start:
+  `results/<survey>/tokens/prep-<UTC time>.jsonl`, `run-<UTC time>.jsonl` or
+  `judge-<UTC time>.jsonl`. Each model request of the step adds one line
+  with its input tokens, its output tokens and its cached input tokens. A
+  request that gets no usage from the gateway (an error, a Ctrl-C or an
+  answer with no usage block) also gets a line, with 0 tokens and the usage
+  "missing". So each request counts once.
+- After each step, the batch adds up the lines of its token log. batch.json
+  keeps the tokens of each step, of each survey and of the whole batch, over
+  all starts. A second start writes a new file, so no line counts twice.
+- Prep now counts the lines of its token log as the requests that it used.
+  Before, the batch counted the whole **reservation** of prep after prep ended,
+  because prep writes no count of its own. So "The survey used X requests"
+  and "Used X of N requests." showed far more requests than prep sent. Now
+  these two lines, batch.json and summary.md give the same count for prep.
+  The run also gets the requests that prep did not use.
+- The reservation still decides before the start: a survey starts only when
+  all its steps fit. When the batch cannot read the token log of prep, prep
+  counts its whole reservation, as before, and one line says so.
+- The batch compares the lines of the token log with the requests that the
+  run and the judge counted. When they differ, one flag line says so, for
+  example "GEO_2023_LFS: 2 requests of the run have no token count.", and
+  the batch goes on. Prep counts no requests of its own, so it gets no
+  compare. A start that ends with Ctrl-C gets no compare either, because a
+  request that Ctrl-C cut has a line but no count in the record of the step.
+  Its tokens still count.
+- The line of a judged survey also gives its tokens: "GEO_2023_LFS: judged.
+  The survey used 52 requests, 52,000 input tokens and 5,200 output
+  tokens."
+- After "Used X of N requests." a new line gives the tokens of the start:
+  "Tokens: 104,000 input (41,600 of them cached) and 10,400 output." The
+  input tokens include the cached input tokens, as the gateway counts them.
+  When earlier starts of the batch also used tokens, one more line gives the
+  tokens of all starts.
+- summary.md: the Requests column now counts the requests of all the steps
+  of a survey, from its token logs. Before, it counted the requests of the
+  judge only. The columns Input tokens, Cached input tokens and Output
+  tokens follow it, and the Total row adds them up. A new table "Tokens by
+  step" gives prep, the run (the doc map, the agents and the second look)
+  and the judge of the whole batch.
+- review.md of each survey gets one line with the requests and the tokens of
+  each step.
+- The daily meter of your home folder stays as it was, with three small
+  differences. The first two apply to the steps that send one document at a
+  time: the document check, the dataset classification of prep, the doc
+  map, the questionnaire index and the label proposals. An answer that such
+  a step refuses (a refusal of the model, the content filter or the status
+  "failed") now counts with its tokens, because it can use tokens. An answer
+  with no usage block no longer counts as a request with 0 tokens. The third
+  applies to the chat sessions with MAIFACTORY_API=chat. An answer that has
+  usage and no choice now counts with its tokens before its error stops the
+  session. Before, it got no line in the token log and no count in the daily
+  meter.
+
+Why: on 2026-10-29 you said "Can we also calculate the tokens for each
+request religiously so we have the total tokens".
+
+What you see differently: the token lines at the end of a start and after
+each judged survey, the token columns and the table of the steps in
+summary.md, the token line in review.md, and the folder `tokens` in the
+results of each survey. The request counts of prep on the screen are much
+lower, because they are the real requests. A flag line shows only when a
+token log and a count of requests do not agree. The numbers in the examples
+above are invented.
+
 ## Test the agents on surveys that your team already harmonized (hash: pending)
 
 What changed:
