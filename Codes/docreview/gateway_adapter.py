@@ -54,6 +54,29 @@ def _load_wb_auth():
     return wb_auth
 
 
+def count_tokens(usage: Usage | None) -> None:
+    """Add one send to the operator's daily meter (shared with the readiness
+    chat) and to the token log of GLD_TOKEN_LOG.
+
+    Added (2026-10-29, token log): the body of the ledger block of
+    call_once, with the cached input tokens. None is a send with no usage
+    block or with no reply: the token log gets a line with the usage
+    "missing", and the daily meter does not change. A ledger problem must
+    never break a paid call that succeeded, so nothing here raises."""
+    try:
+        if str(_READINESS_DIR) not in sys.path:
+            sys.path.insert(0, str(_READINESS_DIR))
+        import usage_ledger  # noqa: PLC0415
+
+        if usage is None:
+            usage_ledger.add(0, 0, usage_reported=False)
+        else:
+            usage_ledger.add(usage.input_tokens, usage.output_tokens,
+                             cached_input_tokens=usage.cache_read_input_tokens)
+    except Exception:  # noqa: BLE001 - the meter never breaks a call
+        pass
+
+
 class GatewayAdapter(ModelAdapter):
     """ModelAdapter with the transport pointed at the bank gateway."""
 
@@ -161,10 +184,22 @@ class GatewayAdapter(ModelAdapter):
             self.budget.take()
 
         started = time.monotonic()
+        replied = False
         try:
             response = client.responses.create(**request)
+            replied = True
         except Exception as exc:  # noqa: BLE001 - classified below
             raise self._classified(exc) from exc
+        finally:
+            # CHANGED (2026-10-29, token log): a send that gets no reply
+            # still gets its line in the token log, with the usage
+            # "missing".
+            if not replied:
+                count_tokens(None)
+        # CHANGED (2026-10-29, token log): the reply counts at once, before
+        # the checks below. A refused or filtered reply also used tokens.
+        count_tokens(self._usage_from(response)
+                     if getattr(response, "usage", None) is not None else None)
 
         latency_ms = int((time.monotonic() - started) * 1000)
         raw = self._response_text(response)
@@ -195,16 +230,6 @@ class GatewayAdapter(ModelAdapter):
         usage = self._usage_from(response)
         with self._usage_lock:
             self._usage_total = self._usage_total + usage
-        try:
-            # The operator's daily meter, shared with the readiness chat.
-            # A ledger problem must never break a paid call that succeeded.
-            if str(_READINESS_DIR) not in sys.path:
-                sys.path.insert(0, str(_READINESS_DIR))
-            import usage_ledger  # noqa: PLC0415
-
-            usage_ledger.add(usage.input_tokens, usage.output_tokens)
-        except Exception:
-            pass
 
         return CallOutcome(
             raw=raw,

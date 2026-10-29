@@ -20,7 +20,9 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -33,12 +35,30 @@ import evaluation_batch as batch_module  # noqa: E402
 import harmonize  # noqa: E402
 import progress  # noqa: E402  (Codes/readiness, through evaluation_batch)
 import question_index  # noqa: E402  (Codes/questionnaire_index)
+import readiness_chat  # noqa: E402  (Codes/readiness)
 import test_eval_judge as judge_fixtures  # noqa: E402
+import usage_ledger  # noqa: E402  (Codes/readiness)
 
 SURVEY_A = "GEO_2023_LFS"
 SURVEY_B = "ARM_2019_LFS"
 HELP_WITH_FLAG = "usage: prep ... --keep-suggested  answer each keep rule\n"
 HELP_WITHOUT_FLAG = "usage: prep ... --no-chat  run the steps and stop\n"
+# The invented tokens of one request of a fake stage. Added (2026-10-29,
+# token log).
+LINE_INPUT, LINE_OUTPUT, LINE_CACHED = 1000, 100, 400
+
+
+def spend(token_log: Path | None, requests: int, *, missing: int = 0) -> None:
+    """The model requests of a fake stage: each one adds its line to the
+    token log through usage_ledger.add, as the child process of a real stage
+    does with GLD_TOKEN_LOG. ``missing`` requests have no usage block."""
+    if token_log is None:
+        return
+    with mock.patch.dict(os.environ, {"GLD_TOKEN_LOG": str(token_log)}):
+        for _ in range(requests):
+            usage_ledger.add(LINE_INPUT, LINE_OUTPUT, cached_input_tokens=LINE_CACHED)
+        for _ in range(missing):
+            usage_ledger.add(0, 0, usage_reported=False)
 
 
 def make_survey(root: Path, name: str, *, datasets: int = 2) -> Path:
@@ -98,10 +118,22 @@ def hashes(folder: Path) -> dict[str, str]:
 
 class FakeStages:
     """The stages of the batch. Each call is kept with its argv, its stdin
-    and its log."""
+    and its log.
+
+    CHANGED (2026-10-29, token log): a paid stage gets its token log, kept
+    in ``token_logs`` beside ``calls``, and adds one line for each request
+    that it counts: ``prep_lines`` for prep, the doc map and run requests of
+    eval.json for the run, and ``judge_used`` for the judge.
+    ``run_lines``, ``judge_lines`` and ``missing_lines`` change them, so a
+    test can make a token log that does not agree with the count.
+
+    CHANGED (2026-10-29, prep count): a prep of ``prep_unreadable`` takes
+    its token log away after its lines, so the batch cannot read it. A
+    judge of ``judge_silent`` writes its lines and no judge.json."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[list[str], str | None, Path]] = []
+        self.token_logs: list[Path | None] = []
         self.no_key: set[str] = set()
         self.help_text = HELP_WITHOUT_FLAG
         self.prep_fails: set[str] = set()
@@ -111,6 +143,13 @@ class FakeStages:
         self.judge_code: dict[str, int] = {}
         self.judge_used = 3
         self.seen_by_prep: dict[str, list[str]] = {}
+        self.prep_lines = 2
+        self.run_lines: dict[str, int] = {}
+        self.judge_lines: dict[str, int] = {}
+        self.missing_lines: dict[str, int] = {}
+        self.review_pages = False
+        self.prep_unreadable: set[str] = set()
+        self.judge_silent: set[str] = set()
 
     def names(self) -> list[str]:
         """Each call as "<script> <first argument>"."""
@@ -120,8 +159,9 @@ class FakeStages:
                 for argv, _, _ in self.calls]
 
     def __call__(self, argv: list[str], stdin_text: str | None,
-                 log: Path) -> int:
+                 log: Path, token_log: Path | None = None) -> int:
         self.calls.append((list(argv), stdin_text, Path(log)))
+        self.token_logs.append(None if token_log is None else Path(token_log))
         Path(log).parent.mkdir(parents=True, exist_ok=True)
         script, args = Path(argv[0]).name, argv[1:]
         if script == "run_harmonization_prep.py":
@@ -130,6 +170,9 @@ class FakeStages:
                 return 0
             copy = Path(args[0])
             self.seen_by_prep[copy.name] = tree(copy)
+            spend(token_log, self.prep_lines)
+            if token_log is not None and copy.name in self.prep_unreadable:
+                Path(token_log).unlink()
             if copy.name not in self.prep_fails:
                 write_finished_prep(copy)
             return 0
@@ -138,6 +181,9 @@ class FakeStages:
             if copy.name in self.eval_record:
                 (results / "eval.json").write_text(
                     json.dumps(self.eval_record[copy.name]), encoding="utf-8")
+            counted = batch_module.run_counted(self.eval_record.get(copy.name))
+            spend(token_log, self.run_lines.get(copy.name, counted or 0),
+                  missing=self.missing_lines.get(copy.name, 0))
             entries = self.run_index.get(copy.name, [
                 {"variable": "age", "kind": "agent", "draft": None},
                 {"variable": "lstatus", "kind": "agent", "draft": None},
@@ -167,10 +213,18 @@ class FakeStages:
             before = (json.loads(judge_file.read_text(encoding="utf-8"))
                       .get("requests_total", 0)
                       if judge_file.is_file() else 0)
-            judge_file.write_text(json.dumps(
-                {"status": "done", "requests_used": self.judge_used,
-                 "requests_total": before + self.judge_used}),
-                encoding="utf-8")
+            if copy.name not in self.judge_silent:
+                judge_file.write_text(json.dumps(
+                    {"status": "done", "requests_used": self.judge_used,
+                     "requests_total": before + self.judge_used}),
+                    encoding="utf-8")
+            spend(token_log, self.judge_lines.get(copy.name, self.judge_used))
+            if self.review_pages:
+                (results / "review.md").write_text(
+                    f"# {copy.name}: the proposal and the team's do-file\n\n"
+                    "Each GLD variable with its mark.\n\n"
+                    "Agent variables: 2 same.\n\n## age\n\n- Mark: same.\n",
+                    encoding="utf-8")
             return self.judge_code.get(copy.name, 0)
         raise AssertionError(f"an unknown stage: {argv}")
 
@@ -190,6 +244,13 @@ class _Batch(unittest.TestCase):
         self.list_file = temporary / "my list" / "surveys.txt"
         self.list_file.parent.mkdir()
         self.folder = self.list_file.parent / "surveys-eval"
+        # The fake stages write the daily meter through usage_ledger.add, so
+        # the meter goes to the temporary folder and not to the home folder.
+        patcher = mock.patch.dict(os.environ, {
+            "GLD_USAGE_LEDGER": str(temporary / "meter.json")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("GLD_TOKEN_LOG", None)
 
     def write_list(self, *surveys: Path) -> None:
         self.list_file.write_text(
@@ -395,16 +456,19 @@ class TestTheRequestLimit(_Batch):
         stages = self.entry(SURVEY_A)["stages"]
         # No eval.json: the run counts its whole reservation. The judge
         # reserves 2 for each of the 2 agent variables and counts the 3 of
-        # judge.json.
-        self.assertEqual((162, 718, 4, 3),
-                         (stages["prep"]["used"], stages["propose"]["used"],
+        # judge.json. CHANGED (2026-10-29, prep count): prep counts the 2
+        # lines of its token log, not its reservation of 162, so the run
+        # gets 1,040 - 2 requests.
+        self.assertEqual((162, 2, 718, 4, 3),
+                         (stages["prep"]["reserved"], stages["prep"]["used"],
+                          stages["propose"]["used"],
                           stages["judge"]["reserved"],
                           stages["judge"]["used"]))
-        self.assertIn("Used 883 of 1040 requests.", lines)
+        self.assertIn("Used 723 of 1040 requests.", lines)
         self.assertIn(f"Summary: {self.folder / 'summary.md'}", lines)
         self.assertIn(f"Lessons: {self.folder / 'lessons.md'}", lines)
         argv = self.stages.calls[3][0]
-        self.assertEqual(["--requests-left", "878"], argv[-2:])
+        self.assertEqual(["--requests-left", "1038"], argv[-2:])
 
     def test_the_counts_of_eval_json_replace_the_reservation(self):
         self.stages.eval_record[SURVEY_A] = {
@@ -414,7 +478,9 @@ class TestTheRequestLimit(_Batch):
         code, lines = self.run_batch(requests=self.whole)
         self.assertEqual(0, code)
         self.assertEqual(47, self.entry(SURVEY_A)["stages"]["propose"]["used"])
-        self.assertIn("Used 212 of 1040 requests.", lines)
+        # CHANGED (2026-10-29, prep count): 2 for prep (its token log), not
+        # 162 (its reservation), then 47 and 3.
+        self.assertIn("Used 52 of 1040 requests.", lines)
 
     def test_a_limit_stop_of_the_judge_stops_the_batch(self):
         self.stages.judge_code[SURVEY_A] = 3
@@ -427,11 +493,14 @@ class TestTheRequestLimit(_Batch):
 
     def test_a_second_judge_start_counts_its_own_requests(self):
         # The first judge uses 50 requests and stops at the limit.
+        # CHANGED (2026-10-29, prep count): prep counts the 2 lines of its
+        # token log in place of its reservation of 162, in this start and in
+        # the start of B below.
         self.stages.judge_code[SURVEY_A] = 3
         self.stages.judge_used = 50
         code, lines = self.run_batch()
         self.assertEqual(3, code)
-        self.assertIn("Used 930 of 100000 requests.", lines)
+        self.assertIn("Used 770 of 100000 requests.", lines)
 
         # The second start finishes the judge with 70 requests, and then
         # starts a new survey. Its run gets what is left after the 70.
@@ -445,10 +514,10 @@ class TestTheRequestLimit(_Batch):
         self.assertEqual(120, self.entry(SURVEY_A)["stages"]["judge"]["used"])
         run_of_b = next(argv for argv, _, _ in self.stages.calls
                         if Path(argv[0]).name == "eval_run.py")
-        self.assertEqual(["--requests-left", str(1200 - 70 - 162)],
+        self.assertEqual(["--requests-left", str(1200 - 70 - 2)],
                          run_of_b[-2:])
-        # 70 for the judge of A, then 162 + 718 + 70 for B.
-        self.assertIn("Used 1020 of 1200 requests.", lines)
+        # 70 for the judge of A, then 2 + 718 + 70 for B.
+        self.assertIn("Used 860 of 1200 requests.", lines)
 
 
 class TestTheExitCodes(_Batch):
@@ -766,9 +835,15 @@ class TestTheListFile(_Batch):
         code, lines = self.run_batch(requests=500)
         self.assertEqual(0, code)
         self.assertEqual([], self.stages.names())
+        # CHANGED (2026-10-29, token log): the token line of this start and
+        # the token line of all starts follow the used line. The first start
+        # made 2 requests in prep and 3 in the judge, of 1,000 input tokens
+        # (400 cached) and 100 output tokens each.
         self.assertEqual([
             batch_module.CHECK_START, f"{SURVEY_A}: judged in an earlier start.",
             batch_module.ALL_JUDGED, "Used 0 of 500 requests.",
+            "Tokens: 0 input (0 of them cached) and 0 output.",
+            "Tokens of all starts: 5,000 input (2,000 of them cached) and 500 output.",
             f"Summary: {self.folder / 'summary.md'}",
             f"Lessons: {self.folder / 'lessons.md'}"], lines)
         # The summary is free, so it runs again when its page is gone.
@@ -819,8 +894,17 @@ class StoppingModel(judge_fixtures.Model):
         return [[judge_fixtures.BAD_CALL], [judge_fixtures.verdict_call()]]
 
     def factory(self, provider, system, tools, dispatch, *, observer=None):
+        # CHANGED (2026-10-29, token log): each request of the scripted judge
+        # gives readiness_chat._tally a usage block, as the gateway runner
+        # does, so the request has its line in the token log.
+        def counted(record):
+            readiness_chat._tally(SimpleNamespace(
+                input_tokens=LINE_INPUT, output_tokens=LINE_OUTPUT,
+                input_tokens_details=SimpleNamespace(cached_tokens=LINE_CACHED)))
+            observer(record)
+
         runner = super().factory(provider, system, tools, dispatch,
-                                 observer=observer)
+                                 observer=counted)
         turn = runner.run_turn
 
         def run_turn(text, *, retry_text=None):
@@ -846,17 +930,21 @@ class RealJudgeStages(FakeStages):
         super().__init__()
         self.model = model
 
-    def __call__(self, argv, stdin_text, log):
+    def __call__(self, argv, stdin_text, log, token_log=None):
         script, args = Path(argv[0]).name, [str(part) for part in argv[1:]]
         if script == "eval_judge.py" and not args[0].startswith("--"):
             self.calls.append((list(argv), stdin_text, Path(log)))
+            self.token_logs.append(token_log)
+            # The judge runs in this process, so GLD_TOKEN_LOG goes into the
+            # environment of this process, as start_stage gives it to a child.
             with mock.patch.object(eval_judge, "RUNNER_FACTORY",
                                    self.model.factory), \
                     mock.patch.object(eval_judge, "gld_definition",
                                       judge_fixtures.definition), \
+                    mock.patch.dict(os.environ, {"GLD_TOKEN_LOG": str(token_log)}), \
                     contextlib.redirect_stdout(io.StringIO()):
                 return eval_judge.main(args)
-        code = super().__call__(argv, stdin_text, log)
+        code = super().__call__(argv, stdin_text, log, token_log)
         if script == "eval_run.py":
             results = Path(args[2])
             (results / "proposed.do").write_text(JUDGE_PROPOSED_DO,
@@ -889,7 +977,9 @@ class TestTheJudgeCountOverTwoStarts(_Batch):
         self.assertEqual(130, code)
         self.assertEqual(3, model.requests)
         self.assertEqual(3, self.entry(SURVEY_A)["stages"]["judge"]["used"])
-        self.assertIn(f"Used {162 + 10 + 3} of 100000 requests.", lines)
+        # CHANGED (2026-10-29, prep count): prep counts the 2 lines of its
+        # token log, not its reservation of 162.
+        self.assertIn(f"Used {2 + 10 + 3} of 100000 requests.", lines)
         # The second start judges urban and ocusec with 2 requests each,
         # and keeps the verdict of empstat.
         model.stop = False
@@ -904,9 +994,433 @@ class TestTheJudgeCountOverTwoStarts(_Batch):
         self.assertEqual(7, self.entry(SURVEY_A)["stages"]["judge"]["used"])
         self.assertIn("Used 4 of 100000 requests.", lines)
         self.assertEqual("judged", self.entry(SURVEY_A)["state"])
+        # Added (2026-10-29, token log): the token logs of the two starts of
+        # the real judge hold the same 7 requests, each once, with no gap.
+        judge = self.entry(SURVEY_A)["stages"]["judge"]
+        self.assertEqual((7, 7 * LINE_INPUT, 7 * LINE_CACHED, 7 * LINE_OUTPUT, 0),
+                         (judge["tokens"]["requests"], judge["tokens"]["input"],
+                          judge["tokens"]["cached_input"], judge["tokens"]["output"],
+                          judge["tokens"]["no_usage"]))
+        self.assertEqual(2, len(judge["token_logs"]))
+        self.assertNotIn("token_gaps", judge)
+
+
+class RealSummaryStages(FakeStages):
+    """FakeStages with the real summary: eval_judge.main --summary in this
+    process."""
+
+    def __call__(self, argv, stdin_text, log, token_log=None):
+        args = [str(part) for part in argv[1:]]
+        if Path(argv[0]).name == "eval_judge.py" and args[0] == "--summary":
+            self.calls.append((list(argv), stdin_text, Path(log)))
+            self.token_logs.append(token_log)
+            with contextlib.redirect_stdout(io.StringIO()):
+                return eval_judge.main(args)
+        return super().__call__(argv, stdin_text, log, token_log)
+
+
+def cells(page: str, first: str) -> list[str]:
+    """The cells of the row of a table that starts with ``first``."""
+    row = next(line for line in page.splitlines() if line.startswith(f"| {first} |"))
+    return [cell.strip() for cell in row.strip().strip("|").split("|")]
+
+
+class TestTheTokens(_Batch):
+    """Added (2026-10-29, token log). Owner, 2026-10-29: "Can we also
+    calculate the tokens for each request religiously so we have the total
+    tokens". Each paid stage writes one line for each request into its own
+    token log, and the batch adds up the lines."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.stages = RealSummaryStages()
+        self.stages.review_pages = True
+        for name in (SURVEY_A, SURVEY_B):
+            self.stages.eval_record[name] = {
+                "requests": {"doc_map": {"reserved": 120, "used": 7},
+                             "run": {"reserved": 598, "used": 40}},
+                "decisions": {"approved": 2, "skipped": 0}}
+        self.write_list(make_survey(self.root, SURVEY_A),
+                        make_survey(self.root, SURVEY_B))
+
+    @staticmethod
+    def sums(requests: int, missing: int = 0) -> dict:
+        return {"input": requests * LINE_INPUT, "output": requests * LINE_OUTPUT,
+                "cached_input": requests * LINE_CACHED,
+                "requests": requests + missing, "no_usage": missing}
+
+    def test_the_sums_reach_batch_json_the_lines_and_the_pages(self):
+        code, lines = self.run_batch()
+        self.assertEqual(0, code)
+        # (C) Each paid stage has the sums of its token log: prep 2 lines,
+        # the run 7 + 40 and the judge 3.
+        for name in (SURVEY_A, SURVEY_B):
+            stages = self.entry(name)["stages"]
+            with self.subTest(survey=name):
+                self.assertEqual(self.sums(2), stages["prep"]["tokens"])
+                self.assertEqual(self.sums(47), stages["propose"]["tokens"])
+                self.assertEqual(self.sums(3), stages["judge"]["tokens"])
+                self.assertEqual(self.sums(52), self.entry(name)["tokens"])
+                # Added (2026-10-29, prep count): batch.json counts the lines
+                # of prep as the requests of prep.
+                self.assertEqual(2, stages["prep"]["used"])
+                for stage in ("prep", "propose", "judge"):
+                    self.assertNotIn("token_gaps", stages[stage])
+        self.assertEqual(self.sums(104), self.record()["tokens"])
+        # The survey line and the last lines. CHANGED (2026-10-29, prep
+        # count): prep counts the 2 lines of its token log, so the survey
+        # line gives 2 + 47 + 3 = 52 requests, the count of summary.md. It
+        # gave 212 before, with the reservation of 162 for prep.
+        self.assertIn(f"{SURVEY_A}: judged. The survey used 52 requests, 52,000 "
+                      "input tokens and 5,200 output tokens.", lines)
+        at = lines.index("Used 104 of 100000 requests.")
+        self.assertEqual("Tokens: 104,000 input (41,600 of them cached) and 10,400 "
+                         "output.", lines[at + 1])
+        self.assertTrue(lines[at + 2].startswith("Summary: "))
+        # (W) Token logs that agree with the counts give no flag line.
+        self.assertFalse([line for line in lines if "token" in line
+                          and ("no token count" in line or "more than" in line)])
+        # summary.md: the token columns of each survey, the totals and the
+        # table of the steps.
+        page = (self.folder / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("| Requests | Input tokens | Cached input tokens | Output tokens | Status |",
+                      page)
+        self.assertEqual(["52", "52,000", "20,800", "5,200"], cells(page, SURVEY_A)[9:13])
+        self.assertEqual(["104", "104,000", "41,600", "10,400"], cells(page, "Total")[9:13])
+        self.assertIn("## Tokens by step", page)
+        self.assertEqual(["Prep", "4", "4,000", "1,600", "400"], cells(page, "Prep"))
+        self.assertEqual(["94", "94,000", "37,600", "9,400"],
+                         cells(page, "The run (the doc map, the agents and the second look)")[1:])
+        self.assertEqual(["The judge", "6", "6,000", "2,400", "600"], cells(page, "The judge"))
+        self.assertNotIn("token_gaps", page)
+        self.assertNotIn("got no usage", page)
+        # review.md: one token line after the line of the agent variables.
+        review = (self.folder / "results" / SURVEY_A / "review.md").read_text(encoding="utf-8")
+        token_line = (
+            "Tokens of the steps: Prep used 2 requests, 2,000 input tokens (800 of them "
+            "cached) and 200 output tokens. The run used 47 requests, 47,000 input tokens "
+            "(18,800 of them cached) and 4,700 output tokens. The judge used 3 requests, "
+            "3,000 input tokens (1,200 of them cached) and 300 output tokens.")
+        self.assertIn(f"Agent variables: 2 same.\n\n{token_line}\n\n## age", review)
+        # A second summary gives the same line once.
+        with contextlib.redirect_stdout(io.StringIO()):
+            eval_judge.main(["--summary", str(self.folder)])
+        review = (self.folder / "results" / SURVEY_A / "review.md").read_text(encoding="utf-8")
+        self.assertEqual(1, review.count("Tokens of the steps:"))
+
+    def test_only_the_paid_stages_get_a_token_log_of_their_own(self):
+        self.run_batch()
+        given = {}
+        for (argv, _, _), token_log in zip(self.stages.calls, self.stages.token_logs):
+            name = Path(argv[0]).name + (f" {argv[1]}" if argv[1].startswith("--") else "")
+            given.setdefault(name, []).append(token_log)
+        # (C) Prep, the run and the judge get a new file each in the tokens
+        # folder of the survey. CHANGED (2026-10-29, prep count): the file of
+        # the run starts with "run", the word of the pages, and no longer
+        # with "propose".
+        for script, stage in (("run_harmonization_prep.py", "prep"),
+                              ("eval_run.py", "run"), ("eval_judge.py", "judge")):
+            with self.subTest(stage=stage):
+                logs = given[script]
+                self.assertEqual(2, len(set(logs)))
+                for log in logs:
+                    self.assertEqual("tokens", log.parent.name)
+                    self.assertTrue(log.name.startswith(f"{stage}-"))
+                    self.assertEqual(".jsonl", log.suffix)
+        # (W) The free steps get none.
+        for name in ("eval_judge.py --check", "eval_judge.py --summary",
+                     "run_harmonization_prep.py --help"):
+            with self.subTest(step=name):
+                self.assertEqual({None}, set(given[name]))
+
+    def test_a_second_start_adds_only_its_own_token_log(self):
+        # The first judge uses 5 requests and stops at the limit.
+        self.write_list(self.root / SURVEY_A)
+        self.stages.judge_code[SURVEY_A] = 3
+        self.stages.judge_used = 5
+        code, _ = self.run_batch()
+        self.assertEqual(3, code)
+        self.assertEqual(self.sums(5), self.entry(SURVEY_A)["stages"]["judge"]["tokens"])
+        # The second start finishes the judge with 2 requests.
+        self.stages.judge_code[SURVEY_A] = 0
+        self.stages.judge_used = 2
+        code, lines = self.run_batch()
+        self.assertEqual(0, code)
+        judge = self.entry(SURVEY_A)["stages"]["judge"]
+        # (C) 5 + 2: the file of the first start counts once.
+        self.assertEqual(self.sums(7), judge["tokens"])
+        self.assertEqual(2, len(judge["token_logs"]))
+        files = sorted((self.folder / "results" / SURVEY_A / "tokens").glob("judge-*.jsonl"))
+        self.assertEqual(sorted(judge["token_logs"]), [path.name for path in files])
+        self.assertEqual(self.sums(2 + 47 + 7), self.entry(SURVEY_A)["tokens"])
+        # The last lines: this start, then all starts.
+        self.assertIn("Tokens: 2,000 input (800 of them cached) and 200 output.", lines)
+        self.assertIn("Tokens of all starts: 56,000 input (22,400 of them cached) and "
+                      "5,600 output.", lines)
+
+    def test_a_gap_gives_one_flag_line_and_the_batch_goes_on(self):
+        # The run of A writes 45 lines and 1 line with no usage for its 47
+        # requests. The judge of B writes 4 lines for its 3 requests.
+        self.stages.run_lines[SURVEY_A] = 45
+        self.stages.missing_lines[SURVEY_A] = 1
+        self.stages.judge_lines[SURVEY_B] = 4
+        code, lines = self.run_batch()
+        # (C) One flag line for each gap, and both surveys go to their end.
+        self.assertEqual(0, code)
+        self.assertIn(f"{SURVEY_A}: 1 request of the run has no token count.", lines)
+        self.assertIn(f"{SURVEY_B}: the token log of the judge has 1 line more than the "
+                      "requests that the judge counted.", lines)
+        self.assertEqual(("judged", "judged"), (self.entry(SURVEY_A)["state"],
+                                                self.entry(SURVEY_B)["state"]))
+        gap = self.entry(SURVEY_A)["stages"]["propose"]["token_gaps"]
+        self.assertEqual([(47, 46)], [(item["counted"], item["lines"]) for item in gap])
+        self.assertEqual(self.sums(45, missing=1),
+                         self.entry(SURVEY_A)["stages"]["propose"]["tokens"])
+        self.assertEqual(1, len(self.entry(SURVEY_B)["stages"]["judge"]["token_gaps"]))
+        # (W) The stages with no gap keep no gap.
+        self.assertNotIn("token_gaps", self.entry(SURVEY_A)["stages"]["judge"])
+        self.assertNotIn("token_gaps", self.entry(SURVEY_B)["stages"]["propose"])
+        page = (self.folder / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("2 starts of a step had a token log whose count of lines differs",
+                      page)
+        self.assertIn("1 request got no usage from the gateway", page)
+
+    def test_a_ctrl_c_in_the_batch_still_counts_the_lines_of_the_stage(self):
+        self.write_list(self.root / SURVEY_A)
+        real = self.stages
+
+        def start(argv, stdin_text, log, token_log=None):
+            code = real(argv, stdin_text, log, token_log)
+            if Path(argv[0]).name == "eval_run.py":
+                # The run wrote its 47 lines, then Ctrl-C reaches the batch.
+                raise KeyboardInterrupt
+            return code
+
+        lines: list[str] = []
+        with mock.patch.object(batch_module, "settle_sign_in", return_value=None):
+            code = batch_module.main(["--list", str(self.list_file), "--requests", "100000"],
+                                     start=start, ask=lambda _prompt: "yes",
+                                     say=lines.append)
+        self.assertEqual(130, code)
+        # (C) The lines of the run count, in batch.json and on the screen.
+        self.assertEqual(self.sums(47), self.entry(SURVEY_A)["stages"]["propose"]["tokens"])
+        self.assertIn("Tokens: 49,000 input (19,600 of them cached) and 4,900 output.", lines)
+
+    def test_a_cut_line_counts_as_a_request_with_no_usage(self):
+        log = self.root / "propose-1.jsonl"
+        log.write_text(json.dumps({"usage": "reported", "input_tokens": 10,
+                                   "output_tokens": 2, "cached_input_tokens": 4})
+                       + "\n{\"usage\": \"repor\n\n", encoding="utf-8")
+        self.assertEqual({"input": 10, "output": 2, "cached_input": 4, "requests": 2,
+                          "no_usage": 1}, batch_module.read_token_log(log))
+        self.assertEqual(batch_module.no_tokens(),
+                         batch_module.read_token_log(self.root / "none.jsonl"))
+
+    def prep_token_log(self) -> Path:
+        """The token log that the batch gave to the last start of prep."""
+        return next(token_log for (argv, _, _), token_log
+                    in reversed(list(zip(self.stages.calls, self.stages.token_logs)))
+                    if Path(argv[0]).name == "run_harmonization_prep.py"
+                    and argv[1] != "--help")
+
+    def test_prep_counts_the_lines_of_its_token_log_everywhere(self):
+        """Added (2026-10-29, prep count). The survey line, the used line,
+        batch.json and summary.md give the same count for prep."""
+        self.write_list(self.root / SURVEY_A)
+        self.stages.prep_lines = 5
+        code, lines = self.run_batch()
+        self.assertEqual(0, code)
+        prep = self.entry(SURVEY_A)["stages"]["prep"]
+        # (C) Prep used the 5 lines of its token log. Its reservation of 162
+        # is only the check before the start.
+        self.assertEqual((162, 5, 5), (prep["reserved"], prep["used"],
+                                       prep["tokens"]["requests"]))
+        # 5 for prep, 7 + 40 for the run and 3 for the judge.
+        self.assertIn(f"{SURVEY_A}: judged. The survey used 55 requests, 55,000 input "
+                      "tokens and 5,500 output tokens.", lines)
+        self.assertIn("Used 55 of 100000 requests.", lines)
+        self.assertEqual(55, self.entry(SURVEY_A)["tokens"]["requests"])
+        page = (self.folder / "summary.md").read_text(encoding="utf-8")
+        self.assertEqual("55", cells(page, SURVEY_A)[9])
+        self.assertEqual("5", cells(page, "Prep")[1])
+        # The run gets the requests that prep did not use.
+        run = next(argv for argv, _, _ in self.stages.calls
+                   if Path(argv[0]).name == "eval_run.py")
+        self.assertEqual(["--requests-left", str(100000 - 5)], run[-2:])
+        # (W) A token log that the batch can read gives no line about it.
+        self.assertFalse([line for line in lines if "cannot read the token log" in line])
+
+    def test_a_token_log_of_prep_that_cannot_be_read_counts_the_reservation(self):
+        """Added (2026-10-29, prep count)."""
+        self.write_list(self.root / SURVEY_A)
+        # (W) A prep with no model request has an empty token log. It counts
+        # 0, and no line says that the batch cannot read it.
+        self.stages.prep_lines = 0
+        code, lines = self.run_batch()
+        self.assertEqual(0, code)
+        prep = self.entry(SURVEY_A)["stages"]["prep"]
+        self.assertEqual((0, 0), (prep["used"], prep["tokens"]["requests"]))
+        self.assertEqual("", self.prep_token_log().read_text(encoding="utf-8"))
+        self.assertFalse([line for line in lines if "cannot read the token log" in line])
+        self.assertIn("Used 50 of 100000 requests.", lines)
+        # (C) A token log that is gone after prep: prep counts its whole
+        # reservation, as before, and one line says so.
+        (self.folder / "batch.json").unlink()
+        self.stages.prep_lines = 4
+        self.stages.prep_unreadable.add(SURVEY_A)
+        code, lines = self.run_batch()
+        self.assertEqual(0, code)
+        prep = self.entry(SURVEY_A)["stages"]["prep"]
+        self.assertEqual((162, 162, 0), (prep["reserved"], prep["used"],
+                                         prep["tokens"]["requests"]))
+        self.assertEqual([batch_module.LINE_PREP_UNREAD.format(
+            survey=SURVEY_A, path=self.prep_token_log(), reserved=162)],
+            [line for line in lines if "cannot read the token log" in line])
+        self.assertIn(f"{SURVEY_A}: the batch cannot read the token log of prep "
+                      f"({self.prep_token_log()}), so prep counts its whole reservation "
+                      "of 162 requests.", lines)
+        self.assertIn("Used 212 of 100000 requests.", lines)
+        self.assertEqual("judged", self.entry(SURVEY_A)["state"])
+
+    def test_a_start_that_ends_with_ctrl_c_gets_no_compare(self):
+        """Added (2026-10-29, prep count). A request that Ctrl-C cut has a
+        line and no count in the record of the stage, so a start with exit 130
+        gets no compare. Its tokens still count."""
+        self.write_list(self.root / SURVEY_A)
+        for stage, codes, lines_of, counted in (
+                ("propose", self.stages.run_code, self.stages.run_lines, 47),
+                ("judge", self.stages.judge_code, self.stages.judge_lines, 3)):
+            for exit_code, flagged in ((130, False), (1, True)):
+                with self.subTest(stage=stage, exit=exit_code):
+                    (self.folder / "batch.json").unlink(missing_ok=True)
+                    codes[SURVEY_A] = exit_code
+                    # Two lines more than the stage counted in its record.
+                    lines_of[SURVEY_A] = counted + 2
+                    code, lines = self.run_batch()
+                    held = self.entry(SURVEY_A)["stages"][stage]
+                    flags = [line for line in lines
+                             if "more than the requests" in line or "no token count" in line]
+                    # The tokens of the start count with each exit code.
+                    self.assertEqual(self.sums(counted + 2), held["tokens"])
+                    if flagged:
+                        # (W) Another exit code still gets the compare.
+                        self.assertEqual(0, code)
+                        self.assertEqual(1, len(flags))
+                        self.assertEqual([(counted, counted + 2)],
+                                         [(item["counted"], item["lines"])
+                                          for item in held["token_gaps"]])
+                    else:
+                        # (C) Ctrl-C: no compare, no flag line and no gap.
+                        self.assertEqual(130, code)
+                        self.assertEqual([], flags)
+                        self.assertNotIn("token_gaps", held)
+                    codes[SURVEY_A] = 0
+                    lines_of.pop(SURVEY_A)
+
+    def test_batch_json_keeps_the_tokens_of_all_starts(self):
+        """Added (2026-10-29, prep count). The tokens of each survey and of
+        the batch in batch.json cover all starts, not only the last one."""
+        self.stages.eval_record[SURVEY_B] = {
+            "requests": {"doc_map": {"used": 5}, "run": {"used": 20}},
+            "decisions": {"approved": 2, "skipped": 0}}
+        # The first start judges A with 2 + 47 + 3 = 52 requests. B then
+        # needs 162 + 718 + 160 = 1,040, and only 988 are left.
+        code, _ = self.run_batch(requests=1040)
+        self.assertEqual(3, code)
+        self.assertEqual("judged", self.entry(SURVEY_A)["state"])
+        self.assertEqual("request limit", self.entry(SURVEY_B)["stop"])
+        # The second start judges B only, with 2 + 25 + 3 = 30 requests.
+        code, lines = self.run_batch()
+        self.assertEqual(0, code)
+        # (C) batch.json keeps A from the first start and B from the second.
+        self.assertEqual(self.sums(52), self.entry(SURVEY_A)["tokens"])
+        self.assertEqual(self.sums(30), self.entry(SURVEY_B)["tokens"])
+        self.assertEqual(self.sums(82), self.record()["tokens"])
+        # (W) The screen gives this start, then all starts.
+        self.assertIn("Tokens: 30,000 input (12,000 of them cached) and 3,000 output.", lines)
+        self.assertIn("Tokens of all starts: 82,000 input (32,800 of them cached) and "
+                      "8,200 output.", lines)
+        page = (self.folder / "summary.md").read_text(encoding="utf-8")
+        self.assertEqual("82", cells(page, "Total")[9])
+
+    def test_a_judge_with_no_fresh_judge_json_gets_no_compare(self):
+        """Added (2026-10-29, prep count). With no judge.json of this start,
+        the judge counts its reservation, and the batch does not compare that
+        reservation (or an old judge.json) with the token log."""
+        self.write_list(self.root / SURVEY_A)
+        results = self.folder / "results" / SURVEY_A
+        results.mkdir(parents=True)
+        # A judge.json of an earlier start, with another count.
+        (results / "judge.json").write_text(json.dumps(
+            {"status": "done", "requests_used": 9, "requests_total": 9}), encoding="utf-8")
+        self.stages.judge_silent.add(SURVEY_A)
+        self.stages.judge_code[SURVEY_A] = 1
+        code, lines = self.run_batch()
+        self.assertEqual(0, code)
+        judge = self.entry(SURVEY_A)["stages"]["judge"]
+        # (C) The reservation of 2 x 2 agent variables counts, the 3 lines
+        # count as tokens, and no flag line shows.
+        self.assertEqual((4, 4), (judge["reserved"], judge["used"]))
+        self.assertEqual(self.sums(3), judge["tokens"])
+        self.assertNotIn("token_gaps", judge)
+        self.assertFalse([line for line in lines
+                          if "more than the requests" in line or "no token count" in line])
+        self.assertEqual("judge stopped", self.entry(SURVEY_A)["stop"])
+        # (W) test_a_gap_gives_one_flag_line_and_the_batch_goes_on shows that
+        # a fresh judge.json with another count gets its flag line.
+
+    def test_two_starts_at_the_same_time_get_two_token_logs(self):
+        """Added (2026-10-29, prep count). The name of a token log carries the
+        time of the start. Two starts at the same time still get two files."""
+        frozen = datetime(2026, 10, 29, 12, 0, 0, tzinfo=timezone.utc)
+
+        class Frozen(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return frozen
+
+        self.write_list(self.root / SURVEY_A)
+        self.stages.judge_code[SURVEY_A] = 3
+        self.stages.judge_used = 5
+        with mock.patch.object(batch_module, "datetime", Frozen):
+            code, _ = self.run_batch()
+            self.assertEqual(3, code)
+            self.stages.judge_code[SURVEY_A] = 0
+            self.stages.judge_used = 2
+            code, _ = self.run_batch()
+        self.assertEqual(0, code)
+        judge = self.entry(SURVEY_A)["stages"]["judge"]
+        folder = self.folder / "results" / SURVEY_A / "tokens"
+        # (C) Two files, one for each start, each with its own lines.
+        self.assertEqual(["judge-20261029T120000000000Z.jsonl",
+                          "judge-20261029T120000000000Z-2.jsonl"], judge["token_logs"])
+        self.assertEqual([5, 2], [len((folder / name).read_text(encoding="utf-8").splitlines())
+                                  for name in judge["token_logs"]])
+        self.assertEqual(self.sums(7), judge["tokens"])
 
 
 class TestTheStageStart(unittest.TestCase):
+
+    def test_the_child_gets_its_token_log_and_no_other(self):
+        """Added (2026-10-29, token log): start_stage gives the child the
+        token log of the stage as GLD_TOKEN_LOG, and a stage with no token
+        log gets none, also when the batch has one in its own environment."""
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            script = folder / "a stage.py"
+            script.write_text(
+                "import os\nprint('log=' + str(os.environ.get('GLD_TOKEN_LOG')))\n",
+                encoding="utf-8")
+            log = folder / "stage-log.txt"
+            token_log = folder / "tokens" / "judge-1.jsonl"
+            with mock.patch.dict(os.environ, {"GLD_TOKEN_LOG": str(folder / "other.jsonl")}):
+                self.assertEqual(0, batch_module.start_stage([str(script)], None, log,
+                                                             token_log=token_log))
+                self.assertEqual(0, batch_module.start_stage([str(script)], None, log))
+            text = log.read_text(encoding="utf-8")
+        self.assertIn(f"log={token_log}", text)
+        self.assertIn("log=None", text)
+        self.assertNotIn("other.jsonl", text)
 
     def test_the_child_gets_its_input_and_writes_the_log(self):
         with tempfile.TemporaryDirectory() as folder:
