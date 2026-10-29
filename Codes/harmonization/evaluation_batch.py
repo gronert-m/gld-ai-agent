@@ -1,0 +1,880 @@
+"""The evaluation batch: propose, compare and judge for a list of surveys.
+
+    harmonization evaluate --list surveys.txt --requests N
+    python3 Codes/harmonization/harmonize.py evaluate --list surveys.txt --requests N
+
+Added (2026-10-29, evaluation). The owner wants to test the agents on 10 to
+20 surveys that his team already harmonized. Owner, 2026-10-28: "we have to
+do this now like the judge but a simplified version ... propose the do file
+then compare the do file then evaluate… that should be simple". He also
+said: "for harmonization prep, I only want to do the assembly" and "I don't
+want it to have so much blockers. I want to test how capable it is
+currently".
+
+The list file holds one survey folder on each line. A blank line and a line
+that starts with # are skipped. A repeated line counts once. A relative path
+is read from the folder of the list file. The batch folder is
+"<list name>-eval" next to the list file. It holds batch.json, summary.md,
+lessons.md, copies/ and results/.
+
+For each survey the batch does these steps:
+
+1. The free check: eval_judge.py --check finds the team's do-file and writes
+   check.json. A survey with no team do-file is left out. The batch also
+   counts the .dta files of the raw master for the prep reservation.
+2. One typed yes for the whole batch. Enter is a free dry run.
+3. The copy: the raw master goes into copies/<SURVEY>, beside a GLD folder
+   that holds only Work. The copy holds no team file, so no agent and no
+   prep step can read the team's code.
+4. Prep (the assembly only), the run of the agents (eval_run.py) and the
+   judge (eval_judge.py), each as a child process through start_stage. The
+   summary runs once at the end.
+
+batch.json keeps the state of each survey after each stage. The same
+command again goes on from the first open stage of the first open survey.
+--requests limits one start of the command. Before a stage starts, the
+stage and the later stages of the same survey must fit in the requests
+that are left, so a survey does not start when it cannot finish.
+
+The batch reads no data row. It reads the names of files, the JSON records
+of the stages and their exit codes.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable
+
+HERE = Path(__file__).resolve().parent
+CODES = HERE.parent
+for _folder in (HERE, CODES / "readiness", CODES / "questionnaire_index"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import compare_inventory  # noqa: E402
+import file_retry  # noqa: E402
+
+# The scripts of the stages. Each one has main(argv) -> int.
+PREP_SCRIPT = CODES / "readiness" / "run_harmonization_prep.py"
+RUN_SCRIPT = HERE / "eval_run.py"
+JUDGE_SCRIPT = HERE / "eval_judge.py"
+
+# Prep does the assembly only, with no question to a person.
+PREP_FLAGS = ("--no-profile", "--no-labels", "--duplicates-live", "--no-chat")
+KEEP_FLAG = "--keep-suggested"
+# Without --keep-suggested, each keep rule of a merge gets "1 3" on stdin.
+# Thirty lines cover every merge of a survey, and a refused answer too.
+KEEP_LINES = "1 3\n" * 30
+
+# The exit codes of the stages.
+OK = 0
+LIMIT = 3
+REFUSED = 4
+INTERRUPTED = 130
+
+# The states of a survey, in order. A stage is done when the state of its
+# survey is at or after the state that the stage gives.
+STATES = ("new", "checked", "copied", "prep done", "proposed", "judged")
+STAGE_STATE = {"check": "checked", "copy": "copied", "prep": "prep done",
+               "propose": "proposed", "judge": "judged"}
+WORK_STAGES = ("copy", "prep", "propose", "judge")
+STAGE_WORDS = {"copy": "the copy", "prep": "prep", "propose": "the run",
+               "judge": "the judge"}
+
+# The request reservations of one survey. Prep makes at most 6 sends for
+# the classification, 34 for the keys of each dataset, 24 for each join and
+# 32 for the duplicates of each dataset: 90n - 18 for n datasets. The doc
+# map reserves 120 before its plan is known. The run reserves 418 for the
+# sessions and 20 for one find again of each of the 9 agents. The judge
+# reserves one answer and one repair for each agent variable, and 160
+# before the run lists the variables.
+DOC_MAP_RESERVE = 120
+RUN_RESERVE = 598
+JUDGE_RESERVE = 160
+JUDGE_PER_VARIABLE = 2
+
+BATCH_FILE = "batch.json"
+
+# The lines on the screen.
+CHECK_START = ("The free check reads the team folder of each survey. It makes "
+               "no model call.")
+LIST_MISSING = "The list file {path} does not exist."
+NO_SURVEYS = "The list names no survey folder."
+LINE_NOT_SURVEY = "{line}: left out. This is not a GLD survey folder."
+LINE_TWICE = "{survey}: left out. The list names this survey twice."
+LINE_NO_MASTER = "{survey}: left out. The survey has no raw master folder."
+LINE_FOUND = ("{survey}: team do-file found ({do_file}). {datasets} in "
+              "Data/Stata.")
+LINE_DOC_FILES = " Team files in Doc stay out of the copy: {count}."
+LINE_NO_KEY = "{survey}: left out. The GLD folder has no team do-file."
+LINE_CHECK_FAILED = ("{survey}: left out. The check stopped with exit {code}. "
+                     "See {log}.")
+LINE_DONE_BEFORE = "{survey}: judged in an earlier start."
+NOTHING_OPEN = "No survey of the list can start. Nothing paid ran."
+YES_PROMPT = ("Type yes to start: up to {requests} requests on {count} "
+              "{surveys} (Enter stops). ")
+DRY_RUN = "Nothing was copied and no paid step ran. The check was free."
+COPY_START = "{survey}: the copy of the raw master starts ({copy})."
+STAGE_START = "{survey}: {stage} started. The screen goes to {log}."
+LINE_COPY_FAILED = "{survey}: the copy failed. {error}"
+LINE_NOT_STARTED = "{survey}: {stage} did not start. {error}"
+LINE_PREP_STOPPED = ("{survey}: prep stopped. Prep saved no assembled dataset "
+                     "(exit {code}). See {log}.")
+LINE_RUN_STOPPED = "{survey}: the run stopped. {why}"
+LINE_RUN_FAILED = ("{survey}: the run failed. It approved no card and saved no "
+                   "draft. See {log}.")
+LINE_REFUSED = "{survey}: the run did not start. {why}"
+LINE_JUDGE_STOPPED = "{survey}: the judge stopped. {why}"
+LINE_JUDGED = "{survey}: judged. The survey used {used} requests."
+SEE_LOG = "Exit {code}. See {log}."
+LIMIT_LINE = ("Stopped at the request limit. {survey} needs {need} requests "
+              "for {steps}, and {left} of {requests} are left. To go on, run "
+              "the same command again with --requests {need} or more.")
+CHILD_LIMIT = ("Stopped at the request limit. {stage} of {survey} needs more "
+               "than the {left} requests that were left. To go on, run the "
+               "same command again.")
+INTERRUPTED_LINE = ("The batch stopped (Ctrl-C). Run the same command again "
+                    "to go on.")
+USED_LINE = "Used {used} of {requests} requests."
+SUMMARY_LINE = "Summary: {path}"
+LESSONS_LINE = "Lessons: {path}"
+SUMMARY_FAILED = "The summary stopped with exit {code}. See {log}."
+
+
+class Interrupted(Exception):
+    """A Ctrl-C reached the batch or a stage, so the batch stops."""
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def join_words(words: list[str]) -> str:
+    """"a", "a and b" or "a, b and c"."""
+    if len(words) < 2:
+        return "".join(words)
+    return ", ".join(words[:-1]) + " and " + words[-1]
+
+
+# ---------------------------------------------------------------------------
+# the stage start
+# ---------------------------------------------------------------------------
+
+
+def start_stage(argv: list[str], stdin_text: str | None, log: Path) -> int:
+    """Start one stage as a child process and wait for it.
+
+    ``argv`` is the script of the stage and its arguments. The child is
+    ``sys.executable`` with that list. Its screen goes to the end of
+    ``log``. ``stdin_text`` goes to its input, and None gives it an input
+    that is closed at once. A Ctrl-C reaches the child too, so the batch
+    waits for the child to end and gives 130.
+    """
+    log = Path(log)
+    log.parent.mkdir(parents=True, exist_ok=True)
+    environment = dict(os.environ, PYTHONIOENCODING="utf-8")
+    with log.open("a", encoding="utf-8") as handle:
+        handle.write(f"\n{now()} start: {' '.join(str(part) for part in argv)}"
+                     "\n")
+        handle.flush()
+        process = subprocess.Popen(
+            [sys.executable, *[str(part) for part in argv]],
+            stdin=subprocess.DEVNULL if stdin_text is None else subprocess.PIPE,
+            stdout=handle, stderr=subprocess.STDOUT, env=environment,
+            text=True, encoding="utf-8")
+        try:
+            process.communicate(input=stdin_text)
+        except KeyboardInterrupt:
+            try:
+                process.wait(timeout=60)
+            except (KeyboardInterrupt, subprocess.TimeoutExpired):
+                process.kill()
+                process.wait()
+            return INTERRUPTED
+    return process.returncode
+
+
+# ---------------------------------------------------------------------------
+# the files
+# ---------------------------------------------------------------------------
+
+
+def read_json(path: Path) -> dict[str, Any] | None:
+    """One JSON object from the disk, or None."""
+    try:
+        held = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return held if isinstance(held, dict) else None
+
+
+def write_json(path: Path, data: dict[str, Any]) -> None:
+    """Write the file in one step, so a stop never leaves half a file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    with os.fdopen(handle, "w", encoding="utf-8") as stream:
+        stream.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    file_retry.replace(temporary, path)
+
+
+def file_time(path: Path) -> int | None:
+    try:
+        return Path(path).stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def fresh_json(path: Path, before: int | None) -> dict[str, Any] | None:
+    """The file when the stage wrote it, or None when the stage left it as it
+    was. An old file from an earlier start gives no count."""
+    after = file_time(path)
+    if after is None or after == before:
+        return None
+    return read_json(path)
+
+
+def read_list(path: Path) -> list[Path]:
+    """The survey folders of the list file, each one once."""
+    folders: list[Path] = []
+    seen: set[str] = set()
+    for raw in path.read_text(encoding="utf-8-sig").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if len(line) > 1 and line[0] == line[-1] and line[0] in "\"'":
+            line = line[1:-1].strip()
+        folder = Path(line).expanduser()
+        if not folder.is_absolute():
+            folder = path.parent / folder
+        key = os.path.normcase(os.path.abspath(folder))
+        if key in seen:
+            continue
+        seen.add(key)
+        folders.append(Path(os.path.abspath(folder)))
+    return folders
+
+
+# ---------------------------------------------------------------------------
+# the batch record
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Batch:
+    """One start of the batch command."""
+
+    folder: Path
+    requests: int
+    start: Callable[[list[str], str | None, Path], int]
+    say: Callable[[str], None]
+    record: dict[str, Any]
+    # The requests that this start used.
+    used: int = 0
+    # Whether prep lists --keep-suggested, once it is known.
+    keep_flag: bool | None = None
+    # The survey, its raw master and its GLD folder, by survey name.
+    found: dict[str, tuple[Any, Path, Path | None]] = field(
+        default_factory=dict)
+
+    def copy(self, name: str) -> Path:
+        return self.folder / "copies" / name
+
+    def results(self, name: str) -> Path:
+        return self.folder / "results" / name
+
+    def entry(self, name: str, folder: Path) -> dict[str, Any]:
+        for entry in self.record["surveys"]:
+            if entry["survey"] == name:
+                entry["folder"] = str(folder)
+                return entry
+        entry = {"survey": name, "folder": str(folder), "state": "new",
+                 "stop": None, "datasets": None, "team_do": None,
+                 "stages": {}}
+        self.record["surveys"].append(entry)
+        return entry
+
+    def save(self) -> None:
+        self.record["updated_utc"] = now()
+        self.record["used_all_starts"] = sum(
+            int(stage.get("used") or 0)
+            for entry in self.record["surveys"]
+            for stage in entry["stages"].values())
+        write_json(self.folder / BATCH_FILE, self.record)
+
+
+def load_record(folder: Path, list_file: Path) -> dict[str, Any]:
+    record = read_json(folder / BATCH_FILE) or {}
+    surveys = record.get("surveys")
+    record["surveys"] = [entry for entry in surveys
+                         if isinstance(entry, dict) and entry.get("survey")] \
+        if isinstance(surveys, list) else []
+    for entry in record["surveys"]:
+        if entry.get("state") not in STATES:
+            entry["state"] = "new"
+        if not isinstance(entry.get("stages"), dict):
+            entry["stages"] = {}
+    record["list"] = str(list_file)
+    return record
+
+
+def done(entry: dict[str, Any], stage: str) -> bool:
+    return STATES.index(entry["state"]) >= STATES.index(STAGE_STATE[stage])
+
+
+def set_state(entry: dict[str, Any], stage: str) -> None:
+    if not done(entry, stage):
+        entry["state"] = STAGE_STATE[stage]
+
+
+# ---------------------------------------------------------------------------
+# the request count
+# ---------------------------------------------------------------------------
+
+
+def run_index_entries(results: Path) -> list[dict[str, Any]] | None:
+    """The entries of run-index.json, or None when the file is missing.
+
+    The file can hold a list of entries, an object of entries by variable,
+    or an object with such a list or object under "variables"."""
+    data: Any = None
+    try:
+        data = json.loads((results / "run-index.json").read_text(
+            encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if isinstance(data, dict) and "variables" in data:
+        data = data["variables"]
+    if isinstance(data, dict):
+        data = list(data.values())
+    if not isinstance(data, list):
+        return None
+    return [item for item in data if isinstance(item, dict)]
+
+
+def reservation(batch: Batch, entry: dict[str, Any], stage: str) -> int:
+    """The requests that ``stage`` of the survey reserves."""
+    if stage == "prep":
+        return 90 * max(1, int(entry.get("datasets") or 0)) - 18
+    if stage == "propose":
+        return DOC_MAP_RESERVE + RUN_RESERVE
+    if stage == "judge":
+        entries = run_index_entries(batch.results(entry["survey"]))
+        if entries is None:
+            return JUDGE_RESERVE
+        agents = [item for item in entries if item.get("kind") != "code"]
+        return JUDGE_PER_VARIABLE * len(agents)
+    return 0
+
+
+def count(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def run_used(eval_record: dict[str, Any] | None) -> int:
+    """The requests of the run stage from eval.json. A part with no count
+    counts its whole reservation."""
+    requests = (eval_record or {}).get("requests")
+    requests = requests if isinstance(requests, dict) else {}
+    used = 0
+    for part, reserve in (("doc_map", DOC_MAP_RESERVE), ("run", RUN_RESERVE)):
+        held = requests.get(part)
+        number = count(held.get("used")) if isinstance(held, dict) else None
+        used += reserve if number is None else number
+    return used
+
+
+# ---------------------------------------------------------------------------
+# the check
+# ---------------------------------------------------------------------------
+
+
+def dataset_count(master: Path) -> int:
+    """The .dta files at the top of Data/Stata of the raw master."""
+    return sum(1 for path in compare_inventory.raw_files(master)["Stata"]
+               if path.suffix.lower() == ".dta")
+
+
+def stage_record(entry: dict[str, Any], stage: str,
+                 reserved: int) -> dict[str, Any]:
+    record = entry["stages"].setdefault(stage, {"used": 0, "starts": 0})
+    record.update(started_utc=now(), ended_utc=None, exit=None,
+                  reserved=reserved)
+    record["starts"] = int(record.get("starts") or 0) + 1
+    return record
+
+
+def end_stage(record: dict[str, Any], code: int | None) -> None:
+    record["exit"] = code
+    record["ended_utc"] = now()
+
+
+def check_survey(batch: Batch, folder: Path,
+                 names: set[str]) -> dict[str, Any] | None:
+    """The free check of one list line. Returns the survey entry when the
+    survey has open work, else None."""
+    survey = compare_inventory.resolve_survey(folder)
+    if survey is None:
+        batch.say(LINE_NOT_SURVEY.format(line=folder))
+        return None
+    name = survey.name
+    if name in names:
+        batch.say(LINE_TWICE.format(survey=name))
+        return None
+    names.add(name)
+    entry = batch.entry(name, folder)
+    if entry["state"] == "judged":
+        batch.say(LINE_DONE_BEFORE.format(survey=name))
+        return None
+    gld = compare_inventory.newest_gld(survey)
+    master = (compare_inventory.reference_master(survey, gld) if gld
+              else compare_inventory.newest_master(survey))
+    if master is None:
+        entry["stop"] = "no raw master"
+        batch.say(LINE_NO_MASTER.format(survey=name))
+        return None
+    batch.found[name] = (survey, master, gld)
+    entry["datasets"] = dataset_count(master)
+    results = batch.results(name)
+    results.mkdir(parents=True, exist_ok=True)
+    log = results / "check-log.txt"
+    check_file = results / "check.json"
+    before = file_time(check_file)
+    record = stage_record(entry, "check", 0)
+    code = batch.start(
+        [str(JUDGE_SCRIPT), "--check", str(folder), "--results", str(results)],
+        None, log)
+    end_stage(record, code)
+    if code == INTERRUPTED:
+        raise Interrupted
+    check = fresh_json(check_file, before) or {}
+    status = check.get("status")
+    record["status"] = status
+    if code == OK and status in (None, "key found"):
+        set_state(entry, "check")
+        entry["stop"] = None
+        team_do = check.get("team_do")
+        entry["team_do"] = team_do
+        datasets = entry["datasets"]
+        line = LINE_FOUND.format(
+            survey=name,
+            do_file=Path(team_do).name if team_do else "name not given",
+            datasets=f"{datasets} dataset" + ("" if datasets == 1 else "s"))
+        doc_files = check.get("doc_files")
+        if isinstance(doc_files, list) and doc_files:
+            line += LINE_DOC_FILES.format(count=len(doc_files))
+        batch.say(line)
+        return entry
+    if code == REFUSED or status == "no key":
+        entry["stop"] = "no key"
+        batch.say(LINE_NO_KEY.format(survey=name))
+    else:
+        entry["stop"] = f"the check stopped with exit {code}"
+        batch.say(LINE_CHECK_FAILED.format(survey=name, code=code, log=log))
+    return None
+
+
+# ---------------------------------------------------------------------------
+# the copy
+# ---------------------------------------------------------------------------
+
+
+def make_copy(survey: Any, master: Path, gld: Path | None,
+              copy: Path) -> None:
+    """Copy the raw master into ``copy``, beside a GLD folder with only Work.
+
+    The copy holds no team file: no Programs folder, no Data/Harmonized
+    folder and no file of the harmonized Doc folder. A do-file whose name
+    starts with the name of a GLD folder of the survey is the team's
+    do-file, so it stays out even when it sits in the raw master. The
+    copy gets the doc maps of the real survey when it has them. A copy
+    that an earlier start left half done is filled again.
+    """
+    team_names = tuple(folder.name.casefold()
+                       for folder in getattr(survey, "harmonized", ()))
+
+    def team_files(_where: str, names: list[str]) -> list[str]:
+        return [name for name in names
+                if name.casefold().endswith(".do")
+                and name.casefold().startswith(team_names)]
+
+    copy.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(master, copy / master.name, ignore=team_files,
+                    dirs_exist_ok=True)
+    version = compare_inventory.gld_version(gld) if gld else ""
+    work = copy / f"{master.name}_{version or 'V01'}_A_GLD" / "Work"
+    work.mkdir(parents=True, exist_ok=True)
+    import prep_paths  # noqa: PLC0415 - Codes/readiness
+
+    docmap = (prep_paths.work_folder(survey.container)
+              / "harmonization-readiness" / "docmap")
+    if docmap.is_dir():
+        shutil.copytree(docmap, work / "harmonization-readiness" / "docmap",
+                        dirs_exist_ok=True)
+
+
+def copy_ready(batch: Batch, entry: dict[str, Any]) -> bool:
+    """Whether the copy of an earlier start is still there."""
+    copy = batch.copy(entry["survey"])
+    return copy.is_dir() and any(
+        child.is_dir() and child.name.endswith("_A_GLD")
+        for child in copy.iterdir())
+
+
+# ---------------------------------------------------------------------------
+# the stages of one survey
+# ---------------------------------------------------------------------------
+
+
+def prep_has_keep_flag(batch: Batch) -> bool:
+    """Whether the prep --help text lists --keep-suggested."""
+    if batch.keep_flag is None:
+        log = batch.folder / "prep-help.txt"
+        log.write_text("", encoding="utf-8")
+        batch.start([str(PREP_SCRIPT), "--help"], None, log)
+        try:
+            text = log.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
+        batch.keep_flag = KEEP_FLAG in text
+    return batch.keep_flag
+
+
+def prep_finished(copy: Path) -> bool:
+    import progress  # noqa: PLC0415 - Codes/readiness
+    import question_index  # noqa: PLC0415 - Codes/questionnaire_index
+
+    return progress.prep_done(question_index.harmonization_folder(copy))
+
+
+def need_for(batch: Batch, entry: dict[str, Any], stage: str) -> int:
+    """The reservation of ``stage`` and of the later open stages of the
+    survey."""
+    later = WORK_STAGES[WORK_STAGES.index(stage):]
+    return sum(reservation(batch, entry, name) for name in later
+               if not done(entry, name))
+
+
+def stop_survey(batch: Batch, entry: dict[str, Any], reason: str,
+                line: str) -> str:
+    entry["stop"] = reason
+    batch.save()
+    batch.say(line)
+    return "stopped"
+
+
+def why(record: dict[str, Any] | None, code: int, log: Path) -> str:
+    stop = (record or {}).get("stop")
+    if isinstance(stop, dict) and stop.get("line"):
+        return str(stop["line"])
+    return SEE_LOG.format(code=code, log=log)
+
+
+def run_prep(batch: Batch, entry: dict[str, Any], record: dict[str, Any],
+             copy: Path, results: Path) -> str:
+    name = entry["survey"]
+    log = results / "prep-log.txt"
+    keep = prep_has_keep_flag(batch)
+    argv = [str(PREP_SCRIPT), str(copy), *PREP_FLAGS]
+    if keep:
+        argv.append(KEEP_FLAG)
+    batch.say(STAGE_START.format(survey=name, stage="prep", log=log))
+    code = batch.start(argv, None if keep else KEEP_LINES, log)
+    end_stage(record, code)
+    # Prep writes no count of its calls, so the whole reservation counts.
+    record["used"] += record["reserved"]
+    batch.used += record["reserved"]
+    if code == INTERRUPTED:
+        raise Interrupted
+    if not prep_finished(copy):
+        return stop_survey(batch, entry, "prep stopped",
+                           LINE_PREP_STOPPED.format(survey=name, code=code,
+                                                    log=log))
+    set_state(entry, "prep")
+    return "next"
+
+
+def run_propose(batch: Batch, entry: dict[str, Any], record: dict[str, Any],
+                copy: Path, results: Path) -> str:
+    name = entry["survey"]
+    log = results / "run-log.txt"
+    eval_file = results / "eval.json"
+    before = file_time(eval_file)
+    left = batch.requests - batch.used
+    batch.say(STAGE_START.format(survey=name, stage="the run", log=log))
+    code = batch.start([str(RUN_SCRIPT), str(copy), "--results", str(results),
+                        "--requests-left", str(left)], None, log)
+    end_stage(record, code)
+    held = fresh_json(eval_file, before)
+    used = run_used(held)
+    record["used"] += used
+    batch.used += used
+    if code == INTERRUPTED:
+        raise Interrupted
+    if code == LIMIT:
+        entry["stop"] = "request limit"
+        batch.save()
+        batch.say(CHILD_LIMIT.format(stage="The run", survey=name, left=left))
+        return "limit"
+    if code == REFUSED:
+        return stop_survey(batch, entry, "run refused",
+                           LINE_REFUSED.format(survey=name,
+                                               why=why(held, code, log)))
+    if code != OK:
+        return stop_survey(batch, entry, "run stopped",
+                           LINE_RUN_STOPPED.format(survey=name,
+                                                   why=why(held, code, log)))
+    decisions = (held or {}).get("decisions")
+    approved = decisions.get("approved") if isinstance(decisions, dict) \
+        else None
+    drafts = any(item.get("draft")
+                 for item in run_index_entries(results) or [])
+    if approved == 0 and not drafts:
+        return stop_survey(batch, entry, "run failed",
+                           LINE_RUN_FAILED.format(survey=name, log=log))
+    set_state(entry, "propose")
+    return "next"
+
+
+def run_judge(batch: Batch, entry: dict[str, Any], record: dict[str, Any],
+              copy: Path, results: Path) -> str:
+    name = entry["survey"]
+    log = results / "judge-log.txt"
+    judge_file = results / "judge.json"
+    before = file_time(judge_file)
+    left = batch.requests - batch.used
+    batch.say(STAGE_START.format(survey=name, stage="the judge", log=log))
+    code = batch.start([str(JUDGE_SCRIPT), str(copy), "--survey",
+                        entry["folder"], "--results", str(results),
+                        "--requests-left", str(left)], None, log)
+    end_stage(record, code)
+    held = fresh_json(judge_file, before)
+    # requests_used counts the requests of this start only. The judge keeps
+    # the sum over all starts in requests_total, and the batch adds each
+    # start to its own count.
+    used = count((held or {}).get("requests_used"))
+    if used is None:
+        used = record["reserved"]
+    record["used"] += used
+    batch.used += used
+    if code == INTERRUPTED:
+        raise Interrupted
+    if code == LIMIT:
+        entry["stop"] = "request limit"
+        batch.save()
+        batch.say(CHILD_LIMIT.format(stage="The judge", survey=name,
+                                     left=left))
+        return "limit"
+    if code != OK:
+        reason = "no key or no run" if code == REFUSED else "judge stopped"
+        return stop_survey(batch, entry, reason,
+                           LINE_JUDGE_STOPPED.format(
+                               survey=name,
+                               why=SEE_LOG.format(code=code, log=log)))
+    set_state(entry, "judge")
+    return "next"
+
+
+RUNNERS = {"prep": run_prep, "propose": run_propose, "judge": run_judge}
+
+
+def run_survey(batch: Batch, entry: dict[str, Any]) -> str:
+    """The open stages of one survey. Returns "done", "stopped" (the batch
+    goes on) or "limit" (the batch stops)."""
+    name = entry["survey"]
+    copy, results = batch.copy(name), batch.results(name)
+    if done(entry, "copy") and not copy_ready(batch, entry):
+        entry["state"] = "checked"
+    for stage in WORK_STAGES:
+        if done(entry, stage):
+            continue
+        need = need_for(batch, entry, stage)
+        left = batch.requests - batch.used
+        if need > left:
+            steps = [STAGE_WORDS[later]
+                     for later in WORK_STAGES[WORK_STAGES.index(stage):]
+                     if not done(entry, later) and later != "copy"]
+            batch.say(LIMIT_LINE.format(survey=name, need=need,
+                                        steps=join_words(steps), left=left,
+                                        requests=batch.requests))
+            entry["stop"] = "request limit"
+            batch.save()
+            return "limit"
+        entry["stop"] = None
+        record = stage_record(entry, stage, reservation(batch, entry, stage))
+        batch.save()
+        if stage == "copy":
+            survey, master, gld = batch.found[name]
+            batch.say(COPY_START.format(survey=name, copy=copy))
+            try:
+                make_copy(survey, master, gld, copy)
+            except OSError as error:
+                end_stage(record, 1)
+                return stop_survey(batch, entry, "copy failed",
+                                   LINE_COPY_FAILED.format(survey=name,
+                                                           error=error))
+            end_stage(record, OK)
+            set_state(entry, "copy")
+            batch.save()
+            continue
+        try:
+            outcome = RUNNERS[stage](batch, entry, record, copy, results)
+        except OSError as error:
+            end_stage(record, 1)
+            return stop_survey(batch, entry, f"{stage} did not start",
+                               LINE_NOT_STARTED.format(
+                                   survey=name, stage=STAGE_WORDS[stage],
+                                   error=error))
+        finally:
+            batch.save()
+        if outcome != "next":
+            return outcome
+    used = sum(int(stage.get("used") or 0)
+               for stage in entry["stages"].values())
+    batch.say(LINE_JUDGED.format(survey=name, used=used))
+    return "done"
+
+
+# ---------------------------------------------------------------------------
+# the command
+# ---------------------------------------------------------------------------
+
+
+def settle_sign_in(flag: str | None, say: Callable[[str], None],
+                   ask: Callable[[str], str]) -> int | None:
+    """The sign-in to the gateway, once for the whole batch, as the other
+    commands settle it. The answer goes into GLD_GATEWAY_SIGN_IN, so no
+    child process asks again. With no team name no model call can happen,
+    so nothing is asked. Returns 1 when the batch must stop, else None."""
+    try:
+        import gateway_sign_in  # noqa: PLC0415 - Codes/readiness
+    except ImportError:
+        return None
+    if not gateway_sign_in.model_route():
+        return None
+    _, stop = gateway_sign_in.settle(flag, ask=ask, say=say)
+    if stop:
+        say(stop)
+        return 1
+    return None
+
+
+def ask_yes(question: str, ask: Callable[[str], str]) -> bool:
+    try:
+        answer = ask(question)
+    except (EOFError, OSError):
+        return False
+    import ui  # noqa: PLC0415 - Codes/readiness
+
+    return ui.is_yes(answer)
+
+
+def run_summary(batch: Batch) -> None:
+    log = batch.folder / "summary-log.txt"
+    code = batch.start([str(JUDGE_SCRIPT), "--summary", str(batch.folder)],
+                       None, log)
+    if code != OK:
+        batch.say(SUMMARY_FAILED.format(code=code, log=log))
+
+
+def end_lines(batch: Batch, *, summary: bool) -> None:
+    batch.say(USED_LINE.format(used=batch.used, requests=batch.requests))
+    if summary:
+        batch.say(SUMMARY_LINE.format(path=batch.folder / "summary.md"))
+        batch.say(LESSONS_LINE.format(path=batch.folder / "lessons.md"))
+
+
+def parse(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="harmonization evaluate",
+        description="Propose a do-file for each listed survey, compare it "
+                    "with the team's do-file and judge each difference.")
+    parser.add_argument("--list", dest="list_file", type=Path, required=True,
+                        help="a text file with one survey folder on each line")
+    parser.add_argument("--requests", type=int, required=True,
+                        help="the most model requests that this start may use")
+    parser.add_argument(
+        "--sign-in", dest="sign_in", choices=("app", "desktop"), default=None,
+        help="answer the sign-in question with no prompt: app (client "
+             "credentials; World Bank network only, not on the VPN) or "
+             "desktop (the bank's desktop sign-in)")
+    args = parser.parse_args(argv)
+    if args.requests < 1:
+        parser.error("--requests must be 1 or more")
+    return args
+
+
+def main(argv: list[str] | None = None, *,
+         start: Callable[[list[str], str | None, Path], int] | None = None,
+         ask: Callable[[str], str] | None = None,
+         say: Callable[[str], None] | None = None) -> int:
+    """The batch command. ``start``, ``ask`` and ``say`` default to
+    start_stage, input and print. A test passes fakes."""
+    args = parse(argv)
+    say = say or print
+    ask = ask or input
+    list_file = args.list_file.expanduser().resolve()
+    if not list_file.is_file():
+        say(LIST_MISSING.format(path=list_file))
+        return 1
+    folders = read_list(list_file)
+    if not folders:
+        say(NO_SURVEYS)
+        return 1
+    folder = list_file.parent / f"{list_file.stem}-eval"
+    folder.mkdir(parents=True, exist_ok=True)
+    record = load_record(folder, list_file)
+    record["requests"] = args.requests
+    batch = Batch(folder=folder, requests=args.requests,
+                  start=start or start_stage, say=say, record=record)
+    try:
+        say(CHECK_START)
+        names: set[str] = set()
+        open_entries = []
+        for survey_folder in folders:
+            entry = check_survey(batch, survey_folder, names)
+            batch.save()
+            if entry is not None:
+                open_entries.append(entry)
+        if not open_entries:
+            say(NOTHING_OPEN)
+            return 0
+        question = YES_PROMPT.format(
+            requests=args.requests, count=len(open_entries),
+            surveys="survey" if len(open_entries) == 1 else "surveys")
+        if not ask_yes(question, ask):
+            say(DRY_RUN)
+            return 0
+        stopped = settle_sign_in(args.sign_in, say, ask)
+        if stopped is not None:
+            return stopped
+        outcome = "done"
+        for entry in open_entries:
+            outcome = run_survey(batch, entry)
+            if outcome == "limit":
+                break
+    except (Interrupted, KeyboardInterrupt):
+        batch.save()
+        say(INTERRUPTED_LINE)
+        end_lines(batch, summary=False)
+        return INTERRUPTED
+    batch.save()
+    run_summary(batch)
+    end_lines(batch, summary=True)
+    return LIMIT if outcome == "limit" else OK
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(INTERRUPTED)
