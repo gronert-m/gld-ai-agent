@@ -101,8 +101,11 @@ def apply_waiver_coverage(result: Any, waivers: dict[str, str],
     """Re-judge the waived rows of one read, after the waivers are known.
 
     ``result`` is a ``run_read_path.ReadPathResult`` (duck-typed: ``rows``,
-    ``summary``, ``render.audit_entries``). ``waivers`` maps a file name at
-    the top of Doc to its waiver reason (``doc_check.load_waivers``). The
+    ``summary``, ``render.audit_entries``). ``waivers`` maps the name of a
+    file that the intake takes in (at the top of Doc, in Doc/Questionnaires
+    or in Doc/Technical) to its waiver reason (``doc_check.load_waivers``).
+    CHANGED (2026-10-28, stale texts): this said "a file name at the top of
+    Doc". A waiver counts in the two subfolders since 2026-10-27. The
     caller runs this immediately after EVERY ``run_read_path`` return,
     before any plan, screen, summary, or audit is derived from it.
 

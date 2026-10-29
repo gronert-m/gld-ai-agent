@@ -135,7 +135,10 @@ TOOL_NAME = "submit_questionnaire_extract"
 # the plan page can read it with no model module.
 MAX_READ_REQUESTS = session_limits.MAX_READ_REQUESTS
 FOLDER = "questionnaire-extracts"
-MAX_LOCATIONS = 40
+# CHANGED (2026-10-27, check audit): MAX_LOCATIONS (40) is gone. The checks
+# cut the error list to 40, so a find with more than 40 errors never showed
+# progress. Each error is a short location with no value. Owner,
+# 2026-10-26: "Stop being so anal."
 # The find session of a section (2026-09-30, GEO section run).
 FIND_AGENT = "section-find"
 FIND_PROMPT = HERE / "prompts" / "section-find.md"
@@ -171,6 +174,28 @@ DROPPED_ENTRY = ("The {section} find gave an entry for {names}, which the "
                  "find does not cover, so the check drops it.")
 DROPPED_ENTRIES = ("The {section} find gave entries for {names}, which the "
                    "find does not cover, so the check drops them.")
+# CHANGED (2026-10-27, check audit): the one dim line of the bad items that
+# the check drops from an accepted find (drop_bad_items), for example "The
+# EDU find gave 3 items that the check cannot use, so the check drops them:
+# 2 questions and 1 column of educat7." One bad item refused the whole find
+# before. Owner, 2026-10-17: "checks flag, never block".
+LEFT_OUT_LINE = ("The {section} {what} gave {count} that the check cannot use, so "
+                 "the check drops {them}: {items}.")
+# The words of each kind of item (one, many). The name of a variable comes
+# from the brief, so a line never prints a name that only the model gave.
+LEFT_OUT_WORDS = {
+    "question": ("question", "questions"),
+    "labor_universe": ("printed labor filter", "printed labor filters"),
+    "layout": ("layout entry", "layout entries"),
+    "layout_code": ("code of a layout entry", "codes of layout entries"),
+    "column_match": ("column match of a layout entry",
+                     "column matches of layout entries"),
+    "column": ("column of {variable}", "columns of {variable}"),
+    "question_id": ("question id of {variable}", "question ids of {variable}"),
+}
+# The rounds of drop_bad_items: a dropped question can make a question id of
+# the shortlist unknown, which the next round drops.
+DROP_ROUNDS = 4
 # CHANGED (2026-10-03, hotfix): the live line of a long loop over the cited
 # items of a find or an extract (the check of the cited rows, and the
 # questionnaire log). It shows first after ITEM_LINE_SECONDS, and then at
@@ -264,7 +289,14 @@ def _recall_check(survey: Path | str, documents: Any, agent: str,
 
 
 class SavedExtractError(SectionSessionError):
-    """A saved extract exists for this payload revision, but it is not valid."""
+    """A saved extract exists for this payload revision, but it is not valid.
+
+    CHANGED (2026-10-27, check audit): ``path`` is the saved file, so the run
+    can move it into the archive (section_run). None when no file is known."""
+
+    def __init__(self, message: str = "", *, path: Path | None = None) -> None:
+        super().__init__(message)
+        self.path = path
 
 
 class NoSavedExtract(SectionSessionError):
@@ -462,7 +494,7 @@ def validate_extract(
         if text not in found:
             found.append(text)
     if found:
-        return found[:MAX_LOCATIONS]
+        return found
     found = _question_errors(extract["questions"], page_counts)
     if extract["labor_universe"] is not None:
         found += _place_errors("/labor_universe", extract["labor_universe"],
@@ -470,7 +502,7 @@ def validate_extract(
     if "layout_variables" in extract:
         found += _layout_errors(extract["layout_variables"], page_counts,
                                 sheets)
-    return found[:MAX_LOCATIONS]
+    return found
 
 
 def _place_errors(prefix: str, item: Mapping[str, Any],
@@ -603,8 +635,9 @@ class QuestionnaireReadSession:
     The full questionnaire PDFs are attached once. A listed file that is not
     a PDF is read with read_questionnaire_file. There is no search tool and
     no page tool, because the PDFs are attached whole. A bad extract gets a
-    repair reply, and the model sends the full extract again under the
-    MAX_REPAIRS rule of the variable sessions.
+    repair reply, and the model sends the full extract again. CHANGED
+    (2026-10-27, check audit): under the progress rule of the variable
+    sessions (_failure_progress). It was the MAX_REPAIRS rule.
 
     CHANGED (2026-10-02, document access): with ``documents`` (a
     document_access.DocumentSet) that holds a new document, the session
@@ -629,12 +662,15 @@ class QuestionnaireReadSession:
     # session sets them per section before this __init__ runs.
     cache_name = VARIABLE
     log_variable = VARIABLE
+    # CHANGED (2026-10-27, check audit): the drop of the items at fault
+    # (_without_bad_items) keeps at least one question in a read. The find
+    # can give no question, so it sets False.
+    KEEPS_A_QUESTION = True
     TEXTS = {
         "ended": "The read has ended; no further tool call was executed.",
         "no_submission": "No extract submission is left.",
         "checking": "checking the questionnaire extract",
         "repair": "Send the complete corrected extract again with {tool}.",
-        "repair_failed": "The allowed extract repairs did not pass the check.",
         "accepted": ("A valid questionnaire extract is already accepted. Do not "
                      "call any tool again; end this turn now."),
         # CHANGED (2026-10-01, B4b item 26): the text reads the limit.
@@ -693,6 +729,11 @@ class QuestionnaireReadSession:
         # ``saved`` is True after it returned.
         self.on_accept = on_accept
         self.saved = False
+        # CHANGED (2026-10-27, check audit): the kinds of the items at fault
+        # that the check dropped from the accepted result (drop_bad_items),
+        # for the read of LS too. The find sets it again after this
+        # __init__.
+        self.left_out: list[tuple[str, str | None]] = []
         # CHANGED (2026-10-02, document access): the document list, whether
         # it holds a new document, the log entries and the log index.
         self.documents = documents
@@ -732,6 +773,11 @@ class QuestionnaireReadSession:
         self.extract: dict[str, Any] | None = None
         self.submissions = 0
         self._error_counts: list[int] = []
+        # CHANGED (2026-10-27, check audit): the lowest error count and the
+        # error lists of the failed submissions, for the progress rule
+        # (_failure_progress).
+        self._lowest_errors: int | None = None
+        self._error_sets: set[tuple[str, ...]] = set()
         self._last_codes: list[str] = []
         self.last_check_message: str | None = None
         self.observed_requests = 0
@@ -825,7 +871,7 @@ class QuestionnaireReadSession:
                                  sheets=self._sheets(arguments))
         if not found:
             found = self._seen_errors(arguments)
-        return found[:MAX_LOCATIONS]
+        return found
 
     def _sheets(self, arguments: Any) -> dict[str, tuple[str, ...]] | None:
         """The sheets of each listed workbook, for a submission that holds
@@ -954,19 +1000,35 @@ class QuestionnaireReadSession:
             pass
 
     def _submit_allowed(self) -> bool:
-        """The submission, the first repair, or a second repair that follows
-        a repair with fewer errors."""
-        if self.extract is not None:
-            return False
-        if self.submissions < 2:
-            return True
-        return (self.submissions - 1 < section_session.MAX_REPAIRS
-                and len(self._error_counts) >= 2
-                and self._error_counts[-1] < self._error_counts[-2])
+        """A submission is allowed while no result is accepted.
+
+        CHANGED (2026-10-27, check audit): the budget of one submission and
+        two repairs is gone. It allowed the submission, the first repair,
+        and a second repair only after a repair with fewer errors, so a
+        find whose repair fixed real faults could end as failed. The
+        progress rule (_failure_progress), the stop after three requests
+        with no progress and the request limit end a stuck loop. Owner,
+        2026-10-26: "Stop being so anal." """
+        return self.extract is None
+
+    def _failure_progress(self, errors: Sequence[str]) -> bool:
+        """The progress rule of the variable sessions
+        (section_session.VariableAgentSession._failure_progress) for one
+        failed submission: the first failure, a lower error count, or the
+        same count with a new error list is progress. Added (2026-10-27,
+        check audit)."""
+        count = len(errors)
+        found = tuple(sorted(errors))
+        lowest = self._lowest_errors
+        progress = (lowest is None or count < lowest
+                    or (count == lowest and found not in self._error_sets))
+        if lowest is None or count < lowest:
+            self._lowest_errors = count
+        self._error_sets.add(found)
+        return progress
 
     def should_stop(self) -> bool:
         return (self.extract is not None
-                or (self.submissions > 0 and not self._submit_allowed())
                 or self.request_audit_failed
                 or self._stall_stop()
                 or self.observed_requests >= self.MAX_REQUESTS)
@@ -1190,6 +1252,56 @@ class QuestionnaireReadSession:
             self._stalled = True
 
     def _submit(self, arguments: Mapping[str, Any]) -> str:
+        """The check of one submission of the read, after the items at fault
+        leave it (_without_bad_items).
+
+        CHANGED (2026-10-27, check audit): one bad item of the LS
+        questionnaire read no longer refuses the whole read. The check drops
+        it, as the find does, and read_or_load gives one dim line
+        (left_out_line). A submission that keeps an error after the drop
+        gets the repair reply as before. Owner, 2026-10-17: "checks flag,
+        never block"."""
+        accepted = self.extract is not None
+        left_out: list[tuple[str, str | None]] = []
+        if not accepted:
+            arguments, left_out = self._without_bad_items(arguments)
+        reply = self._submit_checked(arguments)
+        if not accepted and self.extract is not None:
+            self.left_out = left_out
+        return reply
+
+    def _without_bad_items(self, arguments: Mapping[str, Any]
+                           ) -> tuple[Mapping[str, Any], list[tuple[str, str | None]]]:
+        """The submission without its items at fault, and their kinds, when
+        the rest passes the check; else the submission itself and no kind.
+        Added (2026-10-27, check audit) for the find. CHANGED (2026-10-27,
+        check audit): it moved here, so the read of LS uses it too."""
+        if not isinstance(arguments, Mapping):
+            return arguments, []
+        current: Mapping[str, Any] = arguments
+        left_out: list[tuple[str, str | None]] = []
+        for number in range(DROP_ROUNDS + 1):
+            errors = self._check(current)
+            if not errors:
+                # A read keeps at least one question of a submission that
+                # holds one, so a read whose every question is at fault gets
+                # the repair, as before.
+                if self.KEEPS_A_QUESTION and left_out \
+                        and arguments.get("questions") and not current.get("questions"):
+                    break
+                return current, left_out
+            if number == DROP_ROUNDS:
+                break
+            found = drop_bad_items(current, errors, getattr(self, "variables", ()))
+            if found is None:
+                break
+            current, kinds = found
+            left_out += kinds
+        return arguments, []
+
+    def _submit_checked(self, arguments: Mapping[str, Any]) -> str:
+        """The check of one submission, with the repair reply. CHANGED
+        (2026-10-27, check audit): the body of _submit of before."""
         if not self._submit_allowed():
             self._stalled = True
             return section_session._canonical_json({
@@ -1215,21 +1327,22 @@ class QuestionnaireReadSession:
             + ", ".join(errors[:5]))
         self._tell(action=f"repairing {len(errors):,} "
                           f"error{'' if len(errors) == 1 else 's'}")
-        if self._submit_allowed():
+        # CHANGED (2026-10-27, check audit): every failed submission gets the
+        # repair reply with all its errors, and the progress rule counts it.
+        # Before, the failure after the last allowed repair got
+        # "repair_failed", and an allowed failure always counted as
+        # progress.
+        if self._failure_progress(errors):
             self._progress = True
-            detail = self.TEXTS["repair"].format(tool=self.TOOL)
-            if any(error.endswith("not read)") for error in errors):
-                detail += " " + self.TEXTS["seen"]
-            return section_session._canonical_json({
-                "status": "repair_required",
-                "detail": detail,
-                "error_count": len(errors),
-                "locations": errors,
-            })
-        self._stalled = True
+        else:
+            self._stalled = True
+        detail = self.TEXTS["repair"].format(tool=self.TOOL)
+        if any(error.endswith("not read)") for error in errors):
+            detail += " " + self.TEXTS["seen"]
         return section_session._canonical_json({
-            "status": "repair_failed",
-            "reason": self.TEXTS["repair_failed"],
+            "status": "repair_required",
+            "detail": detail,
+            "error_count": len(errors),
             "locations": errors,
         })
 
@@ -1317,7 +1430,14 @@ class QuestionnaireReadSession:
 
 
 class SavedFindError(SectionSessionError):
-    """A saved find exists for this payload revision, but it is not valid."""
+    """A saved find exists for this payload revision, but it is not valid.
+
+    CHANGED (2026-10-27, check audit): ``path`` is the saved file, so the run
+    can move it into the archive (section_run). None when no file is known."""
+
+    def __init__(self, message: str = "", *, path: Path | None = None) -> None:
+        super().__init__(message)
+        self.path = path
 
 
 def find_schema(output_schemas: Mapping[str, Mapping[str, Any]],
@@ -1537,7 +1657,7 @@ def validate_find(
             if text not in found:
                 found.append(text)
     if found:
-        return found[:MAX_LOCATIONS]
+        return found
     found = _question_errors(find["questions"], page_counts)
     if find.get("labor_universe") is not None:
         found += _place_errors("/labor_universe", find["labor_universe"],
@@ -1559,7 +1679,7 @@ def validate_find(
             if question_id not in ids:
                 found.append(f"/shortlist/{variable}/question_ids/{index} "
                              "(unknown question id)")
-    return found[:MAX_LOCATIONS]
+    return found
 
 
 def _column_names(shared_payload: Mapping[str, Any]) -> list[str]:
@@ -1638,6 +1758,135 @@ def section_brief(task_payloads: Mapping[str, Mapping[str, Any]],
     return brief
 
 
+_ITEM_ERROR = re.compile(
+    r"^/(?P<list>questions|layout_variables)/(?P<index>\d+)"
+    r"(?:/(?P<part>codes|column_matches)/(?P<inner>\d+))?(?:/[^ ]*)? \((?P<code>[^()]*)\)$")
+_UNIVERSE_ERROR = re.compile(r"^/labor_universe(?:/[^ ]*)? \([^()]*\)$")
+_SHORTLIST_ERROR = re.compile(
+    r"^/shortlist/(?P<variable>[^/ ]+)/(?P<list>columns|question_ids)/(?P<index>\d+) "
+    r"\((?P<code>unknown column|unknown question id)\)$")
+
+
+def drop_bad_items(find: Mapping[str, Any], errors: Sequence[str],
+                   variables: Sequence[str]
+                   ) -> tuple[dict[str, Any], list[tuple[str, str | None]]] | None:
+    """The find without the items at fault, and the kind of each dropped
+    item, or None when an error is no fault of one item.
+
+    Added (2026-10-27, check audit). One bad item refused the whole find,
+    and a failed find gave every variable of the agent an unresolved card.
+    Owner, 2026-10-17: "checks flag, never block". The items at fault are a
+    question with a repeated id, an unknown document, a page outside its
+    document or a page or row that the find did not read; the printed labor
+    filter with such a fault (it becomes null); a layout entry with such a
+    fault, a sheet fault or a repeated name; a repeated code and a bad
+    column match of a layout entry; and an unknown column or question id of
+    the shortlist. A question or a layout entry that fails its schema is an
+    item at fault too. A shortlist entry keeps at least one column, or one
+    question id for an entry with no column, so the last such item is no
+    item to drop: the find gets the repair as before. Any other schema error
+    is no item either. ``errors`` are the value-free locations of the check.
+    The kind of a dropped item is a key of LEFT_OUT_WORDS, with the variable
+    of a shortlist item."""
+    questions: set[int] = set()
+    layouts: set[int] = set()
+    inner: dict[tuple[int, str], set[int]] = {}
+    universe = False
+    shortlist: dict[tuple[str, str], set[int]] = {}
+    names = set(variables)
+    for error in errors:
+        text = str(error)
+        found = _ITEM_ERROR.match(text)
+        if found is not None:
+            index = int(found.group("index"))
+            if found.group("list") == "questions":
+                questions.add(index)
+            elif found.group("part") is not None:
+                inner.setdefault((index, found.group("part")), set()).add(
+                    int(found.group("inner")))
+            else:
+                layouts.add(index)
+            continue
+        if _UNIVERSE_ERROR.match(text):
+            universe = True
+            continue
+        found = _SHORTLIST_ERROR.match(text)
+        if found is not None and found.group("variable") in names:
+            shortlist.setdefault((found.group("variable"), found.group("list")),
+                                 set()).add(int(found.group("index")))
+            continue
+        return None
+    cleaned = copy.deepcopy(dict(find))
+    dropped: list[tuple[str, str | None]] = []
+    for (variable, field), indexes in shortlist.items():
+        entry = (cleaned.get("shortlist") or {}).get(variable)
+        items = entry.get(field) if isinstance(entry, Mapping) else None
+        if not isinstance(items, list):
+            return None
+        kept = [item for index, item in enumerate(items) if index not in indexes]
+        # The last column of an entry, and the last question id of an entry
+        # with no column, stay: such an entry needs a repair.
+        if not kept and (field == "columns" or not entry.get("columns")):
+            return None
+        entry[field] = kept
+        dropped += [("column" if field == "columns" else "question_id", variable)
+                    ] * (len(items) - len(kept))
+    if questions:
+        held = cleaned.get("questions") or []
+        cleaned["questions"] = [item for index, item in enumerate(held)
+                                if index not in questions]
+        dropped += [("question", None)] * (len(held) - len(cleaned["questions"]))
+    if universe and cleaned.get("labor_universe") is not None:
+        cleaned["labor_universe"] = None
+        dropped.append(("labor_universe", None))
+    held = cleaned.get("layout_variables")
+    if isinstance(held, list) and (layouts or inner):
+        rows = []
+        for index, item in enumerate(held):
+            if index in layouts:
+                dropped.append(("layout", None))
+                continue
+            if isinstance(item, Mapping):
+                item = dict(item)
+                for part, kind in (("codes", "layout_code"),
+                                   ("column_matches", "column_match")):
+                    bad = inner.get((index, part))
+                    if bad and isinstance(item.get(part), list):
+                        before = item[part]
+                        item[part] = [value for number, value in enumerate(before)
+                                      if number not in bad]
+                        dropped += [(kind, None)] * (len(before) - len(item[part]))
+            rows.append(item)
+        cleaned["layout_variables"] = rows
+    if not dropped:
+        return None
+    return cleaned, dropped
+
+
+def left_out_line(section: str, dropped: Sequence[tuple[str, str | None]], *,
+                  what: str = "find") -> str:
+    """The one dim line of the bad items that the check dropped from an
+    accepted find (LEFT_OUT_LINE), with the count of each kind in the order
+    of LEFT_OUT_WORDS. Added (2026-10-27, check audit). CHANGED (2026-10-27,
+    check audit): ``what`` names the session, "questionnaire read" for the
+    read of LS."""
+    counts: dict[tuple[str, str | None], int] = {}
+    for item in dropped:
+        counts[item] = counts.get(item, 0) + 1
+    order = list(LEFT_OUT_WORDS)
+    parts = []
+    for (kind, variable), count in sorted(
+            counts.items(), key=lambda pair: (order.index(pair[0][0]), pair[0][1] or "")):
+        one, many = LEFT_OUT_WORDS[kind]
+        words = (one if count == 1 else many).format(variable=variable)
+        parts.append(f"{count:,} {words}")
+    items = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+    total = len(dropped)
+    return LEFT_OUT_LINE.format(section=section, what=what,
+                                count=f"{total:,} item{'' if total == 1 else 's'}",
+                                them="it" if total == 1 else "them", items=items)
+
+
 class SectionFindSession(QuestionnaireReadSession):
     """The find session of one section and payload revision.
 
@@ -1658,7 +1907,6 @@ class SectionFindSession(QuestionnaireReadSession):
         "no_submission": "No find submission is left.",
         "checking": "checking the find result",
         "repair": "Send the complete corrected find result again with {tool}.",
-        "repair_failed": "The allowed find repairs did not pass the check.",
         "accepted": ("A valid find result is already accepted. Do not call any "
                      "tool again; end this turn now."),
         # CHANGED (2026-10-01, B4b item 26): the text reads the limit.
@@ -1673,6 +1921,8 @@ class SectionFindSession(QuestionnaireReadSession):
         "seen": ("Read each page marked 'page not read' and search the rows "
                  "marked 'row not read', then send the complete find again."),
     }
+    # A find can hold no question (the drop of the read keeps one).
+    KEEPS_A_QUESTION = False
 
     def __init__(
         self,
@@ -1704,6 +1954,9 @@ class SectionFindSession(QuestionnaireReadSession):
         self.left_brief = [str(name) for name in task_payloads
                            if str(name) not in self.variables]
         self.dropped: list[str] = []
+        # CHANGED (2026-10-27, check audit): the kinds of the items at fault
+        # that the check dropped from the accepted find (drop_bad_items).
+        self.left_out: list[tuple[str, str | None]] = []
         self.task_payloads = {name: dict(task_payloads[name])
                               for name in self.variables}
         self.categorical_profiles = categorical_profiles
@@ -1789,9 +2042,21 @@ class SectionFindSession(QuestionnaireReadSession):
                                       for name, entry in shortlist.items()
                                       if name not in dropped}
         accepted = self.extract is not None
-        reply = super()._submit(arguments)
+        # CHANGED (2026-10-27, check audit): the items at fault leave the
+        # submission (drop_bad_items), and the rest of the find takes the
+        # check. One bad item refused the whole find before. A submission
+        # that keeps an error after the drop gets the repair reply with the
+        # errors of the submission itself. The progress rule ends a stuck
+        # find, as before.
+        left_out: list[tuple[str, str | None]] = []
+        if not accepted:
+            arguments, left_out = self._without_bad_items(arguments)
+        # CHANGED (2026-10-27, check audit): the check of the base class with
+        # no second drop (_submit_checked).
+        reply = self._submit_checked(arguments)
         if not accepted and self.extract is not None:
             self.dropped = dropped
+            self.left_out = left_out
         return reply
 
     def _check(self, arguments: Mapping[str, Any]) -> list[str]:
@@ -1801,7 +2066,7 @@ class SectionFindSession(QuestionnaireReadSession):
         # CHANGED (2026-10-02, document access): the seen check.
         if not found:
             found = self._seen_errors(arguments)
-        return found[:MAX_LOCATIONS]
+        return found
 
     def _opening(self, contract: Any, documents: list[dict[str, Any]],
                  survey_id: Any) -> str:
@@ -2024,9 +2289,12 @@ def saved_extract(
     if not path.exists():
         return _legacy_extract(Path(survey).resolve(), payload, shared, task, root)
     relative = path.relative_to(root).as_posix()
+    # CHANGED (2026-10-27, check audit): the error names the file, and the
+    # run moves it into the archive. The text said "Delete it to read the
+    # questionnaire again."
     problem = SavedExtractError(
         f"The saved questionnaire extract is not valid: Work/harmonization/"
-        f"{relative}. Delete it to read the questionnaire again.")
+        f"{relative}.", path=path)
     # CHANGED (2026-10-02, document access): the page counts of the
     # document list, so a saved extract can cite a file of Doc/Technical.
     page_counts = section_session.questionnaire_page_counts(
@@ -2045,7 +2313,7 @@ def saved_extract(
     extract = record.get("extract")
     if validate_extract(extract, extract_schema(output_schema), page_counts):
         raise SavedExtractError(str(problem) + document_access.gone_sentence(
-            _cited_ids(extract, page_counts)))
+            _cited_ids(extract, page_counts)), path=path)
     return dict(extract)
 
 
@@ -2140,8 +2408,13 @@ def read_or_load(
     status: Callable[..., None] | None = None,
     before_read: Callable[[], None] | None = None,
     say: Callable[[str], None] | None = None,
+    dim: Callable[[str], None] | None = None,
 ) -> dict[str, Any] | None:
     """Return the extract of this payload revision, reading it once.
+
+    CHANGED (2026-10-27, check audit): ``dim`` prints the one dim line of
+    the items at fault that the check dropped from the accepted extract
+    (left_out_line; stdout by default), as for the find.
 
     None means the payload lists no questionnaire. A saved extract is reused
     without a model request. ``before_read`` runs just before a model read.
@@ -2220,6 +2493,11 @@ def read_or_load(
     )
     _show_map_read(session.document_map, say)
     extract = _kept_run(session, what="questionnaire extract", say=say)
+    # CHANGED (2026-10-27, check audit): one dim line for the items at fault
+    # that the check dropped (left_out_line).
+    if session.left_out:
+        _say_line(dim, left_out_line(EXTRACT_FIND_SECTION, session.left_out,
+                                     what="questionnaire read"))
     if not session.saved:
         save(extract)
     _recall_check(survey, documents, EXTRACT_FIND_SECTION, extract,
@@ -2356,9 +2634,12 @@ def saved_find(
     if not path.exists():
         return None
     relative = path.relative_to(root).as_posix()
+    # CHANGED (2026-10-27, check audit): the error names the file, and the
+    # run moves it into the archive. The text said "Delete it to run the
+    # find again."
     problem = SavedFindError(
         f"The saved section find is not valid: Work/harmonization/"
-        f"{relative}. Delete it to run the find again.")
+        f"{relative}.", path=path)
     # CHANGED (2026-10-02, document access): the page counts of the
     # document list, so a saved find can cite a file of Doc/Technical.
     page_counts = section_session.questionnaire_page_counts(
@@ -2392,7 +2673,7 @@ def saved_find(
     if validate_find(find, schema, page_counts, _column_names(shared),
                      covered):
         raise SavedFindError(str(problem) + document_access.gone_sentence(
-            _cited_ids(find, page_counts)))
+            _cited_ids(find, page_counts)), path=path)
     return copy.deepcopy(dict(find))
 
 
@@ -2543,6 +2824,9 @@ def find_or_load(
     their variables are not in the brief (dropped_line; stdout by
     default).
 
+    CHANGED (2026-10-27, check audit): ``dim`` also prints the one dim line
+    of the items at fault that the check dropped (left_out_line).
+
     CHANGED (2026-10-02, document access): the find gets the document list
     and the log entries. The saved record holds ``reads``, and the accepted
     items go into the questionnaire log with the source "find:<S>". ``say``
@@ -2644,6 +2928,10 @@ def find_or_load(
     find = _kept_run(session, what=f"{section} find", say=say)
     if session.dropped:
         _say_line(dim, dropped_line(section, session.dropped))
+    # CHANGED (2026-10-27, check audit): one dim line for the items at fault
+    # that the check dropped (left_out_line).
+    if session.left_out:
+        _say_line(dim, left_out_line(section, session.left_out))
     if not session.saved:
         save(find)
     _recall_check(survey, documents, section, find,

@@ -767,9 +767,17 @@ The whole-survey command goes through these steps:
 4. **The agents.** Nine agents run in this order: `SUR`, `DEM`, `GEO`, `EDU`,
    `LS`, `JOB`, `IND`, `OCC` and `WAGE`. Each agent has two billable steps.
    The find reads the questionnaire. The fill proposes the result for each
-   variable of the agent.
-5. **The cards.** The screen shows one card per variable. The prompt is the
-   name of the variable and an arrow mark. Type one key and press Enter:
+   variable of the agent. The nine agents run one after the other with no
+   card between them. A later agent uses the proposals of the earlier
+   agents. If the run stops
+   (a gateway error or Ctrl-C), run the command again: it continues at the
+   agent where it stopped, and the saved finds and fills are not paid
+   again. A fill that reaches its request limit does not stop the run: each
+   variable that it left open gets a card that says so.
+5. **The cards.** After the last agent, the screen shows one card per
+   variable, in agent order. Each card computes its numbers and its checks
+   with the results that you approved on the cards before it. The prompt is
+   the name of the variable and an arrow mark. Type one key and press Enter:
 
    | Key | What it does | Cost |
    |---|---|---|

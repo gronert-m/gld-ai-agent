@@ -44,7 +44,8 @@ The records and the events that they give:
     local-failure.json            the same, with the stage of the failure
     approval.json, skip.json      approved, skipped
     retry.json                    retry_requested, and person_message (retry)
-    automatic/<id>/               approved and skipped of an automatic card
+    automatic/<id>/               approved and skipped of an automatic card,
+                                  also in its replaced/<n>/ folders
     request-log/<day>.jsonl       payload.cost of the attempt, summed by the
                                   attempt id of the lines
     full-test-run/<run>/<iteration>/export.json
@@ -84,6 +85,17 @@ revision_accepted waits for the result of the revised attempt
 (release_revision). Its event id is the stable id of acceptance.json, so a
 merge keeps one copy. ``--show VARIABLE`` prints the history of one card
 in plain words (history_lines). It is free and read only.
+
+CHANGED (2026-10-27, the card agent). Owner, 2026-10-26: "Don't add a check
+on what I'm saying." The talk has no length cap now, but the schema keeps a
+person_message text to 4,000 characters (MESSAGE_PART). So a longer message
+goes into several person_message events, in order, with "part" and
+"parts", and no text is cut (message_parts). The rebuild splits a long
+human_review_feedback in the same way. The resolve turn of an unresolved
+card has no typed message, so it writes no person_message, and its
+revision_accepted gives the sentence of the agent or RESOLVE_REASON. The
+field ``mode`` stays "change" for every message of the talk, so the readers
+of the log do not change.
 """
 from __future__ import annotations
 
@@ -131,8 +143,16 @@ EVENT_TYPES = (
     "card_shown",
     "person_message", "agent_reply", "change_requested",
     "revision_submitted", "revision_refused", "revision_accepted",
-    "approved", "skipped", "reopened", "retry_requested",
+    # CHANGED (2026-10-27, the card agent marks): code_approval, the
+    # approval of a reused card by code at the end of the whole run
+    # (record_code_approval). It was an approved event of the person.
+    "approved", "code_approval", "skipped", "reopened", "retry_requested",
     "result_changed", "exported",
+    # CHANGED (2026-10-28, second look): one event for each variable of a
+    # second look after a fill (second_look_event): the triggers, the
+    # outcome and the requests of the session. Owner, 2026-10-28: "Yes,
+    # good Lets try to do everything".
+    "second_look",
     # CHANGED (2026-10-16, resume change): the answer of the person to the
     # resume question (run_start.confirm_rebuild): yes, fresh or stop, with
     # the changes. The run writes it at the start, so it has no attempt.
@@ -153,8 +173,13 @@ _REVISION_LINKS = ("conversation_of", "revision_of", "retry")
 _SAME_KEYS = {"schema_version", "variable"}
 # The attempt records that the rebuild reads as JSON. result.json is only
 # hashed, never read.
+# CHANGED (2026-10-26, set to missing): and missing.json, the record of [m].
 _RECORDS = ("acceptance.json", "failure.json", "local-failure.json",
-            "checker.json", "approval.json", "skip.json", "retry.json")
+            "checker.json", "approval.json", "skip.json", "retry.json",
+            "missing.json")
+# The payload of the approved event of a missing.json: the decision is final
+# like an approval, and the reason names it (Added 2026-10-26).
+MISSING_REASON = "set to missing by the reviewer"
 # The export.json reason of a variable that is not a card.
 _NOT_A_CARD = "outside active scope"
 # CHANGED (2026-10-16, card log step 2): the optional argument of the submit
@@ -164,6 +189,18 @@ REASON_FIELD = "reason_for_change"
 REASON_AGENT = "agent"
 REASON_PERSON = "person_message"
 MAX_REASON_CHARS = 4000
+# CHANGED (2026-10-27, the card agent): the longest text of one
+# person_message event (the schema), and the reason of an accepted revision
+# of the resolve turn that has no sentence of the agent.
+MESSAGE_PART = 4000
+RESOLVE_REASON = "The agent settled the issues of the unresolved card."
+# CHANGED (2026-10-27, the card agent marks): the payload field of the parts
+# that the person directed in a revision_accepted, the record of a code
+# approval (reuse_cards.CODE_APPROVAL_NAME) and the gate fields that its
+# event keeps.
+DIRECTED_FIELD = "directed"
+CODE_APPROVAL_RECORD = "code-approval.json"
+GATE_FIELDS = ("status", "rows", "agree", "share", "text")
 MISSING_TEXT = ". missing"
 KEEP_TEXT = "keep the source code"
 OUTSIDE_TEXT = "outside the codes"
@@ -409,9 +446,20 @@ class TalkLog:
         return self.append(item)
 
     def message(self, mode: str, text: str) -> bool:
-        """person_message: one message that the person typed, in full."""
-        return self.write("person_message", "person",
-                          {"mode": str(mode), "text": str(text)})
+        """person_message: one message that the person typed, in full.
+
+        CHANGED (2026-10-27, the card agent): a message of more than
+        MESSAGE_PART characters gives one event for each part
+        (message_parts), with "part" and "parts". True when every part is
+        written."""
+        parts = message_parts(text)
+        written = True
+        for number, part in enumerate(parts, start=1):
+            payload: dict[str, Any] = {"mode": str(mode), "text": part}
+            if len(parts) > 1:
+                payload.update(part=number, parts=len(parts))
+            written = self.write("person_message", "person", payload) and written
+        return written
 
     def reply(self, mode: str, text: str, tools: Sequence[str],
               spent: Mapping[str, Any] | None) -> bool:
@@ -434,6 +482,23 @@ class TalkLog:
             screen.dim(FAILED_LINE)
         except Exception:  # noqa: BLE001 - the line is only a display
             pass
+
+
+def message_parts(text: Any, size: int = MESSAGE_PART) -> list[str]:
+    """The text in parts of at most ``size`` characters, in order. Added
+    (2026-10-27, the card agent). A part ends at a space or a line end when
+    one is in reach, so a word stays whole. The parts give back the whole
+    text when they are joined, so nothing is cut. A text of ``size`` or
+    fewer characters is one part."""
+    text = str(text)
+    parts: list[str] = []
+    while len(text) > size:
+        cut = max(text.rfind(" ", 0, size + 1), text.rfind("\n", 0, size + 1))
+        cut = cut + 1 if cut > 0 else size
+        parts.append(text[:cut])
+        text = text[cut:]
+    parts.append(text)
+    return [part for part in parts if part] or [text]
 
 
 def _reply_object(reply: Any) -> dict[str, Any]:
@@ -786,7 +851,7 @@ def _read_object(path: Path) -> dict[str, Any] | None:
 
 
 def revision_event(log: TalkLog, attempt_root: Path | str, *,
-                   reason: str | None, last_message: str,
+                   reason: str | None, last_message: str | None,
                    spent: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """The revision_accepted event of a revision that the runtime accepted
     in ``attempt_root``, with the card attempt of ``log`` as its parent, or
@@ -797,7 +862,14 @@ def revision_event(log: TalkLog, attempt_root: Path | str, *,
     "person_message". changed is exact_changes of the two proposal.json
     files. The event id is the stable id of acceptance.json, as the
     rebuild gives it, so a merge keeps one copy. moved comes at
-    release_revision, after the result exists."""
+    release_revision, after the result exists.
+
+    CHANGED (2026-10-27, the card agent): ``last_message`` is None in the
+    resolve turn, which has no typed message. The reason is then the
+    sentence of the agent, else RESOLVE_REASON, with reason_source "agent".
+    A last message of more than MAX_REASON_CHARS characters gives no
+    reason_for_change, because the schema holds no longer reason; the
+    person_message events keep the whole message."""
     attempt_root = Path(attempt_root)
     try:
         data = (attempt_root / "acceptance.json").read_bytes()
@@ -822,12 +894,20 @@ def revision_event(log: TalkLog, attempt_root: Path | str, *,
     text = " ".join(str(reason or "").split())
     if text and len(text) <= MAX_REASON_CHARS:
         why, source = text, REASON_AGENT
+    elif last_message is None:
+        why, source = RESOLVE_REASON, REASON_AGENT
     else:
         why, source = str(last_message), REASON_PERSON
-    payload: dict[str, Any] = {
-        "proposal": pointer, REASON_FIELD: why, "reason_source": source,
-        "changed": changed,
-    }
+    payload: dict[str, Any] = {"proposal": pointer}
+    if len(why) <= MAX_REASON_CHARS:
+        payload.update({REASON_FIELD: why, "reason_source": source})
+    payload["changed"] = changed
+    # CHANGED (2026-10-27, the card agent marks): the parts that the person
+    # directed (schema_catalog.person_parts), as JSON pointers. A revision
+    # with no mark has no such field.
+    directed = directed_parts(new)
+    if directed:
+        payload[DIRECTED_FIELD] = directed
     if spent is not None:
         payload["cost"] = dict(spent)
     moment = parse_time(acceptance.get("accepted_at_utc"))
@@ -839,10 +919,122 @@ def revision_event(log: TalkLog, attempt_root: Path | str, *,
                            "revision_accepted", hashlib.sha256(data).hexdigest()))
 
 
+def directed_parts(proposal: Any) -> list[str]:
+    """The JSON pointers of the parts of a proposal that the person
+    directed (schema_catalog.person_parts), or []. Added (2026-10-27, the
+    card agent marks)."""
+    try:
+        import schema_catalog  # noqa: PLC0415
+
+        return list(schema_catalog.person_parts(dict(proposal)))
+    except Exception:  # noqa: BLE001 - the event then names no part
+        return []
+
+
+# ---------------------------------------------------------------------------
+# the approval of a reused card by code (2026-10-27, the card agent marks)
+# ---------------------------------------------------------------------------
+
+
+def code_approval_payload(record: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The payload of a code_approval event from the record of a code
+    approval (reuse_cards.save_code_approval), or None for another record.
+
+    Added (2026-10-27, the card agent marks). The compare-to-run build
+    approves a reused variable by code at the end of the whole run, and the
+    card log gave that approval the actor person, which was wrong. The
+    payload holds approved_by "code", the reference survey, the gate fields
+    (counts and the share), plan_entry_sha256 and the checker status. It
+    holds no respondent value."""
+    if not isinstance(record, Mapping) or record.get("approved_by") != "code":
+        return None
+    gate = record.get("gate") if isinstance(record.get("gate"), Mapping) else {}
+    payload: dict[str, Any] = {
+        "approved_by": "code",
+        "reference": str(record.get("reference") or "unknown"),
+        "gate": {key: gate.get(key) for key in GATE_FIELDS if key in gate},
+        "plan_entry_sha256": str(record.get("plan_entry_sha256") or ""),
+    }
+    if _text(record.get("checker_status")):
+        payload["checker_status"] = record["checker_status"]
+    if _text(record.get("kept_from")):
+        payload["kept_from"] = record["kept_from"]
+    return payload
+
+
+def code_approval_event(survey: Path | str, attempt: Path | str,
+                        record: Mapping[str, Any], *,
+                        section: str | None = None) -> dict[str, Any] | None:
+    """The code_approval event of one attempt, or None. Its id is the stable
+    id of the record file, so the rebuild gives the same id and a merge
+    keeps one copy. Its time is the time of the record."""
+    payload = code_approval_payload(record)
+    attempt = Path(attempt)
+    variable = str(record.get("variable") or attempt.parent.parent.name)
+    if payload is None or not _VARIABLE.fullmatch(variable):
+        return None
+    path = attempt / CODE_APPROVAL_RECORD
+    try:
+        sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        sha = None
+    moment = parse_time(record.get("decided_at_utc"))
+    name = survey_id(survey)
+    return make_event(
+        event_id=stable_id(name, variable, attempt.name, "code_approval", sha),
+        survey_id=name, run_id=run_id(),
+        agent=_agent(variable, {"section": section} if section else None),
+        variable=variable, event="code_approval", actor="code", payload=payload,
+        attempt_id=attempt.name, parent_attempt_id=None,
+        at=utc_text(moment or datetime.now(timezone.utc)))
+
+
+def record_code_approval(survey: Path | str, attempt: Path | str,
+                         record: Mapping[str, Any], *,
+                         section: str | None = None) -> bool:
+    """Write the code_approval event of one attempt to the live card log.
+    True when the line is written. It never raises into a run."""
+    try:
+        event = code_approval_event(survey, attempt, record, section=section)
+    except Exception:  # noqa: BLE001 - a failed write never stops a run
+        return False
+    return event is not None and append_event(survey, event)
+
+
 # The revision_accepted events that wait for the result of their attempt:
 # {attempt folder: (the survey, the event, the card attempt folder)}.
 _HELD: dict[str, tuple[Path, dict[str, Any], Path]] = {}
 _HELD_LOCK = threading.Lock()
+
+
+def second_look_event(survey: Path | str, *, agent: str, variable: str,
+                      attempt_id: str | None, parent_attempt_id: str | None,
+                      triggers: Sequence[str], outcome: str, cause_kind: str | None,
+                      requests: int, input_tokens: int, output_tokens: int,
+                      logged_as: str) -> bool:
+    """Write the live event second_look of one variable (Added 2026-10-28,
+    second look). ``attempt_id`` is the new attempt of a changed card, or
+    the fill's attempt; ``parent_attempt_id`` is the fill's attempt. The
+    payload holds the triggers, the outcome, the kind of cause and the cost
+    of the session, never a data value. A failed write gives False and never
+    raises."""
+    try:
+        event = make_event(
+            survey_id=survey_id(survey), run_id=run_id(), agent=str(agent),
+            variable=str(variable), event="second_look", actor="model",
+            attempt_id=attempt_id, parent_attempt_id=parent_attempt_id,
+            payload={"triggers": [str(item) for item in triggers],
+                     "outcome": str(outcome), "cause_kind": cause_kind,
+                     "cost": cost(requests, input_tokens, output_tokens, logged_as)})
+    except Exception:  # noqa: BLE001 - the run goes on with no event
+        return False
+    return append_event(survey, event)
+
+
+# The words of the outcome of a second look in the history of a card.
+_LOOK_WORDS = {"changed": "The second look changed the proposal",
+               "kept": "The second look kept the proposal",
+               "stopped": "The second look stopped with no change"}
 
 
 def _held_key(attempt_root: Path | str) -> str:
@@ -1338,10 +1530,21 @@ class _Builder:
             else:
                 on, on_parent = attempt.id, parent
                 payload = {"mode": "note", "text": feedback}
-            self.emit("person_message", "person", **common, attempt_id=on,
-                      parent=on_parent,
-                      at=self.reader.when(task_path, task.get("started_at_utc")),
-                      source_sha256=self.reader.sha(task_path), payload=payload)
+            # CHANGED (2026-10-27, the card agent): a note of more than
+            # MESSAGE_PART characters gives one event for each part, as the
+            # live log writes it. The first part keeps the id of before.
+            parts = message_parts(feedback)
+            sha = self.reader.sha(task_path)
+            for number, part in enumerate(parts, start=1):
+                held = {**payload, "text": part}
+                if len(parts) > 1:
+                    held.update(part=number, parts=len(parts))
+                self.emit("person_message", "person", **common, attempt_id=on,
+                          parent=on_parent,
+                          at=self.reader.when(task_path, task.get("started_at_utc")),
+                          source_sha256=(sha if number == 1 or sha is None
+                                         else f"{sha}:part{number}"),
+                          payload=held)
 
         cost = self.cost(attempt)
         acceptance = records.get("acceptance.json")
@@ -1436,7 +1639,11 @@ class _Builder:
                   common: Mapping[str, str]) -> None:
         records, folder = attempt.records, attempt.folder
         checks = _checks(records.get("checker.json")) or {}
+        # CHANGED (2026-10-26, set to missing): a missing.json gives the
+        # event approved with set_to_missing and its reason, so the history
+        # treats it as decided.
         for name, event, key in (("approval.json", "approved", "approval"),
+                                 ("missing.json", "approved", "missing"),
                                  ("skip.json", "skipped", "skip"),
                                  ("retry.json", "retry_requested", "retry")):
             record = records.get(name)
@@ -1445,8 +1652,27 @@ class _Builder:
             path = folder / name
             at = self.reader.when(path, record.get("decided_at_utc"))
             sha = self.reader.sha(path)
+            # CHANGED (2026-10-27, the card agent marks): an approval that
+            # code saved for a reused card (its code-approval.json) gives the
+            # event code_approval of the actor code. It gave an approved
+            # event of the person, which was wrong.
+            if key == "approval":
+                code_path = folder / CODE_APPROVAL_RECORD
+                code_record = self.reader.json(code_path) \
+                    if code_path.is_file() else None
+                code_payload = code_approval_payload(code_record or {})
+                if code_payload is not None:
+                    self.emit("code_approval", "code", **common,
+                              attempt_id=attempt.id, parent=parent,
+                              at=self.reader.when(code_path,
+                                                  code_record.get("decided_at_utc")),
+                              source_sha256=self.reader.sha(code_path),
+                              payload=code_payload)
+                    continue
             payload: dict[str, Any] = {key: self.reader.pointer(path)}
-            if event == "approved":
+            if key == "missing":
+                payload.update(set_to_missing=True, reason=MISSING_REASON)
+            elif event == "approved":
                 for field in ("checker_status", "approval_scope"):
                     if _text(record.get(field)):
                         payload[field] = record[field]
@@ -1468,38 +1694,60 @@ class _Builder:
                       parent=parent, at=at, source_sha256=sha, payload=payload)
 
     def automatic(self, folder: Path, variable: str) -> None:
-        """The decisions of the cards of an automatic variable."""
+        """The decisions of the cards of an automatic variable.
+
+        CHANGED (2026-10-27, the review of an automatic card): also the
+        decisions that a later decision replaced, in the subfolders
+        replaced/<n> of a record folder (code_cards._replace). Each keeps
+        its own time, so the history shows the old decision before the new
+        one."""
         if not folder.is_dir():
             return
         for path in sorted(folder.iterdir(), key=lambda item: item.name):
             if not path.is_dir() or not _SAFE.fullmatch(path.name):
                 continue
             derivation = self.reader.json(path / "derivation.json") or {}
-            for name, event, key in (("approval.json", "approved", "approval"),
-                                     ("skip.json", "skipped", "skip")):
-                record = self.reader.json(path / name)
-                if record is None:
-                    continue
-                parent = _text(derivation.get("parent")) \
-                    or _text(record.get("parent")) or _text(record.get("waits_for"))
-                payload: dict[str, Any] = {"card": "automatic",
-                                           key: self.reader.pointer(path / name)}
-                if parent:
-                    payload["parent_variable"] = parent
-                if _text(record.get("waits_for")):
-                    payload["waits_for"] = record["waits_for"]
-                if event == "approved":
-                    if _text(record.get("checker_status")):
-                        payload["checker_status"] = record["checker_status"]
-                    payload["review_acknowledged"] = \
-                        record.get("review_acknowledged") is True
-                self.emit(event, "person", variable=variable,
-                          agent=_agent(variable, parent=parent),
-                          attempt_id=path.name, parent=None,
-                          at=self.reader.when(path / name,
-                                              record.get("decided_at_utc")),
-                          source_sha256=self.reader.sha(path / name),
-                          payload=payload)
+            replaced = path / "replaced"
+            places = [path] + ([item for item in sorted(
+                replaced.iterdir(), key=lambda item: item.name)
+                if item.is_dir() and _SAFE.fullmatch(item.name)]
+                if replaced.is_dir() else [])
+            for place in places:
+                self.automatic_records(place, variable, path.name, derivation)
+
+    def automatic_records(self, place: Path, variable: str, record_id: str,
+                          derivation: Mapping[str, Any]) -> None:
+        """The approved and skipped events of the decision records in one
+        folder of an automatic card: the record folder or one of its
+        replaced/<n> folders."""
+        for name, event, key in (("approval.json", "approved", "approval"),
+                                 ("missing.json", "approved", "missing"),
+                                 ("skip.json", "skipped", "skip")):
+            record = self.reader.json(place / name)
+            if record is None:
+                continue
+            parent = _text(derivation.get("parent")) \
+                or _text(record.get("parent")) or _text(record.get("waits_for"))
+            payload: dict[str, Any] = {"card": "automatic",
+                                       key: self.reader.pointer(place / name)}
+            if parent:
+                payload["parent_variable"] = parent
+            if _text(record.get("waits_for")):
+                payload["waits_for"] = record["waits_for"]
+            if key == "missing":
+                payload.update(set_to_missing=True, reason=MISSING_REASON)
+            elif event == "approved":
+                if _text(record.get("checker_status")):
+                    payload["checker_status"] = record["checker_status"]
+                payload["review_acknowledged"] = \
+                    record.get("review_acknowledged") is True
+            self.emit(event, "person", variable=variable,
+                      agent=_agent(variable, parent=parent),
+                      attempt_id=record_id, parent=None,
+                      at=self.reader.when(place / name,
+                                          record.get("decided_at_utc")),
+                      source_sha256=self.reader.sha(place / name),
+                      payload=payload)
 
     def exports(self) -> None:
         """One exported event for each variable of a card in each
@@ -1546,7 +1794,9 @@ class _Builder:
                 payload = {
                     "included": name in included,
                     "pending": None if name in included else (
-                        "skipped" if reason == "skipped" else "unresolved"),
+                        "skipped" if reason == "skipped"
+                        else "set to missing" if reason == MISSING_REASON
+                        else "unresolved"),
                     "status": _text(manifest.get("status")),
                     "do_file": do_file,
                     "export": self.reader.pointer(path),
@@ -1719,6 +1969,11 @@ def _entry(event: Mapping[str, Any]) -> list[str] | None:
     if kind == "person_message":
         lead = {"note": "Your note", "retry": "You asked for a retry"}.get(
             payload.get("mode"), "You said")
+        # CHANGED (2026-10-27, the card agent): a part of a long message
+        # names its number.
+        part, parts = payload.get("part"), payload.get("parts")
+        if isinstance(part, int) and isinstance(parts, int) and parts > 1:
+            lead += f" (part {part} of {parts})"
         return [f"{lead}: {payload.get('text', '')}"]
     if kind == "agent_reply":
         text = _text(payload.get("text"))
@@ -1745,6 +2000,14 @@ def _entry(event: Mapping[str, Any]) -> list[str] | None:
             if names:
                 lines.append("Other changed parts: " + ", ".join(names) + ".")
         return lines + _moved_lines(payload.get("moved"))
+    if kind == "approved" and payload.get("set_to_missing") is True:
+        # CHANGED (2026-10-26, set to missing): the words of a missing.json.
+        return ["You set it to missing."]
+    if kind == "code_approval":
+        # CHANGED (2026-10-27, the card agent marks): the approval by code.
+        reference = _text(payload.get("reference"))
+        return ["Code approved it at the end of the run"
+                + (f", from the reference survey {reference}." if reference else ".")]
     if kind == "approved":
         lines = ["You approved it."]
         checks = [name for name in payload.get("acknowledged") or []
@@ -1768,6 +2031,13 @@ def _entry(event: Mapping[str, Any]) -> list[str] | None:
         return [f"The export left it out ({_words(payload.get('pending')) or 'pending'})."]
     if kind == "resume_answer":
         return [f"You answered the resume question: {payload.get('answer')}."]
+    if kind == "second_look":
+        # CHANGED (2026-10-28, second look): the words of the event of a
+        # second look.
+        triggers = [_words(item) for item in payload.get("triggers") or []
+                    if _text(item)]
+        text = _LOOK_WORDS.get(str(payload.get("outcome")), "The second look ran")
+        return [text + (f" ({', '.join(triggers)})." if triggers else ".")]
     return None
 
 

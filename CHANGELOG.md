@@ -20,6 +20,1437 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The exported do-file writes each approved block in plain Stata (hash: pending)
+
+What changed:
+
+- The export renders each approved block again from its approved proposal,
+  in the **plain form (Stata block)**: `gen` and `replace ... if` lines on the
+  GLD name, with no tempvar. An approval that you saved before the plain form
+  kept its compiled block, so its do-file had tempvars. Now the do-file has
+  the plain block. The saved approval does not change. The export writes no
+  file into an attempt folder.
+- The do-file keeps the saved block in three cases: the new render fails,
+  the new block is the saved block, or the new block keeps the tempvars (for
+  example a condition with more than 250 numbers). A render that fails gives
+  one flag line on the screen and in report.md, and the export goes on. An
+  automatic block and the placeholder of a variable with no approval keep
+  their text.
+- Each "* Note:" line of the saved block stays. A note that the new block
+  lacks goes after the open tag, with one flag that names the variable. An
+  old note line "Coded by the reviewer ..." goes, with no flag.
+- export.json gives the form of each approved block, "plain" or "saved",
+  with the reason of a saved block. It also gives the sha256 of the block in
+  the do-file (dofile_block_sha256). block_sha256 stays the sha256 of
+  rendered-block.do. report.md has a section "Plain form" with the counts
+  and the flags.
+- Stata checks the do-file for free, as before. When the check fails and the
+  do-file holds plain blocks, the export builds the do-file again with the
+  saved blocks and checks it again, before any repair. First it tries the
+  saved block of the variable that Stata names. It uses at most 2 more
+  checks. A plain block never starts a paid repair. One flag names each
+  variable that went back to its saved block. The drafts of these checks are
+  in the run folder, in saved-blocks-1 and saved-blocks-2.
+- The export puts back a raw column with **helper columns (Stata block)**:
+  `_raw_<name>` holds the raw column after the assembly, and `_hold_<name>`
+  holds the approved column while a later block reads the raw one. They were
+  the tempvars gld_export_raw_N and gld_export_hold_N. A name that the data
+  holds gets a number, for example `_raw_age2`. The raw copies are dropped
+  before the final keep. A repair cannot use these names.
+- The comments of a block read like the comments that a harmonizer types. A
+  fixed value, a copy, a recode, a code map, a formula and the universe line
+  have no comment, because the code says it. The lines "* Universe: ..." and
+  "* clear the rows outside the universe" are gone. A comment stays where the
+  code does not give the reason, for example "* One head per household",
+  "* Divide wgt by the number of periods in quarter", "* Household size:
+  people with the same hhid", "* 99 is a missing code" and "* Route 1:
+  Employed". The flag of a block with tempvars reads "* Kept with tempvars:
+  more than 250 numbers in one condition". A placeholder reads "* Not
+  harmonized: skipped" or "* Set to missing". The "* Note:" lines keep their
+  words.
+- Three small fixes of the plain form. A line of 77 to 80 columns stays one
+  line. Before, it broke in two. The block of the year or the month of a
+  date has the type check `confirm numeric variable <column>` of the
+  compiled block again, so a text column stops with the same error, r(7).
+  The same block clears the local `_format` at its end.
+
+Why: you asked on 2026-10-28: "at the end, when we have the codes ready, we
+would convert them all to a readable code". About the comment "a code with
+no row stays missing" you said: "Avoid ai sounding comments or prose."
+
+What you see differently: the exported do-file shows plain blocks with short
+comments, also for the approvals of before. When Stata does not pass a plain
+block, the screen shows a flag such as "Stata did not pass the plain form of
+male, so the do-file uses the saved block of the approval." [c] on a card
+shows the block of its approval, as before. A new run writes the new
+comments.
+
+## The copy count of prep has a time limit, and old texts say what the code does now (hash: pending)
+
+What changed:
+
+- **The copy count at the gate of harmonization-prep.** When data-check
+  fails again and leaves no record that the readiness rule can read, the
+  courtesy check counts two copies of one dataset itself. The count now
+  runs in a separate process and gets the time that data-check left of its
+  15 minutes. When that time ends, prep stops the count. The count then
+  gives no stop, and one line says so: "Courtesy check: the copy count did
+  not finish in the 15 minutes that prep gives data-check, so prep cannot
+  tell if a dataset has two copies. The flag of the data-check record
+  stays." After a data-check timeout, no time is left, so the count does
+  not start. The time of a doc check that runs after data-check does not
+  count. Before, the copy count had no time limit. On large data it
+  hashes the files of equal size and reads the .dta files that look alike,
+  so prep could wait a long time after a timeout of 15 minutes.
+- **The next line of the compare page.** The line
+  `Next: harmonization "<folder>"` now folds as the line "Assessment and
+  reuse plan saved in <folder>" does. A folder that does not fit goes whole
+  on its own line, in its quotes, so you can copy it. Before, a long folder
+  path broke inside a word.
+- **A test of the vertical screen.** The tests of the stop for two copies
+  ran only on the long screen. One test now runs the stop and its courtesy
+  line on the default vertical screen of prep.
+- **Old texts.** Some texts still described stops that are flags since
+  2026-10-27, or a module that is gone. They now say what the code does:
+  - The fill prompt said that the runtime refuses a list of digit levels
+    without every level. It now says that the runtime counts the code
+    matches only at the levels in the list.
+  - The rule of a data chain that the fill agent reads said "Each route
+    needs chain_source data and data_steps." It now says that a route
+    without them gets a flag on the card.
+  - The board of harmonization-readiness said that the waiver of a changed
+    file is void. The footnote now reads "[1] As of the last doc run. A
+    waiver of a changed file still counts. This count does not show its
+    flag."
+  - The README of Codes/readiness said that a waiver voids itself when its
+    file changes, that a survey is ready only with a clean record of both
+    checks, and that a missing record stops prep. It now gives the two stops
+    of the rule, the flags, the copy count and its time limit, and an example
+    from a run on an invented survey.
+  - The comments of the doc check said that a schema failure stops the
+    whole batch. Such a failure sends only its own file to a person since
+    2026-10-27. Other comments said that a data waiver moves a file to
+    Data/Original/Archive only (it also moves a file of Data/Stata into
+    Data/Stata/Archive), that a waiver counts only at the top of Doc, and
+    that four places add the reply rules. Now they are correct.
+  - In GLOSSARY.md, **Fill session** names the one progress rule in place of
+    the repair budget, and **Formula** names the limits that Stata sets.
+
+Why: you said on 2026-10-28 "Yes, good Lets try to do everything" about the
+later list of the night. The time limit follows your rule "checks flag,
+never block": a count that does not finish gives a flag, and prep goes on.
+
+What you see differently: prep can show the new line when the copy count
+runs out of time, and prep then goes on with the flag. The compare page
+keeps a long folder whole on the line after "Next: harmonization". The
+board of harmonization-readiness shows the new footnote. The fill agent
+reads the two new sentences. No result and no card changes.
+
+## Fifteen small fixes to the run and the second look (hash: pending)
+
+What changed:
+
+- **A resume between two files of one attempt.** A run that stopped after
+  rendered-block.do and before checker.json now goes on with the saved
+  block and writes the missing files. Before, the resume rendered the block
+  again, and the second write refused other bytes, for example after a
+  change of the Stata writer. A saved block that cannot be read stays a
+  refusal: "The saved Stata block of this attempt (rendered-block.do) cannot
+  be read, so the attempt cannot go on." A complete attempt still refuses a
+  block with other bytes.
+- **The end of a --section run.** A --section run and a tier 1 run now show
+  the green count line of the code approvals before the list of the cards
+  of an earlier run, as the whole run does. After the list, the question of
+  a review comes, so you can open a code-approved card by its name. Its
+  prompt is "Type a name, or press Enter to end the run: ", because no
+  do-file step follows these runs. Before, these runs showed only the list,
+  so a card that code approved in an earlier whole run had no line and no
+  way to open it. A run with no code approval ends as before.
+- **An error in the last group of a --section run.** It now gives the FAIL
+  line, one dim line and an unresolved card for each open variable, and the
+  run goes on to its end lines, as an error of an agent of the whole run
+  does. The command then ends with exit 0, as the whole run does. The
+  dim line ends "and the run goes on.", because no agent comes next.
+  Before, the run stopped with "The <agent> run stopped safely before
+  review was completed." and exit 1. A gateway error and Ctrl-C still stop
+  the run.
+- **The question of a review.** It is two lines now, each within the line
+  limit of the card screen: "Would you like to review other variables,
+  approved or set to missing?" and "Type a name, or press Enter to make the
+  do-file: ". It was one line of 119 columns.
+- **A fresh run counts the cards set to missing.** The row of an agent says
+  "N set to missing" after the approved cards, for example "DEM   1 approved
+  card, 1 set to missing, 4 unresolved, 1 saved find, 1 saved fill". Before,
+  such a card counted nowhere.
+- **One yes covers every stale agent.** When a saved payload stops loading
+  during the run, a yes to the resume question now keeps the saved work of
+  every later stale agent of that run too. Each later agent shows its flag
+  line and the dim line "Your yes above keeps the saved DEM work too. It is
+  free.", and the run asks no new question. The start log and the card log
+  record the yes for each agent. The answers fresh and stop work as before:
+  the next stale agent gets its own question.
+- **One place for each count.** The hsize card showed the row "two sizes
+  or no size" and the flag "two or more sizes in one household". The row
+  counts more (the households with two sizes, with no size and with a size
+  outside the bands), so the row stays, with the flag mark, and the flag
+  line goes. The keys card showed the row "blank hhid" and the flag "hhid: a
+  blank identifier: 2 people". The flag carries the count, the unit and the
+  mark, so the flag stays, and the row goes when the flag shows. A count of
+  0 keeps its row "blank hhid 0". pid has the same rule.
+- **The colors of the code.** On [c], the other Stata commands of a block
+  are cyan too, for example egen, bysort, local, quietly, sort and keep. A
+  command after a prefix gets the color too: `capture confirm`, `quietly
+  replace` and `bysort hhid: gen`. Before, only the first word of a line
+  could be cyan.
+- **The requests on the compare page.** The expected count now holds the
+  user lens and the second look after each fill, as the ceiling does. The
+  invented plan of the tests now reads "The plan expects at most 376
+  requests, with the user lens and the second look after each fill. The
+  ceiling is 418, because code can refuse a card or a source at run time,
+  and then a find or a fill can run for it." It read "at most 270 requests"
+  against 418.
+- **The recreated figure.** The submit and the keep of the second look take
+  the optional field `recreated`: the figure that the data can recreate
+  under the ILOSTAT definition, as a share, with the way in one line. This
+  is step 2 of your procedure for an ILOSTAT gap. second-look.json keeps
+  it, the card shows the line "recreated: ..." after "found", and [s] gets
+  it. The prompt says where the figure goes.
+- **A citation of metadata.** A changed part of the second look that cites
+  a metadata item now counts as cited, as for the documents of the fill.
+  Before, it got the flag that it cites no question or data fact.
+- **A submit after a keep.** The second look now refuses a submit or a
+  repair of a variable that it kept, with "This variable already has a
+  proposal or a keep.", as it refuses a keep after a keep. Before, it
+  accepted the submit, and the keep reason was lost.
+- **The note of a repaired implied answer.** When a repair of an
+  implied-answer proposal drops the note of the implied value, code adds
+  the note again. So the do-file always gets the "* Note: Coded from the
+  skip pattern" line.
+- **The cause of a keep for a definition.** The line "cause" now says what
+  is true of the keep. With an ILOSTAT gap: "a definition or an assumption
+  of ILOSTAT that our coding does not use". With a flag of the user lens and
+  no ILOSTAT gap, it names "the published figures" in place of ILOSTAT. It
+  adds "The do-file notes it" only when code added the note. Before, every
+  such keep said "of ILOSTAT, which the second look flagged with a do-file
+  note".
+- **The words of the second look.** The card lines and the screen lines are
+  shorter and plainer. Some examples: "changed on a second look: now matches
+  ILOSTAT" (it was "second look changed this card: aligned with ILOSTAT"),
+  "kept on a second look: <reason> (a real difference from ILOSTAT)", "second
+  look did not finish (it used all 10 requests). The fill's coding stays.",
+  "unemployment rate is 16.7 against 33.3 in ILOSTAT 2024, a gap of -16.7
+  points (limit 0.3).", "total: ours and ILOSTAT 2024 are equal within 0.1%
+  for the people aged 15 and older" and "LS user lens gave no answer. The
+  run goes on." The do-file notes of the second look do not change.
+
+Why: on 2026-10-28 you said "Yes, good Lets try to do everything" about the
+later list, and "Avoid ai sounding comments or prose." The recreated figure
+follows your procedure: "whether the existing data can recreate the
+unemployment in ILO".
+
+What you see differently: a resumed run goes on past a saved block. A
+--section run after a whole run with code approvals ends with the count line
+and the question of a review, and an error of its last group gives cards in
+place of a stop. The question of a
+review has two lines. A fresh run counts the cards set to missing. One yes
+during a run covers every stale agent. The hsize and keys cards show each
+count once. [c] colors more Stata commands. The compare page expects 376
+requests for the invented plan of the tests. A card of the second look can
+show "recreated", and its words are plainer. The tests also hold a whole run
+with our unemployment at 20% against 4% in ILOSTAT, with equal totals: the
+second look keeps the coding for a definition of ILOSTAT, and the card and
+the do-file record the cause.
+
+## The operations, the household fill and the head rule are plain Stata too (hash: pending)
+
+What changed: a new execution writes the **plain form (Stata block)** for
+the three kinds that still kept the compiled form with no flag after the
+entry below ("Most do-file blocks are plain Stata with no temporary
+names"):
+
+- the 13 operations: date_year, date_month, pad_two_digit, pad_full,
+  concatenate_padded, isic_broad_group, isco_major_group,
+  divide_by_periods, band_midpoint, crosswalk, household_count,
+  data_minimum and arithmetic;
+- a **household fill** outside the GEO blocks, for example a fill with a
+  universe or a fill that the GEO form refuses;
+- the **head rule** of relationharm, after a recode, a copy, a fixed value
+  or the routes.
+
+The test suite renders 3,318 blocks that had temporary names before the
+two changes of 2026-10-28. 3,078 of them get the plain form now, and 448
+of these are blocks of the three kinds above: 356 blocks of an operation, 72 blocks of the head rule
+and 20 blocks of a household fill. 20 blocks keep the compiled form with the
+flag, and no block keeps it with no flag. The other 220 blocks come from
+tests that switch the plain writer off on purpose, so they keep the
+compiled form.
+
+- An operation keeps the Stata lines of before. Only the target, the scope
+  term and the names change. Each temporary name becomes a **helper column
+  (Stata block)** with a name that starts with "_", for example `_code`,
+  `_part1` or `_period_tag`. A name that the assembly holds already gets a
+  number, for example `_hh_row2`. The last line of the block drops the
+  helpers.
+- A formula of the arithmetic operation keeps its text with each `cond()`.
+  The head rule keeps its sex rank `cond(male == 1, 0, cond(male == 0, 1, 2))`.
+- The weight of divide_by_periods counts the periods with
+  `egen double _periods = total(_period_tag)`. So the compare reader knows
+  every name of the block and gives no X2 flag. The compiled form gave the
+  flag, because of its macro.
+- A household fill and the head rule come after the line that clears the
+  rows outside the universe. So a value outside the universe does not count
+  for the household, as in the compiled form.
+- The routes of relationharm get the readable form of the category routes,
+  and the head rule comes at the end of the block.
+- A block that does not fit keeps the compiled form with one flag line, as
+  before. Now each fault of the plain writer gives the flag, and the run
+  goes on. Before, only five kinds of fault gave the flag.
+- The comment of a copy of the assembled column with the GLD name now reads
+  "* age is a copy of the assembled age". Before, it read "* age is a copy
+  of age".
+
+One value changes, the same change as in the entry below. A universe that tests a
+text column against "" now matches the rows where the column is blank, as
+the Python executor reads it. Now this holds for the three kinds above too.
+An invented example: hsize counts the people of each hhid, the universe is
+`form == ""`, and 3 invented rows of one household hold form "", "a" and
+"". The compiled form gives hsize no value on any row. The plain form gives
+the value 3 to rows 1 and 3, as the executor does. A row where form holds
+spaces only still gets no value in Stata, as in the entry below.
+
+Why: you asked on 2026-10-26 for "a readable code, because that's really
+annoying to have all the temp var in there", and "why we cannot
+automatically create readable version of the code".
+
+What you see differently: [c] on a card and the exported do-file show plain
+blocks for these kinds. For example, the code lines of hsize are
+`confirm new variable hsize`, `gen long _hh_row = _n`,
+`bysort hhid: gen double hsize = _N if !missing(hhid)`, `sort _hh_row` and
+`drop _hh_row`. An approval that you saved before keeps its saved block, so
+the do-file of an earlier approval does not change. Stata gives the same
+rows in both forms, except a universe test on "" or on a text of spaces
+only.
+
+## Nine small fixes from the later list of the night (hash: pending)
+
+What changed:
+
+- **harmonize-compare and an unreadable questionnaire.** A questionnaire
+  PDF that pypdf cannot open, or that has no page, stays out of the reuse
+  assessment. One flag line names it, for example "Broken.pdf of XYZ 2031
+  cannot be read as a PDF, so the reuse assessment does not get it.
+  Replace the file to use it." (an invented name). The line comes before
+  the billable question of the assessment. When prep runs first under one
+  question for prep and the assessment, the line comes after that
+  question. The command goes on. Before, it stopped with "Reuse assessment
+  stopped: Questionnaire PDF cannot be read". The harmonization run does
+  the same since the stops of the run became flags. harmonization-prep
+  does not change: its label fill still gets the error for such a PDF.
+- **Two copies of one dataset after a failed data-check.** At the gate of
+  harmonization-prep, the courtesy check runs data-check again when the
+  data record cannot answer the readiness rule. When that run fails again
+  (a log that cannot be read, a crash or a timeout), the courtesy check now
+  counts two copies of one dataset in its own process. It reads the names,
+  sizes, sha256 digests and headers of the data files, and the profiles of
+  the .dta files that look alike. It writes nothing. When it finds a copy,
+  prep stops until you decide, as it does with a data-check record of two
+  copies. One line says so: "A copy count in this process found 1
+  duplicate file group(s) in the data folders, so prep stops until you
+  decide." The copy count is not a whole data-check run. Before, the gap was only a flag, and prep went on with both
+  copies. One .dta still goes on with the flag. A data disagreement of a
+  .dta and its source still clears only on your decision in data-check.
+- **The promote panel.** In the readiness chat, promote_doc said "The doc
+  check is settled." above the flag that the doc check ended REVIEW. When
+  the last doc check did not end PROCEED, the panel now starts with "Copy
+  Doc into ..." and the question is "Type yes to copy the Doc:". After
+  PROCEED, the words do not change.
+- **The bullets of the card talk.** The reply box of [s] painted the
+  bullets and the numbers of a list bold yellow, the style of the chat
+  replies. They are the blue of the card bullets now. Yellow stays the
+  color of a flag. The words do not change, and the chats keep their style.
+- **The keys of the compare page.** The key line lists "[m] set to
+  missing" after "[k] skip", as every card does.
+- **A long path on the compare page.** The line "Assessment and reuse plan
+  saved in <folder>" broke a long path inside a word. A path that does not
+  fit now goes whole on its own line, also when it is longer than the line,
+  so you can copy it.
+- **Two tests.** A test of the export check looked for "999" in a report
+  that holds a random sha256, so it could fail by chance. It now takes the
+  sha256 and the temporary folder out first. The test of the quote
+  normalization (curly quotes, ligatures, accents, dashes, a word broken at
+  the margin and a soft hyphen) is back, with the other direction: a quote
+  with other words is not found.
+- **Comments.** Four comments of the readiness rule described stops that
+  are flags now, or said that the courtesy check reads the field
+  rerun_doc. They now say what the code does.
+
+Why: you asked on 2026-10-28 to "try to do everything" on the later list.
+The questionnaire fix and the stop for two copies follow your rule "checks
+flag, never block": the command goes on, and the stop that waits for your
+decision stays reachable.
+
+What you see differently: harmonize-compare shows a flag line for a broken
+questionnaire PDF and goes on. Prep can stop with the new courtesy line
+when data-check fails and two copies are there. The promote panel says
+"settled" only after PROCEED. The [s] reply box has blue bullets. The
+compare page shows [m] and keeps a long folder path whole.
+
+## The second look after each fill: the draft results, the user lens and one more session (hash: pending)
+
+What changed: after each fill, and before the next agent fills, the run now
+checks the answers of the fill in three steps. A corrected result then
+reaches the later agents.
+
+1. Code computes the **draft result** of each variable of the agent, with no
+   request (the details are below).
+2. The **user lens** reads the draft results of every variable of the agent
+   as an economist who uses the data and knows the country. It is one short
+   request with no document: the draft results, the GLD labels, the ILOSTAT
+   rows with their year, and the observed codes that the fill sent to
+   missing. It flags each result of the fill that no user would believe, with
+   one line of reason. It has at most 2 requests: one answer and one repair
+   of a bad answer. The lens is not a list of rules for some variables. The
+   prompt names no survey, no country and no variable as a special case.
+3. When the lens or code flags a variable of the fill, one **second look**
+   works again as a fill agent on all the flagged variables of that fill, in
+   one session. Code flags a variable with no proposal, a variable with no
+   value for anyone in its universe, and an lstatus or empstat result whose
+   ILOSTAT gap is above the year limit. The session gets the fill opening of
+   those variables, the trigger and its reason, the proposal of the fill,
+   the draft result, the ILOSTAT rows with their year, the limit and the
+   total check. For each variable it submits a new proposal or keeps the
+   proposal of the fill (keep_proposal, with a reason of at most 300
+   characters). Code computes the new shares, the new gap and the total
+   check at once, and the reply gives them. It has the fill limit of its
+   agent (10, or 20 for the main job and tier 1) and the stop after 3
+   requests with no progress. It uses no WDI figure, and it approves nothing.
+
+For a large ILOSTAT gap, the second look follows your procedure, in this
+order. First the total: our weighted count of the people aged 15 and older
+against the ILOSTAT population aged 15 and older of the same year. When the
+totals differ, it keeps the coding and the card gets a flag, because the
+weights or the age universe can cause the gap. Then the recreation of the
+ILOSTAT figure from the data. Then the cause of each part of the gap:
+
+- A **valid inclusion** (a group that the data and the questions identify,
+  and that the fill left out, for example a missed skip route): the second
+  look changes the proposal, and each changed route or mapping row cites a
+  question, a page or a data fact.
+- An **assumption or a definition** of ILOSTAT: the second look keeps the
+  coding. Code adds one limitation to the proposal, so the card shows a flag
+  and a "limit" line, and the do-file gets a "* Note:" line.
+
+The prompt keeps the rule "Never change a mapping only to move a share
+toward a published number", with the test "Would the change hold if ILOSTAT
+had no row? If not, keep the proposal." A changed part that cites no
+question, page or data fact gets the card flag "the second look cites no
+question or data fact for this change". The flag does not refuse.
+
+When the questionnaire skips a group because the survey assumes their
+answer, the second look may give that group the implied value. It cites the
+skip and the data fact. The card gets a flag, and the do-file gets a note:
+when the proposal writes no new limitation, code adds one. This rule is
+general. Two examples are a reading question that skips the people who
+completed a school, and a search question that skips the people who wait to
+start a job that they found.
+
+The three fill rules that refused a proposal (the route rules, the
+one-question rule and the question-required rule) are flags for every fill
+since the check audit. The second look uses the same flags, with no code of
+its own. A fault of a schema type still gets a refusal.
+
+The run stops the lens and the second looks after 3 sessions in a row with
+no answer, and at once after a gateway error. The fills and the cards go on.
+A resumed run starts a second look only after a fill of that run, and
+--plan-only runs nothing.
+
+The draft results (step 1):
+
+- Code runs each proposal of the agent again, in card order, with the drafts
+  of its parents, for example weight, age and lstatus. A parent with an
+  approval gives its approved column. A proposal that names a parent with
+  the pin `DRAFT` gets the revision of the draft of that parent, for this
+  run only. The proposal on disk does not change.
+- Each draft gets its numbers: the count and the share of each code, the
+  share of the people with no value in the universe of the variable, and the
+  mean of a number. The universe is the GLD universe, for example the people
+  with lstatus 1 for empstat, or the people aged ed_mod_age or older for
+  literacy. A code with fewer than 30 people gets no count and no share. When
+  the hidden codes hold fewer than 30 people, code hides one more code, so no
+  total gives the count of a small code. The shares use the draft weight.
+  With no weight, each person counts once, and the record says so. A text
+  value is never listed.
+- For lstatus, educat7, industrycat10, occup and empstat, code also computes
+  the stored ILOSTAT rows of the draft. A share of a group of fewer than 30
+  people has no value there, and a count table with such a row keeps no
+  count. A count table also keeps no count when one of its counts and a
+  count of the summary differ by 1 to 29 people, because the gap of the two
+  counts gives the weight of those people. The draft holds no WDI row,
+  because the second look uses no WDI figure.
+- For each ILOSTAT year, code compares our weighted count of the people aged
+  15 and older with the ILOSTAT population aged 15 and older of that year
+  (`POP_XWAP_SEX_AGE_NB_A`, which the fetch already keeps for each year).
+  The tolerance is the 0.1% of the **same total**. The count uses age and
+  weight only. This is the **total check**. It shows our count only when no
+  other count of the drafts differs from it by 1 to 29 people, for example
+  the total of lstatus when 5 people aged 15 and older have no lstatus.
+  Else it shows only "equal" or "different".
+- Code finds three faults: no proposal, no value for anyone in the universe,
+  and an ILOSTAT gap above the **year limit**. Only lstatus and empstat start
+  the third one. A rate gap counts above 0.3 points at the survey year, plus
+  1.0 point for each year of distance, up to 5 years. A count gap counts
+  above 1% only at the survey year, with the same total. A gap counts also
+  when code hides the figure of ours, for example in a table with an empty
+  empstat code 5, as the limit flag of the card counts it. The record then
+  holds no figure of ours. It says only if ours is above or below ILOSTAT.
+  These variables
+  start nothing: a variable that code builds, derives or counts, a minimum
+  age from the data, a card with your note or your word, a decided card, and
+  a variable that you stopped.
+- A fault of the draft step gives one dim line, for example "LS: code could
+  not compute the draft results, so this agent has no draft. The run goes
+  on." The run goes on, and that agent has no draft.
+
+The count tables of the lstatus and empstat cards change too:
+
+- The table of rates has the column "limit". At the survey year it says 0.3.
+- With an ILOSTAT row of another year, the limit flag uses the year limit,
+  for example 1.3 points for a row 1 year before the survey. A count gap of
+  another year gives no flag. The year line names the limit: "2023, 1 year
+  before the survey. The limit is 1.3 points: 0.3 at the survey year and 1.0
+  for each year of distance." Before, the flag named every rate gap above 0.3
+  points and every count gap above 1% at any year of the window.
+- A card that the second look changed shows the column "before", the draft
+  of the fill, with the line "before: the draft of the fill, with the draft
+  weight and age".
+
+The ceilings and the plan page change by one formula: each fill adds 2
+requests for the lens and one second look with the fill limit of its agent.
+The whole run goes from 300 to 300 + 9 x 2 + (8 x 10 + 20) = 418 requests at
+most, tier 1 from 240 to 284, and --section EDU from 30 to 42. Row 3 of the
+plan page names the draft results, the lens and the second look.
+
+Why: on 2026-10-28 you said "Yes, good Lets try to do everything" and "Ok so
+all defaults, with the caveat that some of them are more general than you
+made it sound. The literacy is just an example, like an agent who uses
+common sense and practical information about the country, and does a check
+of the fill agents responses rather than something specific to literacy."
+You gave the example of an unemployment rate of 20% where ILOSTAT gives 4%:
+"There first needs to be an understanding why there is a huge difference
+and whether the existing data can recreate the unemployment in ILO (given
+teh conditions that the counts are the same for all over 15 with the 15+
+population reported by ILO). If the gap is driven by valid inclusions, then
+we need to accommodate those in our harmonization. If they are based on some
+assumptions or definitions, then we need to flag them."
+
+What you see differently:
+
+- After each fill, the run shows one line for the lens and the second look,
+  for example "LS second look on lstatus", then "LS second look: 1 changed,
+  0 kept", or the dim line "GEO user lens: no result to look at again". A
+  fault of the draft step gives one dim line, and the run goes on.
+- A card that the second look changed starts NOTES with the flag "second
+  look changed this card", with the verdict of an ILOSTAT gap (for example
+  "aligned with ILOSTAT"), then the lines found, cause, change, before,
+  after and the total check. The line cause names the kind of cause, for
+  example "a valid inclusion that the second look added". A kept card starts
+  with "second look kept this card: <reason>", with a flag for an
+  assumption or a definition, a total gap or no fix. A second look that did
+  not finish gives one dim line, and the proposal of the fill stays.
+- Each judgment call of the second look is a "limit" line on the card and a
+  "* Note:" line in the do-file. No note names the second look, an agent or
+  you.
+- [s] on such a card gets the record of the second look and the proposal of
+  the fill, so you can ask for the version of the fill back.
+- The card log has one event "second_look" for each flagged variable, with
+  the triggers, the outcome and the requests of the session.
+- The lstatus and empstat cards show the column "limit". A card with an
+  ILOSTAT row of another year shows the limit in the year line, and it flags
+  fewer gaps: a rate gap within the year limit and every count gap of
+  another year give no flag.
+- The plan page says "at most 418 requests in all for harmonization
+  sessions".
+
+## Most do-file blocks are plain Stata with no temporary names (hash: pending)
+
+What changed: a new execution writes the **plain form (Stata block)** of a
+block. The plain form has `gen` and `replace ... if` lines on the GLD name. It
+has no `tempvar` line and no name such as `` `gld_result2' ``. Seven kinds of
+block get it: the fixed value, the copy, the retained column, the recode, the
+crosswalk, the band imputation and the expression form of a calculation.
+The test suite renders 2,961 blocks that had temporary names. 2,630 of them
+(89%) get the plain form now.
+
+- A block with a universe starts with `* Universe: <test>`. Its last code line
+  is `replace <variable> = . if !(<test>)`, as in the approved category routes.
+- A copy keeps the test for a blank and for each declared missing code, for
+  example `gen double whours = hours if !missing(hours) & hours != 99`. A
+  copy that turns a number into a text, or a text into a number, keeps the
+  two branches of before (`capture confirm`, `if` and `else`), so a column of
+  either type runs as before.
+- A recode row tests its codes only. A declared missing code gets no test,
+  and one comment line names it.
+- The readable blocks of before keep each byte: the lstatus routes, the
+  category routes, the number routes and the GEO blocks.
+- A block that does not fit keeps the **compiled form**. Its first code line
+  is one flag, for example "* This block keeps the compiled form: too many
+  numbers in one test." The flag does not stop the run. The "* Note:" lines
+  stay first, before the flag.
+- An approval that you saved before keeps its saved block, and the export
+  reads that block. So the do-file of an earlier approval does not change.
+  Only a new run of a variable writes the plain form. An approval of a
+  result that ran before this change keeps its compiled block. So one
+  do-file can hold both forms.
+
+One value changes. A universe that tests a text column against "" now
+matches the rows where the column is blank. The approved lstatus and
+category route forms read "" this way. The compiled form never matched such
+a test. An invented example: whours copies hours, the universe is
+`form == ""`, and 4 invented rows hold hours 40 and form "", "a", "", "a".
+The compiled form gives whours no value on any row. The plain form gives a
+value to rows 1 and 3, as the Python executor does. The opposite test
+changes too. With the universe `form != ""` and the same 4 rows, the
+compiled form gives a value to all 4 rows. The plain form gives a value
+to rows 2 and 4 only, as the executor does. A list that holds "", for
+example `form in ["", "a"]`, reads the "" as a blank in the same way.
+A row where form holds spaces only still gets no value in Stata, because
+Stata reads spaces as a value. The executor
+reads them as a blank, so that row stays a known difference. A universe that
+tests a value of spaces only, for example `form == "   "`, reads as a blank
+too. It now matches the rows of "", and no longer the rows that hold those
+spaces.
+
+Why: you asked on 2026-10-26 for "a readable code, because that's really
+annoying to have all the temp var in there", and "why we cannot
+automatically create readable version of the code".
+
+What you see differently: [c] on a card and the exported do-file show short
+plain blocks for these kinds. For example, a fixed value is two lines:
+`confirm new variable survname` and `gen strL survname = "LFS"`. A block that
+keeps the compiled form shows the flag line first, after its notes. Stata
+gives the same rows in both forms, except a universe test on "" or on a text
+of spaces only.
+
+## The stops of the harmonization run flag and go on (hash: pending)
+
+What changed: the harmonization run stopped, refused or gave up in places
+that protect no execution, no respondent data, no consent and no security.
+Each such place is a flag, a question or an unresolved card now, and the
+run goes on.
+
+- An error inside one agent no longer stops the whole run. The run shows
+  the FAIL line, gives each variable of that agent with no card an
+  unresolved card "fill failed" with the type of the error, and goes on
+  with the next agent. The card holds the type of the error and fixed
+  words, never the text of the error. An agent that stops before its
+  payload exists gets one dim line, and its variables stay open. In a run
+  of one agent with its prerequisites, the same happens for each
+  prerequisite. A gateway error, Ctrl-C and the error of the last agent of
+  a one-agent run still stop the run.
+- A find that fails asks at once: "Type yes to run the <agent> find again
+  now (Enter skips)", with the billable line. A yes runs the find again in
+  this run. Enter, another answer and the end of input give the unresolved
+  cards, as before, and the next run runs the find again with no question.
+  The question comes at most once for each agent in a run, and it does not
+  come for a find that the yes at the start of the run already ran again.
+- A saved find or a saved questionnaire extract that does not pass the
+  check of this run moves into a new folder of `Work/harmonization/archive`,
+  with one flag line. Nothing is deleted. The retry question then asks
+  before a new paid find. Before, the run stopped and said to delete the
+  file.
+- A saved payload that stops loading during the run gets the resume
+  question for that agent: yes keeps the saved work for free, fresh builds
+  the agent again (billable), and stop stops the run with the saved work
+  kept. After a stop, the do-file step does not start, and the exit code
+  is 0. Before, the run stopped with the exit code 1.
+- A questionnaire PDF that pypdf cannot open, or that has no page, stays
+  out of the payload. The plan page marks it "cannot be read", and the run
+  shows one flag line before the first find: "<file> cannot be read as a
+  PDF, so no find and no fill gets it." Before, the payload build stopped
+  the run. harmonization-prep does not change: its label fill still
+  stops its document list for such a PDF, so its older label proposer
+  does not run with no document.
+- The questionnaire question keeps your yes for the same files, in
+  `Work/harmonization/questionnaires_confirmed.json` (paths and sha256
+  only). It asks again only when a file is new, gone or changed. The new
+  answer "leave out <file name>" moves that file and its copies into the
+  Archive of its Doc/Questionnaires folder, and the question shows again
+  for the files that stay. A name that is taken there gets a number.
+- A bad value of `GLD_ATTACH_MAX_PAGES` gives one flag line, and the run
+  uses the default of 25 pages. On Windows, a refusal to reserve Ctrl-C
+  for copying gives one flag line that says Ctrl-C can stop the run, and
+  the command starts.
+- An approved result whose new run gives another result, for example after
+  a parent changed, gets a free copy of the same proposal. The card shows
+  the new result with one NOTES flag, and [a] approves it with no model
+  call. Before, the card was unresolved, and only a paid [s] could help.
+- The reopen of a card at the end of the run is never refused. A card that
+  changed opens as it is now. A saved card that does not pass the check of
+  this run opens as an unresolved card with the reason and [s].
+- When only the person-line part of the confirmed key of prep is not
+  clear, code builds hhid from the household parts, and only pid gets the
+  card "keys unclear". Before, hhid got that card too, and hsize and
+  relationharm waited for hhid.
+- With no confirmed key of prep, the key check of wave, panel, hhid and pid
+  uses the row key of the payload and gives one review line that names the
+  columns of the row key: "prep gave no confirmed key, so the key check
+  uses the row key of the payload". [a] stays open. Before, the check was blocked, and [a] was refused.
+- The questionnaire read of LS drops one bad item, as the find does since
+  the first wave of these fixes, and one dim line counts the dropped items.
+  A read whose every question is at fault keeps the repair.
+- The plan page of a run and of one agent shows each flag of the readiness
+  record (`readiness_assessment.json`) as one point in the block
+  "readiness flags", before the one yes.
+
+These stay, because they keep the do-file correct: the export still keeps
+the do-file a draft when Stata cannot write a construction (for example
+lstatus routes) and when a declared input comes later in the pinned GLD
+template. The card now says both before [a], as a flag in NOTES: "Stata
+cannot write these routes, so the do-file stays a draft until they change"
+and "The export holds <variable>, so the do-file stays a draft", followed
+by the line of the export: "approved input <later> appears after
+<variable> in the pinned template; revise the proposal or template before
+verification".
+
+Why: you asked for the audit of every check that blocks you ("Stop being
+so anal") and set the rules "checks flag, never block" and "Override that!
+I'm already telling you what to do." The stops that stay protect a guard:
+Ctrl-C, the gateway, the typed yes before a paid step, respondent data and
+the files that Stata needs.
+
+What you see differently: a run with a broken agent, a bad saved find, a
+broken questionnaire PDF or a payload that stops loading goes on to the
+cards. A failed find asks you once. A mailbox run no longer stops at the
+questionnaire question when the files did not change. Fewer cards say
+"Unresolved: approval is unavailable", for example the wave card with no
+prep key and the card of a changed result. The plan page lists the
+readiness flags, and the lstatus card says before [a] when the do-file will
+stay a draft. Two lines are new on the screen when they apply: the flag line
+of a bad saved find that moved to the archive, and the retry question of a
+failed find. The exit code of a run with a broken agent is 0 or 2 now, so
+the do-file step runs after the cards.
+
+## The do-file export flags labels, a repair log gap and the file name (hash: pending)
+
+What changed: three stops of the do-file export are flags now. The export
+goes on, and a do-file that passes Stata goes to Programs.
+
+- A label difference in the final dataset is a flag. Before, it failed the
+  Stata check and started the paid repair, but the repair cannot write a
+  label line. Now the check passes, and the do-file goes to Programs. The
+  report lists each label that differs, for example "age: the variable
+  label differs from the GLD template." No repair starts for a label.
+- A gap in the request log of the repair is a flag. Before, a do-file that
+  passed Stata stayed in Work. Now it goes to Programs, and the screen
+  shows the gap, for example "The repair request log is incomplete. It has
+  0 of 1 requests." `repair-summary.json` keeps the gap in `log_flags`. A
+  log that cannot be saved still stops the repair, so no paid request goes
+  unrecorded.
+- Folder names that give no standard GLD file name are a flag. The
+  standard name is the name of the _A_GLD folder with `_ALL.do`. Before,
+  the export stopped with no draft. Now the draft goes in Work under a
+  fallback name, for example `TST_2024_LFS_ALL.do`, and Stata checks it
+  for free. The draft does not go to Programs, and no paid repair starts
+  for it. A survey with no `Data/Stata` folder still stops the export.
+- The draft in Work has the GLD file name again. Before, a loop of the
+  do-file notes gave it the name of the last template block, for example
+  `laborincome`, with no `.do`. Its preamble and `export.json` had that
+  name too. Only the copy in Programs had the right name.
+- The line about the budget of the paid repair shows only when a repair
+  can start.
+
+These stops stay: a do-file that Stata cannot run and a value that differs
+from the approved result. A repair keeps the ban on file functions and the
+command allow list. A do-file with an open variable stays a draft, as
+before.
+
+Why: you asked for the audit of every check that blocks you ("Stop being
+so anal") and set the rule "checks flag, never block". A label difference,
+a gap in the request log and a file name do not make Stata fail and do not
+change a value.
+
+What you see differently: a do-file with a label difference or a log gap
+goes to Programs. The screen shows flag lines, and the report lists the
+flags. A survey with unusual folder names gives a draft in Work, and the
+export ends with the flag "The do-file stays in Work". Fewer exports start
+the paid repair.
+
+## The checks of a card flag and no longer refuse [a] (hash: pending)
+
+What changed: the content checks of a card that refused [a], and the rules
+that refused a fill or a find, now give a flag with a count. [a] stays open.
+
+- These content checks give review with their count, where they gave fail:
+  the stored codes that a subnatid1 or urban recode does not map, a weight
+  construction that differs from the weight rule, a potential_lf or
+  underemployment code that needs a blank answer, the three labor status
+  checks (the age universe, the priority of employment and an unknown
+  route), the household heads, the blank household ids, the household
+  size, and the hhid and pid checks. A survey constant or a version that
+  differs from its documented value gives review that names the
+  documented value, and a value that you directed gives no line.
+- The card shows one flag line for each such review, for example "no head,
+  or more than one head: 3 households" or "differs from the documented
+  value 2023: 4 people". The constants card and the keys card show the lines
+  in NUMBERS with the name of the variable first, and the card of a version
+  pair shows its line in NOTES. The card now also shows the two reviews of
+  the classification card: the columns that the candidates leave out, and
+  the zero codes that the result loses or changes.
+- The fill accepts routes for a variable that the find marked "one
+  question", a chain from the questionnaire when no document prints a skip
+  rule, and a proposal that cites no question. Each one gets a flag in
+  NOTES. A route or a construction that you directed gets no flag.
+- A data step no longer stops the fill. A step where more than 2% of the
+  people outside its condition answered shows its counts with a flag in
+  LOGIC. A step with no column shows the flag "no column of a question is
+  in the data". A step of a route that you directed
+  shows the count with no flag. The do-file runs the same routes, because
+  the do-file never reads a data step.
+- One bad item no longer refuses the whole find. The check drops an
+  unknown column, an unknown or repeated question id, a question with a
+  page outside its document or a page that the find did not read, and a
+  bad layout entry, and it keeps the rest. One dim line counts the items
+  that it dropped. A shortlist entry keeps at least one column, so an entry
+  with no known column still gets the repair. The questionnaire read of LS
+  keeps the repair for now.
+- The agent can leave `dependencies` out of a proposal. Code writes the
+  list from the proposal, as the fill prompt says. A used GLD variable with
+  no approved result is still refused.
+
+These checks still refuse [a]: a code outside the list of its revision, a
+reversed interval and a wage with no unit (they wait for your decision),
+and the checks that keep the do-file correct, for example a value of the
+wrong type or a result that differs from its proposal.
+
+Why: you asked for the audit of every check that blocks you ("Stop being so
+anal") and set the rules "checks flag, never block" and "Override that! I'm
+already telling you what to do." None of these checks keeps the do-file from
+running in Stata, and a count shows the same rows.
+
+What you see differently: fewer cards say "Approval is unavailable for this
+result", and [a] approves a card with a flag, for example a weight copy that
+you asked for. Fewer fills and finds end as "not finished" after one rule or
+one bad item. The automatic paid revision no longer starts for these
+checks, because they no longer fail. The do-file gets one "Note:" line for
+each flag of the fill, as for the label flags. The next run asks the resume
+question once for every agent, because the output schemas changed.
+
+## The gates before harmonization flag and go on (hash: pending)
+
+What changed: the checks before harmonization stopped harmonization-prep,
+the doc check, data-check and the chat tools for items that protect no
+execution, no respondent data, no consent and no security. Each such item
+is a flag now. The run goes on, and the flag says what is open.
+
+- The readiness verdict stops harmonization-prep for two things only: no
+  .dta in `Data/Stata`, and two copies of one dataset that data-check found
+  (a duplicate file group or a group of possible alternate representations).
+  The second stop waits for your decision. Every other open item is a flag:
+  a data-check run that is not OK for another reason, a doc check that is
+  not PROCEED or never ran, an unfiled document, waivers that changed after
+  the last doc check, a corrupt `waivers.json`, the doc tools that did not
+  load, and a run log that the run cannot read. With no data record and
+  with a data log that it cannot read, the rule looks for a .dta in
+  `Data/Stata` itself.
+- The verdict of the chat and of harmonization-readiness writes the
+  readiness record, `readiness_assessment.json`, with each flag. A later
+  step can show the flags on the plan page of the harmonization run.
+  "unresolved" holds only the two stops now. harmonization-prep writes
+  nothing into the folder of harmonization-readiness, as before.
+- harmonization-prep goes on when a check never ran, and the verdict names
+  it as a flag. Before, prep said to run harmonization-readiness first and
+  stopped. The courtesy check of prep runs both checks again on a record
+  that is BLOCKED or REVIEW, as before. It now also runs the free
+  data-check alone when the data-check record is missing, cannot be read,
+  or is an old record that does not name its causes. The verdict then
+  reads the new record, so two copies of one dataset still stop prep. When
+  data-check fails again, the gap is a flag, and prep goes on. For a
+  survey with no `Work/harmonization-readiness` folder, data-check runs
+  into a temporary folder. Prep then makes that folder only for a record
+  of two copies of one dataset, so a clean survey keeps every prep output
+  in `Work/harmonization-prep`. A missing doc record runs nothing, because
+  a doc check can need paid calls.
+- A waiver still counts when its file changes later. A flag says "the file
+  changed after your waiver". Before, the waiver was void, and the finding
+  came back.
+- data-check keeps the state OK for a source that no reader opens, such as
+  a notes.csv of one line of text: the file is a flag ("no reader opens it
+  as a table, so it is not converted"). It keeps the state OK for a format
+  that no reader opens beside a `.dta` that reads, such as a `.missRecode`
+  file. A `.dta` that disagrees with its source is a flag of the readiness
+  verdict. Your decision settles it: for each source that disagrees, an
+  entry in `manual_conversions.json` whose `dta_is_right_over` names that
+  source, with the sha256 of that source in `source_sha256`. The state is
+  then OK again, and the row says who decided. A conversion record
+  settles nothing, also when the Nesstar converter wrote it, and a
+  decision ends when its source changes. The report, the screen and the
+  data log list the flags.
+- The doc check files a document whose own year differs from the folder
+  year under the folder year, and it shows the flag "the document says
+  2019". A missing ReadMe is a flag, and the doc check can file the other
+  documents without it. A proposed name that another file has holds only
+  the files that collide. A model answer that fails the schema holds only
+  its own file. Folders outside the GLD structure, an unread Doc subfolder
+  and a name clash with a top-of-Doc file are flags, and no longer REVIEW
+  reasons. No file is ever overwritten, and the protected ReadMe is never
+  renamed.
+- The chat tools ask "Are you sure you want to proceed?" where they
+  refused: a place in a misplaced archive, a new `Data/Archive` or
+  `Doc/Archive`, a folder that the GLD structure does not name (the doc
+  check reports an extra Doc subfolder), a destination folder that does not
+  exist (the tool makes it), and the copy of the settled Doc into the
+  `_A_GLD` folder before the doc check says PROCEED. With no metadata
+  folder, the file verbs, `write_readme`, `promote_doc`,
+  `apply_proposed_action` and `run_doc_check` act after the yes, and the
+  answer says that the run log did not record the change.
+- In harmonization-readiness, a sign-in that does not complete (for
+  example App with a missing AZURE_ value) is a flag. The run makes no
+  model call, skips the model steps, and runs data-check, the conversion
+  plan and the verdict. Before, the run ended with exit code 1 before the
+  free data check.
+
+Why: you asked for the audit of every check that blocks you ("Stop being
+so anal") and set the rules "checks flag, never block" and "Override that!
+I'm already telling you what to do." The stops that stay protect a guard:
+no .dta means that Stata has no dataset to read, the typed yes protects a
+paid step, the waiver store refuses a write when it is corrupt, and no file
+is overwritten.
+
+What you see differently: harmonization-prep starts where it said "NOT
+READY for harmonization-prep. Nothing ran.", for example on the TUR 2021
+case of a one-line notes.csv beside the .dta. The verdict says READY and
+lists the flags. data-check says OK with a "Flags" list where it said
+REVIEW. The doc screen says PROCEED or REVIEW with yellow flag lines where
+it said BLOCKED. The chat tools show a flag and ask where they refused.
+harmonization-prep still asks for its ReadMe at the gate only on an old
+BLOCKED record, until the prep agent reads the new flag
+(`gld-designs/night-2026-10-27/PREP-HANDOFF-B4.md`). A sign-in that did
+not complete in harmonization-prep still ends prep, for the same reason.
+
+## Fewer checks of little value, and one progress rule in place of the repair budget (hash: pending)
+
+What changed: the harmonization run lost checks that changed no number, and
+the agents lost their budget of one submission and two repairs.
+
+- The fill, the talk of [s] and the find have no budget of submissions and
+  repairs. An agent can submit and repair as often as it needs inside the
+  request limit. A failed submission or repair counts as progress only when
+  it leaves fewer errors, or the same number of errors at other places.
+  Three requests in a row with no progress stop the session, as before, and
+  the request limits do not change. The find counts every error, also above
+  40. A submission that the transport refuses no longer closes its
+  variable.
+- One answer of the runtime names every reference fault of a submission,
+  with their count, for example "3 faults: ...". So a repair that fixes one
+  fault shows progress.
+- Code writes the list of dependencies from the proposal. It adds each GLD
+  variable that the proposal uses and drops each name that nothing uses. A
+  used result with no approval is refused as before, and a derived source
+  that is no GLD variable still gets the repair "change its kind to
+  raw_answer".
+- The runtime no longer refuses a proposal whose descriptive fields
+  disagree: the substitutes of a route, the classification candidates and
+  their digit levels, the zero treatment of industry_orig and the code
+  alignment of a comparison. These fields never reach the do-file. The
+  unknown ids that the executor or a kept rule needs are still refused.
+- A revision that clears the label flag and leaves a partial proposal with
+  no limitation gets the status proposed from code, and the runtime
+  accepts it.
+- A formula has no cap of 8 terms, 6 levels or 24 nodes. The bound of 1e15
+  on a number and the rules of a multiplication or a division by 0 stay.
+  The bounds of Stata itself take the place of the caps, because Stata
+  refuses a large expression with r(130) "expression too long". The
+  runtime refuses a formula, with a repair, when its Stata line costs more
+  than Stata runs, holds more than 300 distinct numbers, or has a minimum
+  or a maximum of more than 250 terms. The limits come from tests on Stata
+  19 MP. An add of 800 columns runs, and the runtime refuses an add of 801
+  columns. Stata writes each term of a minimum or a maximum two times. So 6
+  levels of a minimum inside a maximum run, and the runtime refuses 7
+  levels.
+- The checker lost the finding evidence (the counts of the quotes), the
+  fixed line education_completion, and seven checks that never ran because
+  no caller gave their context. classification_inventory and
+  original_industry_zero give review with the names or the count, and
+  [a] stays open. With no saved find, classification_inventory gives no line.
+  original_industry_zero also counts a zero that becomes another code, for
+  example 9999, because the proposal check no longer refuses that mapping.
+  A reused industry_orig card that loses or changes the zero is now built
+  by code and shows to you with this review. Before, it went to its agent.
+- The export keeps a stale approval when its replay gives the approved
+  result. report.md lists it under "Stale approvals" with the inputs that
+  changed. A replay that gives another result still keeps the block out.
+- The automatic repair of the export allows every expression and egen
+  function. The list of commands, the ban on the file functions and the
+  check of every value stay.
+- `--section` with `--plan-only` shows the page of the section with the
+  plan-only prompt. A yes confirms the dataset and stops.
+- The yes of the plan page writes plan.json through a new temporary name
+  each time. A file that a crash left no longer stops the yes. A link at the
+  temporary name is still refused.
+- The talk of [s] offers write_readme also when the survey has no
+  readiness metadata folder. The change record then goes to
+  Work/harmonization.
+- The dead word rule of the stored comparison is gone: compare_card, its
+  prompt and the word lists. Nothing called them. The token question of a
+  comparison in [s] stays.
+
+Why: the owner asked for this audit on 2026-10-26: "I really think we have
+a lot of checkers that don't make sense. And it just prevents us from being
+efficient... Stop being so anal." His rule is "checks flag, never block".
+The checks that protect the execution, the respondent data, the consent to
+a paid step and the security stay.
+
+What you see differently: fewer cards end as "not finished" after one bad
+repair. A card of industrycat_isic, occup_isco or industry_orig no longer
+refuses [a] for a missing candidate or a lost zero. The export publishes a
+do-file that has a stale approval. `--section GEO --plan-only` works. The
+next run asks the resume question once for the agents of the number
+variables, because their output schemas changed (a formula has no cap of
+terms now). A formula of more than 8 terms passes, and a formula that Stata
+cannot run gets a repair that names the bound of Stata.
+
+## Five gates before harmonization stop less (hash: pending)
+
+What changed: five rules of harmonization-readiness, data-check, the doc
+check and harmonization-prep stopped correct work and protected nothing.
+They are gone or changed.
+
+- A waiver on a document counts at every place where the doc check reads
+  the document. The doc check also reads a file in `Doc/Questionnaires` or
+  `Doc/Technical` whose name does not follow the naming convention. A
+  waiver on such a file now counts in the doc check, the readiness verdict,
+  the board of harmonization-readiness and the year question of the doc
+  screen. The year question now asks about such a file too, and its archive
+  answer moves the file to the Archive of its own folder. A waiver on a
+  file that the doc check does not read changes nothing, as before, and
+  the verdict says why. One file of each name is read: the top of `Doc`
+  first, then `Doc/Questionnaires`, then `Doc/Technical`.
+- The doc check runs again also when no `live_config.yaml` is in the docs
+  folder. Only a live doc-review run wrote that file, so prep's courtesy
+  check, `run_doc_check` in the chat and the checks again after an agent
+  did not run. They now write the file from the classifier defaults: live
+  mode, the committed prompt, the answer cache of the docs folder and the
+  gateway model of your settings. Cached answers stay free. A paid call
+  still asks for your typed yes first.
+- A source whose name holds crosswalk, lookup, codelist, code_list or
+  helper is converted like any other source. The converter left such a
+  file out, data-check still counted it as a conversion needed, and only
+  `--force` passed prep. The likely_helper field of `data_check.json` is
+  gone too, because it came from the same list of words.
+- data-check and the converter run on a survey with no `*_A_GLD` folder
+  when `--metadata-dir` names the place of the reports. Both read only the
+  `_M` folder. harmonization-readiness always gives `--metadata-dir`.
+  Without it, the run still stops, and the line now says to give
+  `--metadata-dir`.
+- `waive` on a data file in `Data/Stata` moves the file to
+  `Data/Stata/Archive` with your reason, after one typed yes, the same as a
+  file in `Data/Original`. The file is never deleted, a name that is taken
+  gets a number, and the verdict and the data-check report name the file
+  with your reason. A data file in another place, for example in the
+  harmonized folder, gets one line that says where the waive tool works.
+
+Why: you asked for the audit of every check that blocks you ("Stop being
+so anal") and set the rules: "checks flag, never block" and "Override
+that! I'm already telling you what to do." None of these five rules
+protected the execution, the respondent data, the consent to a paid step
+or the security. The rule of the helper words was also against your rule
+of 2026-10-08 against word rules.
+
+What you see differently: the chat no longer says "waiver recorded" for a
+document in `Doc/Technical` while the verdict ignores it. The line "The doc
+check could not run again: live_config.yaml is not in the docs folder"
+never comes, and prep decides on a fresh doc record. A lookup table gets
+the convert question, and the step "A helper table that the converter
+skips passes only with --force for now." is gone. A survey with no
+harmonized folder gets a data-check report. `waive` on a file in
+`Data/Stata` asks the yes and moves the file, where it answered "Nothing
+was waived". The steps of the readiness verdict and the chat say
+`Data/Original or Data/Stata`, and the document step says "waive a
+document that needs a person".
+
+## The checks skip the parts that you directed, and your caveats go in the do-file (hash: pending)
+
+What changed: when you tell the card agent how to code a part, code now
+codes that part as you say, and no check stops it or flags it. Only a
+value that the do-file cannot store (for example a text in a number
+variable) stops it, and then the agent asks you how to write the value.
+
+- The checks skip such a part: a target outside the codes, the range or
+  the pattern, a code that the question does not print, the rule of exact
+  ages, the most detailed classification, the subnatid1 rule "code - name",
+  the limit of the people who answered a data step anyway, a recode that
+  keeps the codes with no row, the label flag, and the counts of the
+  values outside the GLD domain and of the unmapped codes. The other parts
+  keep every check. In a proposal with such a part, the label flag of
+  another code says "The agent mapped" and does not start with "Applied at
+  your request".
+- The content checks, for example the check of the household heads, do
+  not count the rows that a part of yours made. Some checks count a blank
+  row as a fault. Such a check keeps the result of the same values with
+  no part of yours. So a part that you directed never makes a check result
+  worse.
+- LOGIC shows the dim words "set by you" at the end of each row, route or
+  construction line that you directed. They are no flag and give no count.
+- In NUMBERS, the values outside the GLD codes that a part of yours made
+  have their own row, "Other values (set by you)", with no flag. The table
+  still adds up to the people asked. The line "Unexpected <variable>
+  values" counts only the other values outside the codes, and it does not
+  show when there are none.
+- The do-file names no person. A part that you directed gets no line in
+  the do-file. The placeholder of a variable that you set to missing says
+  "* Export placeholder: set to missing." and no longer says "by the
+  reviewer". The saved decisions keep their words, so the decisions of
+  before still export. The label flag of a change that you asked for
+  keeps "Applied at your request." on the card, but its "Note:" line in
+  the do-file does not have these words.
+- The agent writes the caveats that you ask for as notes in the do-file.
+  In the talk of [s], ask in any words to add, change or remove a comment,
+  a caveat or a note. The agent writes it with your meaning, close to your
+  words. One green line confirms it, for example "The do-file gets this
+  note: <note>". The card shows each note in NOTES as "do-file note:
+  <note>" before your decision. The do-file block of the variable gets one
+  "* Note: <note>" line for each note: after the open tag of an approved
+  block, also of a card that code computed, and after the placeholder line
+  of a variable that is set to missing, skipped or has no proposal. A
+  reopened card and a new attempt keep the notes of the variable.
+- Your decision keeps the notes that the card shows: an approval, a skip
+  and a decision to set to missing. The do-file gets the notes of the
+  decision. So a note that you change later reaches the do-file only when
+  you decide again on the card. If you end the input on a card that you
+  opened again, the decision of before stays with its notes, and one dim
+  line says so. If the notes of a variable differ from the notes of its
+  decision, report.md of the export lists the variable.
+- Each limitation of the agent still gets one "Note:" line before the code
+  of the block. Each line folds at 80 columns, the text is safe for Stata,
+  and no text is cut. A block with no limitation keeps its bytes, and the
+  saved blocks of approvals never change. The export pins the notes, so a
+  note that changes after an export fails the check of that export.
+- [s] opens the talk on a card that code computed, for example the count
+  of hsize, and on a card whose proposal reads a parent with no approval.
+  [s] on a local-failure card starts the agent at once on the failure.
+- The card log records an approval of a reused card by code as the event
+  code_approval of code. It was an approval of the person.
+- A note of a fill counts as your word: it gets no requirement of
+  questionnaire evidence and no route classification rule, and its label
+  flags read "Applied at your request". A mark of the note names the date
+  of the note.
+- Fixes of the talk and the notes: after a stop that the session cannot
+  undo, the new session keeps the earlier messages and their numbers; the
+  reason of an earlier message no longer shows with a later change; a
+  comparison that you decline shows no status line; and a retry note has
+  no length limit.
+
+Why: you said "Don't add a check on what I'm saying. I'm responsible for
+harmonization, not you." By your instruction "use your best judgment", a
+part that you directed gets no count and no flag. On the do-file you said
+"don't do that coded by the reviewer instructions on a card, please...
+Not say or log that it was done by me... Let's say we have a missing
+variable. I want to add it a caveat in the do file as a note."
+
+What you see differently: no flag and no flag count for the parts that you
+directed, "set by you" in LOGIC, the row "Other values (set by you)" in
+NUMBERS, your caveats as "* Note:" lines in the do-file and as "do-file
+note" lines in NOTES, no person named in the do-file, and [s] on more
+cards.
+
+## The card agent works in one session and puts your word first (hash: pending)
+
+What changed: [s] on a card opens one session. The agent reads,
+calculates, answers and changes the card in the same turn. For each step it
+prints a short dim line under the label "agent", for example "Reading Labor
+Form.pdf, page 1" or "Running a cross-tab of Region by Urban_Rural". When
+the runtime accepts a change, the talk shows the words of the agent, then
+"Applying the change...", and the card comes back with its keys. A message
+has no length limit. Each message gets its 10 requests again, and the agent
+can submit and repair as often as it needs inside them. Three requests in a
+row with no progress stop the message, as before. On an unresolved card,
+[s] starts at once with no typed message, and the agent proposes a
+construction that runs. A talk on a card that waits for a parent can change
+the card, and the check of the parent decides. The prompts and the 51 GLD
+contracts now put your instruction first. When the only source of a
+variable differs from the GLD definition, the fill and the card agent use
+it and write the difference as a limitation, which the card shows as a
+flag. The agent marks each part that you directed with the number of your
+message. Code checks only that the number names a message of the talk,
+and a fill with no note cannot mark its own parts.
+
+Why: you asked for a card agent that works like Claude Code ("When I have
+a variable card agent, should be something like you"), and your coding
+comes first ("I'm responsible for harmonization, not you"). On the best
+source: "Let's just have a flag saying that includes bonuses in the
+proposal rather than having no proposal at all."
+
+What you see differently: [s] has no question step before a change, and no
+"Revised ... proposal received" line. The line "A message holds at most
+4,000 characters." never comes. The next run asks the resume question
+once, because the GLD contracts changed, and yes keeps every decided card.
+This change did not make the checks, the card or the do-file read the mark
+of a part. The entry above makes the checks skip such a part and writes the
+do-file notes.
+
+## From harmonize-compare to the harmonization run (hash: pending)
+
+What changed: harmonize-compare now leads to the harmonization run of the
+new survey, with one question at each step.
+
+- After the paid comparison, the **run page** of the new survey shows. It
+  is the plan page of the whole run with a new block about the reuse plan:
+  how many variables code copies (with every name), how many go to Fill
+  only, to Find and Fill, to Fill with a new source column, or have no
+  source, and how many code builds. It gives the requests that the plan
+  expects and the ceiling of 300, and the questions that can still come
+  after your yes. Then it asks "Do you want to begin harmonization of
+  <survey>?". A yes starts the whole run at once. Other text opens the
+  planning agent. Enter stops, and one line says how to start later. No
+  run page shows after --local, after Enter at the assessment question or
+  after an error. A survey with a saved run shows the resume page as
+  before. The command `harmonization "<survey>"` shows the same reuse
+  block.
+- When the new survey has no assembled dataset, harmonization-prep runs
+  first, in one go: the profile with the variable labels, the
+  classification, the duplicates, the ID key and the assembly. The one
+  question of the paid comparison covers the prep and the assessment.
+  Before that question, one point says what the label step sends: the
+  name, the current label and up to 40 distinct observed values of each
+  variable that needs a label. Prep says the same in its own consent
+  text. Prep can still ask its own questions about the data. The
+  comparison goes on only when the assembled dataset exists. With --local,
+  no prep runs, and one line names the prep command.
+- The sign-in question comes at most once in the whole flow. The prep, the
+  assessment, the planning agent and the run use the first answer.
+- A reused variable that passes every check gets a **code approval**: no
+  card shows for it, and code saves its approval at its place in the card
+  pass. The checks: the fidelity gate passed, the card has no flag, no new
+  source names it, the checker status is pass, and its stored benchmark
+  rows have no year flag and no gap over 10 points. Every other reused card
+  shows as a normal card. At the end of the run, one green line counts the
+  code approvals and names the reference survey. A name at the last
+  question opens such a card with all its keys, and your decision replaces
+  the code approval. When a parent changes, the card runs again: the same
+  numbers keep the approval, and other numbers show the card to you. A
+  --section run shows every card.
+- A new opportunity or a better source that the assessment finds for a
+  variable sends it to Fill with the new column among its sources. Such a
+  variable never gets a code copy. When prep did not assemble the column,
+  the run flags it and Find looks for the source.
+- A find that failed in an earlier run now runs again with no question.
+  The yes at the start of the run covers it, and one line says so.
+
+Why: the owner asked on 2026-10-26 that "running harmonized compare should
+give me like options to progress to create a harmonization code for the
+target survey". He decided that reused variables are "approved in the end"
+with "an option to just inspect", that a failed find runs again under the
+one yes, that prep runs first in one go with "no need to label the
+categories", and that --local shows no run page.
+
+What you see differently: one question at the end of harmonize-compare
+starts the run. The cards of the reused variables that passed every check
+do not show, and one count line names them at the end. No retry question
+comes at the start of a run.
+
+## The card screen: the key [m], the end of the run and a clearer layout (hash: pending)
+
+What changed: five things on the screen of a harmonization run.
+
+- Every card that shows [k] now shows [m] "set to missing" after it. The
+  keys come in the order [a] approve, [s] spawn agent, [k] skip, [m] set to
+  missing, [c] show the harmonization code. [m] means that the variable is
+  missing in this survey. It makes no model call and asks no other
+  question. The decision is **set to missing**: it is final like an
+  approval, and the counts, the resume and the card log treat it as
+  decided. A later card that reads the variable runs with a blank column.
+  The do-file writes the variable as missing, with the comment "set to
+  missing by the reviewer".
+- After the last card, each card with a result that you skipped in this
+  run shows again, in run order, with all its keys. One line gives the
+  count, and one bullet names each skipped variable with its short reason.
+  A card that you skip again stays skipped, and the do-file leaves it
+  empty. An unresolved card that you skipped counts as unresolved, as
+  before, so it does not show again. Type its name at the question to
+  open it.
+- Then a BENCHMARKS table lists the stored published figures of the
+  approved variables, beside ours and the gap. It uses only stored
+  figures: no lookup and no network call. One line says so when the
+  approved weight or age is missing.
+- Then the run asks: "Would you like to review other variables, approved
+  or set to missing? Type a name, or press Enter to make the do-file:". A
+  name opens the card of that variable with its keys, and the new decision
+  replaces the old one. A later card that reads the variable runs again:
+  an approval with the same numbers stays, and another card shows again
+  for your decision. Enter goes on to the do-file, as before. A run with
+  no keyboard answers with Enter.
+- The question also opens the card of a variable that code computes from
+  its parent (educat5, educat4, industrycat4 and occup_skill), when it is
+  approved or set to missing. Before, the name gave one line that sent you
+  to the parent, so an approval of such a card could not change. The old
+  decision record moves to the folder `replaced` beside the new one, and
+  the card log still shows it.
+
+The layout of the cards changed too. NOTES gives one bullet for each
+note, with its tag word (needed, limit, basis) in blue and one blank line
+between two notes. LOGIC gives each route a block: the number and the
+result first, in bold, then one bullet for each "or" alternative, "then"
+for a follow-up question, and one sub bullet for each answer of a list. A
+long line wraps under its first letter, and a blank line comes before the
+thin rule of each block. The plain screen has the same layout with no
+color.
+
+No card text ends with "..." now. A long card title wraps inside its box,
+under the first variable name. A long code label, column name, value or
+basis wraps inside its column of the table, and the next line starts under
+the label after the code. This covers the recode tables, the MAP rows, the
+NUMBERS labels, the constants card and the keys card.
+
+Why: the owner asked for it on 2026-10-26: "a s k c and m for missing",
+"all skipped will be reviewed again in the end", "if I approve the
+harmonization, then I realize I made a mistake. Can't I go back to it?",
+and "I want the outputs in the screen to have some white space ... use
+bullet points or whatever". The rule of no "..." is his from 2026-10-08:
+"we don't like trunctation.... dont put ...".
+
+What you see differently: a fifth key on every card, the review of the
+skipped cards, the table and the question after the last card, the count
+"N set to missing" in the summary line when N is above 0, the new NOTES
+and LOGIC layout, and whole text in place of "..." on the cards.
+
+## The harmonize-compare page has white space, bullets and colors (hash: pending)
+
+What changed: the page of `harmonize-compare`, with or without `--local`,
+keeps its words, its order and its numbers. Only the layout changed.
+
+- One blank line goes between two blocks, and between two items of a list
+  when one of the two takes more than one line. A table of one-line rows
+  stays together. The page never prints two blank lines in a row.
+- Each line of the answer, each sentence of the recommendation and each
+  shared setup finding is a bullet ("•" on a modern console, "∙" on the
+  older Windows console, "*" in the plain form).
+- A point under a point gets a dash. The reason under a table row, the
+  kept inputs of a lost source, the outcome of a new source column and the
+  second sentence of a check flag are such points. A new opportunity keeps
+  its flag mark in place of the dash.
+- In the block "shared input changed", the column name is bold, the change
+  is a bullet beside it, and the sentence about the helper users is a dim
+  point under it.
+- A wrapped line starts under the first letter of its text, never at the
+  left edge.
+- The first word of a line shows its kind in color: "changed" and "check"
+  are yellow, "kept" is green, and "Next" is blue. A new source column is
+  bold, and the source of its label and the saved folder are dim. The page
+  adds no new color.
+- The plain form (a pipe, a log, `GLD_PLAIN=1`, `GLD_THEME=plain`) has the
+  same lines and the same blank lines, with "*" for the bullet and no
+  color code.
+
+Why: the owner asked for it on 2026-10-26: "I want the outputs in the
+screen to have some white space. And, you know, if possible, try to add
+some colors so that we can distinguish. Easier for us to distinguish and
+use bullet points or whatever."
+
+What you see differently: the same facts, with more space between them.
+Each fact of a row or a flag is on its own line with a bullet or a dash, so
+a long page is easier to scan. The consent screen before the paid
+assessment did not change.
+
+## The whole run fills every agent first and shows all cards at the end (hash: pending)
+
+What changed: the whole run (`harmonization "<survey>"` with no
+`--section` and no `--tier`) still has its 9 agents and their 9 separate
+finds and fills, in the same order. But no card shows between the agents
+now. The finds and the fills of the 9 agents run one after the other, and
+then all the cards come, in the order of before: agent by agent, and each
+**automatic variable** after its parent.
+
+- A later agent works from the open variables of the earlier agents where
+  it worked from their approvals. Its payload lists them as **deferred
+  dependencies**, so its fill may name such a variable (for example
+  lstatus for the main job agent). Code binds that name to the approved
+  result when the card shows. Tier 1 used the same rule for its second
+  fill. An approval from an earlier run still counts as an approval.
+- An earlier variable with no proposal yet (a "no source" card, a failed
+  find or fill, an unclear key, a stop) is a deferred dependency too. So
+  when [s] on its card gives it an approval, the later cards use that
+  approval, as before. An earlier variable whose card waits for its own
+  parent is no deferred dependency, and its later dependents wait with no
+  model call.
+- When an earlier variable gets [k] (or has no approval for another
+  reason), a later card that holds no proposal (for example "no source")
+  waits for it, with the same card as before the cards came at the end.
+- Each card makes its numbers, its checks and its benchmark comparison at
+  the moment it shows, with the approvals of the cards before it. So when
+  your decision on a card changes a result (for example a change through
+  [s], or the approval of another version), every later card that uses it
+  shows the numbers of your decision. Its record names the approval that it
+  used, so the stale count of the summary stays right. A construction that
+  does not run on the approved parent gets the card of a local failure,
+  and [s] starts a new fill only after the usual "(billable)" key.
+- A stop in the middle (a gateway error or Ctrl-C) resumes at the agent
+  where it stopped. The saved finds and fills are not paid again. A fill
+  that reaches its request limit does not stop the run, as before: each
+  variable that it left open gets its card. A resumed run whose fills are
+  all done goes straight to the first card with no decision, and its plan
+  page counts no request for those fills.
+- A yes at the resume question keeps a decided card whose proposal names a
+  deferred dependency. The kept card gets the pin of the kept approval of
+  that parent, with no model request.
+- `--section` runs and `--tier 1` runs do not change.
+
+Why: the owner asked for it on 2026-10-26: "So like all section agents
+would just run all at once rather than stopping. So I just have it all in
+one go rather than just waiting for each section to give me the
+proposals." and "It's not one find for all variables. It's just that you
+have still the 9 agents, like the 9 separate find and fill sessions ...
+And then all the proposals, all the variable cards would just happen in
+the end." To the risk that a later card shows the numbers of an old
+parent: "I think 2 is the relevant one. The stale benchmarks need to be
+updated".
+
+What you will see: one dim line before the first agent, "The 9 agents run
+one after the other, with no stop between them. All cards come after the
+last agent.", and one dim line before the first card, "The 9 agents are
+done. The cards follow in agent order." Row 5 of the plan page says "show
+all cards at the end", and row 3 has the dim line "the agents run one
+after the other, with no stop; all cards come after the last agent". A
+later fill can spend requests on a variable whose parent you then skip:
+its card then waits for that parent.
+
+## The compare page shows a shared change once and labels each new column (hash: pending)
+
+What changed: three things on the harmonize-compare page.
+
+- A change of a raw variable shows once. When a GLD variable reads the
+  changed column only as a **helper input** (for example in an age limit),
+  the variable stays in its group and gets no review for that change. A
+  new block "shared input changed" at the top names the change once, with
+  the variable whose **main source** it is and the variables that use it
+  only as a helper. The answer line counts those variables as reusable.
+  `report.md` has the same list (section 2b), and the paid assessment gets
+  the change once. A test that leaves a row missing counts as a helper only
+  when no later line of the block can write a value into the missing rows.
+- Each new source column shows its label. A **free label** comes from the
+  data, the label review of prep or a codebook, with no model call. After
+  the paid assessment, each column also shows the question text that the
+  agent read, the outcome in plain words, the GLD variables that it may
+  code, and a flag for a new opportunity. A variable that a new opportunity
+  names goes to Find and Fill, also when the agent found no usable source
+  for it. With `--local`, the list says that the pairing needs the agent.
+- A do-file that this system wrote reads correctly. Its temporary names
+  (`gld_scope1`, `gld_result2`) no longer give the check "The block has
+  names that the reader cannot place".
+
+Why it changed: on the TUR 2020 to TUR 2021 page, the change of the age
+column put 24 variables under "changed content", and the answer said that
+only 1 of 38 variables could be reused. The owner: "age is just not the
+important variable here". The 21 new columns of TUR 2021 showed "no label",
+so nobody could see if one could code a GLD variable.
+
+What you will see differently: for example `YAS (age)  the mean moved
+from 43.69 to 35.48 (SMD 0.405)`, then `23 variables use it only as a
+helper ...`. Under age: `changed: the mean moved from 43.69 to 35.48 (SMD
+0.405)`, with no repeat of the column name. After the paid assessment:
+`CALISMA_ISTEK  "Do you want to work?" (questionnaire, page 9)` and
+`⚑ new opportunity: may code potential_lf, which TUR 2020 left missing`.
+These examples come from the approved mockup.
+
 ## The DATA block shows each dataset again, and a semicolon CSV reads (hash: pending)
 
 What changed: two things.
@@ -84,6 +1515,72 @@ indented under it, for example:
  • TUR_2021_LFS_Codebook-Microdata-2.pdf
     - 10 pages in English.
 ```
+
+## The lstatus, educat7 and empstat cards compare people, not only percents (hash: pending)
+
+What changed: the stored comparison of three cards now starts with a
+**count table** from ILOSTAT.
+
+- The table shows the total first, then one row for each category. Each row
+  has ours, the ILOSTAT value, the gap in people and the gap in percent of
+  the ILOSTAT value. Ours is the weighted count of the card's result, with
+  the approved weight and the approved age. ILOSTAT publishes thousands, so
+  the card multiplies by 1,000 and rounds to whole people.
+- `lstatus` (aged 15+) shows the employed, the unemployed and the people
+  outside the labor force. The ILOSTAT side comes from four count series:
+  the employed, the unemployed, the labor force and the working-age
+  population. They replace the three rate series of before. The three rates
+  under the table now come from these counts.
+- `educat7` (aged 25+) shows five rows of ISCED-11 levels: less than primary
+  (X, 0), primary or lower secondary (1-2), upper secondary (3),
+  post-secondary or short tertiary (4-5) and bachelor or more (6-8). A level
+  that ILOSTAT does not publish counts as 0. Level 9 (not stated) gets its own
+  row when ILOSTAT gives it. One flag line says that educat7 7 also holds an
+  incomplete university.
+- `empstat` (the employed aged 15+) shows the five codes with their ICSE-93
+  groups. The shares of the employed come from the counts.
+- One line says if the total is the **same total** (within 0.1%). Then a gap
+  in a row is a difference of definition or coding. With a different total,
+  the line says to compare the shares, not the counts.
+- For `lstatus` and `empstat`, one flag line names each share with a gap
+  above 0.3 points, and, with a same total, each count row with a gap above
+  1%. The check uses the gap before it is rounded, so a gap of 0.34 points
+  flags and the line says "0.34 points".
+- Every line fits 99 columns on the colored screen too, for a country of any
+  size. For this, the column "ours" of the `educat7` and `empstat` tables is
+  1 column narrower than in the approved mockups. A table of a large country
+  first takes the space between its columns. When the whole numbers still do
+  not fit, the table shows the counts in thousands of people, or in
+  millions, and one line says so. The gap in percent always comes from the
+  whole counts. A gap of 1,000% or more shows as ">+999%".
+- A different total below 1% shows the decimals that put it above the 0.1%
+  limit, for example "0.1001%", not "0.10%".
+- A row of fewer than 30 people shows "-", and one line names it. People
+  with a blank result get their own row ("no lstatus"), which is not in the
+  total.
+- The row "no empstat" counts only the employed people (lstatus 1 in the
+  approved `lstatus`) with a blank empstat, because empstat is blank for
+  every person who is not employed. With no approved `lstatus`, the card
+  shows no such row. When one of the four `lstatus` count series has no
+  value or failed, the card shows no count table, but it still shows each
+  ILOSTAT rate whose two counts it holds.
+- The WDI tables do not change. They stay percents, below the count table.
+- A long flag line wraps under its first letter, also on the plain screen.
+  Each wrapped line starts 2 columns in.
+- The benchmark fetch sends 2 more requests (7 requests for the stored
+  series in place of 5).
+
+Why: the owner asked on 2026-10-25: "So can we pull the counts instead of
+the percent", "Even for education, can we disaggregate the one from ILO,
+the typology for education?" and the scope "lstatus, educat7, empstat". He
+approved the mockups of the lstatus and the education tables.
+
+What you will see: on a new fetch, the three cards show the count table
+first. A `benchmarks.json` from before this change has no counts. The cards
+then show the tables of before (the rates and the shares of that file), and
+one line says: "no count table: benchmarks.json is from before the counts.
+The next run asks the fetch question again." The next run asks the free
+benchmark fetch question, and a yes fetches the counts.
 
 ## The chats have a message box with the keys of Claude Code (hash: pending)
 

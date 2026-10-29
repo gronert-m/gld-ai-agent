@@ -9,11 +9,19 @@ rather than making all responses assumed to be multi-variable because the
 currentset up might work". The find gives each shortlisted variable the
 field ``classification``: "one question" or "several questions", with a
 one-line reason that names the questions. With no field, the variable is
-"one question". The fill check refuses routes for a "one question" variable
+"one question". Routes for a "one question" variable get a flag on the card
 (``route_problems``). A copy or a recode of a "several questions" variable
 is allowed, and its card shows a flag (``uses_flag``). In the [s]
 conversation the person's message is the basis, so the person can change
 the classification there.
+
+CHANGED (2026-10-27, check audit): the route rules of the fill flag and no
+longer refuse. ``route_problems`` gives the flag texts, and the transport
+writes each one as a limitation that the card shows in NOTES. The counts of
+the data steps are no rule of the fill now: the card shows them with a flag
+(proposal_review.chain_step_lines). Data steps and the chain source change
+no value, because the executor and the template never read them. Owner,
+2026-10-17: "checks flag, never block".
 
 Addition D, a chain from the data. Owner, 2026-10-04: "if no questionnaire,
 then it should imply the route based on the missing, or near missing
@@ -26,7 +34,7 @@ the question is asked (``asked_if``) or ``no_skip``, and a one-line reason.
 Code counts each step (``skip_pattern``, ``step_counts``); the agent cannot
 type a count. People outside the condition who answered are "answered
 anyway" when they are at most ANSWERED_ANYWAY_LIMIT percent of the people
-outside the condition. Above it, code refuses the step unless the agent
+outside the condition. Above it, the card flags the step unless the agent
 marks it "no skip" with a reason.
 
 The decision order (``chain_check``). Owner, 2026-10-04: "it should just be
@@ -66,6 +74,7 @@ for _folder in (HERE, HERE.parent / "readiness", HERE.parent / "varprofile"):
 
 import checker_layer  # noqa: E402
 import document_text  # noqa: E402
+import schema_catalog  # noqa: E402
 
 ONE = "one question"
 SEVERAL = "several questions"
@@ -216,14 +225,27 @@ def uses_flag(record: Any, proposal: Mapping[str, Any]) -> str | None:
 def classification_problem(proposal: Mapping[str, Any], kind: str | None,
                            *, person_basis: bool = False
                            ) -> tuple[str, str] | None:
-    """The refusal of routes for a "one question" variable: one line and
-    its pointer, or None. The person's message (person_basis) lifts it."""
+    """The flag of routes for a "one question" variable: one line and its
+    pointer, or None. The person's message (person_basis) lifts it.
+
+    CHANGED (2026-10-27, check audit): the line is a flag of the card. It
+    was a refusal: "The find marked <variable> as one question, so routes
+    are refused." Owner, 2026-10-17: "checks flag, never block"."""
     if not routed(proposal) or person_basis or (kind or ONE) != ONE:
         return None
     variable = str(proposal.get("variable"))
-    return ("The find marked " + variable + " as one question, so routes are "
-            "refused. Use a copy, a recode or a fixed value.",
-            "/construction/strategy")
+    return (ONE_QUESTION_FLAG.format(variable=variable), "/construction/strategy")
+
+
+# CHANGED (2026-10-27, check audit): the flag texts of the route rules. Each
+# one becomes a limitation that the card shows in NOTES.
+ONE_QUESTION_FLAG = ("The find marked {variable} as one question, but the "
+                     "proposal uses routes.")
+NO_SKIP_RULE_FLAG = ("Route {route}: the documents print no skip rule (no "
+                     "questionnaire, and the codebook check found none), but "
+                     "the chain of the route comes from the questionnaire.")
+NO_DATA_STEP_FLAG = ("Route {route}: no document prints the filter of "
+                     "{questions}, and the route has no data step for it.")
 
 
 # ---------------------------------------------------------------------------
@@ -392,26 +414,12 @@ def _route_pointer(route: int, *parts: Any) -> str:
     return "/construction/routes/" + "/".join(str(item) for item in (route - 1, *parts))
 
 
-def step_problems(proposal: Mapping[str, Any],
-                  columns: Mapping[str, Sequence[Any]]) -> list[tuple[str, str]]:
-    """The refusals of the data steps: a step above the limit that is not
-    marked no_skip, and a step with no column in the data."""
-    found: list[tuple[str, str]] = []
-    for record in step_counts(proposal, columns):
-        pointer = _route_pointer(record["route"], "data_steps", record["step"] - 1)
-        where = f"Data step {record['step']} of route {record['route']}"
-        if record["status"] == "no_column":
-            found.append((f"{where} names a question with no matched column in "
-                          "the data. Bind both questions of the step.", pointer))
-        elif record["status"] == "above":
-            share = _percent(record["answered_anyway"], record["outside_rows"])
-            found.append((
-                f"{where} is refused: {record['answered_anyway']:,} of "
-                f"{record['outside_rows']:,} people outside its condition "
-                f"answered {record['question']} ({share:.1f}%), above "
-                f"{ANSWERED_ANYWAY_LIMIT:g}%. Mark the step no_skip with a "
-                "reason, or change asked_if.", pointer))
-    return found
+# CHANGED (2026-10-27, check audit): step_problems and problem_message are
+# gone. A data step above the answered-anyway limit and a step with no
+# column in the data were refusals of the fill. Data steps change no value,
+# so the card shows their counts with a flag (proposal_review.
+# chain_step_lines), and a route that the person directed shows no flag.
+# Owner, 2026-10-17: "checks flag, never block".
 
 
 def chain_steps(route: Mapping[str, Any]) -> list[str]:
@@ -424,65 +432,62 @@ def chain_steps(route: Mapping[str, Any]) -> list[str]:
 def chain_problems(proposal: Mapping[str, Any],
                    chain: Mapping[str, Any] | None) -> list[tuple[str, str]]:
     """When the codebook check found no skip rule, every step comes from
-    the data: a route with a step and another chain source is refused, and
-    so is a step with no data step."""
+    the data. The flag of a route with a step and another chain source, and
+    of a step with no data step, as (one line, pointer).
+
+    CHANGED (2026-10-27, check audit): the lines are flags of the card.
+    They were refusals. A route that the person directed gets no flag.
+    Owner, 2026-10-26: "Don't add a check on what I'm saying." The question
+    ids pass through schema_catalog.shown_ids."""
     if not isinstance(chain, Mapping) or chain.get("source") != DATA:
         return []
     construction = proposal.get("construction")
     routes = construction.get("routes") if isinstance(construction, Mapping) else None
+    parts = schema_catalog.person_parts(dict(proposal))
     found: list[tuple[str, str]] = []
     for number, route in enumerate(routes or [], start=1):
-        if not isinstance(route, Mapping):
+        if not isinstance(route, Mapping) or schema_catalog.directed(
+                parts, f"/construction/routes/{number - 1}"):
             continue
         steps = chain_steps(route)
         if not steps:
             continue
         if route.get("chain_source") != DATA:
-            found.append((
-                f"Route {number}: the documents print no skip rule (no "
-                "questionnaire, and the codebook check found none), so every "
-                "step comes from the data. Set chain_source to data and write "
-                "data_steps.", _route_pointer(number, "chain_source")))
+            found.append((NO_SKIP_RULE_FLAG.format(route=number),
+                          _route_pointer(number, "chain_source")))
             continue
         named = {step.get("question") for step in route.get("data_steps") or []
                  if isinstance(step, Mapping)}
         missing = [key for key in steps if key not in named]
         if missing:
-            found.append((
-                f"Route {number}: the steps of {', '.join(missing)} need a data "
-                "step, because no document prints their filter.",
+            found.append((NO_DATA_STEP_FLAG.format(
+                route=number, questions=schema_catalog.shown_ids(missing)),
                 _route_pointer(number, "data_steps")))
     return found
 
 
 def route_problems(proposal: Mapping[str, Any], *, kind: str | None,
                    chain: Mapping[str, Any] | None,
-                   columns: Mapping[str, Sequence[Any]] | None,
                    person_basis: bool = False) -> list[tuple[str, str]]:
-    """The route rules of the fill check, as (one line, pointer): the
-    classification, the chain source and the data steps. The counts need
-    the columns; with None they are not checked here (the run counts
-    them)."""
+    """The route flags of the fill, as (one line, pointer): the
+    classification and the chain source.
+
+    CHANGED (2026-10-27, check audit): the lines are flags, and the
+    transport writes each one as a limitation of the proposal
+    (proposal_transport._record_fill_flags). They were refusals. Both kinds
+    can come together now. The counts of the data steps are no rule here:
+    the card shows them. A construction that the person directed gets no
+    classification flag."""
     if proposal.get("status") not in {"proposed", "partial"}:
         return []
-    problem = classification_problem(proposal, kind, person_basis=person_basis)
-    if problem is not None:
-        return [problem]
-    if not routed(proposal):
-        return []
-    found = chain_problems(proposal, chain)
-    if columns is not None:
-        found += step_problems(proposal, columns)
+    parts = schema_catalog.person_parts(dict(proposal))
+    problem = classification_problem(
+        proposal, kind,
+        person_basis=person_basis or schema_catalog.directed(parts, "/construction"))
+    found = [problem] if problem is not None else []
+    if routed(proposal):
+        found += chain_problems(proposal, chain)
     return found
-
-
-def problem_message(found: Sequence[tuple[str, str]]) -> str:
-    pointers: list[str] = []
-    for _text, pointer in found:
-        if pointer not in pointers:
-            pointers.append(pointer)
-    return (" ".join(text for text, _pointer in found)
-            + " (RouteRuleError at proposal:" + ",".join(pointers[:12]) + ")")
 
 
 # ---------------------------------------------------------------------------
@@ -866,16 +871,26 @@ def _write_saved(path: Path, documents: list[list[Any]], held: Mapping[str, Any]
 
 def runtime_facts(chain: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """The part of the fill runtime: None with a questionnaire (the fill
-    works as before), else the codebook rules or pages, or the data rule."""
+    works as before), else the codebook rules or pages, or the data rule.
+
+    CHANGED (2026-10-28, stale texts): the data rule said "Each route needs
+    chain_source data and data_steps." Since the check audit, a route
+    without them gets a flag on the card and no refusal (chain_problems),
+    so the rule says that."""
     if not isinstance(chain, Mapping) or chain.get("source") not in (CODEBOOK, DATA):
         return None
     facts = {key: chain[key] for key in ("source", "kind", "codebook", "rules",
                                          "pages", "reason") if key in chain}
     facts["rule"] = (
-        "Each route needs chain_source data and data_steps." if chain["source"] == DATA
+        DATA_CHAIN_RULE if chain["source"] == DATA
         else "A step that these lines or pages print is a questionnaire step. "
              "A step that they do not print is a data step.")
     return facts
+
+
+# The data rule of runtime_facts (added 2026-10-28, stale texts).
+DATA_CHAIN_RULE = ("Give each route with a step chain_source data and its "
+                   "data_steps. A route without them gets a flag on the card.")
 
 
 # CHANGED (2026-10-07, small [s] context): the short description of a column
@@ -926,5 +941,5 @@ __all__ = [
     "classification_record", "codebook_name", "needs_read", "route_problems",
     "route_value_columns",
     "runtime_facts", "search_pdfs", "skip_pattern", "step_counts",
-    "step_problems", "tool_schema", "uses_flag",
+    "tool_schema", "uses_flag",
 ]

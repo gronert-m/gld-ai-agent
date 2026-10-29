@@ -234,6 +234,68 @@ def bind_deferred_dependencies(
     return bound
 
 
+def bind_draft_dependencies(
+    proposal: Mapping[str, Any],
+    *,
+    approved_dependencies: Mapping[str, Mapping[str, Any]],
+    draft_revisions: Mapping[str, str],
+    expected_survey_id: str,
+    expected_input_revision: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Bind a proposal to the approvals and the draft results of the run,
+    for one draft execution only.
+
+    Added (2026-10-28, second look). Owner, 2026-10-28: "Yes, good Lets try
+    to do everything". The draft result of a variable (draft_results.py)
+    runs right after its fill, before any card, so a parent often has a
+    draft and no approval. A ``DRAFT`` pin then takes the revision of the
+    draft result of the parent (``draft_revisions``). A parent with a
+    complete approval takes the approved revision, as in
+    bind_deferred_dependencies, and a real pin must equal it. A dependency
+    with neither, or a real pin on a parent with a draft only, is refused.
+
+    The returned copy is for the execution of the draft only. Code never
+    saves it: the proposal on disk keeps its ``DRAFT`` pins, and a card
+    executes again with the approvals of the person."""
+    if not isinstance(proposal, Mapping):
+        raise ProposalRuntimeError("proposal must be a trusted mapping")
+    if not isinstance(draft_revisions, Mapping):
+        raise ProposalRuntimeError("draft_revisions must be a trusted mapping")
+    approved = _dependency_revisions(
+        approved_dependencies,
+        expected_survey_id=expected_survey_id,
+        expected_input_revision=expected_input_revision,
+    )
+    drafts = {str(name): _revision(value, f"draft result {name} revision")
+              for name, value in draft_revisions.items()}
+    bound = copy.deepcopy(dict(proposal))
+    dependencies = bound.get("dependencies")
+    revisions = bound.get("dependency_revisions")
+    if not isinstance(dependencies, list) \
+            or not all(isinstance(name, str) for name in dependencies) \
+            or not isinstance(revisions, Mapping) \
+            or set(revisions) != set(dependencies):
+        raise ProposalRuntimeError("proposal dependency fields are malformed")
+    bound_revisions: dict[str, str] = {}
+    for name in dependencies:
+        pin = revisions[name]
+        if name in approved:
+            if pin != proposal_transport.DRAFT_DEPENDENCY_REVISION \
+                    and pin != approved[name]:
+                raise ProposalRuntimeError(
+                    f"proposal dependency {name} changed after acceptance"
+                )
+            bound_revisions[name] = approved[name]
+        elif name in drafts and pin == proposal_transport.DRAFT_DEPENDENCY_REVISION:
+            bound_revisions[name] = drafts[name]
+        else:
+            raise ProposalRuntimeError(
+                f"proposal dependency {name} has no approved or draft result"
+            )
+    bound["dependency_revisions"] = bound_revisions
+    return bound
+
+
 def validate_submission(
     arguments: str | Mapping[str, Any],
     *,

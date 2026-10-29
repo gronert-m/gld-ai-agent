@@ -300,7 +300,9 @@ def waived_cell(doc_run: dict[str, Any] | None) -> str:
     The board does not re-verify waivers. Re-verification hashes every
     waived file, which is slow over a synced portfolio. The column header
     labels the count "as of the last doc run". A waiver whose file changed
-    later is void, and this cell cannot see that.
+    later still counts, and the doc check flags the file. This cell cannot
+    see that flag. CHANGED (2026-10-28, stale texts): this said that such a
+    waiver is void, which was the rule before 2026-10-27.
     """
     if doc_run is None:
         return "-"
@@ -423,8 +425,11 @@ _LEGEND = [
     '"unreadable right now" means a report file exists but does not parse. '
     "A run may be writing it. Look again after the run.",
     'A "-" cell means the file for that column does not exist.',
-    "[1] as of the last doc run. A waiver whose file changed later is "
-    "void, and this count cannot see that.",
+    # CHANGED (2026-10-28, stale texts): the note said that the waiver of a
+    # file that changed later is void. It still counts, with a flag.
+    "[1] as of the last doc run. A waiver still counts when its file "
+    "changes later, and the doc check then flags the file. This count does "
+    "not show that flag.",
     "[2] merge investigation pairs from merge_investigations.json. "
     '"open" means a recorded hypothesis has not yet run.',
 ]
@@ -483,8 +488,10 @@ def render_board(rows: list[dict[str, str]]) -> str:
 _SCREEN_COLUMNS = [("survey", "survey"), ("data", "data"), ("doc", "doc"),
                    ("labels", "labels"), ("waived", "waived [1]"),
                    ("activity", "last activity")]
-FOOTNOTE = ("[1] As of the last doc run. A waiver whose file changed later "
-            "is void, and this count cannot see it.")
+# CHANGED (2026-10-28, stale texts): the footnote said that the waiver of a
+# file that changed later is void. It still counts, with a flag.
+FOOTNOTE = ("[1] As of the last doc run. A waiver of a changed file still "
+            "counts here, with no flag.")
 
 
 def _ladder(word: str) -> str:

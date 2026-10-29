@@ -38,6 +38,12 @@ class BlockingResult:
     # exception is name_already_aligned on descriptor_undeterminable. The
     # record is what lets a reviewer see why the code did not fire.
     suppressed_per_file: dict[str, list[dict[str, str]]] = field(default_factory=dict)
+    # Added 2026-10-27 (check audit): the codes whose contract action is
+    # "flag", per file and for the batch. A flag code is shown on the screen
+    # and in the doc record. It holds no file and stops no batch, so it is
+    # never in per_file or batch. The owner: "checks flag, never block".
+    flags_per_file: dict[str, list[str]] = field(default_factory=dict)
+    flags: list[str] = field(default_factory=list)
 
 
 def _dest_rel(destination: str | None) -> str | None:
@@ -84,9 +90,20 @@ def evaluate(
     batch: list[str] = []
     batch_triggers: dict[str, list[str]] = {}
     suppressed_per_file: dict[str, list[dict[str, str]]] = {}
+    flags_per_file: dict[str, list[str]] = {}
+    flags: list[str] = []
+
+    def action_of(code: str) -> str:
+        try:
+            return contracts.blocking_action(code)
+        except Exception:  # noqa: BLE001 - an unknown code holds its file
+            return "route_to_human_review"
 
     def add_file(name: str, code: str) -> None:
-        codes = per_file.setdefault(name, [])
+        # CHANGED (2026-10-27, check audit): a code whose action is "flag"
+        # goes to flags_per_file, so it does not hold the file.
+        target = flags_per_file if action_of(code) == "flag" else per_file
+        codes = target.setdefault(name, [])
         if code not in codes:
             codes.append(code)
 
@@ -96,6 +113,17 @@ def evaluate(
             entries.append({"code": code, "why": "name_already_aligned"})
 
     def add_batch(code: str, trigger: str | None = None) -> None:
+        # CHANGED (2026-10-27, check audit): only a block_batch code stops
+        # the batch. A flag code is a batch flag, and a per-file code is not
+        # a batch code at all. Before, the duplicate name, the target name
+        # and the missing ReadMe always went into the batch list.
+        action = action_of(code)
+        if action == "flag":
+            if code not in flags:
+                flags.append(code)
+            return
+        if action != "block_batch":
+            return
         if code not in batch:
             batch.append(code)
         if trigger is not None:
@@ -176,10 +204,12 @@ def evaluate(
     # round, and the filename takes the FOLDER year - so the wrong instrument
     # gets a perfectly correct-looking name and is never questioned again.
     #
-    # The action is read from the contract, not decided here. Today the contract
-    # says route_to_human_review: one file from the wrong year says nothing
-    # about the rest of the run, so the batch keeps going. If that ever becomes
-    # block_batch, the branch below picks it up without an edit.
+    # The action is read from the contract, not decided here. CHANGED
+    # (2026-10-27, check audit): the contract said route_to_human_review, and
+    # the file waited for a person. It says flag now: the file is filed under
+    # the folder year, and the screen and the doc record say "the document
+    # says <year>". If that ever becomes block_batch, the branch below picks
+    # it up without an edit.
     folder_year = parse_folder_year(manifest.survey_id)
     if folder_year is not None:
         for name, result in classify_results.items():
@@ -209,13 +239,18 @@ def evaluate(
         if dest is not None and dest not in contracts.destinations():
             add_file(name, "destination_outside_allowed")
 
-    # --- duplicate proposed filename (block_batch) ----------------------
+    # --- duplicate proposed filename (the contract decides) --------------
+    # CHANGED (2026-10-27, check audit): the contract action was block_batch,
+    # and no file was filed. It is route_to_human_review now: only the files
+    # that collide wait, and add_batch adds nothing for it.
     for collision in collisions:
         for name in collision.get("files", []):
             add_file(name, "duplicate_proposed_filename")
         add_batch("duplicate_proposed_filename", trigger=collision.get("name"))
 
-    # --- target filename exists (block_batch) ---------------------------
+    # --- target filename exists (the contract decides) ------------------
+    # CHANGED (2026-10-27, check audit): route_to_human_review now, as for
+    # the duplicate name. The file that is there is never overwritten.
     for name, final in final_names.items():
         if not final:
             continue
@@ -227,7 +262,10 @@ def evaluate(
             add_file(name, "target_filename_exists")
             add_batch("target_filename_exists", trigger=name)
 
-    # --- ReadMe checks (block_batch) ------------------------------------
+    # --- ReadMe checks (the contract decides) ---------------------------
+    # CHANGED (2026-10-27, check audit): readme_missing is a flag now, and
+    # the other documents are filed. readme_would_be_renamed stays
+    # block_batch: the protected ReadMe is never renamed.
     readme = contracts.readme_filename()
     # Missing means missing. A ReadMe at the top of Doc, or in the wrong
     # subfolder, is not missing: it exists, it is never renamed, and filing
@@ -258,6 +296,8 @@ def evaluate(
     # stable ordering
     for name in per_file:
         per_file[name] = sorted(per_file[name])
+    for name in flags_per_file:
+        flags_per_file[name] = sorted(flags_per_file[name])
     batch = sorted(batch)
 
     return BlockingResult(
@@ -266,4 +306,6 @@ def evaluate(
         halt=halt,
         batch_triggers=batch_triggers,
         suppressed_per_file=suppressed_per_file,
+        flags_per_file=flags_per_file,
+        flags=sorted(flags),
     )

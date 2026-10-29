@@ -32,6 +32,24 @@ that holds a name gives its values, as ``merge`` keeps the master values.
 
 The earlier-years tool is not on harmonization-2 yet, so this module holds
 its own block reader. When both have landed, one module should hold it.
+
+CHANGED (2026-10-26, compare readable page): two more facts.
+
+* The compiled form that this system writes reads as plain code. A
+  ``tempvar`` name that starts with ``gld_`` (gld_scope1, gld_result2,
+  gld_route3) is a helper with that name, and the block's
+  ``rename `gld_result2' <variable>`` makes gld_result2 the variable
+  itself (plain_tempvars). Before, a block made by this system gave the
+  check "The block has names that the reader cannot place: `gld_scope1'
+  and `gld_result2'" on the compare page of TUR 2020.
+* Each raw input has ``main``: True when the column reaches the value of
+  the variable, False when it is only a helper (a universe, such as an
+  age limit, or a sort or group key). The scope of a compiled block
+  (gld_scope, gld_asked) is a universe. When the reader cannot tell, the
+  column is a main source, as before (_main_inputs). Owner, 2026-10-26, on
+  the TUR 2021 page, where the change of YAS showed under 24 variables:
+  "age is just not the important variable here ... We should just show
+  that for age, not for every GLD variable".
 """
 from __future__ import annotations
 
@@ -89,6 +107,17 @@ E_BLOCKS = (("wave", "quarter"), ("year", "year"), ("int_year", "year"),
             ("int_month", "month"), ("weight", "weight"),
             ("weight_q", "weight"), ("hhid", "id"), ("pid", "id"))
 ID_BLOCKS = {"hhid", "pid"}
+# CHANGED (2026-10-26, compare readable page): the temporary names of the
+# compiled blocks of this system (template_adapter._Compiler.temp and
+# constructions._local), and the ones that hold a universe.
+SYSTEM_TEMPVAR = re.compile(r"^gld_[A-Za-z0-9_]+$")
+UNIVERSE_TEMPVAR = re.compile(r"^gld_(?:scope|asked)\d+$")
+TEMPVAR_LINE = re.compile(r"^(?:(?:cap|capt|capture|qui|quietly|noi|noisily):?\s+)*"
+                          r"tempvar\s+(.+)$")
+LOCAL_NAME = re.compile(r"`(" + NAME + r")'")
+RESULT_RENAME = re.compile(r"^(?:ren|rena|renam|rename)\s+(" + NAME + r")\s+("
+                           + NAME + r")\s*$")
+RESULT_REPLACE = re.compile(r"^replace\s+(" + NAME + r")\s*=\s*(" + NAME + r")\s*$")
 
 
 # ---------------------------------------------------------------------------
@@ -212,6 +241,60 @@ def cut_blocks(text: str) -> dict[str, list[tuple[int, int]]]:
     if current is not None:
         blocks.setdefault(current, []).append((start, len(lines)))
     return blocks
+
+
+def plain_tempvars(lines: list[Line], blocks: dict[str, list[tuple[int, int]]]
+                   ) -> tuple[dict[int, tuple[str, str]], set[int]]:
+    """The compiled form of this system as plain code.
+
+    Added (2026-10-26, compare readable page). A name of a ``tempvar`` line
+    that starts with ``gld_`` is a temporary name of this system. Each
+    ```gld_x'`` becomes the plain name gld_x, a helper. In a block whose
+    line ``rename `gld_x' <block name>`` (or ``replace <block name> =
+    `gld_x'``) puts the result into the GLD variable, gld_x becomes the
+    variable, and that line is skipped. A human do-file with no such
+    tempvar does not change.
+
+    It returns {line number: (code, plain code)} for each changed line and
+    the numbers of the skipped lines."""
+    declared: set[str] = set()
+    for line in lines:
+        found = TEMPVAR_LINE.match(line.code)
+        if found:
+            declared.update(name for name in found.group(1).split()
+                            if SYSTEM_TEMPVAR.match(name))
+    if not declared:
+        return {}, set()
+
+    def local(match: re.Match) -> str:
+        return match.group(1) if match.group(1) in declared else match.group(0)
+
+    plain = {line.number: LOCAL_NAME.sub(local, line.code) for line in lines}
+    skipped: set[int] = set()
+    for variable, spans in blocks.items():
+        inside = [line for line in lines
+                  if any(start <= line.number <= end for start, end in spans)]
+        results: set[str] = set()
+        for line in inside:
+            code = plain[line.number]
+            renamed = RESULT_RENAME.match(code)
+            replaced = RESULT_REPLACE.match(code)
+            if renamed and renamed.group(1) in declared \
+                    and renamed.group(2) == variable:
+                results.add(renamed.group(1))
+                skipped.add(line.number)
+            elif replaced and replaced.group(2) in declared \
+                    and replaced.group(1) == variable:
+                results.add(replaced.group(2))
+                skipped.add(line.number)
+        for result in results:
+            pattern = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(result)
+                                 + r"(?![A-Za-z0-9_])")
+            for line in inside:
+                plain[line.number] = pattern.sub(variable, plain[line.number])
+    changed = {line.number: (line.code, plain[line.number]) for line in lines
+               if plain[line.number] != line.code}
+    return changed, skipped
 
 
 # ---------------------------------------------------------------------------
@@ -479,6 +562,45 @@ def parse_line(line: Line) -> Parsed:
     return parsed
 
 
+def _fills(item: Parsed, variable: str) -> bool:
+    """True when the line can write a value that is not missing into the
+    variable, also into its missing rows.
+
+    Added (2026-10-26, compare readable page). A replace or generate line
+    with a missing value does not. A recode line does only when one of its
+    rules reads a missing value (``.``, ``missing``, ``else`` or ``*``) and
+    gives a value that is not missing. Every other line that writes the
+    variable does, because the reader cannot tell (Logic._main_inputs)."""
+    if variable not in item.creates and variable not in item.assigns:
+        return False
+    if item.command in GENERATE | {"replace"}:
+        return not item.missing_value
+    if item.command != "recode":
+        return True
+    rules = RECODE_RULE.findall(item.line.code)
+    if not rules:
+        return True
+    for source, target in rules:
+        given = target.strip()
+        if MISSING_VALUE.match(given) or given == "copy":
+            continue
+        for token in source.split():
+            if token in ("nonmissing", "nonmiss"):
+                continue
+            bounds = token.split("/") if "/" in token else [token]
+            if not all(_number(bound) or bound in ("min", "max") for bound in bounds):
+                return True
+    return False
+
+
+def _number(text: str) -> bool:
+    try:
+        float(text)
+    except ValueError:
+        return False
+    return True
+
+
 def _value_text(code: str) -> str:
     """The text after the first ``=`` and before a top-level ``if``."""
     _, _, value = code.partition("=")
@@ -526,6 +648,9 @@ class Input:
     ranges: list = field(default_factory=list)
     every_code: bool = False
     via: str | None = None
+    # CHANGED (2026-10-26, compare readable page): False when the column
+    # reaches the variable only as a helper (Logic._main_inputs).
+    main: bool = True
 
 
 @dataclass
@@ -571,7 +696,12 @@ class Logic:
         self.lines = logical_lines(text)
         self.blocks = cut_blocks(text)
         self.gld_names = set(gld_names) | set(self.blocks)
-        self.parsed = [parse_line(line) for line in self.lines]
+        # CHANGED (2026-10-26, compare readable page): the compiled form of
+        # this system reads as plain code (plain_tempvars). The lines keep
+        # their own text for the page, the translator and the gate.
+        self.plain, self.skipped = plain_tempvars(self.lines, self.blocks)
+        self.parsed = [self.parse(line) for line in self.lines]
+        self.by_number = {item.line.number: item for item in self.parsed}
         self.master = master
         self.loads: list[Load] = []
         self.datasets: list[Any] = []
@@ -605,6 +735,22 @@ class Logic:
         self.loops = self._loops()
         self.first_block = min((span[0] for spans in self.blocks.values()
                                 for span in spans), default=len(self.physical) + 1)
+
+    def parse(self, line: Line) -> Parsed:
+        """parse_line on the plain form of the line (plain_tempvars). A
+        skipped line (the rename of a result) holds no logic. A line of a
+        loop, whose code the loop changed, parses as it is. The result keeps
+        the original line."""
+        held = self.plain.get(line.number)
+        if held is not None and held[0] == line.code:
+            if line.number in self.skipped:
+                return Parsed(line=line, quiet=True)
+            parsed = parse_line(Line(line.number, line.end, held[1]))
+            parsed.line = line
+            return parsed
+        if line.number in self.skipped and held is None:
+            return Parsed(line=line, quiet=True)
+        return parse_line(line)
 
     # -- the files ------------------------------------------------------
 
@@ -746,7 +892,7 @@ class Logic:
     def variable(self, variable: str) -> VariableLogic:
         lines = self.block_lines(variable)
         later = self.later_lines(variable)
-        parsed = [parse_line(line) for line in lines + later]
+        parsed = [self.parse(line) for line in lines + later]
         inputs: dict[str, Input] = {}
         gld: list[str] = []
         lookups: list[str] = []
@@ -844,6 +990,7 @@ class Logic:
                 for name in item.conditions:
                     if name in inputs and inputs[name].role == "condition":
                         inputs[name].role = "value"
+        self._main_inputs(variable, parsed, inputs, helpers)
         text = "\n".join(
             "\n".join(self.physical[start - 1:end])
             for start, end in self.blocks.get(variable, []))
@@ -893,6 +1040,94 @@ class Logic:
                         lookups.append(other)
                 elif other not in unknown:
                     unknown.append(other)
+
+    def _main_inputs(self, variable: str, parsed: list[Parsed],
+                     inputs: dict[str, Input], helpers: list[dict]) -> None:
+        """Set Input.main for each raw input of the variable.
+
+        Added (2026-10-26, compare readable page). The lines give edges. A
+        line that writes the variable, or writes no name, sends its value
+        names, its condition names and its key names into the variable. A
+        line that writes another name (a helper) sends all its names into
+        that name, and so do the lines of a helper of an earlier block.
+
+        A column is main when it reaches the variable through a value name,
+        or through a condition that decides the value: the condition of a
+        replace or recode line that does not give a missing value, or of a
+        generate line with a fixed value (a chain of fixed values). A
+        condition is a universe, and so a helper, on a line that gives a
+        missing value (replace x = . if age < 15), on a generate line that
+        copies a column (gen x = Q5 if age >= 15) and on a line that writes
+        no name (drop if ...). A sort or group key is a helper too. The
+        universe of a compiled block (gld_scope, gld_asked) is never main.
+        A column that no edge reaches stays main, because the reader cannot
+        tell.
+
+        CHANGED (2026-10-26, compare readable page): the test of a missing
+        value or of a copy is a universe only when no later line of the
+        variable writes a value that is not missing (_fills). A later line
+        such as replace lstatus = 3 if lstatus == . gives the missing rows a
+        value, so the test decides the value and its columns are main. The
+        GEO 2022 lstatus block has this form, and A5 lost its review. The
+        owner's rule ("We should just show that for age, not for every GLD
+        variable") is for helper columns only."""
+        into: list[tuple[str, str]] = []
+        edges: dict[str, set[str]] = {}
+
+        def reads(item: Parsed) -> list[str]:
+            names = list(item.values)
+            for low, high in item.ranges:
+                names.extend(self._expand(low, high))
+            return names
+
+        for index, item in enumerate(parsed):
+            if item.quiet and not item.contexts and not item.conditions:
+                continue
+            written = [name for name in dict.fromkeys(item.creates + item.assigns)
+                       if name != variable]
+            values = reads(item)
+            writes = variable in item.creates or variable in item.assigns
+            if writes or not written:
+                copies = variable in item.creates and any(
+                    name != variable for name in values)
+                decides = writes and (
+                    not item.missing_value and not copies
+                    or any(_fills(later, variable) for later in parsed[index + 1:]))
+                into.extend((name, "value") for name in values)
+                into.extend((name, "value" if decides else "universe")
+                            for name in item.conditions)
+                into.extend((name, "context") for name in item.contexts)
+            for name in written:
+                edges.setdefault(name, set()).update(values, item.conditions,
+                                                     item.contexts)
+        for helper in helpers:
+            for number in helper.get("lines", []):
+                item = self.by_number.get(number)
+                if item is not None:
+                    edges.setdefault(helper["name"], set()).update(
+                        reads(item), item.conditions, item.contexts)
+
+        def behind(names: Iterable[str], *, universe: bool) -> set[str]:
+            found: set[str] = set()
+            seen: set[str] = set()
+            stack = list(names)
+            while stack:
+                name = stack.pop()
+                if name in seen or name == variable:
+                    continue
+                seen.add(name)
+                if not universe and UNIVERSE_TEMPVAR.match(name):
+                    continue
+                if name in inputs:
+                    found.add(name)
+                stack.extend(edges.get(name, ()))
+            return found
+
+        values = [name for name, kind in into if kind == "value" and name != variable]
+        main = behind(values, universe=False)
+        reached = behind([name for name, _ in into], universe=True)
+        for name, item in inputs.items():
+            item.main = name in main or name not in reached
 
     # -- the whole-file facts ---------------------------------------------
 

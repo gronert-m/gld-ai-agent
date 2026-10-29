@@ -115,6 +115,12 @@
       "items": {"$ref": "#/$defs/crosswalk"}
     },
     "approved_dependencies": {"$ref": "#/$defs/dependencies"},
+    "deferred_dependencies": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1}
+    },
     "agent_role": {"type": "string", "minLength": 1},
     "instructions": {
       "type": "array",

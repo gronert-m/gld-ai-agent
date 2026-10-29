@@ -61,6 +61,15 @@ does not read plan.json. The planning agent changes the assembly with
 the prep tools, and the page reads the records of prep again after it.
 
 No model call, no network call and no file write happens here.
+
+CHANGED (2026-10-27, from the comparison to the run): the page of the
+whole run shows the reuse plan of harmonize-compare when the survey has one
+(reuse_block): one bullet for each group of its variables, the names of the
+code copies, the requests that the plan expects with the ceiling, and the
+questions that can still come after the yes (ASKS LATER). A failed find runs
+again with no question, so the page says that in one line where it named
+the retry question before. The block reads files only and imports no model
+module.
 """
 from __future__ import annotations
 
@@ -134,6 +143,11 @@ COPY_LINE = "attached once: {name} is a copy of {kept} ({how})"
 QUESTIONNAIRE_FLAG = ("{count} files and {pages} go to every find. After yes, "
                       "a separate question asks you to confirm them.")
 QUESTIONNAIRE_FLAG_PLAN_ONLY = "{count} files and {pages} go to every find."
+# CHANGED (2026-10-27, check audit): the line of a set of files that an
+# earlier yes holds (run_start.confirmed_day). No question follows the yes.
+QUESTIONNAIRE_CONFIRMED = ("{count} files and {pages} go to every find. You "
+                           "confirmed these files on {day}, so no question "
+                           "follows.")
 QUESTIONNAIRE_NONE = "No questionnaire file: the finds read the data only."
 # CHANGED (2026-10-02, document access): the words of a survey whose
 # questionnaire PDFs are not attached (the attach rule of document_access),
@@ -170,6 +184,25 @@ FIND_LISTED = ("One session, at most {limit} requests. The agent reads the "
 # CHANGED (2026-10-06, Escape stops one variable): the line under the fill
 # row of the section page (section_run.STOP_HELP is the line of the fill).
 FILL_ESCAPE = "Esc stops one variable while the fill runs."
+# CHANGED (2026-10-28, second look): the lines of row 3 of the page of the
+# whole run, and the line under the fill row of a section page. The stop
+# after 3 requests with no progress is section_session.MAX_CONSECUTIVE_NO_
+# PROGRESS; the page imports no session module, so the value is here too.
+MAX_NO_PROGRESS = 3
+LOOK_ROWS = (
+    "each agent: one questionnaire read and one fill; after each fill, code "
+    "computes the draft results with no request",
+    "the user lens reads the draft results and the ILOSTAT rows as a user of "
+    "the data would, in at most {lens} requests",
+    "then one second look works again on the variables of that fill that the "
+    "lens flags, that have no proposal or no value, or whose ILOSTAT rate "
+    "differs by more than its limit",
+    "the second look has the fill limit of the agent and stops after {stalls} "
+    "requests with no progress",
+    "at most {count} requests in all for harmonization sessions",
+)
+FILL_LOOK = ("After each fill, a user lens of at most {lens} requests, then one second "
+             "look of at most {limit} requests on the variables that it or code flags.")
 # CHANGED (2026-10-21, tier 1 in one run): the word of the count of the fill
 # sessions on the fill row, "Two sessions, one after the other" for tier 1.
 FILL_COUNT = {2: "Two", 3: "Three"}
@@ -185,6 +218,11 @@ NO_SAVED_WORK = "No saved work for {names}."
 # them again for free (resume_change), so the row counts them. It said
 # "nothing: <cause>".
 KEPT_ROW = "{code} {cards}, kept after yes; {cause}"
+# CHANGED (2026-10-26, cards at the end): the dim line of row 3 of the page
+# of the whole run. Owner, 2026-10-26: "So like all section agents would
+# just run all at once rather than stopping".
+NO_STOP_ROW = ("the agents run one after the other, with no stop; all cards "
+               "come after the last agent")
 ALL_DECIDED = "Every variable has a decision."
 RESUME_PROMPT = ("Continue where you left off at {variable}? Type yes to "
                  "continue the run for {survey}; any other response spawns an "
@@ -217,8 +255,69 @@ FRESH_HINT = ('Type "start fresh" to set the saved run aside and start from '
 # CHANGED (2026-10-03, retry question): the dim line under the failed finds
 # of --plan-only. Owner, 2026-10-03, to the question "should a run ask 'The
 # DEM find failed. Run it again? (billable)' at the start?": "yes".
-PLAN_ONLY_RETRY = ("The run asks at the start whether to run these finds "
-                   "again (billable). Plan-only mode asks nothing.")
+# CHANGED (2026-10-27, from the comparison to the run): the run asks no
+# retry question. The owner's answer of 2026-10-26: a failed find runs
+# again with no second question, because the one yes at the start of the
+# run covers it. The line said "The run asks at the start whether to run
+# these finds again (billable). Plan-only mode asks nothing."
+PLAN_ONLY_RETRY = ("After the yes of a run, these finds run again with no "
+                   "question (billable).")
+# CHANGED (2026-10-27, check audit): the plan-only line and prompt in one
+# place, because the page of one section with --plan-only uses them too.
+# Before, --section with --plan-only was refused.
+PLAN_ONLY_LINE = ("Plan-only mode: yes confirms the assembled dataset and stops. "
+                  "No payload or model session starts.")
+PLAN_ONLY_PROMPT = ("Type yes to confirm the assembled dataset and stop "
+                    "before the harmonization run starts for {name}; any "
+                    "other response spawns an agent. ")
+# Added (2026-10-27, from the comparison to the run): the same line on the
+# page of a saved run, under the failed finds.
+RESUME_RETRY = ("After yes, these finds run again with no question "
+                "(billable). The yes covers them.")
+# Added (2026-10-27, from the comparison to the run): the reuse block of the
+# page of the whole run (reuse_block). Owner, 2026-10-26: "running
+# harmonized compare should give me like options to progress to create a
+# harmonization code for the target survey", and on the reused variables:
+# they are "approved in the end" with "an option to just inspect".
+REUSE_RULE = "the reuse plan from {reference}"
+REUSE_RULE_DAY = "the reuse plan from {reference} (harmonize-compare, {day})"
+REUSE_WORDS = {
+    "code copies": ("They make no request. Code approves them at the end of the "
+                    "run, and a name that you type at the last question opens one."),
+    "Fill only": "Fill gets the assessed sources, so no Find runs.",
+    "Find and Fill": "Find looks for the sources first, then Fill writes the code.",
+    "new source": "Fill gets a new source column for {names}.",
+    "no source": "Each one gets a card with no request. [s] on the card opens the agent.",
+    "code builds": "Code builds them at their cards, with no request.",
+}
+REUSE_NOT_USED = "The run uses no reuse plan: {why}"
+REQUESTS_LABEL = "REQUESTS"
+# CHANGED (2026-10-28, second look): the expected count holds the user lens
+# and the second look after each fill, as the ceiling does, so the sentence
+# says so. The rest of the gap comes from a card or a source that code
+# refuses at run time: a find or a fill can then run for it.
+REQUESTS_TEXT = ("The plan expects at most {expected} requests, with the user lens "
+                 "and the second look after each fill. The ceiling is {ceiling}, "
+                 "because code can refuse a card or a source at run time, and then "
+                 "a find or a fill can run for it.")
+REQUESTS_NONE = ("The plan expects no request. The ceiling is {ceiling}, because "
+                 "code can refuse a card or a source at run time.")
+ASKS_LABEL = "ASKS LATER"
+ASK_SIGN_IN = "The sign-in question of the gateway comes once."
+ASK_QUESTIONNAIRES = ("The questionnaire question comes, because {count} files go "
+                      "to every find.")
+ASK_FETCH = ("The benchmark fetch question comes, because benchmarks.json holds "
+             "no population. The fetch is free, and it uses the network.")
+ASK_EXPORTS = ("One question about the tables in Doc/Technical that look like "
+               "data exports comes when the run finds one.")
+ASK_NONE = "No question comes before the cards."
+# CHANGED (2026-10-27, check audit): a find that fails asks at once whether
+# to run it again in this run. It said "A find that fails runs again at the
+# start of the next run, with no question." Owner, 2026-10-26: "Stop being
+# so anal".
+ASK_RETRY = ("A find that fails asks at once whether to run it again (billable, "
+             "Enter skips). A find that still fails runs again at the start of "
+             "the next run, with no question.")
 
 # The words for an assembly step, by the operation that the plan records.
 _STEP_WORDS = {"master": "master", "merge": "merged", "append": "appended"}
@@ -493,6 +592,26 @@ class Screen:
         tail = (", " + detail) if detail else ""
         self.line(f"{word:<6}{text}{tail}", indent)
 
+    def mark_wrapped(self, kind: str, text: str, *, whole: bool = True,
+                     indent: int = 2, width: int = LINE_LIMIT) -> None:
+        """One status line (mark) folded at ``width`` columns. A wrapped
+        line starts under the first letter of the text, in the styled and
+        in the plain form. No word is cut.
+
+        Added (2026-10-27, check audit) for the flag lines of the stops
+        that became flags."""
+        lead = 2 if self.styled else 6
+        room = max(20, width - indent - lead)
+        pieces = textwrap.wrap(str(text), room, break_long_words=False,
+                               break_on_hyphens=False) or [str(text)]
+        self.mark(kind, pieces[0], whole=whole, indent=indent)
+        color = {"done": "g", "flag": "y", "fail": "r"}[kind]
+        for piece in pieces[1:]:
+            shown = self.c(color, piece) if whole else piece
+            # In the plain form line() takes two columns off the indent, as
+            # mark() does, so the text columns agree.
+            self.line(shown, indent + lead)
+
     def blank(self) -> None:
         self.emit("")
 
@@ -711,6 +830,72 @@ def assembly_facts(survey: Path | str) -> dict[str, Any]:
     return facts
 
 
+# CHANGED (2026-10-27, check audit): the words of the readiness flags on the
+# page (PlanPage.readiness). The gates write each reason as a flag into the
+# readiness record, and prep and the run go on. Owner, 2026-10-26: "checks
+# flag, never block".
+READINESS_RULE = "readiness flags"
+READINESS_FROM = ("From the readiness record of {when}. The run goes on with "
+                  "these flags.")
+READINESS_FROM_NO_DAY = ("From the readiness record. The run goes on with these "
+                         "flags.")
+READINESS_UNREAD = ("The readiness record cannot be read, so this page shows no "
+                    "readiness flag. Run harmonization-readiness again to write it.")
+STOP_WORDS = "a stop of harmonization-prep: "
+READINESS_FILE = "readiness_assessment.json"
+# The value of readiness_record for a record that cannot be read.
+READINESS_UNREADABLE: dict[str, Any] = {}
+
+
+def readiness_record(survey: Path | str) -> dict[str, Any] | None:
+    """The readiness record of the survey with its "flags" and "unresolved"
+    as lists of plain strings, READINESS_UNREADABLE for a file that cannot
+    be read, or None when the survey has no record (Added 2026-10-27, check
+    audit). It reads one file and writes nothing."""
+    try:
+        import prep_paths  # noqa: PLC0415 - Codes/readiness
+
+        path = prep_paths.readiness_metadata(survey) / READINESS_FILE
+    except Exception:  # noqa: BLE001 - no Work folder means no record
+        return None
+    if not path.is_file():
+        return None
+    try:
+        import json  # noqa: PLC0415
+
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return READINESS_UNREADABLE
+    if not isinstance(record, dict):
+        return READINESS_UNREADABLE
+
+    def texts(value: Any) -> list[str]:
+        return [" ".join(str(item).split()) for item in value
+                if isinstance(item, str) and item.strip()] \
+            if isinstance(value, list) else []
+
+    when = record.get("assessed_on")
+    return {"flags": texts(record.get("flags")),
+            "unresolved": texts(record.get("unresolved")),
+            "assessed_on": " ".join(str(when).split()) if isinstance(when, str) else None}
+
+
+def _wrapped(text: str, width: int) -> list[str]:
+    """The text in lines of at most ``width`` columns, at words. No word is
+    cut, so a long name or path stays whole (Added 2026-10-27, from the
+    comparison to the run)."""
+    return textwrap.wrap(str(text), max(width, 10), break_long_words=False,
+                         break_on_hyphens=False) or [""]
+
+
+def _and_list(names: list[str]) -> str:
+    """"a", "a and b" or "a, b and c"."""
+    names = [str(name) for name in names]
+    if len(names) <= 1:
+        return "".join(names)
+    return ", ".join(names[:-1]) + " and " + names[-1]
+
+
 # ---------------------------------------------------------------------------
 # the page
 # ---------------------------------------------------------------------------
@@ -782,6 +967,10 @@ class PlanPage:
             self.questionnaires()
             self.doc_map_lines(mapped)
         self.assembled()
+        # CHANGED (2026-10-27, check audit): the flags of the readiness record
+        # show before the one yes, on the page of a run and of an agent.
+        if self.the_run() or self.section:
+            self.readiness()
 
     def the_run(self) -> bool:
         """True for the page of the whole run: ``whole_run``, or a page with
@@ -836,8 +1025,7 @@ class PlanPage:
         s.rule("planned harmonization run" if self.confirmation_only
                else "what this run does")
         if self.confirmation_only:
-            s.dim("Plan-only mode: yes confirms the assembled dataset and stops. "
-                  "No payload or model session starts.")
+            s.dim(PLAN_ONLY_LINE)
         agents = schema_catalog.AGENTS
         width = 33
         self.row(1, "use approved assembly", s.c("dim", "free"), width=width)
@@ -875,14 +1063,26 @@ class PlanPage:
             else:
                 counts.append(part + ",")
         counts[-1] = counts[-1][:-1]
-        limit = ("each agent: one questionnaire read and one fill; at most "
-                 f"{session_limits.max_requests(agents)} requests in all "
-                 "for harmonization sessions")
-        for piece in [*counts, *textwrap.wrap(limit, 60)]:
+        # CHANGED (2026-10-28, second look): row 3 names the draft results,
+        # the user lens and the second look after each fill, and the
+        # maximum holds them (session_limits.max_requests). It said "each
+        # agent: one questionnaire read and one fill; at most 300 requests
+        # in all for harmonization sessions". Owner, 2026-10-28: "Yes, good
+        # Lets try to do everything".
+        limits = [text.format(lens=session_limits.LENS_REQUESTS,
+                              stalls=MAX_NO_PROGRESS,
+                              count=session_limits.max_requests(agents))
+                  for text in LOOK_ROWS]
+        # CHANGED (2026-10-26, cards at the end): one dim line says that the
+        # agents run with no stop, and row 5 says that the cards come at the
+        # end. Row 5 was "show one card per variable". Owner, 2026-10-26:
+        # "all the variable cards would just happen in the end".
+        for piece in [*counts, *(line for text in limits for line in textwrap.wrap(text, 60)),
+                      *textwrap.wrap(NO_STOP_ROW, 60)]:
             s.dim(piece, 7)
         self.row(4, "calculate and check", s.c("dim", "free, local Python"),
                  width=width)
-        self.row(5, "show one card per variable", s.c("dim", "free"), width=width)
+        self.row(5, "show all cards at the end", s.c("dim", "free"), width=width)
         # CHANGED (2026-10-01, B2 new constructions): the B2 waiting line is
         # gone. One dim line names the automatic variables, which code computes
         # after their parent (B2 plan, section 3.4).
@@ -898,6 +1098,9 @@ class PlanPage:
                             if names)
         if waiting:
             s.dim(waiting)
+        # CHANGED (2026-10-27, from the comparison to the run): the reuse
+        # plan of harmonize-compare, when the survey has one.
+        self.reuse_block()
         if self.confirmation_only:
             self.failed_finds()
         else:
@@ -910,16 +1113,21 @@ class PlanPage:
             for line in textwrap.wrap(paragraph, LINE_LIMIT - 2):
                 self.screen.dim(line)
 
-    def failed_finds(self) -> None:
+    def failed_finds(self, scan: Any = None, *, line: str = PLAN_ONLY_RETRY) -> None:
         """The failed finds of --plan-only (Added 2026-10-03, retry
         question): the lead line and one line per agent of
         resume_scan.failed_finds, the lines of the retry question of the
         run, then one dim line. Plan-only mode asks nothing. Any error of
-        the scan shows nothing."""
+        the scan shows nothing.
+
+        CHANGED (2026-10-27, from the comparison to the run): the dim line
+        says that the finds run again with no question. The page of a saved
+        run shows the same lines with RESUME_RETRY (``line``), with its own
+        ``scan``."""
         import resume_scan  # noqa: PLC0415
 
         try:
-            scan = resume_scan.scan(self.tasks.survey)
+            scan = scan if scan is not None else resume_scan.scan(self.tasks.survey)
             failed = resume_scan.failed_finds(self.tasks.survey, scan)
         except Exception:  # noqa: BLE001 - the page shows no list
             return
@@ -930,7 +1138,155 @@ class PlanPage:
         s.mark("flag", resume_scan.retry_lead(failed), whole=True)
         for item in failed:
             s.line(item.line, 4)
-        s.dim(PLAN_ONLY_RETRY)
+        s.dim(line)
+
+    # -- the reuse plan (Added 2026-10-27, from the comparison to the run) --
+
+    def reuse_block(self) -> None:
+        """The reuse plan of harmonize-compare on the page of the whole run:
+        one bullet for each group of reuse_cards.GROUPS that holds a
+        variable, the names of the code copies (wrapped, never cut), the
+        requests that the plan expects with the ceiling, and the questions
+        that can still come after the yes (ASKS LATER). A survey with no
+        plan file shows nothing. A plan that the run cannot use shows one
+        flag line with the reason. The block reads files only and imports
+        no model module (reuse_cards.summary)."""
+        import reuse_cards  # noqa: PLC0415
+
+        try:
+            summary, problem = reuse_cards.summary(self.tasks.survey)
+        except Exception:  # noqa: BLE001 - the page shows no block
+            return
+        s = self.screen
+        if summary is None:
+            if problem:
+                s.blank()
+                s.mark("flag", REUSE_NOT_USED.format(why=problem), whole=True)
+            return
+        day = _day(summary.made)
+        reference = summary.reference or "the reference survey"
+        s.rule(REUSE_RULE_DAY.format(reference=reference, day=day) if day
+               else REUSE_RULE.format(reference=reference))
+        groups = [(name, names) for name, names in summary.groups.items() if names]
+        width = max(len(f"{name} {len(names)}") for name, names in groups) + 3 \
+            if groups else 0
+        items: list[list[str]] = []
+        for name, names in groups:
+            words = REUSE_WORDS[name].format(
+                names=_and_list(names))
+            subs = [", ".join(names) + "."] if name == reuse_cards.CODE_COPIES else []
+            items.append(self._bullet(f"{name} {len(names)}", words, width, subs=subs))
+        self._items(items)
+        s.blank()
+        label = max(len(REQUESTS_LABEL), len(ASKS_LABEL)) + 2
+        text = (REQUESTS_TEXT if summary.expected else REQUESTS_NONE).format(
+            expected=summary.expected, ceiling=summary.ceiling)
+        self._labelled(REQUESTS_LABEL, [text], label, bullets=False)
+        if self.confirmation_only:
+            return
+        s.blank()
+        self._labelled(ASKS_LABEL, self.asks_later(), label, bullets=True)
+
+    def asks_later(self) -> list[str]:
+        """The questions that can still come after the yes of the page, in
+        the order of the run: the sign-in (when this launch did not answer
+        it), the questionnaire question, the benchmark fetch and the export
+        question of Doc/Technical. Then the line of the retry, which asks
+        nothing. Each check reads files and the environment only."""
+        import os  # noqa: PLC0415
+
+        survey = self.tasks.survey
+        held: list[str] = []
+        try:
+            import gld_settings  # noqa: PLC0415 - Codes/readiness, no model module
+
+            # The rule of gateway_sign_in.model_route and chosen, with no
+            # import of wb_auth: a team name, and no answer of this launch
+            # in GLD_GATEWAY_SIGN_IN.
+            team = gld_settings.get("WB_TEAM_NAME") or gld_settings.get("MAI_TEAM_NAME")
+            chosen = os.environ.get("GLD_GATEWAY_SIGN_IN", "").strip().casefold()
+            if team and chosen not in ("app", "desktop"):
+                held.append(ASK_SIGN_IN)
+        except Exception:  # noqa: BLE001 - no line for the sign-in
+            pass
+        try:
+            import questionnaire_set  # noqa: PLC0415
+            import run_start  # noqa: PLC0415 - it imports this module
+
+            found = questionnaire_set.read_set(survey)
+            # CHANGED (2026-10-27, check audit): a set that an earlier yes
+            # holds asks nothing (run_start.confirmed_day).
+            if found.count >= 2 and run_start.confirmed_day(survey, found) is None:
+                held.append(ASK_QUESTIONNAIRES.format(count=found.count))
+        except Exception:  # noqa: BLE001 - no line for the questionnaires
+            pass
+        try:
+            import benchmark_tools  # noqa: PLC0415
+
+            if benchmark_tools.needs_fetch(survey):
+                held.append(ASK_FETCH)
+        except Exception:  # noqa: BLE001 - no line for the fetch
+            pass
+        try:
+            import document_access  # noqa: PLC0415
+
+            if document_access.technical_count(survey):
+                held.append(ASK_EXPORTS)
+        except Exception:  # noqa: BLE001 - no line for the exports
+            pass
+        return (held or [ASK_NONE]) + [ASK_RETRY]
+
+    def _bullet(self, head: str, text: str, width: int, *,
+                subs: list[str] | tuple[str, ...] = ()) -> list[str]:
+        """The lines of one point: the blue bullet, the head in its column,
+        then the text. A wrapped line starts under the first letter of the
+        text. Each of ``subs`` is a point under the point, with the dim
+        dash. No word is cut."""
+        s = self.screen
+        bullet, dash = s.marks["bullet"], s.marks["sub"]
+        lead = len(bullet) + 1 + width
+        room = max(20, LINE_LIMIT - 2 - lead)
+        pieces = _wrapped(text, room)
+        lines = [s.c("c", bullet) + " " + f"{head:<{width}}" + pieces[0]]
+        lines += [" " * lead + piece for piece in pieces[1:]]
+        for sub in subs:
+            parts = _wrapped(sub, room - len(dash) - 1)
+            lines.append(" " * lead + s.c("dim", dash) + " " + parts[0])
+            lines += [" " * (lead + len(dash) + 1) + part for part in parts[1:]]
+        return lines
+
+    def _labelled(self, label: str, texts: list[str], width: int, *,
+                  bullets: bool) -> None:
+        """A label in blue, then its texts in one column. With ``bullets``
+        each text is a point with the blue bullet. A wrapped line starts
+        under the first letter of its text, and one blank line goes between
+        two points when one of them takes more than one line."""
+        s = self.screen
+        bullet = s.marks["bullet"]
+        lead = width + (len(bullet) + 1 if bullets else 0)
+        room = max(20, LINE_LIMIT - 2 - lead)
+        items: list[list[str]] = []
+        for text in texts:
+            pieces = _wrapped(text, room)
+            head = (s.c("c", bullet) + " ") if bullets else ""
+            items.append([head + pieces[0]] + [" " * lead + piece for piece in pieces[1:]])
+        if not items:
+            return
+        items[0][0] = s.c("c", f"{label:<{width}}") + items[0][0]
+        for item in items[1:]:
+            item[0] = " " * width + item[0]
+        self._items(items)
+
+    def _items(self, items: list[list[str]]) -> None:
+        """The items of one list, each as its lines. One blank line goes
+        between two items when one of the two takes more than one line."""
+        previous: list[str] | None = None
+        for item in items:
+            if previous is not None and (len(previous) > 1 or len(item) > 1):
+                self.screen.blank()
+            for line in item:
+                self.screen.line(line)
+            previous = item
 
     def saved_run(self) -> None:
         """The saved run of the whole run: what the run reuses for free,
@@ -1005,9 +1361,16 @@ class PlanPage:
                 s.dim(piece)
         if scan.all_decided:
             s.line(ALL_DECIDED)
+        # CHANGED (2026-10-27, from the comparison to the run): the failed
+        # finds that run again after yes, because no retry question comes.
+        self.failed_finds(scan, line=RESUME_RETRY)
+        # CHANGED (2026-10-26, cards at the end): an open card whose fill is
+        # saved (resume_scan.filled) counts as a decided card here, so a
+        # resume after the fills of the whole run counts no fill for it.
         left = session_limits.requests_left(
             schema_catalog.AGENTS,
-            {agent.code: (*agent.decided, *self._kept_cards(scan, agent))
+            {agent.code: (*agent.decided, *getattr(agent, "filled", ()),
+                          *self._kept_cards(scan, agent))
              for agent in scan.agents},
             {agent.code for agent in scan.agents if agent.saved_find})
         s.dim(REQUESTS_LEFT.format(count=left) if left else NO_REQUEST_LEFT)
@@ -1075,12 +1438,17 @@ class PlanPage:
             # 20 each, so the three sessions have 200 + 20 + 20 = 240. The
             # line said "At most 220 requests for these two harmonization
             # sessions".
+            # CHANGED (2026-10-28, second look): and after each fill a user
+            # lens of 2 requests and one second look of 20, so the count is
+            # 200 + 2 x (20 + 2 + 20) = 284 (session_limits.max_requests).
+            # The line said "At most 240 requests for these three
+            # harmonization sessions."
             fills = len(schema_catalog.TIER1_FILLS)
-            limit = (session_limits.find_requests(name)
-                     + fills * session_limits.fill_requests(name))
-            sessions = str(FILL_COUNT.get(fills + 1, fills + 1)).lower()
-            s.dim(f"At most {limit} requests for these {sessions} "
-                  "harmonization sessions.")
+            limit = session_limits.max_requests([schema_catalog.TIER1_AGENT])
+            count = str(FILL_COUNT.get(fills, fills)).lower()
+            s.dim(f"At most {limit} requests for these harmonization sessions: one "
+                  f"find, {count} fills, and a user lens and a second look after "
+                  "each fill.")
             s.dim("Fill 1 ends with lstatus and icls_v.")
             s.dim("Fill 2 is a new session for the variables that need lstatus, "
                   "with the drafts of fill 1.")
@@ -1110,7 +1478,12 @@ class PlanPage:
         # CHANGED (2026-10-01, B4b item 13): [s] on a card opens a
         # conversation with the agent. Owner, 2026-10-01: "lets just do A...
         # then that convesatoin agent can also revise the proposal".
-        s.rule("what this run does")
+        # CHANGED (2026-10-27, check audit): with --plan-only the section
+        # page has the rule and the line of the plan-only page of the run.
+        s.rule("planned harmonization run" if self.confirmation_only
+               else "what this run does")
+        if self.confirmation_only:
+            s.dim(PLAN_ONLY_LINE)
         self.row(1, "use approved assembly", s.c("dim", "free"))
         self.row(2, "build trusted payload", s.c("dim", "free, one Python profile pass"))
         self.row(3, f"find the {name} sources", s.c("y", "billable"))
@@ -1139,6 +1512,12 @@ class PlanPage:
         # names the key that stops one variable of the fill. Owner,
         # 2026-10-06: "Yes, create a key to stop one variable".
         s.dim(FILL_ESCAPE, 4)
+        # CHANGED (2026-10-28, second look): one more line names the user
+        # lens and the second look after each fill, with their limits.
+        for piece in textwrap.wrap(FILL_LOOK.format(
+                lens=session_limits.LENS_REQUESTS,
+                limit=session_limits.look_requests(name)), LINE_LIMIT - 6):
+            s.dim(piece, 4)
         self.row(5, "calculate/check results", s.c("dim", "free, local Python"))
         self.row(6, "show one card per variable", s.c("dim", "free"))
         s.dim(f"{name} variables: " + ", ".join(self.section_variables) + ".")
@@ -1273,11 +1652,16 @@ class PlanPage:
 
         s = self.screen
         held = questionnaire_set.read_set(self.tasks.survey)
+        # CHANGED (2026-10-27, check audit): a bad GLD_ATTACH_MAX_PAGES gives
+        # one flag line, and the page uses the default. It gave a fail line,
+        # and the start check stopped the run. Owner, 2026-10-26: "Stop being
+        # so anal".
+        attach = session_limits.attach_flag()
+        if attach is not None:
+            s.blank()
+            s.mark_wrapped("flag", attach)
         view = self._document_view(held)
         if view is None:
-            import session_limits  # noqa: PLC0415
-
-            s.mark("fail", session_limits.ATTACH_ERROR, whole=True)
             view = document_access.PlanView(technical=document_access.technical_count(
                 self.tasks.survey))
         listed = view.listed
@@ -1345,10 +1729,16 @@ class PlanPage:
             s.line((QUESTIONNAIRE_FLAG_LISTED_PLAN_ONLY if listed
                     else QUESTIONNAIRE_FLAG_PLAN_ONLY).format(**words))
             return
-        for piece in textwrap.wrap((QUESTIONNAIRE_FLAG_LISTED if listed
-                                    else QUESTIONNAIRE_FLAG).format(**words),
-                                   LINE_LIMIT - 2):
-            s.line(s.c("y", piece))
+        # CHANGED (2026-10-27, check audit): a set that an earlier yes holds
+        # gets no question after the yes of the page, and the line says so.
+        import run_start  # noqa: PLC0415 - it imports this module
+
+        day = run_start.confirmed_day(self.tasks.survey, held)
+        text = (QUESTIONNAIRE_CONFIRMED.format(day=day, **words) if day is not None
+                else (QUESTIONNAIRE_FLAG_LISTED if listed
+                      else QUESTIONNAIRE_FLAG).format(**words))
+        for piece in textwrap.wrap(text, LINE_LIMIT - 2):
+            s.line(s.c("dim" if day is not None else "y", piece))
 
     def codebooks(self) -> None:
         """The codebooks of a survey with no questionnaire file: one row for
@@ -1495,6 +1885,46 @@ class PlanPage:
         if state == "assembled" and facts["day"]:
             s.dim(f"Prep assembled it on {facts['day']}.")
 
+    # -- the readiness flags (Added 2026-10-27, check audit) -------------
+
+    def readiness(self) -> None:
+        """Each flag of the readiness record, one point each, before the one
+        yes. The record is readiness_assessment.json in
+        Work/harmonization-readiness/metadata (readiness_rule.write_record).
+        The gates write each readiness reason there as a flag, and prep and
+        the run go on, so the page shows what is still open. A stop of prep
+        in the record shows as a point too, with the words STOP_WORDS. A
+        survey with no record, or a record with no flag and no stop, shows
+        nothing. A record that cannot be read shows one flag line. The block
+        reads one file and writes none. Owner, 2026-10-26: "checks flag,
+        never block"."""
+        record = readiness_record(self.tasks.survey)
+        if record is None:
+            return
+        s = self.screen
+        if record is READINESS_UNREADABLE:
+            s.blank()
+            s.mark_wrapped("flag", READINESS_UNREAD)
+            return
+        points = [STOP_WORDS + text for text in record["unresolved"]] \
+            + list(record["flags"])
+        if not points:
+            return
+        s.rule(READINESS_RULE)
+        when = record.get("assessed_on")
+        for piece in _wrapped((READINESS_FROM if when else READINESS_FROM_NO_DAY)
+                              .format(when=when), LINE_LIMIT - 2):
+            s.dim(piece)
+        s.blank()
+        bullet = s.marks["bullet"]
+        lead = len(bullet) + 1
+        items: list[list[str]] = []
+        for text in points:
+            pieces = _wrapped(text, max(20, LINE_LIMIT - 2 - lead))
+            items.append([s.c("c", bullet) + " " + s.c("y", pieces[0])]
+                         + [" " * lead + s.c("y", piece) for piece in pieces[1:]])
+        self._items(items)
+
     # -- the prompt ----------------------------------------------------
 
     def prompt(self) -> str:
@@ -1520,14 +1950,16 @@ class PlanPage:
                                                 survey=self.survey_name)
                 return REPLAY_PROMPT.format(survey=self.survey_name)
             if self.confirmation_only:
-                return ("Type yes to confirm the assembled dataset and stop "
-                        "before the harmonization run starts for "
-                        f"{self.survey_name}; any other response spawns an "
-                        "agent. ")
+                return PLAN_ONLY_PROMPT.format(name=self.survey_name)
             return (f"Type yes to run the {len(schema_catalog.AGENTS)} agents "
                     "in order, start their billable sessions when needed, and "
                     f"show one card per variable for {self.survey_name}; any "
                     "other response spawns an agent. ")
+        # CHANGED (2026-10-27, check audit): the page of one section with
+        # --plan-only gets the plan-only prompt. Before, the command refused
+        # the pair.
+        if self.section and self.confirmation_only:
+            return PLAN_ONLY_PROMPT.format(name=self.survey_name)
         # CHANGED (2026-10-05, option B): one LS payload, and the find of LS
         # is its questionnaire read. It said "the labor-status payloads" and
         # "fill and lstatus session".

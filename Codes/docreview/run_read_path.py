@@ -237,8 +237,10 @@ def run_read_path(
         if not effective_cached_only:
             check_cost_guard(model_bound, config)
         packets, skipped = build_packets(manifest, readability_by_file, contracts, config)
-        # Resolve every answer up front so a single schema failure still halts
-        # the whole batch, exactly as the contract requires.
+        # Resolve every answer up front, so every answer is in before the
+        # blocking conditions are evaluated. CHANGED (2026-10-28, stale
+        # texts): this said that a single schema failure halts the whole
+        # batch. A schema failure sends only its own file to a person now.
         provider.prefetch(list(packets.values()))
         if effective_cached_only and hasattr(provider, "misses"):
             # The provider is the one counting authority: memory and disk are
@@ -337,7 +339,8 @@ def run_read_path(
             "name_already_aligned": aligned,
             # For collision resolution: two files that want one name and
             # hold different bytes are different documents, and the batch
-            # can tell them apart instead of halting over them.
+            # can tell them apart instead of sending them to a person as a
+            # collision.
             "sha256": rec.sha256,
         })
 
@@ -433,6 +436,12 @@ def run_read_path(
             "check_result": checks[rec.name],
             "name_already_aligned": aligned_by_file.get(rec.name, False),
             "suppressed_blocking": blocking_result.suppressed_per_file.get(rec.name, []),
+            # Added 2026-10-27 (check audit): the codes of this file whose
+            # contract action is flag, and the year the document states.
+            # They hold no file. The screen and the doc record show them.
+            "flags": blocking_result.flags_per_file.get(rec.name, []),
+            "document_year_stated": getattr(result, "document_year_stated",
+                                            None),
         })
 
     # 2.7 render (+ optional batch-stop audit entry)
@@ -483,6 +492,9 @@ def run_read_path(
         "needs_human": needs,
         "halted": blocking_result.halt,
         "batch_conditions": blocking_result.batch,
+        # Added 2026-10-27 (check audit): the batch codes whose contract
+        # action is flag, for example readme_missing.
+        "batch_flags": blocking_result.flags,
         # Classifier provenance: what answered, and what never got asked.
         "classifier_mode": getattr(config, "mode", None),
         "attribution": attribution,

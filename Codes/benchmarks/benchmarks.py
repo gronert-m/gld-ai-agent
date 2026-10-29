@@ -86,6 +86,14 @@ shortlist.own_requests gives 5 requests. Owner, 2026-10-08: "why ILOStat
 estimates only showing paid employee, how about self-employed, etc???".
 The rows of ROW_DEFINITIONS do not change.
 
+CHANGED (2026-10-25, benchmark counts): the stored series keep the published
+counts of lstatus, educat7 and empstat. Owner, 2026-10-25: "So can we pull
+the counts instead of the percent" and the scope "lstatus, educat7,
+empstat". The two rate series of lstatus with a request of their own
+(EMP_DWAP_SEX_AGE_RT_A, EAP_DWAP_SEX_AGE_RT_A) are replaced by four count
+series (shortlist.SERIES, fetch "count"), so shortlist.own_requests gives 7
+requests. The rows of ROW_DEFINITIONS do not change.
+
     python3 benchmarks.py <survey_dir> [--yes]
 """
 from __future__ import annotations
@@ -1105,7 +1113,9 @@ def build_cache(survey_root: Path | str, *, country: str,
     so ``requests`` grows by 4, and a failed one counts as a failed request.
     A fetch that names its rows keeps no block ``shortlist``. CHANGED
     (2026-10-08, empstat benchmark): 5 ILOSTAT series, so ``requests`` grows
-    by 5.
+    by 5. CHANGED (2026-10-25, benchmark counts): 7 ILOSTAT series, so
+    ``requests`` grows by 7. A "count" series keeps its published count of
+    each year of the window (shortlist.count_values).
 
     CHANGED (2026-10-03, ilopop): after the WDI request, a missing total
     population or population aged 15 and over comes from ILOSTAT. Owner,
@@ -1294,6 +1304,11 @@ def build_cache(survey_root: Path | str, *, country: str,
             if item["fetch"] == "rate":
                 value, used = rate_pick(found["rows"], year)
                 entry = shortlist.rate_values(item, value, used)
+            elif item["fetch"] == "count":
+                # CHANGED (2026-10-25, benchmark counts): the published count
+                # of each year of the window, as whole people.
+                entry = shortlist.count_values(item, found["rows"], held_year,
+                                               YEAR_WINDOW)
             else:
                 entry = shortlist.counts_values(item, found["rows"], held_year,
                                                 YEAR_WINDOW)

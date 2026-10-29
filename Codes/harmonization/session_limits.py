@@ -60,6 +60,13 @@ JOB_FILL_REQUESTS = 20
 # CHANGED (2026-10-21, tier 1 in one run): tier 1 has two fills, one after
 # the other (schema_catalog.TIER1_FILLS), and each fill has this limit.
 TIER1_FILL_REQUESTS = 20
+# CHANGED (2026-10-28, second look): after each fill, the user lens reads
+# the draft results in at most LENS_REQUESTS requests: one answer and one
+# repair of a bad answer. Then one second look works again on the flagged
+# variables of that fill, with the fill limit of its agent
+# (look_requests). Owner, 2026-10-28: "Yes, good Lets try to do everything"
+# and "Ok so all defaults".
+LENS_REQUESTS = 2
 # CHANGED (2026-10-01, B4a item 2): the server retries of one model session.
 # The approved default: "retry a server error once at once, inside the
 # request ceiling". A server error is HTTP 500, 502, 503 or 504. The retried
@@ -86,6 +93,11 @@ FILE_READ_BUDGET_CHARS = 60_000
 ATTACH_MAX_PAGES = 25
 ATTACH_ENV = "GLD_ATTACH_MAX_PAGES"
 ATTACH_ERROR = "GLD_ATTACH_MAX_PAGES must be a whole number of 0 or more."
+# CHANGED (2026-10-27, check audit): a bad value gives this flag line, and
+# the run uses ATTACH_MAX_PAGES. Before, it stopped the run with
+# ATTACH_ERROR and "The run stopped before any paid step." Owner,
+# 2026-10-26: "Stop being so anal", and his rule "checks flag, never block".
+ATTACH_FLAG = (ATTACH_ERROR + " The run uses the default of {pages} pages.")
 # The page map of a listed questionnaire PDF covers PDFs of this many pages
 # or fewer.
 PAGE_MAP_MAX_PAGES = 300
@@ -95,10 +107,9 @@ PAGE_MAP_MAX_PAGES = 300
 PAGE_IMAGE_CHARS = 2_000
 
 
-def attach_max_pages() -> int:
-    """The attach threshold: ATTACH_ENV when it is set, else
-    ATTACH_MAX_PAGES. A value that is not a whole number of 0 or more
-    raises ValueError with ATTACH_ERROR."""
+def _attach_setting() -> int | None:
+    """The attach threshold of ATTACH_ENV, ATTACH_MAX_PAGES when it is not
+    set, or None for a value that is not a whole number of 0 or more."""
     import os  # noqa: PLC0415
 
     raw = os.environ.get(ATTACH_ENV)
@@ -106,14 +117,48 @@ def attach_max_pages() -> int:
         return ATTACH_MAX_PAGES
     text = raw.strip()
     if not text.isdigit() or not text.isascii():
-        raise ValueError(ATTACH_ERROR)
+        return None
     return int(text)
+
+
+def attach_max_pages() -> int:
+    """The attach threshold: ATTACH_ENV when it is set, else
+    ATTACH_MAX_PAGES.
+
+    CHANGED (2026-10-27, check audit): a value that is not a whole number of
+    0 or more gives ATTACH_MAX_PAGES, and attach_flag gives the flag line.
+    It raised ValueError with ATTACH_ERROR, and the run stopped. Owner,
+    2026-10-26: "Stop being so anal"."""
+    found = _attach_setting()
+    return ATTACH_MAX_PAGES if found is None else found
+
+
+def attach_flag() -> str | None:
+    """The flag line of a bad ATTACH_ENV (ATTACH_FLAG), or None when the
+    value is good or not set (Added 2026-10-27, check audit)."""
+    if _attach_setting() is not None:
+        return None
+    return ATTACH_FLAG.format(pages=ATTACH_MAX_PAGES)
 
 
 def fill_requests(code: object) -> int:
     """The fill ceiling; a card conversation keeps MAX_TALK_REQUESTS."""
     return {"JOB": JOB_FILL_REQUESTS, "TIER1": TIER1_FILL_REQUESTS}.get(
         str(code), MAX_FILL_REQUESTS)
+
+
+def look_requests(code: object) -> int:
+    """The limit of one second look: the fill limit of its agent, 20 for
+    JOB and tier 1 and 10 for the others (Added 2026-10-28, second look)."""
+    return fill_requests(code)
+
+
+def after_fill_requests(code: object) -> int:
+    """The most requests that come after one fill of an agent: the user
+    lens (LENS_REQUESTS) and one second look (look_requests). Added
+    (2026-10-28, second look). The second look takes all the flagged
+    variables of the fill, so the count of flags does not change it."""
+    return LENS_REQUESTS + look_requests(code)
 
 
 def find_requests(code: object) -> int:
@@ -172,7 +217,14 @@ def max_requests(agents: Iterable | None = None) -> int:
     CHANGED (2026-10-21, tier 1 in one run): an agent counts one fill for
     each of its fill groups (_fill_groups). Tier 1 has two fills, so it
     counts 200 + 20 + 20 = 240. It counted one fill (220). Every other
-    agent has one fill group, so its count does not change."""
+    agent has one fill group, so its count does not change.
+
+    CHANGED (2026-10-28, second look): each fill group also counts the
+    requests after its fill (after_fill_requests): the user lens of 2
+    requests and one second look with the fill limit of the agent. The
+    whole run counts 300 + 9 x 2 + (8 x 10 + 20) = 418, tier 1 counts
+    240 + 2 x (2 + 20) = 284, and --section EDU counts 30 + 2 + 10 = 42.
+    Owner, 2026-10-28: "Yes, good Lets try to do everything"."""
     if agents is None:
         import schema_catalog  # noqa: PLC0415
 
@@ -181,7 +233,8 @@ def max_requests(agents: Iterable | None = None) -> int:
     for agent in agents:
         code = getattr(agent, "code", None)
         total += find_requests(code) \
-            + fill_requests(code) * len(_fill_groups(agent))
+            + (fill_requests(code) + after_fill_requests(code)) \
+            * len(_fill_groups(agent))
         if getattr(agent, "extract_find", False):
             total += find_requests(code)
     return total
@@ -215,7 +268,12 @@ def requests_left(agents: Iterable, decided: Mapping[str, Iterable[str]],
     CHANGED (2026-10-21, tier 1 in one run): an agent counts one fill for
     each fill group with a variable that is not decided (_fill_groups). A
     tier 1 rerun with only variables of fill 2 open counts one fill. Every
-    other agent has one fill group, so its count does not change."""
+    other agent has one fill group, so its count does not change.
+
+    CHANGED (2026-10-28, second look): each such fill also counts the user
+    lens and one second look (after_fill_requests), as in max_requests. A
+    resumed run starts a second look only after a fill of that run, so an
+    agent with no fill counts none."""
     finds = set(saved_finds)
     total = 0
     for agent in agents:
@@ -226,7 +284,7 @@ def requests_left(agents: Iterable, decided: Mapping[str, Iterable[str]],
             total += find_requests(agent.code)
             if getattr(agent, "extract_find", False):
                 total += find_requests(agent.code)
-        total += fill_requests(agent.code) * sum(
+        total += (fill_requests(agent.code) + after_fill_requests(agent.code)) * sum(
             1 for group in _fill_groups(agent)
             if any(name not in done and name in agent.variables
                    for name in group))
