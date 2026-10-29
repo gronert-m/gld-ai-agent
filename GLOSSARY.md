@@ -4862,6 +4862,83 @@ the variable label of the data, a label of the label review of prep
 codebook of the raw master (a DDI file, a workbook or a CSV file). The
 first of these that has a label gives it.
 
+## The evaluation
+
+**Evaluation.** The command `harmonization evaluate --list <file> --requests
+N`. It runs prep, the agents and a **judge** on copies of surveys that the
+team already harmonized, and it compares each proposed do-file with the
+**team do-file**. Added on 2026-10-29 (owner: "propose the do file then
+compare the do file then evaluate").
+
+**Evaluation list.** The text file that the **evaluation** reads, with one
+survey folder on each line. A blank line and a line that starts with # do
+not count.
+
+**Batch folder.** The folder `<list name>-eval` next to the **evaluation
+list**. It holds batch.json, the copies, the results of each survey, the
+**summary page** and the **lessons page**.
+
+**Copy (of a survey).** The raw master of a survey in `copies/<survey>` of
+the **batch folder**, beside a GLD folder that holds only Work. It holds no
+file of the team, so no agent can read the team's code.
+
+**Team do-file.** The do-file of the team in Programs of the newest GLD
+folder of a survey. The **evaluation** uses it as the answer key, and only
+the **judge** reads it.
+
+**Answer screen.** The screen of the run of the **evaluation**. Code answers
+each card and each question, so no person is at the keyboard. A card gets
+[a], and it gets [k] when it refuses [a].
+
+**Proposed do-file.** `proposed.do` in the results of a survey: the do-file
+that the export of the **evaluation** wrote from the approved blocks. The
+export starts no paid repair.
+
+**Draft (of a variable).** The block of the last proposal of an agent
+variable with no approval, in `drafts/<variable>.do`. The compare uses it in
+place of an approved block and marks the proposal "draft".
+
+**Compare mark.** The free result of the compare for one GLD variable: same,
+different, proposal only, team only or no proposal. Comments, extra spaces
+and the spaces around an operator or a comma do not count.
+
+**Judge.** One paid session for each agent variable whose **compare mark** is
+different or proposal only. It reads the two codings as coding A and coding
+B, with no comment, and it does not know which coding is the team's. It
+gives a **verdict**, a reason, a cause and a **lesson**, with at most 2
+requests.
+
+**Verdict.** The answer of the **judge**, with the two sides named: proposal
+right, team right, both acceptable, both wrong or cannot tell.
+
+**Lesson.** One general sentence of the **judge**. A lesson for the agents
+comes from the verdict "team right" or "both wrong". A note for the team
+comes from the verdict "proposal right".
+
+**Fix line.** A line of a coding that picks single records. Code finds
+three forms. The first compares an ID variable with a value of 4 or more
+characters, such as a household number. The second sets every part of the
+household or person key equal to a value. The third names rows by their
+number with `in`. The **judge** gets "[a line that fixes single records,
+left out]" in its place. The **review page** shows the line as it is.
+
+**Review page.** `review.md` in the results of a survey. It shows each
+variable with the **compare mark**, the **verdict**, the reason, the
+**lesson** and the two blocks.
+
+**Summary page.** `summary.md` in the **batch folder**. It has one row for
+each survey, with the counts of the verdicts, the requests of the judge and
+the status or the stop of the survey.
+
+**Lessons page.** `lessons.md` in the **batch folder**. It lists the lessons
+for the agents and the notes for the team, by variable, with the surveys of
+each one.
+
+**Stopped step (of the evaluation).** A prep, a run or a **judge** that
+stopped with an error or a refusal. The next start skips the survey with one
+line, and `--retry` starts the step again. A stop at the request limit and
+Ctrl-C are not stopped steps.
+
 ## Industry and occupation codes
 
 **Code list.** The official list of the codes of one classification
