@@ -30,7 +30,9 @@ The batch starts each command of this module as a child process:
   review.md at the end. Exit 0 done, 3 the request limit, 4 no team do-file
   or no run, 1 an error, 130 Ctrl-C.
 * The summary reads the results of every survey of a batch and writes
-  summary.md and lessons.md. It makes no model call.
+  summary.md and lessons.md. It makes no model call. CHANGED (2026-10-29,
+  token log): it also writes the tokens of each survey and of each step from
+  batch.json, and the token line of each review.md.
 
 The judge reads no data row. The facts of a raw variable are its label and
 its value labels from the metadata of the assembled dataset of the copy, and
@@ -165,6 +167,20 @@ STOP_LIMIT = "The request limit stops the judge before {variable}."
 STOP_ERROR = "The judge stopped on an error ({error})."
 STOP_CTRL_C = "Ctrl-C stopped the judge."
 NOT_JUDGED = "not judged yet"
+# The line of the agent variables on the review page.
+AGENT_LINE = "Agent variables: "
+
+# The token logs of the batch (evaluation_batch.TOKEN_KEYS), as batch.json
+# keeps them for each stage: the steps in order, with their words, and the
+# columns of the summary page. Added (2026-10-29, token log).
+TOKEN_STEPS = (("prep", "Prep"),
+               ("propose", "The run (the doc map, the agents and the second look)"),
+               ("judge", "The judge"))
+STEP_SHORT = {"prep": "Prep", "propose": "The run", "judge": "The judge"}
+TOKEN_FIELDS = ("requests", "input", "cached_input", "output")
+TOKEN_SUMS = (*TOKEN_FIELDS, "no_usage")
+TOKEN_HEADS = ("Requests", "Input tokens", "Cached input tokens", "Output tokens")
+REVIEW_TOKENS = "Tokens of the steps:"
 
 # Code can set this to a scripted runner builder. A test and the end-to-end
 # run in one process use it. None means the WB gateway.
@@ -1159,7 +1175,7 @@ def write_review(results: Path, survey: str, entries: Sequence[Entry],
              "blocks. The variables where the team is right or both are wrong come first. "
              "Code builds the variables of kind code, and the judge does not look at them.",
              ""]
-    lines.append("Agent variables: " + ", ".join(
+    lines.append(AGENT_LINE + ", ".join(
         f"{counts[verdict]} {verdict}" for verdict in COLUMNS if counts[verdict]) + (
         f", {counts[None]} {NOT_JUDGED}" if counts[None] else "") + ".")
     for entry in ordered:
@@ -1214,26 +1230,128 @@ def batch_stops(batch: Path) -> dict[str, str]:
     return found
 
 
+def _whole(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return 0
+    return value
+
+
+def batch_entries(batch: Path) -> dict[str, Mapping[str, Any]]:
+    """The entry of each survey of batch.json, by survey name. {} with no
+    batch.json. Added (2026-10-29, token log)."""
+    record = read_json(batch / BATCH_FILE)
+    surveys = record.get("surveys") if isinstance(record, Mapping) else None
+    surveys = surveys if isinstance(surveys, list) else []
+    return {entry["survey"]: entry for entry in surveys
+            if isinstance(entry, Mapping) and isinstance(entry.get("survey"), str)}
+
+
+def stage_tokens(entry: Mapping[str, Any] | None, stage: str) -> dict[str, int]:
+    """The sums of the token logs of one stage of a survey entry of
+    batch.json, over all starts. Added (2026-10-29, token log)."""
+    stages = (entry or {}).get("stages")
+    held = stages.get(stage) if isinstance(stages, Mapping) else None
+    tokens = held.get("tokens") if isinstance(held, Mapping) else None
+    tokens = tokens if isinstance(tokens, Mapping) else {}
+    return {key: _whole(tokens.get(key)) for key in TOKEN_SUMS}
+
+
+def survey_tokens(entry: Mapping[str, Any] | None) -> dict[str, int]:
+    """The sums of the token logs of all the steps of one survey."""
+    total = {key: 0 for key in TOKEN_SUMS}
+    for stage, _words in TOKEN_STEPS:
+        for key, value in stage_tokens(entry, stage).items():
+            total[key] += value
+    return total
+
+
+def token_gaps(entry: Mapping[str, Any] | None) -> int:
+    """The starts of a step of one survey whose token log did not agree with
+    the count of requests of the step (token_gaps of batch.json)."""
+    stages = (entry or {}).get("stages")
+    found = 0
+    for held in (stages.values() if isinstance(stages, Mapping) else []):
+        gaps = held.get("token_gaps") if isinstance(held, Mapping) else None
+        found += len(gaps) if isinstance(gaps, list) else 0
+    return found
+
+
+def review_token_line(entry: Mapping[str, Any] | None) -> str:
+    """The line of the review page with the tokens of each step of the
+    survey. Added (2026-10-29, token log)."""
+    parts = []
+    for stage, _words in TOKEN_STEPS:
+        tokens = stage_tokens(entry, stage)
+        parts.append(f"{STEP_SHORT[stage]} used {_count(tokens['requests'], 'request')}, "
+                     f"{tokens['input']:,} input tokens ({tokens['cached_input']:,} of "
+                     f"them cached) and {tokens['output']:,} output tokens.")
+    return f"{REVIEW_TOKENS} " + " ".join(parts)
+
+
+def add_review_tokens(results: Path, entry: Mapping[str, Any] | None) -> None:
+    """Put the token line into the review page of a survey, after the line of
+    the agent variables. A token line of an earlier summary gets the new
+    numbers. A survey with no review page gets nothing. Added (2026-10-29,
+    token log): the judge writes the page before the batch adds up the token
+    log of the judge, so the summary writes the line."""
+    path = results / REVIEW_FILE
+    if not path.is_file():
+        return
+    lines = path.read_text(encoding="utf-8").splitlines()
+    line = review_token_line(entry)
+    for number, text in enumerate(lines):
+        if text.startswith(REVIEW_TOKENS):
+            lines[number] = line
+            break
+    else:
+        after = next((number + 1 for number, text in enumerate(lines)
+                      if text.startswith(AGENT_LINE)), len(lines))
+        lines[after:after] = ["", line]
+    _write_text(path, "\n".join(lines) + "\n")
+
+
+def _cell(value: Any) -> str:
+    """A cell of a table: a count with a comma between the thousands."""
+    return f"{value:,}" if isinstance(value, int) and not isinstance(value, bool) else str(value)
+
+
 def run_summary(batch: Path) -> int:
     """summary.md and lessons.md of a batch folder, from results/<SURVEY>.
 
     CHANGED (2026-10-29, evaluation landing): a survey of batch.json with no
     compare and no judge gets its row too, with its stop in the Status
     column. Before, a survey that stopped at prep or at the run had no
-    row. SIMPLE.md asks for one row for each survey."""
+    row. SIMPLE.md asks for one row for each survey.
+
+    CHANGED (2026-10-29, token log): the Requests column counts the lines of
+    the token logs of all the steps of the survey, from batch.json. Before,
+    it counted the requests of the judge only. The columns Input tokens,
+    Cached input tokens and Output tokens follow it, and the Total row adds
+    them up. The table "Tokens by step" gives prep, the run and the judge of
+    the whole batch, and each review page gets its token line. Owner,
+    2026-10-29: "Can we also calculate the tokens for each request
+    religiously so we have the total tokens".
+
+    CHANGED (2026-10-29, prep count): the batch now counts the lines of the
+    token logs of prep as the requests of prep, so the sentence about the
+    screen lines says so. The sentence of the table "Tokens by step" got
+    its verb."""
     folder = batch / "results"
     rows: list[list[Any]] = []
     lessons: dict[str, dict[str, dict[str, list[Any]]]] = {}
     stops = batch_stops(batch)
+    entries = batch_entries(batch)
     found = {path.name: path for path in (folder.iterdir() if folder.is_dir() else [])
              if path.is_dir()}
     for name in sorted(set(found) | set(stops)):
         survey = found.get(name) or folder / name
+        tokens = survey_tokens(entries.get(name))
+        token_cells = [tokens[key] for key in TOKEN_FIELDS]
         judge = read_json(survey / JUDGE_FILE)
         compared = read_json(survey / COMPARE_FILE)
         if not isinstance(judge, Mapping) and not isinstance(compared, Mapping):
             if name in stops:
-                rows.append([name, 0, *(0 for _ in COLUMNS), 0, stops[name]])
+                rows.append([name, 0, *(0 for _ in COLUMNS), *token_cells, stops[name]])
             continue
         judge = judge if isinstance(judge, Mapping) else {}
         compared = compared if isinstance(compared, Mapping) else {}
@@ -1241,11 +1359,12 @@ def run_summary(batch: Path) -> int:
         counts = Counter(item.get("verdict") for item in items)
         agents = sum(1 for item in compared.get("entries") or []
                      if isinstance(item, Mapping) and item.get("kind") == AGENT_KIND)
-        total = judge.get("requests_total")
         status = (judge.get("status") if compared.get("status") == COMPARED
                   else compared.get("status")) or ""
         rows.append([survey.name, agents, *(counts.get(verdict, 0) for verdict in COLUMNS),
-                     total if isinstance(total, int) else 0, status])
+                     *token_cells, status])
+        if name in entries:
+            add_review_tokens(survey, entries[name])
         for item in items:
             where, text = item.get("lesson_for"), item.get("lesson")
             if where not in (FOR_AGENTS, FOR_TEAM) or not isinstance(text, str) or not text:
@@ -1254,18 +1373,46 @@ def run_summary(batch: Path) -> int:
             key = " ".join(text.casefold().split())
             group.setdefault(key, [text, []])[1].append(survey.name)
     heads = ["Survey", "Compared", "Same", "Proposal right", "Both acceptable", "Team right",
-             "Both wrong", "Cannot tell", "No proposal", "Requests", "Status"]
+             "Both wrong", "Cannot tell", "No proposal", *TOKEN_HEADS, "Status"]
     lines = ["# Evaluation summary", "",
              "One row for each survey. Compared counts the agent variables of the compare. "
              "The verdict columns count the verdicts so far, so a survey that stopped at the "
              "request limit has fewer verdicts than variables. A survey that stopped before "
              "the judge has its stop in the Status column.", "",
+             "Requests and the token columns add up the token logs of prep, the run and the "
+             "judge of each survey, over all starts. A token log has one line for each model "
+             "request. The input tokens include the cached input tokens.", "",
+             "The screen line \"The survey used ... requests\" counts the lines of the token "
+             "logs of prep. For the run and the judge, it counts the requests of eval.json and "
+             "judge.json. A step with no count counts its whole reservation. That is a token log "
+             "of prep that the batch cannot read, or a run or a judge that wrote no record. The "
+             "screen line \"Used ... requests\" counts one start only.", "",
              "| " + " | ".join(heads) + " |",
              "|---|" + "---:|" * (len(heads) - 2) + "---|"]
     for row in rows:
-        lines.append("| " + " | ".join(str(value) for value in row) + " |")
+        lines.append("| " + " | ".join(_cell(value) for value in row) + " |")
     totals = [sum(row[index] for row in rows) for index in range(1, len(heads) - 1)]
-    lines.append("| Total | " + " | ".join(str(value) for value in totals) + " | |")
+    lines.append("| Total | " + " | ".join(_cell(value) for value in totals) + " | |")
+    lines += ["", "## Tokens by step", "",
+              "Each row adds up one step over all the surveys of the batch and all starts.", "",
+              "| Step | " + " | ".join(TOKEN_HEADS) + " |",
+              "|---|" + "---:|" * len(TOKEN_HEADS)]
+    for stage, words in TOKEN_STEPS:
+        step = {key: sum(stage_tokens(entry, stage)[key] for entry in entries.values())
+                for key in TOKEN_FIELDS}
+        lines.append(f"| {words} | " + " | ".join(_cell(step[key]) for key in TOKEN_FIELDS)
+                     + " |")
+    no_usage = sum(stage_tokens(entry, stage)["no_usage"]
+                   for entry in entries.values() for stage, _words in TOKEN_STEPS)
+    if no_usage:
+        lines += ["", f"{_count(no_usage, 'request')} got no usage from the gateway (an "
+                  "error, a Ctrl-C or an answer with no usage block). Each one counts in "
+                  "Requests with 0 tokens."]
+    gaps = sum(token_gaps(entry) for entry in entries.values())
+    if gaps:
+        lines += ["", f"{_count(gaps, 'start')} of a step had a token log whose count of "
+                  "lines differs from the count of requests of the step. The batch printed "
+                  "a flag line for each one, and batch.json keeps each one under token_gaps."]
     _write_text(batch / SUMMARY_FILE, "\n".join(lines) + "\n")
     page = ["# Lessons", "",
             "The lessons for the agents come from a verdict \"team right\" or \"both wrong\". "
