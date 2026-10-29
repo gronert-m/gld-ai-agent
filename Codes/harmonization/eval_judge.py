@@ -1330,7 +1330,12 @@ def run_summary(batch: Path) -> int:
     them up. The table "Tokens by step" gives prep, the run and the judge of
     the whole batch, and each review page gets its token line. Owner,
     2026-10-29: "Can we also calculate the tokens for each request
-    religiously so we have the total tokens"."""
+    religiously so we have the total tokens".
+
+    CHANGED (2026-10-29, prep count): the batch now counts the lines of the
+    token logs of prep as the requests of prep, so the sentence about the
+    screen lines says so. The sentence of the table "Tokens by step" got
+    its verb."""
     folder = batch / "results"
     rows: list[list[Any]] = []
     lessons: dict[str, dict[str, dict[str, list[Any]]]] = {}
@@ -1376,9 +1381,12 @@ def run_summary(batch: Path) -> int:
              "the judge has its stop in the Status column.", "",
              "Requests and the token columns add up the token logs of prep, the run and the "
              "judge of each survey, over all starts. A token log has one line for each model "
-             "request. The input tokens include the cached input tokens. The request limit of "
-             "the batch counts the whole reservation of prep, so the screen line \"Used ... "
-             "requests\" can show more requests.", "",
+             "request. The input tokens include the cached input tokens.", "",
+             "The screen line \"The survey used ... requests\" counts the lines of the token "
+             "logs of prep. For the run and the judge, it counts the requests of eval.json and "
+             "judge.json. A step with no count counts its whole reservation. That is a token log "
+             "of prep that the batch cannot read, or a run or a judge that wrote no record. The "
+             "screen line \"Used ... requests\" counts one start only.", "",
              "| " + " | ".join(heads) + " |",
              "|---|" + "---:|" * (len(heads) - 2) + "---|"]
     for row in rows:
@@ -1386,7 +1394,7 @@ def run_summary(batch: Path) -> int:
     totals = [sum(row[index] for row in rows) for index in range(1, len(heads) - 1)]
     lines.append("| Total | " + " | ".join(_cell(value) for value in totals) + " | |")
     lines += ["", "## Tokens by step", "",
-              "The steps of all the surveys of the batch, over all starts.", "",
+              "Each row adds up one step over all the surveys of the batch and all starts.", "",
               "| Step | " + " | ".join(TOKEN_HEADS) + " |",
               "|---|" + "---:|" * len(TOKEN_HEADS)]
     for stage, words in TOKEN_STEPS:

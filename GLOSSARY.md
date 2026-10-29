@@ -4940,13 +4940,27 @@ cached_input_tokens and usage. The usage is "reported", or "missing" for a
 request that got no usage from the gateway (an error, a Ctrl-C or an answer
 with no usage block), with 0 tokens. The input tokens include the cached
 input tokens. The **evaluation** gives each start of prep, the run and the
-**judge** its own token log, `results/<survey>/tokens/<step>-<UTC
-time>.jsonl` in the **batch folder**, and adds up its lines into batch.json.
-When the lines of a token log differ from the requests that the step
-counted, one flag line says so, and the batch goes on. The token log is
+**judge** its own token log in `results/<survey>/tokens/` of the **batch
+folder**: `prep-<UTC time>.jsonl`, `run-<UTC time>.jsonl` or `judge-<UTC
+time>.jsonl`. It adds up the lines into batch.json, and the lines of prep
+are the requests that prep used (see **reservation**). When the lines of a
+token log of the run or the judge differ from the requests that the step
+counted, one flag line says so, and the batch goes on. A start that ends
+with Ctrl-C gets no such compare. The token log is
 separate from the daily meter of the home folder and from the **request
 log**. Added on 2026-10-29 (owner: "Can we also calculate the tokens for
 each request religiously so we have the total tokens").
+
+**Reservation (of a step).** The most requests that one step of the
+**evaluation** can use for a survey. Prep reserves 90n - 18 for n datasets,
+the run 718 (120 for the doc map and 598 for the agents), and the **judge** 2
+for each agent variable, or 160 before the run lists the variables. A
+survey starts a step only when the reservations of that step and of its
+later steps fit in the requests that are left. After a step, the batch
+counts the requests that the step used: the lines of the **token log** for
+prep, eval.json for the run and judge.json for the judge. A step with no
+such count counts its whole reservation. For prep, one line then says that
+the batch cannot read the token log. Added on 2026-10-29.
 
 **Lessons page.** `lessons.md` in the **batch folder**. It lists the lessons
 for the agents and the notes for the team, by variable, with the surveys of

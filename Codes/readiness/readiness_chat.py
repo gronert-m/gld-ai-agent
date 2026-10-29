@@ -1848,6 +1848,10 @@ def turn_openai(client, model, messages, tools, dispatch, *, control=None,
     CHANGED (2026-10-27, the card agent): ``interim``, when given, gets the
     text of a reply that also holds tool calls, before the calls run. With
     no hook the turn behaves exactly as before.
+
+    CHANGED (2026-10-29, token log): a reply whose choice the turn cannot
+    read (for example a reply with usage and no choice) gets its line in
+    the token log before the error leaves the turn.
     """
     oa_tools = to_openai_tools(tools)
     names = _tool_names(tools)
@@ -1872,25 +1876,35 @@ def turn_openai(client, model, messages, tools, dispatch, *, control=None,
                 lambda spent: _create_completion(
                     client, kwargs, control, observer, names, retries, spent),
                 exc, retries, control)
-        choice = resp.choices[0]
-        msg = choice.message
-        # The reply goes into the history before anything else runs, so an
-        # exception after this append leaves tool calls the repair can see.
-        messages.append(
-            {
-                # "or \"\"": the gateway's content filter can return content
-                # null with no tool calls, and a replayed null-content
-                # assistant message is rejected by the protocol on every
-                # later request.
-                "role": "assistant",
-                "content": msg.content or "",
-                **(
-                    {"tool_calls": [tc.model_dump() for tc in msg.tool_calls]}
-                    if msg.tool_calls
-                    else {}
-                ),
-            }
-        )
+        # CHANGED (2026-10-29, token log): a reply that the turn cannot read,
+        # such as a reply with usage and no choice, counts once (_tally)
+        # before its error leaves the turn. Before, it got no line in the
+        # token log. A reply that the turn reads counts once below, after it
+        # is in the history, as before.
+        try:
+            choice = resp.choices[0]
+            msg = choice.message
+            # The reply goes into the history before anything else runs, so
+            # an exception after this append leaves tool calls the repair can
+            # see.
+            messages.append(
+                {
+                    # "or \"\"": the gateway's content filter can return
+                    # content null with no tool calls, and a replayed
+                    # null-content assistant message is rejected by the
+                    # protocol on every later request.
+                    "role": "assistant",
+                    "content": msg.content or "",
+                    **(
+                        {"tool_calls": [tc.model_dump() for tc in msg.tool_calls]}
+                        if msg.tool_calls
+                        else {}
+                    ),
+                }
+            )
+        except BaseException:
+            _tally(getattr(resp, "usage", None))
+            raise
         usage = getattr(resp, "usage", None)
         _tally(usage)
         if control is not None:

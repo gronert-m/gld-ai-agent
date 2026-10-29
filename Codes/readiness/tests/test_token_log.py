@@ -227,6 +227,64 @@ class TheTallyTests(_Folder):
                     turn()
                 self.assertEqual(["missing"], [item["usage"] for item in lines_of(self.log)])
 
+    def test_a_chat_reply_with_usage_and_no_choice_gets_its_line(self):
+        """Added (2026-10-29, token log). The chat transport counts a reply
+        that has no choice before the error leaves the turn."""
+        for usage, expected in (
+                (NS(prompt_tokens=5000, completion_tokens=10,
+                    prompt_tokens_details=NS(cached_tokens=1200)),
+                 [(5000, 10, 1200, "reported")]),
+                (None, [(0, 0, 0, "missing")])):
+            with self.subTest(usage=usage is not None), self.logged():
+                self.log.unlink(missing_ok=True)
+                before = dict(rc.SESSION_USAGE)
+                client = NS(chat=NS(completions=NS(
+                    create=lambda usage=usage, **_kwargs: NS(choices=[], usage=usage))))
+                # The turn stops on the reply as before.
+                with self.assertRaises(IndexError):
+                    rc.turn_openai(client, "m", [{"role": "user", "content": "begin"}],
+                                   [], lambda *a: "")
+                # (C) One line for the reply, and only one.
+                self.assertEqual(expected,
+                                 [(item["input_tokens"], item["output_tokens"],
+                                   item["cached_input_tokens"], item["usage"])
+                                  for item in lines_of(self.log)])
+                self.assertEqual(before["requests"] + (usage is not None),
+                                 rc.SESSION_USAGE["requests"])
+
+    def test_each_request_of_a_chat_turn_gets_one_line(self):
+        """Added (2026-10-29, token log). (W) A chat reply that the turn reads
+        counts once, after it is in the history."""
+        calls = []
+
+        def create(**kwargs):
+            calls.append(kwargs)
+            usage = NS(prompt_tokens=100 * len(calls), completion_tokens=5,
+                       prompt_tokens_details=NS(cached_tokens=60))
+            if len(calls) == 1:
+                dumped = {"id": "c1", "type": "function",
+                          "function": {"name": "list_problems", "arguments": "{}"}}
+                call = NS(id="c1", type="function",
+                          function=NS(name="list_problems", arguments="{}"),
+                          model_dump=lambda: dumped)
+                return NS(choices=[NS(message=NS(content=None, tool_calls=[call]),
+                                      finish_reason="tool_calls")], usage=usage)
+            return NS(choices=[NS(message=NS(content="done", tool_calls=None),
+                                  finish_reason="stop")], usage=usage)
+
+        tools = [{"name": "list_problems", "description": "d",
+                  "input_schema": {"type": "object", "properties": {}}}]
+        messages = [{"role": "user", "content": "begin"}]
+        with self.logged():
+            reply = rc.turn_openai(NS(chat=NS(completions=NS(create=create))), "m",
+                                   messages, tools, lambda name, args: "none")
+        self.assertEqual("done", reply)
+        self.assertEqual([(100, 60), (200, 60)],
+                         [(item["input_tokens"], item["cached_input_tokens"])
+                          for item in lines_of(self.log)])
+        self.assertEqual(["user", "assistant", "tool", "assistant"],
+                         [message["role"] for message in messages])
+
     def test_a_ctrl_c_during_a_request_gets_a_missing_line(self):
         def stopped(*_args, **_kwargs):
             raise KeyboardInterrupt

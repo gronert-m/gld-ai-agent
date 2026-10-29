@@ -565,8 +565,10 @@ class TheEvaluationEndToEndTests(unittest.TestCase):
         results = case.folder / "results" / SURVEY
         total = evaluation_batch.no_tokens()
         lines_of = {}
-        for stage in ("prep", "propose", "judge"):
-            files = sorted((results / "tokens").glob(f"{stage}-*.jsonl"))
+        # CHANGED (2026-10-29, prep count): the token log of the run starts
+        # with "run", the word of the pages, and no longer with "propose".
+        for stage, word in (("prep", "prep"), ("propose", "run"), ("judge", "judge")):
+            files = sorted((results / "tokens").glob(f"{word}-*.jsonl"))
             found = [json.loads(line) for path in files
                      for line in path.read_text(encoding="utf-8").splitlines()]
             lines_of[stage] = found
@@ -609,6 +611,14 @@ class TheEvaluationEndToEndTests(unittest.TestCase):
                             and line.endswith(f", {words['input']} input tokens and "
                                               f"{words['output']} output tokens.")
                             for line in self.lines), self.text())
+        # Added (2026-10-29, prep count): prep counts the lines of its token
+        # log, so the survey line, the used line, batch.json and summary.md
+        # give the same count of requests.
+        self.assertEqual(len(lines_of["prep"]), entry["stages"]["prep"]["used"])
+        self.assertIn(f"{SURVEY}: judged. The survey used {total['requests']} requests, "
+                      f"{words['input']} input tokens and {words['output']} output tokens.",
+                      self.lines)
+        self.assertIn(f"Used {total['requests']} of 100000 requests.", self.lines)
         page = (case.folder / "summary.md").read_text(encoding="utf-8")
         self.assertIn(f"| {total['requests']:,} | {words['input']} | {words['cached']} | "
                       f"{words['output']} | |", page)
