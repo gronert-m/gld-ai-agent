@@ -597,20 +597,30 @@ class TheRebuildQuestionTests(PausedRunCase):
         self.first_run()
         add_extra(self.survey)
         script = rf.RunScript()
-        answers = ["yes"] * len(schema_catalog.AGENTS)
-        ask, lines, _held = self.answers(*answers)
+        # CHANGED (2026-10-28, the resume question): one yes covers every
+        # stale agent of the run, so the run asks once. The test gave one
+        # yes for each agent ("yes" times 9), and the question came for each
+        # stale agent.
+        ask, lines, _held = self.answers("yes")
         code = survey_run.run(
             self.survey, say=lines.append, ask=ask, runner_factory=script.factory,
             start=run_start.StartCheck(rebuild=frozenset(), scan=resume_scan.scan(
                 self.survey)))
         text = "\n".join(lines)
+        flat = " ".join(text.split())
         self.assertIn(code, (0, 2), text)
-        self.assertIn(section_run.MIDRUN_FLAG.format(code="SUR", cause=NEW_EXTRA),
-                      " ".join(text.split()))
+        self.assertIn(section_run.MIDRUN_FLAG.format(code="SUR", cause=NEW_EXTRA), flat)
         self.assertNotIn("FAIL", text)
         # The saved SUR find and fills are kept, so no SUR find runs again.
         self.assertNotIn("SUR", script.sections("section_find_task"))
         self.assertIn("SUR: ", text)
+        # (C) The question comes once. (W) DEM, the next stale agent, keeps
+        # its saved work with the dim line of the yes and no find.
+        self.assertEqual(1, text.count(run_start.REBUILD_PROMPT), text)
+        self.assertIn(section_run.MIDRUN_FLAG.format(code="DEM", cause=NEW_EXTRA), flat)
+        self.assertIn(section_run.MIDRUN_COVERED.format(code="DEM"), flat)
+        self.assertNotIn("DEM", script.sections("section_find_task"))
+        self.assertEqual([], script.sections("section_find_task"))
 
     def test_fresh_during_the_run_rebuilds_the_agent(self) -> None:
         """Added (2026-10-27, check audit). The answer fresh rebuilds the

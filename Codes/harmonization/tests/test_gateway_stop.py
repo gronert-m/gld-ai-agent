@@ -32,6 +32,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
 
 import geo_fixtures as geo  # noqa: E402
 import progress  # noqa: E402
+import proposal_review as review  # noqa: E402
 import proposal_transport  # noqa: E402
 import run_fixtures as rf  # noqa: E402
 import section_run  # noqa: E402
@@ -419,6 +420,73 @@ class TheReceiptRuleTests(unittest.TestCase):
         self.assertEqual(1, code, text)
         self.assertIn("The GEO run stopped safely before review was completed.", text)
         self.assertNotIn("stopped: the gateway", text)
+
+    def test_the_last_group_of_the_section_command_flags_and_goes_on(self) -> None:
+        """Added (2026-10-28, the section run). The section command runs with
+        its prerequisites (harmonize.py). The error of its last group ended
+        the run with the FAIL line and "stopped safely", and its open
+        variables got no card. Now it flags and goes on, as an error of an
+        agent of the whole run does."""
+        def no_attempt(*_args, **_kwargs):
+            raise RuntimeError("an invented local fault")
+
+        lines: list[str] = []
+        code = section_run.run(self.survey, section="GEO", say=lines.append,
+                               ask=lambda prompt: lines.append(prompt),
+                               runner_factory=geo_run.Script().factory,
+                               with_prerequisites=True, fill=no_attempt)
+        text = "\n".join(lines)
+        flat = " ".join(text.split())
+        # (C) The FAIL line, then the dim line of the open variables with no
+        # "next agent", because GEO is the last group. No stop line.
+        self.assertEqual(0, code, text)
+        self.assertIn("FAIL", text)
+        self.assertNotIn("stopped safely", text)
+        self.assertIn(f"The GEO agent stopped. {len(geo_run.GEO)} open variables got an "
+                      "unresolved card, and the run goes on.", flat)
+        self.assertNotIn("next agent", flat)
+        # (W) Each GEO variable has an unresolved card fill_failed, with no
+        # decision yet, and the end line counts it as open.
+        for variable in geo_run.GEO:
+            pointer = json.loads((self.work / "variables" / variable / "current.json")
+                                 .read_text(encoding="utf-8"))
+            attempt = self.work / pointer["attempt_ref"]
+            task = json.loads((attempt / "task.json").read_text(encoding="utf-8"))
+            self.assertEqual("fill_failed", task.get("origin"), task)
+            self.assertEqual("open", review.outcome(attempt))
+        self.assertIn(f"GEO: 0 approved, 0 skipped, 0 unresolved, {len(geo_run.GEO)} open",
+                      flat)
+        # (W) An error inside the fill session, which saved its failed
+        # receipts, gives the line of the kept attempts, and the run goes on.
+        geo_run.SectionRunTests.setUp(self)
+        script = geo_run.Script()
+
+        def fill(opening):
+            raise RuntimeError("an invented local fault")
+
+        script.fill = fill
+        lines = []
+        code = section_run.run(self.survey, section="GEO", say=lines.append,
+                               ask=lambda prompt: None,
+                               runner_factory=script.factory, with_prerequisites=True)
+        flat = " ".join(" ".join(lines).split())
+        self.assertEqual(0, code, flat)
+        self.assertIn("The GEO agent stopped. Its variables keep their cards, and the run "
+                      "goes on.", flat)
+        # (W) A gateway error still stops the command with its own line.
+        geo_run.SectionRunTests.setUp(self)
+        script = geo_run.Script()
+
+        def gateway(opening):
+            raise GatewayError(503)
+
+        script.fill = gateway
+        lines = []
+        code = section_run.run(self.survey, section="GEO", say=lines.append,
+                               ask=lambda prompt: None,
+                               runner_factory=script.factory, with_prerequisites=True)
+        self.assertEqual(1, code, "\n".join(lines))
+        self.assertNotIn("unresolved card, and the run goes on", " ".join(lines))
 
     def test_a_legacy_gateway_receipt_repeats_the_fill(self) -> None:
         code, _lines = self.failing(RuntimeError("an invented local fault"))

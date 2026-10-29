@@ -102,10 +102,12 @@ ROWS = sum(group[0] for group in GROUPS)
 URBAN = [1] * 300 + [2] * 75 + [3] * 5 + [9] * 40
 
 
-def columns() -> dict:
+def columns(groups=GROUPS) -> dict:
+    """The invented columns of ``groups`` (Added 2026-10-28: the groups are
+    an argument, so a case can plant other groups of 420 people)."""
     found = {name: [] for name in ("q_work", "q_search", "q_avail", "q_wait",
                                    "nso_status", "age", "weight")}
-    for people, work, search, avail, wait, nso, age, weight in GROUPS:
+    for people, work, search, avail, wait, nso, age, weight in groups:
         for name, value in (("q_work", work), ("q_search", search), ("q_avail", avail),
                             ("q_wait", wait), ("nso_status", nso), ("age", age),
                             ("weight", weight)):
@@ -118,9 +120,11 @@ class BigBuilder(rf.payload_fixtures.PayloadBuilderTests):
     the tests of its parent, which this module does not run again."""
 
     __test__ = False
+    # The invented groups of the frame (BigRunCase.GROUPS sets them).
+    groups = GROUPS
 
     def frame(self, *, duplicate_key: bool = False) -> pd.DataFrame:
-        held = columns()
+        held = columns(self.groups)
         return pd.DataFrame({
             "hhid": [index // 2 + 1 for index in range(ROWS)],
             "pid": [index % 2 + 1 for index in range(ROWS)],
@@ -322,19 +326,29 @@ class BigRunCase(rf.RunCase):
     ILOSTAT cache and the run context of the benchmarks."""
 
     POPULATION = 400_000
+    GROUPS = GROUPS
+
+    def cache(self) -> dict:
+        """The invented ILOSTAT cache of the case."""
+        return ilostat_cache(population=self.POPULATION)
 
     def setUp(self):
         self.case = BigBuilder(methodName="test_builds_stable_complete_relative_payload")
         self.case.setUp()
         self.addCleanup(self.case.doCleanups)
-        self.case.plant(extra_columns=EXTRA, extra_labels=EXTRA_LABELS,
+        # Added (2026-10-28): a case can plant other groups of 420 people.
+        self.case.groups = self.GROUPS
+        held = columns(self.GROUPS)
+        extra = {**EXTRA, **{name: held[name] for name in
+                             ("q_search", "q_avail", "q_wait", "nso_status")}}
+        self.case.plant(extra_columns=extra, extra_labels=EXTRA_LABELS,
                         extra_value_labels=EXTRA_VALUE_LABELS)
         self.survey = self.case.survey.resolve()
         self.work = (self.survey / rf.payload_fixtures.HARMONIZED / "Work"
                      / "harmonization")
         self.work.mkdir(parents=True, exist_ok=True)
         (self.work / benchmarks.CACHE_NAME).write_text(
-            json.dumps(ilostat_cache(population=self.POPULATION)), encoding="utf-8")
+            json.dumps(self.cache()), encoding="utf-8")
         bt.clear()
         self.addCleanup(bt.clear)
         bt.register(bt.RunContext(survey=self.survey, folder=self.work, country="TST",
@@ -451,20 +465,30 @@ class TheValidInclusionTests(BigRunCase):
         # (W) NOTES: the flag with the verdict, the kind of cause, the
         # change, before and after, and the total check.
         notes = self.notes("lstatus")
-        self.assertEqual("second look changed this card: aligned with ILOSTAT", notes[0])
+        # CHANGED (2026-10-28, second look follow-up): the words of the card
+        # lines are plain now (owner: "Avoid ai sounding comments or prose.").
+        # It asserted "second look changed this card: aligned with ILOSTAT".
+        self.assertEqual(review.SECOND_LOOK_CHANGE + ": " + sl.VERDICT_ALIGNED, notes[0])
+        self.assertEqual("changed on a second look: now matches ILOSTAT", notes[0])
         self.assertIsInstance(review.second_look_lines(attempt)[0], review.FlagNote)
-        self.assertTrue(any(note.startswith("cause: a valid inclusion that the second "
-                                            "look added") for note in notes))
+        # It asserted "cause: a valid inclusion that the second look added".
+        self.assertTrue(any(note.startswith("cause: " + review.SECOND_LOOK_CAUSES[
+            sl.VALID_INCLUSION]) for note in notes))
         self.assertTrue(any(note.startswith("change: Route 3 gives 2") for note in notes))
-        self.assertTrue(any(note.startswith("total: our people aged 15 and older")
-                            and "equal" in note for note in notes))
+        # It asserted a line that starts "total: our people aged 15 and older"
+        # and holds "equal". Code hides our count here, because another count
+        # of the drafts differs from it by fewer than 30 people.
+        self.assertIn("total: ours and ILOSTAT 2024 are equal within 0.1% for the people "
+                      "aged 15 and older", notes)
         found = next(note for note in notes if note.startswith("found: "))
-        self.assertIn("unemployment rate is 16.7, and ILOSTAT 2024 gives 33.3", found)
+        # It asserted "unemployment rate is 16.7, and ILOSTAT 2024 gives 33.3".
+        self.assertIn("unemployment rate is 16.7 against 33.3 in ILOSTAT 2024, a gap of "
+                      "-16.7 points (limit 0.3).", found)
         # (W) The new route cites a question and a data fact, so no flag.
         self.assertFalse(any(review.SECOND_LOOK_UNCITED in note for note in notes))
         # (W) The card shows the NOTES lines, first in the block.
         card = text[text.index("Labour (LS) 2/3"):]
-        self.assertIn("second look changed this card: aligned with ILOSTAT", card)
+        self.assertIn("changed on a second look: now matches ILOSTAT", card)
         # (W) The COMPARE block of the card shows the column "before".
         self.assertIn(sc.BEFORE_LINE, card[:card.index("[a] approve")])
         # (W) One card-log event for each flagged variable, here lstatus.
@@ -570,10 +594,16 @@ class TheDefinitionTests(BigRunCase):
         # (W) The card has the flag of the keep, with the cause.
         notes = review.second_look_lines(attempt)
         self.assertIsInstance(notes[0], review.FlagNote)
-        self.assertTrue(str(notes[0]).startswith("second look kept this card: ILOSTAT counts"))
-        self.assertIn("(real difference)", str(notes[0]))
-        self.assertTrue(any(str(item).startswith("cause: an assumption or a definition of "
-                                                 "ILOSTAT") for item in notes))
+        # CHANGED (2026-10-28, second look follow-up): the words of the card
+        # lines are plain now (owner: "Avoid ai sounding comments or prose.").
+        # It asserted "second look kept this card: ILOSTAT counts" and
+        # "(real difference)".
+        self.assertTrue(str(notes[0]).startswith("kept on a second look: ILOSTAT counts"))
+        self.assertIn(f"({sl.VERDICT_REAL})", str(notes[0]))
+        # It asserted "cause: an assumption or a definition of ILOSTAT". The
+        # keep has an ILOSTAT gap and a do-file note, so the line says both.
+        self.assertIn("cause: a definition or an assumption of ILOSTAT that our coding "
+                      "does not use. The do-file notes it", [str(item) for item in notes])
         # (W) The card shows the note as a "limit" line.
         self.assertIn("limit " + note, flat(text))
         self.assertEqual("kept", self.record("lstatus")["outcome"])
@@ -615,8 +645,10 @@ class TheTotalTests(BigRunCase):
         self.assertIsInstance(notes[0], review.FlagNote)
         total = next(item for item in notes if str(item).startswith("total: "))
         self.assertIsInstance(total, review.FlagNote)
-        self.assertIn("differ from the ILOSTAT population aged 15 and older of 2024",
-                      str(total))
+        # CHANGED (2026-10-28, second look follow-up): plain words. It asserted
+        # "differ from the ILOSTAT population aged 15 and older of 2024".
+        self.assertIn("ours and ILOSTAT 2024 differ by more than 0.1% for the people aged "
+                      "15 and older", str(total))
 
 
 class TheImpliedAnswerTests(BigRunCase):
@@ -651,8 +683,13 @@ class TheImpliedAnswerTests(BigRunCase):
         self.assertTrue(any(line.startswith("* Note: Coded from the skip pattern")
                             for line in adapter._note_lines(proposal)))
         notes = self.notes("lstatus")
-        self.assertTrue(notes[0].startswith("second look changed this card"))
-        self.assertTrue(any(note.startswith("cause: an answer that the survey implies")
+        # CHANGED (2026-10-28, second look follow-up): the words of the card
+        # lines are plain now (owner: "Avoid ai sounding comments or prose.").
+        # It asserted "second look changed this card" and "cause: an answer
+        # that the survey implies".
+        self.assertTrue(notes[0].startswith(review.SECOND_LOOK_CHANGE))
+        self.assertTrue(any(note.startswith("cause: " + review.SECOND_LOOK_CAUSES[
+            sl.IMPLIED_ANSWER])
                             for note in notes))
         self.assertIn("limit " + issue, flat(text))
 
@@ -665,6 +702,152 @@ class TheImpliedAnswerTests(BigRunCase):
         self.assertEqual(proposal["limitations"], found["limitations"])
         bare = sl.with_implied_note(looked_lstatus("doc"), lsf.lstatus_proposal("doc"), None)
         self.assertEqual(1, len(bare["limitations"]))
+
+    def test_a_repaired_implied_answer_keeps_the_note(self):
+        """Added (2026-10-28, second look follow-up). The implied-answer submit
+        is refused, and its repair replaces the limitations. The note of the
+        implied value was lost, because only the submit added it."""
+        script = LookScript()
+
+        def look(opening):
+            if "lstatus" not in [item["variable"]
+                                 for item in opening["second_look"]["variables"]]:
+                yield others(opening, None)
+                return
+            good = looked_lstatus(document_of(opening))
+            broken = copy.deepcopy(good)
+            broken["construction"]["routes"] = "every route"
+            yield [submit("lstatus", broken,
+                          reason_for_change="Route 3 gives 2 to the people that Q2 skips "
+                                            "when Q4 = 1 (page 1).",
+                          cause="The search question skips the people who wait to start "
+                                "a job, so the survey assumes their search",
+                          cause_kind=sl.IMPLIED_ANSWER)]
+            record = next(item for item in reversed(script.sessions)
+                          if item.get("kind") == sl.LOOK_TASK)
+            base = record["replies"][-1]["base_revision"]
+            yield [(sl.REPAIR_TOOL, {"variable": "lstatus", "base_revision": base, "patch": [
+                       {"op": "replace", "path": "/construction/routes",
+                        "value": good["construction"]["routes"]},
+                       {"op": "replace", "path": "/limitations", "value": []}]}),
+                   *others(opening, "lstatus")]
+
+        script.look_with = look
+        code, lines, held = self.run_all(script)
+        text = "\n".join(lines)
+        self.assertEqual((0, []), (code, held), text)
+        look_session = next(item for item in script.sessions_of(sl.LOOK_TASK)
+                            if item["section"] == "LS")
+        statuses = [reply.get("status") for reply in look_session["replies"]]
+        self.assertNotEqual("accepted", statuses[0])
+        self.assertEqual("accepted", statuses[1])
+        attempt = self.current("lstatus")
+        self.assertEqual(sl.LOOK_AGENT, json.loads(
+            (attempt / "task.json").read_text(encoding="utf-8"))["agent"])
+        # (C) The repaired proposal holds the note of the implied value once,
+        # and the do-file writes it.
+        proposal = review._accepted_proposal(attempt)
+        issues = [item["issue"] for item in proposal["limitations"]]
+        self.assertEqual(1, sum(issue.startswith("Coded from the skip pattern") for issue
+                                in issues), issues)
+        self.assertTrue(any(line.startswith("* Note: Coded from the skip pattern")
+                            for line in adapter._note_lines(proposal)))
+        self.assertEqual(sl.IMPLIED_ANSWER, self.record("lstatus")["cause_kind"])
+
+
+# Added (2026-10-28, second look follow-up): the owner's example of
+# 2026-10-28, "an unemployment rate of 20% where ILOSTAT gives 4%", with the
+# same total of the people aged 15 and older. The groups and the counts are
+# invented: 200 employed, 50 who searched and are available, 150 outside the
+# labor force and 20 children, so the fill gives 50,000 of 250,000 (20.0%).
+HIGH_GROUPS = (
+    (200, 1, NAN, NAN, NAN, 1.0, 30, 1000.0),   # employed
+    (50, 2, 1.0, 1.0, NAN, 2.0, 30, 1000.0),    # searched and available
+    (150, 2, 2.0, 2.0, 2.0, 3.0, 30, 1000.0),   # outside the labor force
+    (20, NAN, NAN, NAN, NAN, NAN, 8, 500.0),    # children, outside the scope
+)
+
+
+class TheHighUnemploymentTests(BigRunCase):
+    """Case h: our unemployment far above ILOSTAT of the same year (20% against
+    4%), with equal totals. The second look records the recreation and the
+    cause."""
+
+    GROUPS = HIGH_GROUPS
+
+    def cache(self) -> dict:
+        # ILOSTAT 2024: 240,000 employed and 10,000 unemployed of a labor
+        # force of 250,000 (4.0%), and 400,000 people aged 15 and older.
+        return tdr.lstatus_cache(2024, employed=240_000, unemployed=10_000,
+                                 labor_force=250_000, population=400_000)
+
+    def test_a_rate_far_above_ilostat_reaches_the_second_look_with_its_cause(self):
+        self.assertEqual(ROWS, sum(group[0] for group in HIGH_GROUPS))
+        script = LookScript()
+        seen = []
+        reason = ("ILOSTAT counts a person with one hour of paid work in the week as "
+                  "employed. The survey asks the main activity only, so such a person "
+                  "answers no work.")
+        recreated = ("20.0% unemployed: Q2 = 1 and Q3 = 1 among the labor force aged 15 "
+                     "and older. No question asks about one hour of work.")
+
+        def look(opening):
+            seen.append(opening)
+            if "lstatus" not in [item["variable"]
+                                 for item in opening["second_look"]["variables"]]:
+                return [others(opening, None)]
+            return [[(sl.KEEP_TOOL, {"variable": "lstatus", "reason": reason,
+                                     "cause_kind": sl.DEFINITION, "recreated": recreated}),
+                     *others(opening, "lstatus")]]
+
+        script.look_with = look
+        code, lines, held = self.run_all(script)
+        text = "\n".join(lines)
+        self.assertEqual((0, []), (code, held), text)
+        # (C) The gap of 16 points starts the second look of LS, and the
+        # totals are equal (step 1).
+        entry = next(item for opening in seen for item in opening["second_look"]["variables"]
+                     if item["variable"] == "lstatus")
+        gap = next(item for item in entry["triggers"] if item["kind"] == dr.ILOSTAT_GAP)
+        rate = next(row for row in gap["rows"] if row["key"] == "unemployment_rate")
+        self.assertEqual((20.0, 4.0, 16.0, 0.3), (rate["ours"], rate["ilostat"],
+                                                  rate["gap"], rate["limit"]))
+        self.assertEqual(["equal"], [check["status"] for check in gap["totals"]])
+        self.assertIn("LS second look on lstatus", text)
+        self.assertIn("LS second look: 0 changed, 1 kept", text)
+        # (W) The record holds the cause, the reason and the recreation.
+        record = self.record("lstatus")
+        self.assertEqual(("kept", sl.DEFINITION, reason, recreated),
+                         (record["outcome"], record["cause_kind"], record["reason"],
+                          record[sl.RECREATED]))
+        # (W) The card: the flag of the keep, the gap, the recreated figure,
+        # and the cause with the note.
+        notes = [str(note) for note in self.notes("lstatus")]
+        self.assertTrue(notes[0].startswith("kept on a second look: ILOSTAT counts"), notes)
+        self.assertIn(f"({sl.VERDICT_REAL})", notes[0])
+        found = next(note for note in notes if note.startswith("found: "))
+        self.assertIn("unemployment rate is 20.0 against 4.0 in ILOSTAT 2024, a gap of "
+                      "+16.0 points (limit 0.3).", found)
+        self.assertIn("recreated: " + recreated, notes)
+        self.assertIn("cause: " + review.SECOND_LOOK_DEFINITION[(True, True)], notes)
+        self.assertLess(notes.index("recreated: " + recreated),
+                        next(index for index, note in enumerate(notes)
+                             if note.startswith("cause: ")))
+        # (W) The coding stays, and the do-file gets the note of the
+        # definition.
+        attempt = self.current("lstatus")
+        proposal = review._accepted_proposal(attempt)
+        fill = review._accepted_proposal(attempt.parent / record["fill_attempt"])
+        self.assertEqual(fill["construction"], proposal["construction"])
+        self.assertTrue(any("ILOSTAT figure for 2024" in line
+                            for line in adapter._note_lines(proposal)))
+        # (W) The card log has the cause.
+        events = [event for event in self.events() if event["variable"] == "lstatus"]
+        self.assertEqual([("kept", sl.DEFINITION)],
+                         [(event["payload"]["outcome"], event["payload"]["cause_kind"])
+                          for event in events])
+        # (W) No respondent value leaves the data.
+        self.assertNotIn(SENTINEL, self.everything(script, lines))
 
 
 # ---------------------------------------------------------------------------
@@ -781,14 +964,17 @@ class TheSessionTests(BigRunCase):
                                           for item in script.sessions_of(sl.LENS_TASK)])
         self.assertEqual(["SUR"], [item["section"]
                                    for item in script.sessions_of(sl.LOOK_TASK)])
-        self.assertEqual(2, text.count("user lens: no answer. The run goes on."))
+        # CHANGED (2026-10-28, second look follow-up): plain words. It counted
+        # "user lens: no answer. The run goes on.".
+        self.assertEqual(2, text.count(" user lens gave no answer. The run goes on."))
         self.assertEqual(1, text.count(sl.LOOK_FAULT.format(agent="SUR", error="KeyError")))
         self.assertEqual(1, text.count(sl.RUN_STOP.format(reason=sl.STOP_NO_ANSWER)))
         # (W) A card of the second look that stopped has one dim line.
         notes = review.second_look_lines(self.current("weight_q"))
         self.assertEqual(1, len(notes))
         self.assertIsInstance(notes[0], review.DimNote)
-        self.assertIn("it stopped with an error (KeyError)", notes[0])
+        # It asserted "it stopped with an error (KeyError)".
+        self.assertIn("it stopped on an error (KeyError)", notes[0])
 
     def test_a_look_that_answers_resets_the_count(self):
         # The other direction: the lens gives no answer after every fill,
@@ -863,8 +1049,62 @@ class TheSessionTests(BigRunCase):
             (attempt / "task.json").read_text(encoding="utf-8"))["agent"])
         self.assertEqual("LFS", review._accepted_proposal(attempt)["construction"]["value"])
         notes = [str(note) for note in review.second_look_lines(attempt)]
-        self.assertEqual("second look changed this card", notes[0])
+        # CHANGED (2026-10-28, second look follow-up): plain words. It asserted
+        # "second look changed this card".
+        self.assertEqual(review.SECOND_LOOK_CHANGE, notes[0])
         self.assertFalse(any(review.SECOND_LOOK_UNCITED in note for note in notes))
+
+    def test_a_submit_after_a_keep_is_refused_and_the_keep_stays(self):
+        """Added (2026-10-28, second look follow-up). The fill's slot did not
+        read the keep, so a submit after keep_proposal was accepted and the
+        keep reason was lost."""
+        script = LookScript()
+        # minlaborage stays open to the last call, so the session does not
+        # stop before the calls of the test.
+        script.flags = {"LS": [{"variable": "icls_v",
+                                "reason": "The ICLS version does not fit the survey year."},
+                               {"variable": "minlaborage",
+                                "reason": "The invented minimum age looks high."}]}
+        reason = "The invented rate fits the invented labor module."
+
+        def look(opening):
+            names = [item["variable"] for item in opening["second_look"]["variables"]]
+            if "lstatus" not in names:
+                return [others(opening, None)]
+            fill_icls = next(item["fill_proposal"] for item
+                             in opening["second_look"]["variables"]
+                             if item["variable"] == "icls_v")
+            return [[keep("lstatus", sl.TRUE_RESULT, reason),
+                     submit("lstatus", looked_lstatus(document_of(opening)),
+                            reason_for_change="Route 3 gives 2 to Q4 = 1 (page 1).",
+                            cause="The fill missed Q4.", cause_kind=sl.VALID_INCLUSION),
+                     submit("icls_v", fill_icls,
+                            reason_for_change="The invented manual names this version.",
+                            cause="The fill gave no reason.", cause_kind=sl.OTHER_FAULT),
+                     keep("icls_v", sl.TRUE_RESULT, "A keep after the submit."),
+                     *[call for call in others(opening, "lstatus")
+                       if call[1]["variable"] != "icls_v"]]]
+
+        script.look_with = look
+        code, lines, held = self.run_all(script)
+        self.assertEqual((0, []), (code, held), "\n".join(lines))
+        look_session = next(item for item in script.sessions_of(sl.LOOK_TASK)
+                            if item["section"] == "LS")
+        replies = look_session["replies"]
+        # (C) The submit after the keep gets the refusal of a closed
+        # variable, and the keep and its reason stay.
+        self.assertEqual({"status": "kept", "variable": "lstatus"}, replies[0])
+        self.assertEqual({"status": "refused", "reason": sl.ALREADY_CLOSED}, replies[1])
+        record = self.record("lstatus")
+        self.assertEqual(("kept", reason), (record["outcome"], record["reason"]))
+        self.assertNotEqual(sl.LOOK_AGENT, json.loads(
+            (self.current("lstatus") / "task.json").read_text(encoding="utf-8")).get("agent"))
+        # (W) The other direction: a submit with no keep before it is
+        # accepted, and a keep after it gets the same refusal.
+        self.assertEqual("accepted", replies[2]["status"])
+        self.assertEqual({"status": "refused", "reason": sl.ALREADY_CLOSED}, replies[3])
+        self.assertEqual("changed", self.record("icls_v")["outcome"])
+        self.assertEqual({"status": "kept", "variable": "minlaborage"}, replies[4])
 
     def test_a_lens_repairs_a_bad_answer_in_its_second_request(self):
         script = LookScript()
@@ -942,16 +1182,20 @@ class TheGateTests(unittest.TestCase):
             return {"ilostat": {"gaps": [{"kind": "rate", "key": "unemployment_rate",
                                           "gap": gap} for gap in gaps]}}
 
-        self.assertEqual("aligned with ILOSTAT",
+        # CHANGED (2026-10-28, second look follow-up): the verdicts are plain
+        # words (sl.VERDICT_*). They were "aligned with ILOSTAT", "narrowed the
+        # gap", "the gap stays", "real difference" and "not fixable".
+        self.assertEqual("now matches ILOSTAT", sl.VERDICT_ALIGNED)
+        self.assertEqual(sl.VERDICT_ALIGNED,
                          sl.verdict(trigger, after(), outcome=sl.CHANGED, cause_kind=None))
-        self.assertEqual("narrowed the gap",
+        self.assertEqual(sl.VERDICT_NARROWED,
                          sl.verdict(trigger, after(-3.0), outcome=sl.CHANGED, cause_kind=None))
-        self.assertEqual("the gap stays",
+        self.assertEqual(sl.VERDICT_STAYS,
                          sl.verdict(trigger, after(-20.0), outcome=sl.CHANGED,
                                     cause_kind=None))
-        self.assertEqual("real difference",
+        self.assertEqual(sl.VERDICT_REAL,
                          sl.verdict(trigger, None, outcome=sl.KEPT, cause_kind=sl.DEFINITION))
-        self.assertEqual("not fixable",
+        self.assertEqual(sl.VERDICT_NO_FIX,
                          sl.verdict(trigger, None, outcome=sl.KEPT, cause_kind=sl.NO_FIX))
         self.assertIsNone(sl.verdict([{"kind": sl.LENS, "reason": "x"}], after(),
                                      outcome=sl.CHANGED, cause_kind=None))
@@ -960,10 +1204,12 @@ class TheGateTests(unittest.TestCase):
         equal = {"year": 2024, "status": "equal", "ours": 400_000, "ilostat": 400_000}
         hidden = {"year": 2024, "status": "equal", "ours": None, "ilostat": 400_000,
                   "hidden": True}
-        self.assertIn("(400,000)", sl.total_words(equal))
+        # CHANGED (2026-10-28, second look follow-up): plain words. It asserted
+        # "(400,000)" and "weights or the age universe".
+        self.assertIn("400,000 people aged 15 and older in ours", sl.total_words(equal))
         self.assertNotIn("400,000", sl.total_words(hidden))
         different = {"year": 2024, "status": "different", "ours": None, "ilostat": 5}
-        self.assertIn("weights or the age universe", sl.total_words(different))
+        self.assertIn("weights or the ages may explain the gap", sl.total_words(different))
 
     def test_the_codes_to_missing_name_listed_codes_only(self):
         proposal = {"construction": {"strategy": "recode_or_standardize",
@@ -1024,20 +1270,37 @@ class TheNotesTests(unittest.TestCase):
                            "found": ["The share looks low."], "triggers": []})
         notes = review.second_look_lines(root)
         self.assertNotIsInstance(notes[0], review.FlagNote)
-        self.assertEqual("second look kept this card: The share fits the census of the "
+        # CHANGED (2026-10-28, second look follow-up): the words of the card
+        # lines are plain now (owner: "Avoid ai sounding comments or prose.").
+        # It asserted "second look kept this card: The share fits ...".
+        self.assertEqual("kept on a second look: The share fits the census of the "
                          "same year.", notes[0])
 
     def test_a_stopped_second_look_gives_one_dim_line(self):
-        root = self.write({"outcome": "stopped", "stop": "it used its 10-request limit",
-                           "triggers": []})
+        # CHANGED (2026-10-28, second look follow-up): the words of the card
+        # lines are plain now (owner: "Avoid ai sounding comments or prose.").
+        # The record holds the stop words of this change, "it used all 10
+        # requests". It held "it used its 10-request limit", and the test
+        # asserted "- second look stopped: it used its 10-request limit. The
+        # fill's proposal stays.".
+        stop = sl.STOP_WORDS["request_limit"].format(limit=10)
+        self.assertEqual("it used all 10 requests", stop)
+        root = self.write({"outcome": "stopped", "stop": stop, "triggers": []})
         notes = review.second_look_lines(root)
         self.assertEqual(1, len(notes))
         self.assertIsInstance(notes[0], review.DimNote)
         screen = plan_page.Screen(say=lambda _line: None)
         lines = review.notes_lines(screen, notes)
-        self.assertEqual(["- second look stopped: it used its 10-request limit. The "
-                          "fill's proposal stays."], [line.replace(
+        self.assertEqual(["- second look did not finish (it used all 10 requests). The "
+                          "fill's coding stays."], [line.replace(
                               screen.marks["bullet"], "-", 1) for line in lines])
+        # (W) A record of before keeps its own stop words, and its line wraps
+        # with no cut.
+        old = self.write({"outcome": "stopped", "stop": "it used its 10-request limit",
+                          "triggers": []})
+        text = " ".join(" ".join(review.notes_lines(
+            screen, review.second_look_lines(old))).split())
+        self.assertIn("(it used its 10-request limit). The fill's coding stays.", text)
 
     def test_a_card_with_no_record_has_no_line(self):
         root = self.write({"outcome": "kept"})
