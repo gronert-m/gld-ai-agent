@@ -218,12 +218,19 @@ def run(
     runner_factory: Callable | None = None,
     confirmation: plan_choices.DatasetConfirmation | None = None,
     start: Any = None,
+    end_review: bool = True,
     **injectables: Any,
 ) -> int:
     """Run or resume the 9 agents in order. The return value is the exit
     code: 0 when every carded variable has a decision, 2 for a pause, 1 for
     a safe failure and 130 after a Ctrl-C. ``injectables`` go to
     section_run.run_agent() for every agent.
+
+    CHANGED (2026-10-29, evaluation): ``end_review`` False shows no end
+    review, so the run never pauses there. The evaluation run
+    (eval_run.py) has no person at the keyboard. The default keeps the end
+    review. Owner, 2026-10-28: "I just want it a proposal... I don't want
+    it to have so much blockers."
 
     CHANGED (2026-10-27, check audit): an error inside one agent is no safe
     failure of the run. The agent gets the lines of agent_failed and its
@@ -312,7 +319,9 @@ def run(
         # Owner, 2026-10-26: "all skipped will be reviewed again in the end"
         # and "Then it should ask would you like to review other variables
         # approved or set to missing? Understand?".
-        if section_run.end_review(screen, state) == "paused":
+        # CHANGED (2026-10-29, evaluation): no end review with end_review
+        # False.
+        if end_review and section_run.end_review(screen, state) == "paused":
             screen.dim(PAUSED_MESSAGE)
             summary_line(screen, survey, state)
             return REVIEW_PENDING

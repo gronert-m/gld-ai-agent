@@ -20,6 +20,100 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## Test the agents on surveys that your team already harmonized (hash: pending)
+
+What changed:
+
+- A new command tests the agents on surveys that your team already
+  harmonized: `harmonization evaluate --list surveys.txt --requests N`. The
+  list file has one survey folder on each line. A blank line and a line that
+  starts with # do not count. A relative path is read from the folder of the
+  list file. A list that Notepad saved in the Windows code page also works,
+  and one line says so.
+- First, a free check reads the GLD folder of each survey. It finds the
+  team's do-file in Programs and prints one line for each survey. A survey
+  with no team do-file is left out, and its line says why. A folder that does
+  not exist gets "The folder does not exist."
+- Then you type yes once to start the paid work. Enter stops, and the
+  command copies nothing and pays for nothing.
+- For each survey, the command does these steps:
+  1. The copy. The raw master goes into `<list name>-eval/copies/<survey>`,
+     with an empty GLD folder that holds only Work. The copy holds none of
+     the team's files: no do-file, no harmonized dataset and no Doc file.
+  2. Prep, the assembly only. Each keep rule of a merge gets the answer
+     "1 3".
+  3. The run of the 9 agents, with the second look. Code answers each card:
+     [a], and [k] when the card refuses [a]. So a fail or unresolved result
+     stays unapproved. The questionnaire question, the resume question, the
+     benchmark fetch and the question to run a failed find again get yes.
+     The question about Doc files that look like data exports gets no. Then
+     the export writes the do-file of the approved blocks, and it starts no
+     paid repair. An agent variable with no approval keeps the block of its
+     last proposal as a draft.
+  4. The compare, which is free. Code compares the proposed do-file with
+     the team's do-file, one GLD variable at a time. Each variable gets one
+     mark: same, different, proposal only, team only or no proposal.
+     Comments, extra spaces and the spaces around an operator or a comma do
+     not count as a difference. A tag line such as `*<_wave_> // a note` or
+     `*</_wave_> -----` still opens or closes the block of its variable.
+  5. The judge, which is paid. For each agent variable that is different or
+     proposal only, a judge model reads the two codings as coding A and
+     coding B. It does not know which coding is the team's. It reads the GLD
+     definition of the variable, and the label, the value labels and the
+     questions of each raw variable that a coding reads. It gets no data
+     value. Code takes the comments and the paths out of each coding. Code
+     also leaves out three forms of line that pick single records. The first
+     compares an ID variable with a value of 4 or more characters, such as a
+     household number. The second sets every part of the household or person
+     key equal to a value. The third names rows by their number with `in`.
+     The judge says which coding is right, and it gives a short reason, a
+     cause and one general lesson. Each variable uses at most 2 requests.
+- `--requests N` limits one start of the command. A survey starts only when
+  all its steps fit in the requests that are left. The judge stops before it
+  goes past the limit.
+- A survey that stops gets one line with its reason, and the batch goes on
+  with the next survey. The same command again goes on from where it
+  stopped, and a judged variable is not judged again. When prep, the run or
+  the judge of a survey stopped, the next start skips that survey with one
+  line, so the same stop is not paid again. Add `--retry` to start that step
+  again. A stop at the request limit and Ctrl-C need no `--retry`.
+- At the end you see "Used X of N requests." and the paths of summary.md and
+  lessons.md. When every survey of the list is judged, a new start shows the
+  same lines and pays nothing.
+
+Where the files go, in the folder `<list name>-eval` next to the list file:
+
+- `batch.json` keeps the state and the requests of each survey.
+- `results/<survey>/` holds proposed.do, the drafts, run-index.json,
+  eval.json, compare.json, judge.json, review.md and the log of each step.
+- `review.md` shows each variable with its mark, the verdict, the reason, the
+  lesson and the two blocks. The variables where the team is right or both
+  are wrong come first. It shows the team block as it is.
+- `summary.md` has one row for each survey, also for a survey that stopped
+  before the judge, and the totals.
+- `lessons.md` lists the lessons for the agents and the notes for the team,
+  by variable, with the surveys of each one. You decide what goes into a
+  contract.
+
+What is free and what is paid: the check, the copy, the compare, the summary
+and the Stata checks are free. The benchmark fetch is free, and it sends only
+the country code and the year. Prep (the classification and the keys), the
+doc map, the agents and the judge are paid.
+
+What stays the same: the command never writes into a real survey folder. No
+agent sees the team's do-file. A normal harmonization run keeps its review at
+the end and its export repair.
+
+Why: on 2026-10-28 you said "I don't want it to have so much blockers. I want
+to test how capable it is currently", and "I also need an agent who will read
+the differences... the team code, the answer key, and then kind of evaluate
+who got it right and who got it wrong... what lesson can we learn and input
+into the contract". You also said: "propose the do file then compare the do
+file then evaluate… that should be simple".
+
+What you see differently: a new command, `harmonization evaluate`. Nothing
+changes in a normal run.
+
 ## The exported do-file writes each approved block in plain Stata (hash: pending)
 
 What changed:
