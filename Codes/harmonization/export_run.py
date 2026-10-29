@@ -32,6 +32,11 @@ SAVED_FOLDER = "saved-blocks-{number}"
 # The most free Stata checks of the drafts with saved blocks, after the
 # first check.
 MAX_SAVED_CHECKS = 2
+# Added (2026-10-29, evaluation): the line of an export with no repair. The
+# evaluation run (eval_run.py) makes the do-file of the proposal and starts
+# no paid repair. Owner, 2026-10-28: "I just want it a proposal".
+NO_REPAIR_LINE = ("The evaluation starts no repair, so the do-file stays as "
+                  "the agents wrote it.")
 
 
 def _names(names) -> str:
@@ -111,8 +116,16 @@ def _flag(screen, text: str, subs=()) -> None:
 
 
 def run(survey: Path, screen, *, stata_exe: str | None = None,
-        runner_factory=None) -> int:
-    """Retain every attempt and publish only exact verified candidate bytes."""
+        runner_factory=None, repair: bool = True) -> int:
+    """Retain every attempt and publish only exact verified candidate bytes.
+
+    CHANGED (2026-10-29, evaluation): ``repair`` False starts no repair
+    session and makes no model call. When Stata fails, one line
+    (NO_REPAIR_LINE) says so, and the export ends with the draft it has.
+    The line about billable repair requests does not show. The default
+    keeps the repair. Owner, 2026-10-28: "I just want it a proposal... I
+    don't want it to have so much blockers."
+    """
     root = None
 
     def event(message, **details):
@@ -155,7 +168,7 @@ def run(survey: Path, screen, *, stata_exe: str | None = None,
             event("name_flag", candidate=str(result.path))
             _flag(screen, name_flag)
         publishable = result.status == "ready_for_verification" and not name_flag
-        if publishable:
+        if publishable and repair:
             screen.dim("Local Stata checks are free. If code needs repair, the agent may "
                        f"use up to {session_limits.MAX_EXPORT_REQUESTS} billable requests and save up to "
                        f"{session_limits.MAX_EXPORT_REPAIRS} repair drafts.")
@@ -182,7 +195,13 @@ def run(survey: Path, screen, *, stata_exe: str | None = None,
                 screen.line(f"Stata error: {codes or 'output comparison failed'}; "
                             f"last checked block: {block or 'see the log'}.")
         log_complete = True
-        if report.get("status") != "passed" and report.get("repairable") and publishable:
+        # CHANGED (2026-10-29, evaluation): with repair False, one line and
+        # no repair session.
+        if report.get("status") != "passed" and report.get("repairable") \
+                and publishable and not repair:
+            event("repair_not_started")
+            screen.line(NO_REPAIR_LINE)
+        elif report.get("status") != "passed" and report.get("repairable") and publishable:
             import export_repair
             screen.line("Stata found a problem. The agent is checking where it stopped…")
             event("repair_started")

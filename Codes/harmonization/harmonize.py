@@ -6,6 +6,7 @@
     python3 Codes/harmonization/harmonize.py <survey folder> --section <code>
     python3 Codes/harmonization/harmonize.py <survey folder> --fresh
     python3 Codes/harmonization/harmonize.py <survey folder> --export-do
+    python3 Codes/harmonization/harmonize.py evaluate --list <file> --requests N
 
 The entry page follows the owner's rulings of 2026-09-26. The command
 shows the plan page (plan_page.py) and asks the owner's prompt: "Type
@@ -196,6 +197,14 @@ not ask it, so the person answers it at most once. A survey with a saved
 run shows the resume page of today. The retry of a failed find asks no
 question now (run_start.confirm_retry): the yes of the page covers it, as
 the owner decided on 2026-10-26.
+
+Added (2026-10-29, evaluation): ``evaluate --list <file> --requests N`` runs
+the evaluation batch (evaluation_batch.py) on the surveys of the list. It
+works on copies of the surveys, so nothing goes into a real survey folder.
+For each survey it runs prep (the assembly only), the agents, and a judge
+that compares the proposed do-file with the team's do-file. Owner,
+2026-10-28: "propose the do file then compare the do file then evaluate…
+that should be simple".
 """
 from __future__ import annotations
 
@@ -274,6 +283,10 @@ BEGIN_PROMPT = ("Do you want to begin harmonization of {survey}? Type yes to "
                 "to stop: ")
 NOT_STARTED = ('Harmonization did not start. To start it later, run '
                'harmonization "{target}".')
+
+# Added (2026-10-29, evaluation): the first word of the batch command
+# "harmonization evaluate --list <file> --requests N" (evaluation_batch.py).
+EVALUATE = "evaluate"
 
 # The sign-in values of --sign-in (Codes/readiness/gateway_sign_in.CHOICES).
 # Written here, so the parser needs no import of the gateway modules.
@@ -986,6 +999,18 @@ def main(argv: list[str] | None = None) -> None:
         ctrl_c_refused = False
     except OSError:
         ctrl_c_refused = True
+
+    # Added (2026-10-29, evaluation): the word evaluate starts the batch of
+    # the evaluation before the normal parse. Every other command keeps its
+    # parse. Owner, 2026-10-28: "propose the do file then compare the do file
+    # then evaluate… that should be simple".
+    words = sys.argv[1:] if argv is None else list(argv)
+    if words[:1] == [EVALUATE]:
+        if ctrl_c_refused:
+            print(CTRL_C_FLAG)
+        import evaluation_batch  # noqa: PLC0415
+
+        sys.exit(evaluation_batch.main(words[1:]))
 
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("survey_dir", type=Path,
