@@ -11,10 +11,17 @@
 # a good file, or that touch the protected ReadMe. Everything else is a per-file
 # hand-off to a reviewer. This grounds in section 33 of the workplan, and the
 # batch stops follow the safe file operation rules in section 34.
+#
+# CHANGED (2026-10-27, check audit): a third action, flag. A flag condition
+# is shown on the doc screen and in the doc record, and it does not stop the
+# file or the batch. The year mismatch and the missing ReadMe are flags now.
+# A schema failure, a duplicate proposed name and a target name that exists
+# hold only their own files for a person, and the other files are filed. No
+# file is ever overwritten. The owner, 2026-10-26: "checks flag, never block".
 
 version: 1
 overrides_certainty: true
-actions: [route_to_human_review, block_batch]
+actions: [route_to_human_review, block_batch, flag]
 
 conditions:
   # We cannot open or read the file at all, so we cannot classify it.
@@ -38,31 +45,39 @@ conditions:
   # paper. So a person looks at this one file. We do not stop the batch for it,
   # because one file from the wrong year says nothing about the rest of the run,
   # and holding up the other files would cost more than it saves.
+  # CHANGED (2026-10-27, check audit): the file is filed under the folder year,
+  # and the screen and the doc record show the flag "the document says <year>".
+  # A person still sees it, and the file is not held.
   - code: document_year_mismatch
     when: The document states its own year and that year is not the year of the survey folder it is being filed into.
-    action: route_to_human_review
+    action: flag
 
   # We cannot read the survey identifier from the file, so we cannot name it.
   - code: survey_identifier_unparseable
     when: The survey identifier needed for the filename cannot be parsed.
     action: route_to_human_review
 
-  # The AI returned output that does not fit the required schema. Validation runs
-  # on the whole batch at once, so a failure means no field of any file in the
-  # batch can be trusted, and the whole batch is stopped.
+  # The AI returned output that does not fit the required schema.
+  # CHANGED (2026-10-27, check audit): the code validates the answer of each
+  # file on its own, so a failure says nothing about the other files. Only
+  # this file waits for a person, and the batch goes on.
   - code: schema_validation_failed
     when: The AI output does not pass schema validation.
-    action: block_batch
+    action: route_to_human_review
 
   # Two files in the same run would be given the exact same new name.
+  # CHANGED (2026-10-27, check audit): only the files that collide wait for a
+  # person, and the other files are filed. No file is overwritten.
   - code: duplicate_proposed_filename
     when: Two files receive the same proposed filename in the same run.
-    action: block_batch
+    action: route_to_human_review
 
   # A file with the proposed new name is already there, and we never overwrite.
+  # CHANGED (2026-10-27, check audit): only this file waits for a person, and
+  # the other files are filed. The file that is there stays as it is.
   - code: target_filename_exists
     when: A file with the proposed target filename already exists at the destination.
-    action: block_batch
+    action: route_to_human_review
 
   # The chosen folder is not one of the two folders we are allowed to write to.
   - code: destination_outside_allowed
@@ -75,9 +90,11 @@ conditions:
     action: block_batch
 
   # The required ReadMe file is not present where it should be.
+  # CHANGED (2026-10-27, check audit): the other documents are filed, and the
+  # screen shows the missing ReadMe as a flag with the offer to write it.
   - code: readme_missing
     when: The mandatory ReadMe file is missing.
-    action: block_batch
+    action: flag
 
   # The file does not seem to belong to this survey at all.
   - code: file_unrelated_to_survey

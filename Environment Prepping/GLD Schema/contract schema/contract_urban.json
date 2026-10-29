@@ -130,7 +130,7 @@
     "source_binding_policy": null,
     "family": "geography",
     "literal_constraint_basis": null,
-    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "policy_precedence": "The instruction of the person on the card, and the person's note in human_review_feedback, come first. Requirements marked User decision record current session overrides of older guidance. The other requirements, the guidance and the cautions guide the agent's own proposals. An escalation trigger names a flag for the card. It never stops a proposal. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
     "allowed_strategies": {
       "verified_gld_variable_retained": "Retain a verified source GLD urban flag with correct current-residence meaning.",
       "direct_copy": "Copy a source 0-rural/1-urban classification when already aligned.",
@@ -158,14 +158,19 @@
         "id": "household_level",
         "statement": "Code the variable at the household level: every member of a household has the same value. When some members have no value, add the household fill with the exact household key columns. A member's own value never changes.",
         "source_heading": "User decision"
+      },
+      {
+        "id": "best_source",
+        "statement": "When the only source of a variable differs from the GLD definition, use that source. Code the variable from it, and write the difference as a limitation: name the GLD rule or the knowledge-page line that the source does not meet, and say how the source differs. The card shows the limitation as a flag, and the do-file gets it as a note. Leave a variable missing only when no source in the data or the documents measures the concept. An escalation trigger in the contract guidance is a flag of this kind. It never stops a proposal. When a User decision of the contract covers the case, the User decision comes first.",
+        "source_heading": "User decision"
       }
     ],
     "guidance": {
       "Definition": "`urban` identifies whether the person's current residence is rural or urban.",
       "Construction notes": "Use the source residence classification and its value labels. Map a documented rural category to 0 and a documented urban category to 1. Keep nonresponse, unknown, refused, not-applicable, and placeholder codes missing.\n\nDo not infer `urban` from population size, administrative level, industry, occupation, or a place name alone. When the source uses more than two settlement types, map them only when the questionnaire, codebook, or official survey classification identifies which categories are rural and urban. Document every grouped category.\n\nUse only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).",
       "Consistency checks": "- Every populated value must be one of: 0, 1.\n- Each source category must map by its documented rural or urban meaning, not by raw numeric order.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
-      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- The source has mixed, peri-urban, nomadic, or other settlement categories that cannot be assigned to rural or urban from the available documentation.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
-      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Assuming that raw code 1 means urban without reading its label.\n- Inferring rural or urban status from geography names or administrative level alone.\n- Applying an undocumented mapping when the source categories are ambiguous."
+      "Escalation triggers": "- The source has mixed, peri-urban, nomadic, or other settlement categories that cannot be assigned to rural or urban from the available documentation.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Assuming that raw code 1 means urban without reading its label.\n- Inferring rural or urban status from geography names or administrative level alone."
     },
     "cautions": [
       "Boolean expressions implementing category mapping remain recodes; they do not authorize deriving urbanity from unrelated variables."

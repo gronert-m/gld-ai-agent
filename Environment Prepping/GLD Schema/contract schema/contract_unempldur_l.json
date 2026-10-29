@@ -128,7 +128,7 @@
     "source_binding_policy": null,
     "family": "duration",
     "literal_constraint_basis": null,
-    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "policy_precedence": "The instruction of the person on the card, and the person's note in human_review_feedback, come first. Requirements marked User decision record current session overrides of older guidance. The other requirements, the guidance and the cautions guide the agent's own proposals. An escalation trigger names a flag for the card. It never stops a proposal. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
     "allowed_strategies": {
       "verified_gld_variable_retained": "Retain an existing GLD unempldur_l only after checking its definition, universe, reference period and code/value semantics; a matching variable name alone is insufficient (User decision).",
       "direct_copy": "Copy exact months or an explicitly recorded lower month bound from the applicable unemployment-duration source.",
@@ -170,14 +170,19 @@
         "id": "arithmetic_formula",
         "statement": "A formula of the operation arithmetic counts a blank answer as 0 only under the blank rule zero. A declared missing code gives a blank result, and a row with every formula column blank stays blank.",
         "source_heading": "User decision"
+      },
+      {
+        "id": "best_source",
+        "statement": "When the only source of a variable differs from the GLD definition, use that source. Code the variable from it, and write the difference as a limitation: name the GLD rule or the knowledge-page line that the source does not meet, and say how the source differs. The card shows the limitation as a flag, and the do-file gets it as a note. Leave a variable missing only when no source in the data or the documents measures the concept. An escalation trigger in the contract guidance is a flag of this kind. It never stops a proposal. When a User decision of the contract covers the case, the User decision comes first.",
+        "source_heading": "User decision"
       }
     ],
     "guidance": {
       "Definition": "`unempldur_l` is the GLD variable for unemployment duration (months)\n lower bracket (7-day ref period).",
       "Construction notes": "Populate `unempldur_l` only for people with `lstatus = 2`. Use the lower bound of the reported unemployment-duration interval and store the bound in months. Construct `unempldur_l` and `unempldur_u` from the same source response and the same unit conversion.\n\nIf the source reports an exact duration in months, use that value for both bounds. If the source reports a closed bracket, use the documented lower and upper limits. If the highest bracket is open ended, populate its documented lower limit and leave `unempldur_u` missing. Do not invent an upper limit.\n\nConstruct unemployment duration after `lstatus`. Do not use either duration bound to assign or revise `lstatus`.",
       "Consistency checks": "- Populated values must be numeric and must exclude source placeholder codes.\n- Apply the labour-module age universe before constructing this variable.\n- Every populated value must have `lstatus = 2`.\n- When both bounds are populated, `unempldur_l` must be less than or equal to `unempldur_u`.\n- Both bounds must use months and must come from the same source category.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
-      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- The source bracket limits or source time unit cannot be established.\n- The constructed lower bound is greater than the upper bound.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
-      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Populating unemployment duration outside `lstatus = 2`.\n- Combining a lower bound and an upper bound from different source questions or units.\n- Inventing an upper limit for an open-ended bracket.\n- Filling observations outside the applicable questionnaire universe.\n- Mixing seven-day and 12-month reference periods.\n- Applying an undocumented mapping when the source categories are ambiguous."
+      "Escalation triggers": "- The source bracket limits or source time unit cannot be established.\n- The constructed lower bound is greater than the upper bound.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Populating unemployment duration outside `lstatus = 2`.\n- Combining a lower bound and an upper bound from different source questions or units.\n- Inventing an upper limit for an open-ended bracket.\n- Filling observations outside the applicable questionnaire universe.\n- Mixing seven-day and 12-month reference periods."
     },
     "cautions": [
       "A constant endpoint selected by an observed interval is a recode, not permission to fill the entire survey with a fixed duration."

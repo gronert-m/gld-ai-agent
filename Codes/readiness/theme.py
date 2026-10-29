@@ -81,22 +81,30 @@ QUESTION_STYLE = "cyan"
 # CHANGED (2026-10-02, screens build): three glyphs of the vertical
 # screens: "off" marks NOT RUN, "undo" marks a step that back undid, and
 # "heavy" draws the rule before the verdict.
+# CHANGED (2026-10-26, screen layout): "bullet" marks a point and "sub"
+# marks a point under a point. Owner, 2026-10-26: "use bullet points ...
+# and, you know, dashes or whatever ... just to make distinctions across
+# different points." The old Windows console cannot print "•", so its set
+# uses "∙".
 GLYPH_SETS: dict[str, dict[str, str]] = {
     "unicode": {"done": "✓", "fail": "✗", "flag": "⚑", "live": "▶",
                 "arrow": "→", "breach": "⚠", "sep": "·",
                 "corners": "╭╮╰╯", "hline": "─", "vline": "│",
                 "bar_full": "█", "bar_empty": "░",
-                "off": "○", "undo": "↩", "heavy": "━"},
+                "off": "○", "undo": "↩", "heavy": "━",
+                "bullet": "•", "sub": "-"},
     "cp437": {"done": "√", "fail": "x", "flag": "!", "live": "►",
               "arrow": "->", "breach": "!", "sep": "·",
               "corners": "┌┐└┘", "hline": "─", "vline": "│",
               "bar_full": "█", "bar_empty": "░",
-              "off": "o", "undo": "<", "heavy": "═"},
+              "off": "o", "undo": "<", "heavy": "═",
+              "bullet": "∙", "sub": "-"},
     "plain": {"done": "ok", "fail": "FAIL", "flag": "flag", "live": "",
               "arrow": "->", "breach": "⚠", "sep": ",",
               "corners": "", "hline": "-", "vline": "",
               "bar_full": "#", "bar_empty": ".",
-              "off": "-", "undo": "<-", "heavy": "="},
+              "off": "-", "undo": "<-", "heavy": "=",
+              "bullet": "*", "sub": "-"},
 }
 
 
@@ -203,18 +211,26 @@ def plain_rule(title: str = "") -> str:
 def box(title: str) -> str:
     """The run box, three lines, cyan. ``title`` is chrome the caller
     builds from what it knows, for example the survey name. The box is
-    the one of c104cea."""
-    body = "  " + str(title)
-    inner = max(WIDTH - 2, len(body) + 2)
+    the one of c104cea.
+
+    CHANGED (2026-10-27, card no cuts): a title with line ends gives one
+    row for each line, so a long card title wraps inside the box
+    (proposal_review.title_lines). A title of one line gives the box of
+    before."""
+    bodies = ["  " + line for line in str(title).split("\n")]
+    inner = max(WIDTH - 2, *(len(body) + 2 for body in bodies))
     top = "╔" + "═" * inner + "╗"
-    mid = "║" + body.ljust(inner) + "║"
+    rows = ["║" + body.ljust(inner) + "║" for body in bodies]
     bottom = "╚" + "═" * inner + "╝"
-    return "\n".join(_CYAN + line + _RESET for line in (top, mid, bottom))
+    return "\n".join(_CYAN + line + _RESET for line in (top, *rows, bottom))
 
 
 def plain_box(title: str) -> str:
-    """The plain form of the run box: one line, " - " for " · "."""
-    return str(title).replace(" · ", " - ")
+    """The plain form of the run box: one line, " - " for " · ".
+
+    CHANGED (2026-10-27, card no cuts): a title with line ends keeps its
+    lines, as the styled box does."""
+    return "\n".join(line.replace(" · ", " - ") for line in str(title).split("\n"))
 
 
 def billable_box(title: str, lines: list[str], *,

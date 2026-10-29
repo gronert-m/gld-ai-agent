@@ -110,7 +110,7 @@
       },
       "minItems": 0,
       "uniqueItems": true,
-      "description": "GLD outputs actually referenced by this proposal's conditions or expressions."
+      "description": "GLD outputs actually referenced by this proposal's conditions or expressions. The runtime fills this field from the proposal."
     },
     "dependency_revisions": {
       "type": "object",
@@ -384,7 +384,10 @@
               "minItems": 1
             },
             "unmapped": {
-              "const": "missing_and_flag"
+              "enum": [
+                "missing_and_flag",
+                "preserve_nonmissing_source"
+              ]
             },
             "evidence_refs": {
               "type": "array",
@@ -641,7 +644,6 @@
     "shared_payload_sha256",
     "status",
     "scope",
-    "dependencies",
     "dependency_revisions",
     "sources",
     "evidence",
@@ -994,7 +996,8 @@
             "codebook",
             "survey_document",
             "gld_rule",
-            "metadata"
+            "metadata",
+            "person_instruction"
           ]
         },
         "reference": {

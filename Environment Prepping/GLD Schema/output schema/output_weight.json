@@ -110,7 +110,7 @@
       },
       "minItems": 0,
       "uniqueItems": true,
-      "description": "GLD outputs actually referenced by this proposal's conditions or expressions."
+      "description": "GLD outputs actually referenced by this proposal's conditions or expressions. The runtime fills this field from the proposal."
     },
     "dependency_revisions": {
       "type": "object",
@@ -384,7 +384,10 @@
               "minItems": 1
             },
             "unmapped": {
-              "const": "missing_and_flag"
+              "enum": [
+                "missing_and_flag",
+                "preserve_nonmissing_source"
+              ]
             },
             "evidence_refs": {
               "type": "array",
@@ -464,7 +467,7 @@
             },
             "formula": {
               "$ref": "#/$defs/formula",
-              "description": "Ten node forms: a column, a number, add (2 to 8 terms), subtract (2 terms), multiply (2 to 8 terms), divide (2 terms), minimum (2 to 8 terms), maximum (2 to 8 terms), round (a term and a step to) and floor (a term). Code computes left to right."
+              "description": "Ten node forms: a column, a number, add (2 or more terms), subtract (2 terms), multiply (2 or more terms), divide (2 terms), minimum (2 or more terms), maximum (2 or more terms), round (a term and a step to) and floor (a term). Code computes left to right."
             },
             "evidence_refs": {
               "type": "array",
@@ -600,7 +603,6 @@
     "shared_payload_sha256",
     "status",
     "scope",
-    "dependencies",
     "dependency_revisions",
     "sources",
     "evidence",
@@ -952,7 +954,8 @@
             "codebook",
             "survey_document",
             "gld_rule",
-            "metadata"
+            "metadata",
+            "person_instruction"
           ]
         },
         "reference": {
@@ -1415,15 +1418,14 @@
               "items": {
                 "$ref": "#/$defs/formula"
               },
-              "minItems": 2,
-              "maxItems": 8
+              "minItems": 2
             }
           },
           "required": [
             "add"
           ],
           "additionalProperties": false,
-          "description": "add: the sum of 2 to 8 terms, from left to right."
+          "description": "add: the sum of 2 or more terms, from left to right."
         },
         {
           "type": "object",
@@ -1451,15 +1453,14 @@
               "items": {
                 "$ref": "#/$defs/formula"
               },
-              "minItems": 2,
-              "maxItems": 8
+              "minItems": 2
             }
           },
           "required": [
             "multiply"
           ],
           "additionalProperties": false,
-          "description": "multiply: the product of 2 to 8 terms, from left to right."
+          "description": "multiply: the product of 2 or more terms, from left to right."
         },
         {
           "type": "object",
@@ -1487,15 +1488,14 @@
               "items": {
                 "$ref": "#/$defs/formula"
               },
-              "minItems": 2,
-              "maxItems": 8
+              "minItems": 2
             }
           },
           "required": [
             "minimum"
           ],
           "additionalProperties": false,
-          "description": "minimum: the smallest of 2 to 8 terms. A blank term gives a blank."
+          "description": "minimum: the smallest of 2 or more terms. A blank term gives a blank."
         },
         {
           "type": "object",
@@ -1505,15 +1505,14 @@
               "items": {
                 "$ref": "#/$defs/formula"
               },
-              "minItems": 2,
-              "maxItems": 8
+              "minItems": 2
             }
           },
           "required": [
             "maximum"
           ],
           "additionalProperties": false,
-          "description": "maximum: the largest of 2 to 8 terms. A blank term gives a blank."
+          "description": "maximum: the largest of 2 or more terms. A blank term gives a blank."
         },
         {
           "type": "object",

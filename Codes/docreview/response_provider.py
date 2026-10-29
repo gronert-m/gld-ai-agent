@@ -346,8 +346,10 @@ class LiveModelProvider:
 
         The orchestrator's per-file loop stays sequential and simply hits the
         memoized results, so every answer is collected before the blocking
-        conditions are evaluated and a single schema failure still halts the
-        whole batch, exactly as the contract requires.
+        conditions are evaluated. A schema failure sends its own file to a
+        person (route_to_human_review), and the other files go on. CHANGED
+        (2026-10-28, stale texts): this said that a single schema failure
+        halts the whole batch, which was the contract before 2026-10-27.
         """
         packets = [packet for packet in packets or () if packet is not None]
         if not packets:
@@ -486,8 +488,9 @@ class LiveModelProvider:
         The object is returned unvalidated, including when the adapter's repair
         cap was exhausted and it is invalid. That is the point: the caller's
         schema gate then raises schema_validation_failed, whose contract action
-        is block_batch. A provider that quietly produced a passing object
-        instead would dodge the stop.
+        is route_to_human_review, so the file waits for a person. A provider
+        that quietly produced a passing object instead would file a document
+        that no check passed.
         """
         if packet_is_unbuildable(packet):
             raise UnbuildablePacketError(

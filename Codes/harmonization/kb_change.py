@@ -66,7 +66,7 @@ import gld_settings  # noqa: E402
 import kb_pages as kp  # noqa: E402
 import runlog  # noqa: E402
 import ui  # noqa: E402
-from schema_catalog import git_object  # noqa: E402
+from schema_catalog import generic_guidance_line, git_object  # noqa: E402
 
 REPO = HERE.parents[1]
 SCHEMA = kp.SCHEMA
@@ -144,7 +144,10 @@ KB_TESTS = (
     "test_own_use_page.py", "test_pad_full.py", "test_plan_page.py",
     "test_route_strategy_list.py", "test_run_plan_page.py",
     "test_schema_catalog.py", "test_schema_contract_audit.py",
-    "test_template_adapter.py", "test_thesaurus.py", "test_weight_rule.py")
+    "test_template_adapter.py", "test_thesaurus.py", "test_weight_rule.py",
+    # CHANGED (2026-10-27, the card agent): the test of the best-source rule
+    # reads the 51 contracts and the VAR pages.
+    "test_best_source_rule.py")
 # The tests of this tool. They read fixed commits and temporary
 # repositories, never the current knowledge base, so C7 does not run them.
 # CHANGED (2026-10-09, kb-lf-writes): test_kb_lf_writes.py checks the line
@@ -1146,11 +1149,18 @@ class KBTools:
                 if done.rel != rel:
                     continue
                 blocks = {kp.squash(b) for b in kp.section_blocks(guidance.get(done.section, ""))}
+                # CHANGED (2026-10-27, the card agent): a line of
+                # schema_catalog.GENERIC_GUIDANCE_LINES stays on the page and
+                # never goes into the contract guidance, so the check skips it.
                 for text in done.added:
+                    if generic_guidance_line(done.section, text):
+                        continue
                     if kp.squash(text) in on_page and kp.squash(text) not in blocks:
                         problems.append(f"a new block of {rel} ({done.section}) is not "
                                         "in the contract guidance")
-                if (done.removed and kp.squash(done.removed) not in on_page
+                if (done.removed
+                        and not generic_guidance_line(done.section, done.removed)
+                        and kp.squash(done.removed) not in on_page
                         and kp.squash(done.removed) in blocks):
                     problems.append(f"a removed block of {rel} ({done.section}) is "
                                     "still in the contract guidance")

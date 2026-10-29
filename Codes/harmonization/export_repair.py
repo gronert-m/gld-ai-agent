@@ -87,14 +87,16 @@ _COMPUTE = re.compile(r"^(?:gen(?:erate)?|replace|recode|clonevar|rename|drop|"
                       r"destring|tostring|egen|sort|gsort|tempvar)\s+", re.I)
 
 
-_FUNCTIONS = set("abs ceil floor int round mod min max sum cond missing inlist inrange "
-                 "real string strofreal strlen length substr subinstr subinword strpos "
-                 "trim ltrim rtrim strtrim itrim lower upper regexm regexs regexr "
-                 "ustrlen usubstr ustrregexm ustrregexra ustrtrim ustrlower ustrupper "
-                 "date daily mdy dofc year month day ym yq qofd quarter td tm tq "
-                 "float double byte long log ln exp sqrt ceil".split())
-_EGEN = set("group concat rowtotal rowmean rowmax rowmin rowmiss rownonmiss "
-            "max min total count tag mean sum".split())
+# CHANGED (2026-10-27, check audit): the allow lists of expression functions
+# and egen functions are gone. Before, a repair that used a function outside
+# the two lists was refused, also when Stata and the value check would pass.
+# The command allow list (_COMPUTE), the ban on the file functions, the
+# macro and label rules, the Stata guard and the check of every value stay.
+# Owner, 2026-10-26: "Stop being so anal."
+# The file functions of Stata all start with "file" (fileread, filewrite,
+# fileexists, filereaderror). The ban covers the whole family, as the old
+# function allow list did.
+_FILE_FUNCTION = re.compile(r"\bfile\w*\s*\(", re.I)
 
 
 def _compute_lines(snippet):
@@ -102,7 +104,7 @@ def _compute_lines(snippet):
         raise ValueError("Each edit must contain 1 to 16000 characters of complete compute lines.")
     if any(token in snippet for token in ("/*", "*/", "//", "///", ";", "{", "}", "\r", "\x00")):
         raise ValueError("Edits cannot add comments, continuations, delimiters or control blocks.")
-    if re.search(r"\b(?:fileread|filewrite|filefilter|fileopen)\s*\(", snippet, re.I):
+    if _FILE_FUNCTION.search(snippet):
         raise ValueError("Compute repairs cannot access files.")
     for line in snippet.splitlines():
         if not line.strip() or not _COMPUTE.match(line.strip()):
@@ -112,31 +114,33 @@ def _compute_lines(snippet):
             raise ValueError("Macros cannot be spliced into identifiers or function names.")
         if re.search(r"\blabel\b", line, re.I):
             raise ValueError("Automatic repair cannot add or change labels.")
-        functions = set(re.findall(r"\b([A-Za-z_]\w*)\s*\(", line)) - {"if", "in"}
-        if line.lstrip().lower().startswith("egen "):
-            match = re.search(r"=\s*([A-Za-z_]\w*)\s*\(", line)
-            if not match or match[1] not in _EGEN:
-                raise ValueError("That egen function is not available for automatic repair.")
-            functions.discard(match[1])
-        # Recode's parenthesized mappings follow the source, not a function.
-        if line.lstrip().lower().startswith("recode "):
-            functions.discard(line.split()[1])
-            functions.discard("gen")
-            if '"' in line:
-                raise ValueError("Recode repairs cannot introduce inline value labels.")
-        if line.lstrip().lower().startswith(("tostring ", "destring ")):
-            functions -= {"format", "ignore", "generate", "gen"}
-        if functions - _FUNCTIONS:
-            raise ValueError("The edit uses an expression function outside the repair allowlist.")
+        if line.lstrip().lower().startswith("recode ") and '"' in line:
+            raise ValueError("Recode repairs cannot introduce inline value labels.")
     if export_verify.stata_exec.lint(snippet):
         raise ValueError("The replacement fails the Stata execution guard.")
 
 
+def _helper_names(result) -> tuple[str, ...]:
+    """The helper columns of the export (export_do.ExportResult.helpers):
+    the raw copies _raw_<name> and the holds _hold_<name> around the
+    approved blocks. Added (2026-10-28, readable export)."""
+    return tuple(getattr(result, "helpers", ()) or ())
+
+
 def apply_edits(result, text, edits):
-    """Apply exact whole-line patches within approved blocks only."""
+    """Apply exact whole-line patches within approved blocks only.
+
+    CHANGED (2026-10-28, readable export): the helper columns of the export
+    were tempvars, which an edit could not name. They are plain names now
+    (_raw_<name>, _hold_<name>), so an edit that names one is refused. Their
+    lines stay outside the approved blocks, so no edit can change them.
+    Owner, 2026-10-26: "that's really annoying to have all the
+    temp var in there".
+    """
     if not isinstance(edits, list) or not 1 <= len(edits) <= 8:
         raise ValueError("Submit between 1 and 8 edits.")
     spans = _blocks(result, text)
+    helpers = _helper_names(result)
     changes = []
     for edit in edits:
         if not isinstance(edit, dict) or set(edit) != {"block", "before", "after"}:
@@ -146,6 +150,9 @@ def apply_edits(result, text, edits):
             raise ValueError("The edit must name an approved editable block.")
         _compute_lines(before)
         _compute_lines(after)
+        if any(re.search(rf"(?<![A-Za-z0-9_]){re.escape(helper)}(?![A-Za-z0-9_])", after)
+               for helper in helpers):
+            raise ValueError("Edits cannot use the helper columns of the export.")
         if before == after:
             raise ValueError("The edit makes no change.")
         start, end = spans[name]
@@ -166,6 +173,17 @@ def apply_edits(result, text, edits):
     # pins final setup/save/keep markers before Stata can start.
     export_verify._validation_code(updated, result.row_key, result.output_dirs)
     return updated
+
+
+# Added (2026-10-27, check audit): the flags of a gap in the request log of
+# the repair. Before, a gap kept a do-file that passed Stata in Work. The log
+# is the record of the paid requests, and it does not protect the do-file.
+# So the do-file goes to Programs, and the gap is a flag. A log that cannot be
+# saved still stops the repair, so no paid request goes unrecorded. Owner,
+# 2026-10-26: "checks flag, never block".
+LOG_UNSAVED = "The repair request log could not be saved."
+LOG_GAP = "The repair request log is incomplete. It has {logged} of {requests} requests."
+LOG_OVER = "The repair used {requests} requests, more than its limit of {limit}."
 
 
 def _progress_signature(report):
@@ -192,6 +210,10 @@ class RepairSession:
         self.refusals = 0
         self.stopped = False
         self.audit_complete = True
+        # Added (2026-10-27, check audit): the flags of a gap in the request
+        # log (LOG_UNSAVED, LOG_GAP, LOG_OVER). audit_complete is False when
+        # there is one.
+        self.log_flags: list[str] = []
         self.stop_reason = ""
         self._progress = False
         self._seen_blocks = set()
@@ -214,9 +236,14 @@ class RepairSession:
             self.request_log(record)
         except Exception:
             self.stopped = True
-            self.audit_complete = False
-            self.stop_reason = "The repair request log could not be saved."
+            self._log_flag(LOG_UNSAVED)
+            self.stop_reason = LOG_UNSAVED
             raise
+
+    def _log_flag(self, text):
+        self.audit_complete = False
+        if text not in self.log_flags:
+            self.log_flags.append(text)
 
     def _current_text(self):
         text = self.result.path.read_text(encoding="utf-8")
@@ -332,8 +359,10 @@ class RepairSession:
                     "assembled_column_names": list(self.result.columns),
                     "repair_constraints": {"commands": ["gen", "replace", "recode", "clonevar",
                         "rename", "drop", "destring", "tostring", "egen", "sort", "gsort", "tempvar"],
-                        "expression_functions": sorted(_FUNCTIONS), "egen_functions": sorted(_EGEN),
-                        "patch_format": "Exact complete lines, without a trailing newline; no prefixes, comments, flow control, I/O or label changes."},
+                        # CHANGED (2026-10-27, check audit): the lists of
+                        # expression and egen functions are gone. The
+                        # format names the file functions that stay banned.
+                        "patch_format": "Exact complete lines, without a trailing newline; no prefixes, comments, flow control, I/O, file functions or label changes."},
                     "failure": _feedback(self.report)})
             self.runner.run_turn(opening(), retry_text=opening)
         except Exception as error:
@@ -341,14 +370,20 @@ class RepairSession:
         finally:
             usage = self.runner.usage() if self.runner is not None else {}
             requests = usage.get("requests", 0)
-            if self.request_log.records != requests or requests > MAX_REQUESTS:
-                self.audit_complete = False
-                self.stop_reason = "The repair request log is incomplete; the draft is kept for review."
+            # CHANGED (2026-10-27, check audit): a gap in the log is a flag
+            # (log_flags), and the stop reason keeps the reason of the stop.
+            # Before, the stop reason said "the draft is kept for review".
+            if self.request_log.records != requests:
+                self._log_flag(LOG_GAP.format(logged=self.request_log.records,
+                                              requests=requests))
+            if requests > MAX_REQUESTS:
+                self._log_flag(LOG_OVER.format(requests=requests, limit=MAX_REQUESTS))
             if not self.stop_reason and self.report.get("status") != "passed":
                 self.stop_reason = "The repair ended or reached its limit without a verified do-file."
             summary = {"repair_drafts": self.repairs, "stop_reason": self.stop_reason,
                        "latest_candidate": str(self.result.path),
                        "verification": self.report.get("status"),
-                       "usage": usage, "audit_complete": self.audit_complete}
+                       "usage": usage, "audit_complete": self.audit_complete,
+                       "log_flags": list(self.log_flags)}
             (self.root / "repair-summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
         return self.result, self.report

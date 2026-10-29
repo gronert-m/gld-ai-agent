@@ -210,6 +210,60 @@ the talk is typed in the chat box of ui.ask_message, with the keys of
 Claude Code (_talk_message). In the box, Ctrl+C clears the draft, so it no
 longer stops the run at the question. Ctrl-C while the agent works still
 stops the run, and Ctrl-Break stops it on Windows.
+
+CHANGED (2026-10-27, the card agent). Owner, 2026-10-26: "When I have a
+variable card agent, should be something like you, not like a, you know,
+it's such a stiff agent." To the list of the design he said "Yes please":
+one session with no modes, short status lines while the agent works, [s]
+resolves an unresolved card, judgment calls are flags, and the agent never
+ends with "ask me to add it". His rule: "Override that! I'm already telling
+you what to do. Don't add a check on what I'm saying. I'm responsible for
+harmonization, not you." So:
+
+- One CardConversation serves the whole talk. Question mode, change mode,
+  request_change, card-question.md, QUESTION_ONLY, CHANGE_SENT and
+  CHANGE_NOTED are gone. The opening is the opening of the change session
+  of before, with three changes in the talk only: the task instructions
+  start with PERSON_LINE, the runtime rule of the fill about submissions
+  and repairs (FILL_RULE) is TALK_RULE, and ``person_message_number``
+  follows ``person_message``. A later message is {"message_type":
+  "person_message", "number": n, "text": ...}.
+- Each message allows MAX_TALK_REQUESTS requests, and the stop after 3
+  requests with no progress holds. The slots have no budget of one
+  submission and two repairs, and their progress rule is
+  section_session.VariableAgentSession._failure_progress. Each message
+  starts the slots, the lookup and report budgets of the comparison tools
+  and the token question again. CHANGED (2026-10-27, check audit): the fill
+  has no such budget either, so the flag talk_budget is gone.
+- A message has no length cap. CHANGED (2026-10-27, check audit): the
+  number MAX_MESSAGE_CHARS is gone with benchmark_compare.
+- Each tool call prints one dim status line under the label "agent"
+  (status_words), through the live line. When a reply of the agent holds
+  its own line before its calls (the interim hook of the runner), that line
+  shows in place of the lines of code.
+- The submit tool takes ``reply`` as well as ``reason_for_change``. After
+  the runtime accepts a proposal, the talk shows the reply, else the reason
+  and the new limitations as bullets, then REVISED.
+- Each typed message gets a number and its UTC date (``person_messages``).
+  The slots then have a person, and a mark person_instruction "message n"
+  is checked by proposal_transport._person_evidence.
+- On an unresolved card, [s] starts the resolve turn at once, with no typed
+  message: the opening holds ``resolve`` in place of the message, and the
+  session has no person, so no part can carry the mark.
+- A later [s] on the same variable in the same run gets the earlier turns
+  in ``earlier_messages`` (_RECENT, in memory only).
+- A card that waits for a parent can change: the submit runs, and the
+  dependency check decides. The opening keeps ``waits_for``.
+- The classification tool accepts every column of the assembled dataset.
+
+CHANGED (2026-10-27, do-file notes). Owner, 2026-10-27: "in the spawn agent,
+I should be able to say, hey, add this comment on the do file. Not say or
+log that it was done by me." The talk offers set_do_file_notes (NOTES_TOOL)
+on every card with a variable folder. The agent writes each caveat of the
+person, and the talk saves the notes of the variable after the message and
+confirms each one in one line. The card shows them in NOTES, and the export
+writes them as "* Note:" lines in the block of the variable, also in the
+placeholder of a variable that is set to missing.
 """
 from __future__ import annotations
 
@@ -221,6 +275,7 @@ import json
 from pathlib import Path
 import re
 import sys
+import textwrap
 import threading
 from typing import Any, Callable, Iterable, Iterator, Mapping
 import uuid
@@ -255,7 +310,10 @@ LSTATUS_STRATEGIES = ("verified_gld_variable_retained", "direct_copy",
                       "recode_or_standardize", "multi_question_construction")
 TALK_AGENT_NAME = proposal_review.CONVERSATION_AGENT
 MAX_TALK_REQUESTS = session_limits.MAX_TALK_REQUESTS
-MAX_MESSAGE_CHARS = 4000
+# CHANGED (2026-10-27, the card agent): the talk has no length cap.
+# CHANGED (2026-10-27, check audit): MAX_MESSAGE_CHARS (4,000) is gone. It
+# stayed only for benchmark_compare.CompareSession, which is gone with
+# compare_card.
 TALK_QUESTION = ("Ask the agent a question or ask for a change (an empty line "
                  "ends the talk): ")
 # The grey text of the empty chat box of the talk (ui.ask_message). Added
@@ -263,14 +321,50 @@ TALK_QUESTION = ("Ask the agent a question or ask for a change (an empty line "
 # TALK_QUESTION, so it keeps the rule that an empty message ends the talk.
 TALK_PLACEHOLDER = ("Ask the agent about this card, or press Enter to end "
                     "the talk")
-TOO_LONG = f"A message holds at most {MAX_MESSAGE_CHARS:,} characters."
+# CHANGED (2026-10-27, the card agent): TOO_LONG is gone with the cap.
 LIMIT_LINE = "The agent used the {limit} requests of this message."
 STALL_LINE = "The agent stopped after {stalls} requests with no progress."
-REVISED = "Revised {variable} proposal received. Recalculating and updating the card..."
+# CHANGED (2026-10-27, the card agent): the words of the approved mockup. It
+# was "Revised {variable} proposal received. Recalculating and updating the
+# card...".
+REVISED = "Applying the change..."
 STOPPED = "The conversation stopped: {reason}."
+# CHANGED (2026-10-27, the card agent): the dim line of the resolve turn of
+# an unresolved card, the flag line when that turn ends with no accepted
+# proposal, the first line of the task instructions of the talk, the
+# runtime rule of the talk and the rule of the fill that it replaces, and
+# the reference that code writes for a mark of a message of the person.
+RESOLVE_LINE = "The agent starts on this card now. Esc stops it."
+RESOLVE_KEPT = ("The card stays unresolved. Type an instruction, or press "
+                "Enter to end the talk.")
+PERSON_LINE = ("A meaning, a mapping, a rule or a value that the person "
+               "states is a source. Apply it.")
+TALK_RULE = ("Each message of the person allows the requests in "
+             "request_limit. Submit or repair as often as you need inside "
+             "that limit. Three requests in a row with no progress stop the "
+             "message.")
+# CHANGED (2026-10-27, check audit): the rule of the fill that TALK_RULE
+# replaces. It was "Each variable gets one submission and up to two
+# repairs."
+FILL_RULE = section_session.FILL_BUDGET_RULE
+TALK_REFERENCE = "card talk of {date}, message {number}"
+# The origins of an unresolved card (section_run._TALK_FROM and
+# _NO_PROPOSAL). A model proposal with the status unresolved is one too. A
+# card that waits for a parent is none.
+UNRESOLVED_ORIGINS = frozenset({"no_source", "find_failed", "fill_failed",
+                                "fill_stopped", "cannot_run"})
+# The finding statuses of the card that the resolve turn gets as issues.
+RESOLVE_STATUSES = frozenset({"fail", "blocked"})
+# The mode of every message in the card log. The log keeps the field, so
+# its readers do not change.
+LOG_MODE = "change"
 # The transport text of a turn that the session stopped. It is not shown.
 FINISHED = "(the session has finished)"
 README_TOOL = "write_readme"
+# Added (2026-10-27, check audit): the folder under Work that keeps the
+# change records of write_readme when the survey has no readiness metadata
+# folder (readme_tool).
+HARMONIZATION_RECORDS = "harmonization"
 # CHANGED (2026-10-02, the [s] conversation screen): the question is cyan,
 # and the reply comes under the dim label AGENT_LABEL. The plain reply
 # lines start with REPLY_BAR.
@@ -279,6 +373,12 @@ README_TOOL = "write_readme"
 QUESTION_COLOR = theme.QUESTION_COLOR
 AGENT_LABEL = "agent"
 REPLY_BAR = "│ "
+# Added (2026-10-28, card bullets): the rich styles of the list marks in the
+# reply box of the card talk (panel_lines). They are the cyan "c" of the
+# bullets of the card screen, which the console shows as blue. The other
+# markdown styles stay ui.REPLY_STYLES, as in the chats.
+LIST_MARK_STYLES = {"markdown.item.bullet": "cyan",
+                    "markdown.item.number": "cyan"}
 # CHANGED (2026-10-08, no word triggers): every message offers the document
 # tools, the comparison tools and, when a year is in reach, the tool of
 # another GLD year. The agent decides whether to read. The word lists
@@ -321,47 +421,23 @@ KEYS: Callable[[], Any] = escape_keys.terminal_keys
 # for the gateway, request 1".
 PREPARING_CARD = "preparing the card"
 # The state of a slot that a cut message gives back, and the draft fields.
+# CHANGED (2026-10-27, the card agent): and the progress state of the talk.
 _SLOT_FIELDS = ("submission_attempted", "repair_attempts", "_error_counts",
                 "last_check_message", "no_valid_path_remaining",
-                "consecutive_no_progress", "_evidence_reads")
-_DRAFT_FIELDS = ("_draft", "_validation", "_revision")
+                "consecutive_no_progress", "_evidence_reads", "_talk_lowest",
+                "_talk_faults")
+_DRAFT_FIELDS = ("_draft", "_validation", "_revision", "person_basis",
+                 "person_messages")
 
-# CHANGED (2026-10-07, small [s] context): the two modes of a conversation,
-# and the prompt and the tool of question mode. Owner, 2026-10-06: "yes, we
-# need to fix that [s] code". CHANGED (2026-10-08, no word triggers): the
-# words of a change request (CHANGE_VERBS, CHANGE_PHRASES) are gone. A
-# conversation starts in question mode, and the agent calls request_change.
-QUESTION_MODE = "question"
-CHANGE_MODE = "change"
-MODES = (QUESTION_MODE, CHANGE_MODE)
-QUESTION_PROMPT = HERE / "prompts" / "card-question.md"
-# The mode of the first session of a talk (Added 2026-10-08, no word
-# triggers). A test of a change session can set it to CHANGE_MODE.
-START_MODE = QUESTION_MODE
-CHANGE_TOOL = "request_change"
-MAX_REASON_CHARS = 200
-# CHANGED (2026-10-08): no typed yes after request_change. Owner,
-# 2026-10-08, on the token question of a change: "what the hell is taht?
-# just send it!!!". The same message goes into a change session at once,
-# and one dim line says so.
-CHANGE_SENT = "Applying the requested change..."
-CHANGE_NOTED = ("Noted. Code now sends the same message to a session that "
-                "can change the proposal. End your turn now.")
-QUESTION_ONLY = ("This session answers questions and cannot change the "
-                 "proposal. When the message asks for a change, call "
-                 "request_change.")
-# CHANGED (2026-10-20, the waiting cards): the talk of a card that waits for
-# a parent with no approval (``waits_for``). Owner, 2026-10-20, issue 4
-# option A: "Yes do this". The talk answers questions. request_change gets
-# WAITS_CHANGE_RULE, so no change session starts, and after the reply code
-# prints WAITS_NO_CHANGE. The card does not change. WAITS_ROUTE is the way
+# CHANGED (2026-10-27, the card agent): the two modes of a conversation are
+# gone, with QUESTION_MODE, CHANGE_MODE, MODES, START_MODE, QUESTION_PROMPT
+# (card-question.md), CHANGE_TOOL (request_change), CHANGE_SENT,
+# CHANGE_NOTED and QUESTION_ONLY. The owner chose one session ("Yes
+# please"). They came on 2026-10-07 (small [s] context).
+# CHANGED (2026-10-27, the card agent): WAITS_CHANGE_RULE and
+# WAITS_NO_CHANGE are gone. A card that waits can change: the submit runs,
+# and the dependency check of the transport decides. WAITS_ROUTE is the way
 # to the card of one parent, which the opening gives to the agent.
-WAITS_CHANGE_RULE = (
-    "This card waits for {names}. No change can run until {them} an approved "
-    "result, so the card stays as it is. Tell the person this in plain "
-    "words, give the route in waits_for.route, and end your turn.")
-WAITS_NO_CHANGE = ("{variable} waits for {names}. The card does not change "
-                   "until {them} an approved result.")
 WAITS_ROUTE = ("To work on {name} first: stop this run with Ctrl+Break, run "
                "{command}, approve {name} on its card, then run this command "
                "again.")
@@ -376,6 +452,60 @@ REASON_SCHEMA = {
         "Optional. One sentence that says why the proposal changes, from "
         "what the person said and the documents. No respondent value."),
 }
+# CHANGED (2026-10-27, the card agent): the optional words of the agent for
+# the person, in the request that submits the revision.
+REPLY_FIELD = "reply"
+REPLY_SCHEMA = {
+    "type": "string", "minLength": 1, "maxLength": 6000,
+    "description": (
+        "Optional. Your words for the person: the answer to the message, "
+        "then one bullet for each change. The app shows them when the "
+        "runtime accepts the proposal. No respondent value."),
+}
+# Added (2026-10-27, do-file notes). Owner, 2026-10-27: "in the spawn agent,
+# I should be able to say, hey, add this comment on the do file. Not say or
+# log that it was done by me... Let's say we have a missing variable. I want
+# to add it a caveat in the do file as a note." The tool of the talk that
+# sets the do-file notes of the variable, on every card with a variable
+# folder. The notes take effect when the message ends, and a cut message
+# gives back the notes of before. The talk saves them
+# (proposal_review.save_do_file_notes) and confirms each change in one line.
+NOTES_TOOL = "set_do_file_notes"
+NOTES_SCHEMA = {
+    "name": NOTES_TOOL,
+    "description": (
+        "Set the do-file notes of this variable. Each note becomes the "
+        "comment line \"* Note: <note>\" in the block of the variable in the "
+        "do-file, also in the placeholder of a variable that is set to "
+        "missing, skipped or has no proposal. The card shows each note. Use "
+        "this tool when the person asks to add, change or remove a comment, a "
+        "caveat or a note in the do-file. Give the whole list after the "
+        "change: keep each note of card.do_file_notes that the person did not "
+        "ask to change or remove. Write each note with the meaning of the "
+        "person, close to the words of the person. Name no person, and do not "
+        "write \"by the reviewer\". A note holds no respondent value."),
+    "input_schema": {
+        "type": "object",
+        "properties": {"notes": {
+            "type": "array", "items": {"type": "string", "minLength": 1},
+            "description": ("The do-file notes of the variable after the "
+                            "change, in order. An empty list removes every "
+                            "note.")}},
+        "required": ["notes"],
+        "additionalProperties": False,
+    },
+}
+NOTE_ADDED = "The do-file gets this note: {note}"
+NOTE_REMOVED = "The do-file no longer gets this note: {note}"
+NOTES_FAILED = "The do-file notes were not saved: {reason}."
+NOTES_NO_PERSON = ("Only a message of the person can ask for a do-file note. "
+                   "Write your own judgment calls as limitations.")
+NOTES_NOT_A_LIST = "notes must be a list of texts."
+# CHANGED (2026-10-27, the card agent): the turns of the last talk of each
+# variable, {(survey, variable): [turn, ...]}. The next [s] on the same
+# variable in the same run gets them in ``earlier_messages``. The dict lives
+# in memory only, so a restart starts with no turns.
+_RECENT: dict[tuple[str, str], list[dict[str, Any]]] = {}
 
 
 def _names_text(names: Iterable[str]) -> str:
@@ -403,12 +533,66 @@ class MessageCut(Exception):
 
 
 def _message_text(message: Any) -> str:
-    """One message of the person: 1 to 4,000 characters after a strip."""
+    """One message of the person: one character or more after a strip.
+
+    CHANGED (2026-10-27, the card agent): no length cap. It held 1 to 4,000
+    characters. Owner, 2026-10-26: "Don't add a check on what I'm
+    saying."."""
     text = str(message or "").strip()
-    if not text or len(text) > MAX_MESSAGE_CHARS:
+    if not text:
         raise section_session.SectionSessionError(
-            f"A message holds 1 to {MAX_MESSAGE_CHARS:,} characters")
+            "A message holds one character or more")
     return text
+
+
+def _utc_date() -> str:
+    """The UTC date of now, for example 2026-10-27 (Added 2026-10-27, the
+    card agent). A test can replace it."""
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+def resolve_facts(facts: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """The ``resolve`` part of the opening of an unresolved card, or None.
+
+    Added (2026-10-27, the card agent). Owner, 2026-10-26, to the list of
+    the design: "Yes please" (on an unresolved card [s] resolves it). A card
+    is unresolved when its origin is one of UNRESOLVED_ORIGINS, or when it
+    holds a model proposal with the status unresolved. The issues are the
+    card reason, the issue of each limitation of an unresolved proposal and
+    the message of each finding with fail or blocked, once each, in that
+    order. The card shows these texts, and they hold no respondent value."""
+    if not isinstance(facts, Mapping):
+        return None
+    origin = facts.get("origin")
+    proposal = facts.get("proposal")
+    status = proposal.get("status") if isinstance(proposal, Mapping) else None
+    # CHANGED (2026-10-27, the card agent marks): a card whose proposal
+    # failed its local run (the local-failure card) is unresolved too. Its
+    # safe failure text is the first issue (design section 5.3).
+    failure = facts.get("local_failure")
+    if origin not in UNRESOLVED_ORIGINS and not (origin is None
+                                                  and status == "unresolved") \
+            and not failure:
+        return None
+    issues: list[str] = []
+
+    def add(text: Any) -> None:
+        said = " ".join(proposal_review._terminal_text(text).split())
+        if said and said not in issues:
+            issues.append(said)
+
+    add(failure)
+    add(facts.get("reason"))
+    if status == "unresolved":
+        for item in proposal.get("limitations") or []:
+            if isinstance(item, Mapping):
+                add(item.get("issue"))
+    for finding in facts.get("checker_findings") or []:
+        if isinstance(finding, Mapping) and finding.get("status") in RESOLVE_STATUSES:
+            add(finding.get("message"))
+    if not issues:
+        issues.append("The card has no proposal that runs.")
+    return {"issues": issues}
 
 
 class CardConversation(section_session.SectionFillSession):
@@ -417,14 +601,23 @@ class CardConversation(section_session.SectionFillSession):
     It is the fill session of one variable. The opening holds the parts of
     the fill opening, then the card facts (``card``) and the person's
     message (``person_message``). Each message allows MAX_TALK_REQUESTS
-    requests and stops after 3 requests with no progress. A slot with no
-    submission left does not stop the conversation: the agent can still
-    answer in text, and the slot refuses a submission. The conversation
-    gets no last-request notice (decision B4b-D19)."""
+    requests and stops after 3 requests with no progress. The conversation
+    gets no last-request notice (decision B4b-D19).
+
+    CHANGED (2026-10-27, the card agent): one session serves the whole talk,
+    with no modes. The slots have no budget of one submission and two
+    repairs. Each typed message gets a number and its UTC
+    date. ``resolve`` (resolve_facts) starts the resolve turn of an
+    unresolved card with no typed message (``message`` None). ``earlier``
+    holds the turns of the last talk of the card (_RECENT)."""
 
     # CHANGED (2026-10-08): [s] keeps run_calculation; the find and the fill
     # do not (section_session.SectionFillSession.CALC_MOUNTED).
     CALC_MOUNTED = True
+    # CHANGED (2026-10-27, the card agent marks): the output schema of the
+    # talk keeps the code-only operation shapes, with the line "use it only
+    # when the person asks for it" (section_session.talk_schema).
+    CODE_ONLY_SHAPES = True
 
     REQUEST_LIMIT = MAX_TALK_REQUESTS
     LAST_REQUEST_NOTICE = False
@@ -437,55 +630,61 @@ class CardConversation(section_session.SectionFillSession):
         return MAX_TALK_REQUESTS
 
     def __init__(self, *, card_facts: Mapping[str, Any], card_attempt: str,
-                 message: str,
+                 message: str | None,
                  readme: Callable[[Mapping[str, Any]], str] | None = None,
                  benchmark_card: Any = None,
-                 mode: str = CHANGE_MODE,
                  earlier: Iterable[Mapping[str, Any]] | None = None,
                  earlier_provider: Any = None,
                  calc_ask: Callable[[list[str]], bool | None] | None = None,
                  compare_ask: Callable[[int | None], bool | None] | None = None,
                  talk_log: Any = None,
                  waits_for: Mapping[str, Any] | None = None,
+                 resolve: Mapping[str, Any] | None = None,
+                 do_file_notes: Iterable[str] | None = None,
                  **fill_options: Any) -> None:
+        # CHANGED (2026-10-27, do-file notes): ``do_file_notes`` is the list
+        # of the do-file notes of the variable when the card has a variable
+        # folder, else None: then the session offers no NOTES_TOOL. It
+        # exists before the fill __init__, because _person_tools() reads it
+        # there. The talk saves ``do_file_notes`` after each message.
+        self.do_file_notes: list[str] | None = (
+            [str(note) for note in do_file_notes] if do_file_notes is not None
+            else None)
         # CHECKER K7: the fill __init__ builds the runner and the opening at
         # its end, so the card facts and the message come first.
         # ``readme`` runs the gated write_readme (readme_tool); None offers
         # no note tool.
-        # CHANGED (2026-10-07, small [s] context): ``mode`` is question or
-        # change. A direct build keeps the change mode, the full context of
-        # before. CHANGED (2026-10-08, no word triggers): talk() starts every
-        # conversation in question mode; it read the mode from the words of
-        # the message (message_mode). ``earlier`` holds the
-        # messages and replies of a question session that came before a
-        # change session. ``change_requested`` holds the reason of a
-        # request_change call of the current message.
-        if mode not in MODES:
-            raise section_session.SectionSessionError(
-                "The conversation mode is invalid")
-        self.mode = mode
+        # CHANGED (2026-10-27, the card agent): the parameter ``mode`` is
+        # gone with the two modes. ``earlier`` holds the turns of the last
+        # talk of this card: {"number", "at", "person_message", "reply"},
+        # or {"resolve": True, "reply"} for a resolve turn. ``resolve`` is
+        # the resolve part of an unresolved card (resolve_facts), and then
+        # ``message`` is None for the first turn.
         # CHANGED (2026-10-20, the waiting cards): ``waits_for`` holds the
         # parents with no approval and the route to each (talk), or None.
-        # With it, request_change refuses (WAITS_CHANGE_RULE), and
-        # ``change_refused`` is True for the message.
+        # CHANGED (2026-10-27, the card agent): the opening holds it, and a
+        # change runs; the dependency check of the transport decides.
         self.waits_for = dict(waits_for) if isinstance(waits_for, Mapping) else None
-        self.change_refused = False
-        self.earlier = [{"person_message": str(item.get("person_message", "")),
-                         "reply": str(item.get("reply", "")),
-                         **({"agent_change_reason": str(item["agent_change_reason"])}
-                            if item.get("agent_change_reason") else {})}
-                        for item in earlier or [] if isinstance(item, Mapping)]
-        self.change_requested: str | None = None
+        self.earlier = [_earlier_turn(item) for item in earlier or []
+                        if isinstance(item, Mapping)]
+        # The numbered messages of the person, {"number", "at"}: the
+        # numbered turns of ``earlier``, then each typed message of this
+        # session. ``_typed`` is True after the first typed message of this
+        # session, and only then do the slots have a person.
+        self.person_messages: list[dict[str, Any]] = [
+            {"number": int(item["number"]), "at": str(item.get("at") or _utc_date())}
+            for item in earlier or [] if isinstance(item, Mapping)
+            and isinstance(item.get("number"), int)
+            and not isinstance(item.get("number"), bool)]
+        self._typed = False
+        self.resolve = (dict(resolve) if isinstance(resolve, Mapping) and message is None
+                        else None)
         self._readme = readme
         # CHANGED (2026-10-06, earlier years): ``earlier_provider`` is the
         # provider of the earlier years (earlier_years.EarlierYears), or
         # None. It exists before the fill __init__, because _person_tools()
         # reads it there. ``_earlier_lines`` holds the source lines of the
-        # look-ups of the current message. CHANGED (2026-10-07, earlier years
-        # in both modes): the parameter was ``earlier``, which now holds the
-        # messages of a question session. CHANGED (2026-10-08, no word
-        # triggers): code runs no first look-up, so ``_earlier_reply`` is
-        # gone.
+        # look-ups of the current message.
         self._earlier_provider = earlier_provider
         self._earlier_lines: list[str] = []
         # CHANGED (2026-10-02, Escape stops one message): the lock and the
@@ -521,18 +720,27 @@ class CardConversation(section_session.SectionFillSession):
         # the fill __init__, because the request observer reads them.
         self._talk_log = talk_log
         self.reason_for_change: str | None = None
+        # CHANGED (2026-10-27, the card agent): the reply field of the last
+        # submit call, the request whose own line of the agent came through
+        # the interim hook, and True after the first status line of the
+        # message (the label "agent" is then on the screen).
+        self.change_reply: str | None = None
+        self._interim_request: int | None = None
+        self.status_shown = False
         self._message_cost = _new_cost()
         self._session_cost = _new_cost()
         self._message_tools: list[str] = []
         self.card_facts = dict(card_facts)
         self.card_attempt = str(card_attempt)
-        self.message = _message_text(message)
+        if message is None and self.resolve is None:
+            raise section_session.SectionSessionError(
+                "A card conversation needs a message or a resolve part")
+        self.message: str | None = (_message_text(message)
+                                    if message is not None else None)
+        self.message_number: int | None = None
         self._message_limit = MAX_TALK_REQUESTS
         self._asked = False
         # CHANGED (2026-10-03, compare): the card of the comparison tools.
-        # CHANGED (2026-10-08, no word triggers): no word of the message
-        # chooses the tools, so _lookup, _reading, _compare, _compare_only
-        # and _earlier_asked are gone.
         self._card_binding = benchmark_card
         super().__init__(review_feedback=None, **fill_options)
         if len(self.variables) != 1:
@@ -541,42 +749,74 @@ class CardConversation(section_session.SectionFillSession):
         # The request log names the attempt of the conversation.
         self.request_logger.attempt_id = f"{self.batch_id}-{self.variables[0]}"
         # CHANGED (2026-10-02, direct instruction): every tool of the
-        # session. The runner holds self.tools. CHANGED (2026-10-08, no word
-        # triggers): every message offers every tool of the mode.
+        # session. The runner holds self.tools.
         self._all_tools = list(self.tools)
-        # The person's message is the basis of a revised proposal.
-        for slot in self.slots.values():
-            slot.draft.person_basis = True
+        # CHANGED (2026-10-27, the card agent): the slots of the talk have
+        # no budget of one submission and two repairs, and they have a
+        # person only after a typed message (_update_slots).
+        # CHANGED (2026-10-27, check audit): no slot has that budget now,
+        # also in the fill, so the flag talk_budget is gone.
+        self._update_slots()
         # CHANGED (2026-10-02, stop one message): True after a cut that the
         # runner cannot rewind; talk() then starts a new conversation.
         self.chain_lost = False
         if self.calc is not None:
             self.calc.show = self._calc_lines.append
+        # CHANGED (2026-10-27, the card agent): the own line of the agent
+        # before its tool calls, when the runner has the hook.
+        set_interim = getattr(self.runner, "set_interim", None)
+        if callable(set_interim):
+            try:
+                set_interim(self._interim)
+            except Exception:  # noqa: BLE001 - the lines of code then show
+                pass
 
     def _benchmark_card(self) -> Any:
         """The card that the comparison tools read (Added 2026-10-03,
         compare)."""
         return self._card_binding
 
-    def _offers(self, name: Any) -> bool:
-        """True when the mode offers the tool.
+    # -- the person ------------------------------------------------------
 
-        CHANGED (2026-10-07, small [s] context): the submit and repair tools
-        only in change mode, and request_change only in question mode.
-        CHANGED (2026-10-08, no word triggers): the mode is the only rule.
-        The document tools, the comparison tools and earlier_harmonization
-        no longer follow the words of the message, and a word of compare no
-        longer takes away the submit tool or request_change."""
-        if name in CHANGE_TOOLS:
-            return self.mode == CHANGE_MODE
-        if name == CHANGE_TOOL:
-            return self.mode == QUESTION_MODE
-        return True
+    def _references(self) -> tuple[str, ...]:
+        """The reference text of each numbered message of the person, in
+        order (TALK_REFERENCE). Added (2026-10-27, the card agent)."""
+        return tuple(TALK_REFERENCE.format(date=item["at"], number=item["number"])
+                     for item in self.person_messages)
+
+    def _update_slots(self) -> None:
+        """Give each slot the person of the talk: person_basis and the
+        references of the numbered messages, after the first typed message
+        of this session. In the resolve turn the slots have no person, so
+        the fill rules apply and no part can carry the mark. Added
+        (2026-10-27, the card agent). The message is the basis of a revised
+        proposal (CHANGED 2026-10-02, direct instruction)."""
+        person = self._typed
+        references = self._references() if person else ()
+        for slot in self.slots.values():
+            slot.draft.person_basis = person
+            slot.draft.person_messages = references
 
     def _set_message(self, message: str) -> None:
-        """The message of the current turn. CHANGED (2026-10-08, no word
-        triggers): its words no longer choose the tools."""
+        """The message of the current turn, with its number and its UTC
+        date. CHANGED (2026-10-08, no word triggers): its words no longer
+        choose the tools. CHANGED (2026-10-27, the card agent): the number
+        and the date."""
         self.message = _message_text(message)
+        number = max((item["number"] for item in self.person_messages),
+                     default=0) + 1
+        self.person_messages.append({"number": number, "at": _utc_date()})
+        self.message_number = number
+        self._typed = True
+        self._update_slots()
+
+    def _classification_allowed(self, column: str) -> bool:
+        """Every column of the assembled dataset, as read_column_profiles
+        accepts it, with no typed yes. Added (2026-10-27, the card agent).
+        The fill accepts only the shortlisted columns."""
+        return column in self.profiles.names
+
+    # -- the prompt, the tools and the opening ----------------------------
 
     def _prompt_text(self) -> str:
         """The fill rules, a blank line, then the conversation rules.
@@ -587,17 +827,13 @@ class CardConversation(section_session.SectionFillSession):
         order, the substitutes, the code alignment, the blank reading and the
         labor universe as the scope.
 
-        CHANGED (2026-10-07, small [s] context): question mode gets the short
-        prompt QUESTION_PROMPT only, with no fill rule.
+        CHANGED (2026-10-15, reply style): the text ends with the shared
+        block of reply rules (reply_rules.py). It replaces "Answer in plain
+        text" of card-conversation.md. Owner, 2026-10-15: "They should share
+        the same block I agree".
 
-        CHANGED (2026-10-15, reply style): both modes and the lstatus card
-        end with the shared block of reply rules (reply_rules.py). It
-        replaces "Answer in plain text" of card-question.md and
-        card-conversation.md. Owner, 2026-10-15: "They should share the
-        same block I agree"."""
-        if self.mode == QUESTION_MODE:
-            return reply_rules.with_reply_rules(
-                QUESTION_PROMPT.read_text(encoding="utf-8"))
+        CHANGED (2026-10-27, the card agent): one prompt for every message.
+        The short prompt card-question.md of question mode is gone."""
         text = (super()._prompt_text().rstrip("\n") + "\n\n"
                 + TALK_PROMPT.read_text(encoding="utf-8"))
         if list(self.variables) == [LSTATUS]:
@@ -611,15 +847,16 @@ class CardConversation(section_session.SectionFillSession):
         CHANGED (2026-10-06, earlier years): and earlier_harmonization, when
         the provider has a year in reach. It only reads, so it stays out of
         GATED_TOOLS. CHANGED (2026-10-08, no word triggers): every message
-        offers it then. It was offered only to a message that asked about
-        another year.
-
-        CHANGED (2026-10-07, earlier years in both modes): the person tools
-        come after _session_tools, so question mode gets it too."""
+        offers it then."""
         tools = [] if self._readme is None else [readme_schema()]
         provider = self._earlier_provider
         if provider is not None and provider.offered():
             tools.append(provider.schema())
+        # CHANGED (2026-10-27, do-file notes): set_do_file_notes, when the
+        # card has a variable folder. It asks no typed yes: the talk confirms
+        # each change in one line.
+        if self.do_file_notes is not None:
+            tools.append(copy.deepcopy(NOTES_SCHEMA))
         return tools
 
     def _calc_person(self) -> bool:
@@ -645,33 +882,230 @@ class CardConversation(section_session.SectionFillSession):
         return tuple(self._calc_lines)
 
     def _session_tools(self, tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """The tools of the mode (Added 2026-10-07, small [s] context).
-        Change mode keeps every tool of the fill. Question mode drops the
-        submit and repair tools and adds request_change.
+        """Every tool of the fill. The submit tool gets the optional strings
+        reason_for_change (Added 2026-10-16, card log step 2) and reply
+        (Added 2026-10-27, the card agent). The other tools keep their
+        bytes.
 
-        CHANGED (2026-10-16, card log step 2): change mode adds the optional
-        string reason_for_change to the submit tool. The other tools keep
-        their bytes."""
-        if self.mode != QUESTION_MODE:
-            return [with_reason(tool) if tool.get("name") == SUBMIT_TOOL else tool
-                    for tool in tools]
-        return [*(tool for tool in tools if tool.get("name") not in CHANGE_TOOLS),
-                change_schema()]
+        CHANGED (2026-10-27, the card agent): question mode is gone, so no
+        tool goes and request_change does not come."""
+        return [with_talk_fields(tool) if tool.get("name") == SUBMIT_TOOL else tool
+                for tool in tools]
+
+    def _opening_parts(self) -> list[tuple[str, Any]]:
+        """The fill opening with its own message type, then the card facts
+        and the message.
+
+        CHANGED (2026-10-04, lstatus fix A1): the runtime part of the
+        lstatus conversation lists the strategies that the lstatus executor
+        runs (LSTATUS_STRATEGIES), the routes included. The lstatus executor
+        runs no fixed value (proposal_executor._SUPPORTED_STRATEGIES).
+
+        CHANGED (2026-10-27, the card agent): one opening for every talk,
+        the opening of the change session of before, with three changes in
+        the talk only. The task instructions start with PERSON_LINE. The
+        runtime rule FILL_RULE is TALK_RULE. ``person_message_number``
+        follows ``person_message``. The payload file keeps its bytes, so
+        shared_payload_sha256 does not change. The resolve turn has
+        ``resolve`` in place of the two message parts. A card that waits
+        has ``waits_for`` after ``card``, and ``earlier_messages`` holds the
+        turns of the last talk of the card."""
+        parts = []
+        for key, value in super()._opening_parts():
+            if key == "message_type":
+                value = "card_conversation_task"
+            elif key == "tasks" and isinstance(value, Mapping):
+                value = _talk_tasks(value)
+            elif key == "runtime" and isinstance(value, Mapping):
+                value = _talk_runtime(value, lstatus=list(self.variables) == [LSTATUS])
+            parts.append((key, value))
+        waits = [("waits_for", self.waits_for)] if self.waits_for is not None else []
+        earlier = [("earlier_messages", self.earlier)] if self.earlier else []
+        if self.message is None:
+            asked = [("resolve", self.resolve)]
+        else:
+            asked = [("person_message", self.message),
+                     ("person_message_number", self.message_number)]
+        return [*parts, ("card", self.card_facts), *waits, *earlier, *asked]
+
+    # -- the tools of the talk ---------------------------------------------
+
+    def status_words(self, name: str, arguments: Any) -> str:
+        """The status line of one tool call: names of columns, documents
+        and page numbers only, never a respondent value.
+
+        Added (2026-10-27, the card agent). Owner, 2026-10-26, to the list
+        of the design: "Yes please" (short status lines while the agent
+        works). The live line keeps its own words (_action_words), so the
+        fill keeps its bytes. A tool with no words of its own gets the words
+        of the live line with a capital letter."""
+        arguments = arguments if isinstance(arguments, Mapping) else {}
+
+        def shown(value: Any) -> str | None:
+            return str(value) if self._shown_name(value) else None
+
+        def names(value: Any) -> list[str]:
+            return [str(item) for item in value if self._shown_name(item)] \
+                if isinstance(value, list) else []
+
+        def document(value: Any) -> str:
+            return self._document_names.get(str(value), "a document")
+
+        if name == SUBMIT_TOOL:
+            return "Submitting the revised proposal"
+        if name == section_session.proposal_transport.REPAIR_TOOL_NAME:
+            return "Repairing the revised proposal"
+        if name == section_session.CROSSTAB_TOOL:
+            columns = names(arguments.get("columns"))
+            if len(columns) >= 2:
+                return (f"Running a cross-tab of {columns[0]} by "
+                        + " and ".join(columns[1:]))
+            return "Running a cross-tab" + (f" of {columns[0]}" if columns else "")
+        if name == section_session.SUMMARY_TOOL:
+            column, by = shown(arguments.get("column")), shown(arguments.get("by"))
+            return ("Summarizing " + (column or "a column")
+                    + (f" by {by}" if by else ""))
+        if name == "read_column_profiles":
+            columns = names(arguments.get("columns"))
+            return ("Reading the profile of " + _names_text(columns)) if columns \
+                else "Reading the column profiles"
+        if name == "search_questionnaire":
+            ids = arguments.get("document_ids")
+            if isinstance(ids, list) and len(ids) == 1:
+                return f"Searching {document(ids[0])}"
+            return "Searching the documents"
+        if name == "read_questionnaire_pages":
+            pages = arguments.get("pages")
+            pages = [page for page in pages if isinstance(page, int)
+                     and not isinstance(page, bool)] if isinstance(pages, list) else []
+            where = document(arguments.get("document_id"))
+            if not pages:
+                return f"Reading {where}"
+            import progress  # noqa: PLC0415
+
+            word = "page" if len(pages) == 1 else "pages"
+            return f"Reading {where}, {word} {progress.page_ranges(pages)}"
+        if name == section_session.FILE_TOOL:
+            where = document(arguments.get("document_id"))
+            if arguments.get("search") is not None:
+                return f"Searching {where}"
+            part = arguments.get("part")
+            if isinstance(part, int) and not isinstance(part, bool) and part > 1:
+                return f"Reading part {part} of {where}"
+            return f"Reading {where}"
+        if name == "read_blocks":
+            return f"Reading {document(arguments.get('document_id'))}"
+        if name == section_session.CALC_TOOL:
+            return "Running a calculation"
+        if name == EARLIER_TOOL:
+            return "Reading an earlier GLD year"
+        if name == README_TOOL:
+            return "Preparing a note"
+        if name == NOTES_TOOL:
+            return "Setting the do-file notes"
+        if name == section_session.benchmark_tools.SEARCH_ILOSTAT_TOOL:
+            return "Searching the ILOSTAT series"
+        if name == section_session.benchmark_tools.SEARCH_WDI_TOOL:
+            return "Searching the WDI indicators"
+        words = self._action_words(name, arguments)
+        return words[:1].upper() + words[1:]
+
+    def _status(self, name: str, arguments: Any) -> None:
+        """One dim status line for a tool call, unless the request of the
+        call brought the own line of the agent (Added 2026-10-27, the card
+        agent)."""
+        if self._interim_request == self.observed_requests + 1:
+            return
+        try:
+            words = self.status_words(name, arguments)
+        except Exception:  # noqa: BLE001 - the line is only a display
+            return
+        self._status_lines(words)
+
+    def _interim(self, text: str) -> None:
+        """The interim hook of the runner: the own line of the agent before
+        a group of tool calls, as dim status lines (Added 2026-10-27, the
+        card agent). It runs in the thread of the turn."""
+        lines = [line for line in str(text).splitlines() if line.strip()]
+        if not lines:
+            return
+        with self._lock:
+            if self._fenced:
+                return
+            self._interim_request = self.observed_requests + 1
+        for line in lines:
+            self._status_lines(line)
+
+    def _status_lines(self, text: str) -> None:
+        """Print ``text`` as dim lines at 4 spaces through the live line,
+        folded at the card width, after the label "agent" once in each
+        message. A folded line starts under the first letter. Nothing goes
+        to a file."""
+        said = " ".join(proposal_review._terminal_text(text).split())
+        # A session with no live line shows no status line, so the reply
+        # keeps its own label.
+        if not said or self.status is None:
+            return
+        with self._lock:
+            if self._fenced:
+                return
+            if not self.status_shown:
+                # The label counts as shown only when the live line took it.
+                self.status_shown = self._notice(AGENT_LABEL)
+                if not self.status_shown:
+                    return
+            for line in textwrap.wrap(said, width=proposal_review.LINE_LIMIT - 6,
+                                      break_long_words=False,
+                                      break_on_hyphens=False) or [said]:
+                self._notice(line)
+
+    def _notice(self, line: str) -> bool:
+        """One dim notice at 4 spaces through the live line. A live line
+        that takes no style gets the plain notice. False when the live line
+        took neither, because the line is only a display. Added
+        (2026-10-27, the card agent)."""
+        try:
+            self.status(notice=line, notice_style="dim", notice_indent=4)
+            return True
+        except TypeError:
+            pass
+        except Exception:  # noqa: BLE001 - the line is only a display
+            return False
+        try:
+            self.status(notice=line)
+            return True
+        except Exception:  # noqa: BLE001 - the line is only a display
+            return False
 
     def dispatch(self, name: str, arguments: Mapping[str, Any]) -> Any:
         """write_readme goes to the gated note tool; the rest to the fill.
 
-        CHANGED (2026-10-02, direct instruction): a document tool that the
-        message did not offer is refused, with no read. CHANGED (2026-10-08,
-        no word triggers): every message offers the document tools. The first
-        comparison tool of a message asks the token question (_compare_yes)
-        in the main thread, outside the lock, as write_readme asks. After a
-        no, each comparison tool of the message gets COMPARE_DECLINED.
+        CHANGED (2026-10-08, no word triggers): every message offers the
+        document tools. The first comparison tool of a message asks the
+        token question (_compare_yes) in the main thread, outside the lock,
+        as write_readme asks. After a no, each comparison tool of the
+        message gets COMPARE_DECLINED.
 
         CHANGED (2026-10-02, Escape stops one message): a tool runs under
         the lock of the session, and after a cut (the fence) it does
         nothing. write_readme runs in the main thread (MainCalls), because
-        it asks the person for a typed yes; it does not hold the lock."""
+        it asks the person for a typed yes; it does not hold the lock.
+
+        CHANGED (2026-10-27, the card agent): each call that runs prints
+        its status line first. Every tool is offered in every message, and
+        request_change is gone. A submit or repair call goes to the slot
+        with the card events (_revision_call), also on a card that waits.
+
+        CHANGED (2026-10-27, the card agent marks): the status line of a
+        comparison tool comes after the yes to the token question, and a no
+        prints no status line. Before, a declined comparison still showed
+        its line, for example "Searching the ILOSTAT series"."""
+        offered = name in COMPARE_TOOLS \
+            and any(tool.get("name") == name for tool in self.tools)
+        with self._lock:
+            if not (self._fenced or self.should_stop()) \
+                    and not (offered and self._compare_allowed is not True):
+                self._status(name, arguments)
         if name == README_TOOL and self._readme is not None:
             with self._lock:
                 if self.should_stop():
@@ -706,10 +1140,8 @@ class CardConversation(section_session.SectionFillSession):
                 "result": answer.text})
         # CHANGED (2026-10-08, no word triggers): the token question of a
         # comparison comes at the first comparison tool that the session
-        # offers in a message. It came before the message when its words
-        # asked to compare (stored_compare.gate).
-        if name in COMPARE_TOOLS and self._compare_allowed is None \
-                and any(tool.get("name") == name for tool in self.tools):
+        # offers in a message.
+        if offered and self._compare_allowed is None:
             with self._lock:
                 if self._fenced or self.should_stop():
                     return self._stopped_reply()
@@ -719,6 +1151,8 @@ class CardConversation(section_session.SectionFillSession):
                 if self._fenced:
                     return self._stopped_reply()
                 self._compare_allowed = allowed
+                if allowed and not self.should_stop():
+                    self._status(name, arguments)
         with self._lock:
             if self._fenced:
                 return self._stopped_reply()
@@ -726,57 +1160,53 @@ class CardConversation(section_session.SectionFillSession):
                 if self.should_stop():
                     return self._stopped_reply()
                 return self._refused(COMPARE_DECLINED)
-            if not self._offers(name):
-                if self.should_stop():
-                    return self._stopped_reply()
-                # CHANGED (2026-10-07, small [s] context): question mode
-                # refuses a submission or a repair, and change mode has no
-                # request_change.
-                if name in CHANGE_TOOLS:
-                    return self._refused(QUESTION_ONLY)
-                self._made_no_progress()
-                return section_session.unknown_tool_reply(self.tools)
-            # CHANGED (2026-10-07, small [s] context): request_change of
-            # question mode.
-            if name == CHANGE_TOOL and self.mode == QUESTION_MODE:
-                return self._change_call(arguments)
-            # CHANGED (2026-10-06, earlier years): in both modes (2026-10-07).
+            # CHANGED (2026-10-06, earlier years): earlier_harmonization.
             if name == EARLIER_TOOL and self._earlier_provider is not None:
                 return self._earlier_call(arguments)
+            # CHANGED (2026-10-27, do-file notes): set_do_file_notes.
+            if name == NOTES_TOOL and self.do_file_notes is not None:
+                return self._notes_call(arguments)
             # CHANGED (2026-10-16, card log step 2): a submit or repair call
-            # of change mode writes its card events.
-            if name in CHANGE_TOOLS and self.mode == CHANGE_MODE:
+            # writes its card events.
+            if name in CHANGE_TOOLS:
                 return self._revision_call(name, arguments)
             return super().dispatch(name, arguments)
 
-    def _take_reason(self, arguments: Any) -> Any:
-        """The submit arguments without reason_for_change, which the
-        envelope check would refuse. A text reason is kept in
-        ``reason_for_change``; another value is dropped. Added (2026-10-16,
-        card log step 2)."""
+    def _take_fields(self, arguments: Any) -> Any:
+        """The submit arguments without reason_for_change and reply, which
+        the envelope check would refuse. A text is kept in
+        ``reason_for_change`` or ``change_reply``; another value is dropped.
+        Added (2026-10-16, card log step 2) as _take_reason. CHANGED
+        (2026-10-27, the card agent): and the field reply. The reply keeps
+        its line breaks, because it holds bullets."""
         held = arguments
         if isinstance(held, str):
             try:
                 held = json.loads(held)
             except ValueError:
                 return arguments
-        if not isinstance(held, Mapping) or REASON_FIELD not in held:
+        if not isinstance(held, Mapping) \
+                or not ({REASON_FIELD, REPLY_FIELD} & set(held)):
             return arguments
         held = dict(held)
-        value = held.pop(REASON_FIELD)
-        text = " ".join(value.split()) if isinstance(value, str) else ""
-        if text:
-            self.reason_for_change = text
+        if REASON_FIELD in held:
+            value = held.pop(REASON_FIELD)
+            text = " ".join(value.split()) if isinstance(value, str) else ""
+            if text:
+                self.reason_for_change = text
+        if REPLY_FIELD in held:
+            value = held.pop(REPLY_FIELD)
+            if isinstance(value, str) and value.strip():
+                self.change_reply = value.strip()
         return held
 
     def _revision_call(self, name: str, arguments: Any) -> Any:
-        """One submit or repair call of change mode, under the lock. The
-        call goes to the fill as before. Then revision_submitted, and for a
-        refusal revision_refused, go to the card log. A call that the
-        session stopped writes nothing. Added (2026-10-16, card log step
-        2)."""
+        """One submit or repair call, under the lock. The call goes to the
+        fill as before. Then revision_submitted, and for a refusal
+        revision_refused, go to the card log. A call that the session
+        stopped writes nothing. Added (2026-10-16, card log step 2)."""
         if name == SUBMIT_TOOL:
-            arguments = self._take_reason(arguments)
+            arguments = self._take_fields(arguments)
         log = self._talk_log
         at = card_log.utc_text(datetime.now(timezone.utc))
         try:
@@ -821,32 +1251,9 @@ class CardConversation(section_session.SectionFillSession):
         except escape_keys.CallCancelled:
             return False
 
-    def _change_call(self, arguments: Any) -> str:
-        """One request_change call: keep the reason line and stop the turn.
-        talk() then sends the same message to a change session. The reason holds the
-        words of the agent only; the screen does not show it. Added
-        (2026-10-07, small [s] context)."""
-        if self.should_stop():
-            return self._stopped_reply()
-        # CHANGED (2026-10-20, the waiting cards): on a card that waits for a
-        # parent, no change session starts. The agent gets the rule and
-        # answers in text; talk() then prints WAITS_NO_CHANGE.
-        if self.waits_for is not None:
-            self.change_refused = True
-            self._made_progress()
-            names = [str(name) for name in self.waits_for.get("parents") or []]
-            return section_session._canonical_json({
-                "status": "refused",
-                "rule": WAITS_CHANGE_RULE.format(
-                    names=_names_text(names),
-                    them="it has" if len(names) == 1 else "they have")})
-        self._tell(action="noting a change request")
-        reason = arguments.get("reason") if isinstance(arguments, Mapping) else None
-        reason = " ".join(str(reason or "").split())[:MAX_REASON_CHARS]
-        self.change_requested = reason or "the message asks for a change"
-        self._made_progress()
-        return section_session._canonical_json(
-            {"status": "noted", "rule": CHANGE_NOTED})
+    # CHANGED (2026-10-27, the card agent): _change_call is gone with
+    # request_change. It noted the change and stopped the turn of question
+    # mode, and on a card that waits it refused with WAITS_CHANGE_RULE.
 
     def _earlier_call(self, arguments: Any) -> str:
         """One call of earlier_harmonization by the agent, under the lock. A
@@ -870,9 +1277,38 @@ class CardConversation(section_session.SectionFillSession):
             self._earlier_lines.append(answer.line)
         return answer.text
 
-    # CHANGED (2026-10-08, no word triggers): _earlier_first is gone. It ran
-    # one look-up of another year before the first request of a message
-    # whose words asked about another year. The agent now calls the tool.
+    def _notes_call(self, arguments: Any) -> str:
+        """One call of set_do_file_notes, under the lock (Added 2026-10-27,
+        do-file notes). The list replaces the do-file notes of the session:
+        the safe text of each note (proposal_review.clean_note), each once,
+        in order. A new list is progress, and the same list is no progress.
+        The resolve turn has no person, so it gets NOTES_NO_PERSON: a note
+        comes only on the request of the person. Nothing goes to a file
+        here; the talk saves the list after the message."""
+        if self.should_stop():
+            return self._stopped_reply()
+        if not self._typed:
+            return self._refused(NOTES_NO_PERSON)
+        held = arguments
+        if isinstance(held, str):
+            try:
+                held = json.loads(held)
+            except ValueError:
+                held = None
+        notes = held.get("notes") if isinstance(held, Mapping) else None
+        if not isinstance(notes, list) or not all(isinstance(note, str) for note in notes):
+            return self._refused(NOTES_NOT_A_LIST)
+        cleaned = list(dict.fromkeys(
+            text for note in notes if (text := proposal_review.clean_note(note))))
+        if cleaned == self.do_file_notes:
+            self._made_no_progress()
+        else:
+            self.do_file_notes = cleaned
+            self._made_progress()
+        return section_session._canonical_json({
+            "tool": NOTES_TOOL, "status": "set", "notes": cleaned,
+            "result": ("The do-file gets these notes when this message ends. "
+                       "The app shows each new note to the person.")})
 
     @property
     def earlier_lines(self) -> tuple[str, ...]:
@@ -944,81 +1380,22 @@ class CardConversation(section_session.SectionFillSession):
                 return
             super()._tell(**fields)
 
-    def _opening_parts(self) -> list[tuple[str, Any]]:
-        """The fill opening with its own message type, then the card facts
-        and the message.
-
-        CHANGED (2026-10-04, lstatus fix A1): the runtime part of the
-        lstatus conversation lists the strategies that the lstatus executor
-        runs (LSTATUS_STRATEGIES), the routes included. The fill list has no
-        route strategy, so the prompt rule "use only the strategies in
-        runtime.executable_strategies" would refuse every route.
-
-        CHANGED (2026-10-05, hotfix of the strategy list): the fill list
-        (section_session.executable_strategies) now holds the routes when
-        the variable is a route variable. lstatus is not a route variable,
-        so its conversation still gets LSTATUS_STRATEGIES here.
-
-        CHANGED (2026-10-05, option B on the hotfix): lstatus is a route
-        variable of the fill now (section_session.route_variables reads
-        schema_catalog.CHAIN_VARIABLES). The LS fill list holds the routes,
-        and runtime.route_variables of the lstatus conversation names
-        lstatus. The conversation still gets LSTATUS_STRATEGIES here,
-        because the lstatus executor runs no fixed value
-        (proposal_executor._SUPPORTED_STRATEGIES).
-
-        CHANGED (2026-10-07, small [s] context): question mode has its own
-        short opening (_question_parts). Change mode adds
-        ``earlier_messages`` before the message when a question session came
-        before it.
-
-        CHANGED (2026-10-08, no word triggers): no opening ends with the
-        field ``earlier_year`` now, because code runs no first look-up."""
-        if self.mode == QUESTION_MODE:
-            return self._question_parts()
-        parts = []
-        for key, value in super()._opening_parts():
-            if key == "message_type":
-                value = "card_conversation_task"
-            elif key == "runtime" and list(self.variables) == [LSTATUS] \
-                    and isinstance(value, Mapping):
-                value = {**value,
-                         "executable_strategies": list(LSTATUS_STRATEGIES)}
-            parts.append((key, value))
-        earlier = [("earlier_messages", self.earlier)] if self.earlier else []
-        return [*parts, ("card", self.card_facts), *earlier,
-                ("person_message", self.message)]
-
-    def _question_parts(self) -> list[tuple[str, Any]]:
-        """The opening of question mode: the card facts, the column names
-        (one list), the document list, the request limit and the message.
-        It holds no output schema, no contract and no fill evidence. Added
-        (2026-10-07, small [s] context)."""
-        documents = [{"document_id": key, "file": name}
-                     for key, name in self._document_names.items()]
-        return [
-            ("message_type", "card_conversation_task"),
-            ("agent", self.AGENT_NAME),
-            ("section", self.section),
-            ("mode", QUESTION_MODE),
-            ("column_names", list(self.profiles.names)),
-            *([("documents", documents)] if documents else []),
-            ("runtime", {"request_limit": self.REQUEST_LIMIT}),
-            ("card", self.card_facts),
-            # CHANGED (2026-10-20, the waiting cards): the parents with no
-            # approval and the route to each, on a card that waits.
-            *([("waits_for", self.waits_for)] if self.waits_for is not None else []),
-            ("person_message", self.message),
-        ]
-
-    # CHANGED (2026-10-08, no word triggers): the _opening_text of the fill
-    # builds the opening again. The override kept the order of the parts of
-    # the first look-up (the field earlier_year), which is gone.
+    # CHANGED (2026-10-27, the card agent): _question_parts is gone with
+    # question mode. It gave the short opening of card-question.md.
 
     @property
     def accepted(self) -> bool:
         """True when the runtime accepted the revised proposal."""
         return any(slot.accepted_persisted for slot in self.slots.values())
+
+    @property
+    def accepted_proposal(self) -> dict[str, Any] | None:
+        """The proposal that the runtime accepted in this talk, or None
+        (Added 2026-10-27, the card agent)."""
+        for slot in self.slots.values():
+            if slot.accepted_persisted and slot._accepted_proposal is not None:
+                return dict(slot._accepted_proposal)
+        return None
 
     @property
     def limit_reached(self) -> bool:
@@ -1034,7 +1411,8 @@ class CardConversation(section_session.SectionFillSession):
     def should_stop(self) -> bool:
         """Stop at the audit failure, at acceptance, after three stalled
         requests, at the limit of the message, or after a cut (the fence,
-        added 2026-10-02, Escape stops one message)."""
+        added 2026-10-02, Escape stops one message). CHANGED (2026-10-27,
+        the card agent): request_change no longer ends a turn."""
         return (
             self._fenced
             or self.request_audit_failed
@@ -1042,9 +1420,6 @@ class CardConversation(section_session.SectionFillSession):
                    for slot in self.slots.values())
             or self.stalled
             or self.limit_reached
-            # CHANGED (2026-10-07, small [s] context): request_change ends
-            # the turn of question mode.
-            or self.change_requested is not None
         )
 
     def _rehydrate(self) -> str:
@@ -1068,19 +1443,33 @@ class CardConversation(section_session.SectionFillSession):
         except (TypeError, ValueError):
             return -1
 
-    def ask(self, message: str, *, keys: Any = None,
+    def _new_message(self) -> None:
+        """The start of a new message: the slots, the lookup and report
+        budgets of the comparison tools, the token question, the reply and
+        the status lines start again. Added (2026-10-27, the card agent)."""
+        for slot in self.slots.values():
+            slot.new_message()
+        bench = getattr(self, "benchmark_tools", None)
+        new = getattr(bench, "new_message", None)
+        if callable(new):
+            new()
+        self._compare_allowed = None
+        self.change_reply = None
+        # CHANGED (2026-10-27, the card agent marks): the reason of the last
+        # submit call starts again too. Before, the reason of a refused
+        # submission of an earlier message showed with a later accepted
+        # change and went into its revision_accepted.
+        self.reason_for_change = None
+        self._interim_request = None
+        self.status_shown = False
+
+    def ask(self, message: str | None, *, keys: Any = None,
             waiting: Callable[[], None] | None = None) -> str:
         """Send one message of the person and return the agent's reply.
 
         The first call sends the opening, which holds the first message. A
-        later call sends {"message_type": "person_message", "text": ...}.
-        Each call allows MAX_TALK_REQUESTS more requests.
-
-        CHANGED (2026-10-02, direct instruction): the message offered the
-        document tools only when it asked for a look-up (asks_lookup).
-        CHANGED (2026-10-08, no word triggers): every message offers every
-        tool of the mode, and code runs no look-up of another year before
-        the first request.
+        later call sends {"message_type": "person_message", "number": n,
+        "text": ...}. Each call allows MAX_TALK_REQUESTS more requests.
 
         CHANGED (2026-10-02, stop one message): a cut during the turn
         raises MessageCut. Each cut request gets one value-free log row,
@@ -1096,8 +1485,19 @@ class CardConversation(section_session.SectionFillSession):
         the KeyboardInterrupt goes up (_stop_run). An error of the turn
         goes up in the same way (verifier round 2). The request of a cut
         message ends before the next message (settle, which calls
-        ``waiting`` once when it must wait)."""
+        ``waiting`` once when it must wait).
+
+        CHANGED (2026-10-27, the card agent): ``message`` None is the
+        resolve turn of an unresolved card. It is the first turn only, and
+        its opening holds ``resolve``. A typed message gets its number. Each
+        message starts the slots and the budgets again (_new_message)."""
         self.settle(waiting)
+        if message is None and (self._asked or self.resolve is None):
+            raise section_session.SectionSessionError(
+                "Only the first turn of an unresolved card has no message")
+        # The state that a cut of this message gives back, before the
+        # message gets its number.
+        saved = self._saved_state()
         # CHANGED (2026-10-16, card log step 2): the cost and the tools of
         # this message start at zero.
         with self._lock:
@@ -1108,19 +1508,12 @@ class CardConversation(section_session.SectionFillSession):
         self._calc_lines.clear()
         if self.calc is not None:
             self.calc.new_turn()
-        # CHANGED (2026-10-08, no word triggers): the tools follow the mode
-        # only (_offers). A new message asks the token question of a
-        # comparison again.
-        self._set_message(message)
-        self.tools[:] = [tool for tool in self._all_tools
-                         if self._offers(tool.get("name"))]
+        if message is not None:
+            self._set_message(message)
+        self._new_message()
+        self.tools[:] = list(self._all_tools)
         self._message_limit = self.observed_requests + MAX_TALK_REQUESTS
         self.consecutive_no_progress = 0
-        self._compare_allowed = None
-        # CHANGED (2026-10-07, small [s] context): a request_change of an
-        # earlier message does not stop this one.
-        self.change_requested = None
-        self.change_refused = False
         try:
             self.runner.configure_limits(max_requests=MAX_TALK_REQUESTS,
                                          should_stop=self.should_stop)
@@ -1129,18 +1522,15 @@ class CardConversation(section_session.SectionFillSession):
                 "The model runner refused the required request limit."
             ) from error
         before = self._requests()
-        # CHANGED (2026-10-08, no word triggers): no first look-up of another
-        # year. It ran when the words of the message asked about another
-        # year, and its reply went after the message as earlier_year.
         self._earlier_lines = []
         if self._asked:
             text = section_session._canonical_json(
-                {"message_type": "person_message", "text": self.message})
+                {"message_type": "person_message",
+                 "number": self.message_number, "text": self.message})
         else:
             text = self._opening_text()
         asked = self._asked
         mark = _chain_mark(self.runner)
-        saved = self._saved_state()
         self._asked = True
         try:
             try:
@@ -1268,7 +1658,10 @@ class CardConversation(section_session.SectionFillSession):
 
         CHANGED (2026-10-04, temporary variables): and the temporary
         variables of the session. A variable is never changed in place,
-        so a copy of the dict is enough."""
+        so a copy of the dict is enough.
+
+        CHANGED (2026-10-27, the card agent): and the numbered messages of
+        the person, so a cut message gives back its number."""
         slots = {}
         for name, slot in self.slots.items():
             fields = {field: copy.deepcopy(getattr(slot, field))
@@ -1278,17 +1671,28 @@ class CardConversation(section_session.SectionFillSession):
             slots[name] = (fields, draft)
         temporary = (dict(self.crosstab.temporary)
                      if self.crosstab is not None else {})
+        # CHANGED (2026-10-27, do-file notes): and the do-file notes, so a
+        # cut message gives back the notes of before.
         return {"evidence_reads": set(self._evidence_reads), "slots": slots,
-                "temporary": temporary}
+                "temporary": temporary,
+                "person_messages": copy.deepcopy(self.person_messages),
+                "message": self.message, "message_number": self.message_number,
+                "typed": self._typed,
+                "do_file_notes": copy.deepcopy(getattr(self, "do_file_notes", None))}
 
     def _restore(self, saved: Mapping[str, Any]) -> None:
         """Put back the state of _saved_state. A slot that saved a
         proposal keeps its state, because its file exists."""
         self._evidence_reads = set(saved["evidence_reads"])
-        # CHANGED (2026-10-07, small [s] context): a cut message asks for no
-        # change.
-        self.change_requested = None
-        self.change_refused = False
+        # CHANGED (2026-10-27, the card agent): the numbered messages, the
+        # current message and the person of the slots of before.
+        self.person_messages = copy.deepcopy(saved.get("person_messages") or [])
+        self.message = saved.get("message")
+        self.message_number = saved.get("message_number")
+        self._typed = bool(saved.get("typed"))
+        if "do_file_notes" in saved:
+            self.do_file_notes = copy.deepcopy(saved["do_file_notes"])
+        self.change_reply = None
         if self.crosstab is not None:
             self.crosstab.temporary = dict(saved.get("temporary") or {})
         self._request_made_progress = False
@@ -1314,6 +1718,52 @@ class CardConversation(section_session.SectionFillSession):
             super()._observe_request(readiness_chat.request_record(
                 request_no=self.request_logger.records + 1,
                 status="interrupted", tool_names=names))
+
+
+def _earlier_turn(item: Mapping[str, Any]) -> dict[str, Any]:
+    """One turn of ``earlier_messages`` in the opening: the number, the
+    message and the reply, or the reply of a resolve turn. Added
+    (2026-10-27, the card agent)."""
+    if item.get("resolve"):
+        return {"resolve": True, "reply": str(item.get("reply") or "")}
+    turn: dict[str, Any] = {}
+    number = item.get("number")
+    if isinstance(number, int) and not isinstance(number, bool):
+        turn["number"] = number
+    turn["person_message"] = str(item.get("person_message") or "")
+    turn["reply"] = str(item.get("reply") or "")
+    return turn
+
+
+def _talk_tasks(tasks: Mapping[str, Any]) -> dict[str, Any]:
+    """The tasks of the opening with PERSON_LINE first in the instructions
+    of each task. The payload file keeps its bytes. Added (2026-10-27, the
+    card agent)."""
+    tasks = dict(tasks)
+    variables = []
+    for task in tasks.get("variables") or []:
+        if isinstance(task, Mapping):
+            task = dict(task)
+            given = task.get("instructions")
+            given = list(given) if isinstance(given, list) else (
+                [given] if isinstance(given, str) and given else [])
+            task["instructions"] = [PERSON_LINE, *given]
+        variables.append(task)
+    tasks["variables"] = variables
+    return tasks
+
+
+def _talk_runtime(runtime: Mapping[str, Any], *, lstatus: bool) -> dict[str, Any]:
+    """The runtime part of the opening: TALK_RULE in place of FILL_RULE,
+    and LSTATUS_STRATEGIES on the lstatus card. Added (2026-10-27, the card
+    agent)."""
+    runtime = dict(runtime)
+    rules = runtime.get("rules")
+    if isinstance(rules, list):
+        runtime["rules"] = [TALK_RULE if rule == FILL_RULE else rule for rule in rules]
+    if lstatus:
+        runtime["executable_strategies"] = list(LSTATUS_STRATEGIES)
+    return runtime
 
 
 def _chain_mark(runner: Any) -> Any:
@@ -1347,25 +1797,18 @@ def with_reason(tool: Mapping[str, Any]) -> dict[str, Any]:
     return tool
 
 
-def change_schema() -> dict[str, Any]:
-    """The schema of request_change, the one tool of question mode that is
-    not a data or look-up tool (Added 2026-10-07, small [s] context)."""
-    return {
-        "name": CHANGE_TOOL,
-        "description": (
-            "Say that the person's message asks to change the proposal. This "
-            "session cannot change it. Code then sends the same message to a "
-            "session with the full context of the card. Give "
-            "one line that names the change. Call it once, then end your "
-            "turn. Never call it for a question."),
-        "input_schema": {
-            "type": "object",
-            "properties": {"reason": {"type": "string", "minLength": 1,
-                                      "maxLength": MAX_REASON_CHARS}},
-            "required": ["reason"],
-            "additionalProperties": False,
-        },
-    }
+def with_talk_fields(tool: Mapping[str, Any]) -> dict[str, Any]:
+    """with_reason and the optional string reply (Added 2026-10-27, the card
+    agent). ``required`` does not change."""
+    tool = with_reason(tool)
+    schema = tool.get("input_schema")
+    if isinstance(schema, dict) and isinstance(schema.get("properties"), dict):
+        schema["properties"][REPLY_FIELD] = dict(REPLY_SCHEMA)
+    return tool
+
+
+# CHANGED (2026-10-27, the card agent): change_schema, the schema of
+# request_change, is gone with question mode.
 
 
 def readme_schema() -> dict[str, Any]:
@@ -1382,19 +1825,27 @@ def readme_tool(survey: Path | str, screen: Any, *,
                 ) -> Callable[[Mapping[str, Any]], str] | None:
     """The gated write_readme of the conversation, or None.
 
-    None when the survey has no readiness metadata folder: the change
-    records live there, and a write with no record is refused. ``pause``
+    The change records live in the readiness metadata folder. ``pause``
     stops the live line before the panel and the question, and
     ``resume`` starts it again after the answer.
+
+    CHANGED (2026-10-27, check audit): a survey with no readiness metadata
+    folder keeps the change records in Work/harmonization (HARMONIZATION_
+    RECORDS), so the talk has the note tool on every survey. Before, the
+    function gave None, and the agent could only say that the note tool was
+    missing. None stays only for a survey path that is not a folder. Owner,
+    2026-10-26: "Stop being so anal."
     """
     import prep_paths  # noqa: PLC0415 - Codes/readiness
     import survey_tools  # noqa: PLC0415
 
     survey = Path(survey)
-    metadata = (prep_paths.prep_folder(survey).parent
-                / "harmonization-readiness" / "metadata")
-    if not survey.is_dir() or not metadata.is_dir():
+    if not survey.is_dir():
         return None
+    work = prep_paths.prep_folder(survey).parent
+    metadata = work / "harmonization-readiness" / "metadata"
+    if not metadata.is_dir():
+        metadata = work / HARMONIZATION_RECORDS
     tools = survey_tools.SurveyTools(survey, metadata_dir=metadata)
 
     def panel(title: str, lines: list[str]) -> None:  # noqa: ARG001
@@ -1413,6 +1864,9 @@ def readme_tool(survey: Path | str, screen: Any, *,
         if pause is not None:
             pause()
         try:
+            # The folder of the records exists before the first record. A
+            # survey with a harmonization run has it already.
+            metadata.mkdir(parents=True, exist_ok=True)
             return tools.write_readme(
                 str(arguments.get("text") or ""),
                 str(arguments.get("mode") or "add"),
@@ -1493,9 +1947,15 @@ def panel_lines(reply: str, width: int) -> list[str] | None:
     CHANGED (2026-10-10, kb-c7-win2): the console takes ui.reply_theme(),
     the markdown styles of rich 13.7.1. With a newer rich the list bullets
     were bold, not bold yellow, and talk-screen-styled.txt failed on the
-    owner's Windows laptop."""
+    owner's Windows laptop.
+
+    CHANGED (2026-10-28, card bullets): the bullet and the number of a list
+    item take the blue of the bullets of the card screen (LIST_MARK_STYLES).
+    They were bold yellow, the style of the chat replies, and yellow is the
+    color of a flag on the card. The words do not change."""
     try:
         from rich.console import Console  # noqa: PLC0415
+        from rich.theme import Theme  # noqa: PLC0415
         import ui  # noqa: PLC0415 - Codes/readiness
     except ImportError:
         return None
@@ -1504,12 +1964,13 @@ def panel_lines(reply: str, width: int) -> list[str] | None:
     buffer = io.StringIO()
     console = Console(file=buffer, width=width, force_terminal=True,
                       color_system="standard", highlight=False, emoji=False,
-                      legacy_windows=False, theme=ui.reply_theme())
+                      legacy_windows=False,
+                      theme=Theme({**ui.REPLY_STYLES, **LIST_MARK_STYLES}))
     console.print(ui.reply_panel(text))
     return buffer.getvalue().rstrip("\n").split("\n")
 
 
-def _show_reply(screen: Any, reply: str) -> None:
+def _show_reply(screen: Any, reply: str, *, label: bool = True) -> None:
     """The reply under the dim label "agent". CHANGED (2026-10-02, the [s]
     conversation screen): the styled screen with the unicode glyphs shows
     the markdown panel of ui.chat_reply. Another screen shows the bar
@@ -1518,11 +1979,15 @@ def _show_reply(screen: Any, reply: str) -> None:
     CHANGED (2026-10-08): both show every line of the reply. They kept 40
     lines and said "(N more lines not shown)". Owner, 2026-10-08: "why is
     there a limit on wahts shown"; the owner's rule is no cut on the
-    screens ("we don't like trunctation")."""
+    screens ("we don't like trunctation").
+
+    CHANGED (2026-10-27, the card agent): ``label`` False leaves out the
+    label, because the status lines of the message put it on the screen."""
     lines = reply_lines(reply)
     if not lines:
         return
-    screen.dim(AGENT_LABEL, 4)
+    if label:
+        screen.dim(AGENT_LABEL, 4)
     panel = (panel_lines(reply, proposal_review.LINE_LIMIT - 4)
              if screen.styled and getattr(screen, "glyph_set", "") == "unicode"
              else None)
@@ -1534,6 +1999,48 @@ def _show_reply(screen: Any, reply: str) -> None:
         bar = screen.c("dim", REPLY_BAR.rstrip())
         for line in lines:
             screen.line(f"{bar} {line}" if line else bar, 4)
+
+
+def new_limitations(old: Any, new: Any) -> list[str]:
+    """The issue of each limitation of ``new`` that ``old`` does not have,
+    in order (Added 2026-10-27, the card agent)."""
+    def issues(proposal: Any) -> list[str]:
+        items = proposal.get("limitations") if isinstance(proposal, Mapping) else None
+        return [str(item["issue"]) for item in items or []
+                if isinstance(item, Mapping) and isinstance(item.get("issue"), str)
+                and item["issue"].strip()]
+
+    known = set(issues(old))
+    return list(dict.fromkeys(issue for issue in issues(new) if issue not in known))
+
+
+def _show_changes(screen: Any, items: list[str], *, label: bool = True) -> None:
+    """The reason of an accepted change and its new limitations, one bullet
+    for each item, under the label "agent".
+
+    Added (2026-10-27, the card agent). It shows when the agent gave no
+    words for the person. The bullet is screen.marks["bullet"], painted
+    blue. A folded line starts under the first letter of its text, and a
+    blank line comes between two items when one of them takes more than
+    one line. Nothing is cut."""
+    shown = [" ".join(proposal_review._terminal_text(item).split()) for item in items]
+    shown = [item for item in shown if item]
+    if not shown:
+        return
+    if label:
+        screen.dim(AGENT_LABEL, 4)
+    width = proposal_review.LINE_LIMIT - 8
+    folded = [textwrap.wrap(item, width=width, break_long_words=False,
+                            break_on_hyphens=False) or [item] for item in shown]
+    spaced = any(len(lines) > 1 for lines in folded)
+    marks = getattr(screen, "marks", None) or theme.GLYPH_SETS["plain"]
+    bullet = screen.c("c", marks["bullet"])
+    for index, lines in enumerate(folded):
+        if index and spaced:
+            screen.blank()
+        screen.line(f"{bullet} {lines[0]}", 4)
+        for line in lines[1:]:
+            screen.line(line, 6)
 
 
 def _start_step(status: Callable[..., None] | None, name: str) -> None:
@@ -1601,6 +2108,82 @@ def _talk_message(screen: Any, terminal: bool) -> str | None:
     return answer
 
 
+def _recent_key(survey: Path | str, variable: str) -> tuple[str, str]:
+    """The key of _RECENT: the survey folder and the variable (Added
+    2026-10-27, the card agent)."""
+    try:
+        folder = str(Path(survey).resolve())
+    except OSError:
+        folder = str(survey)
+    return folder, str(variable)
+
+
+def _card_resolve(card_root: Path, waits_for: Mapping[str, Any] | None
+                  ) -> dict[str, Any] | None:
+    """The resolve part of the card, or None: a card that waits for a
+    parent, a card folder that does not exist and a card whose facts cannot
+    be read get None (Added 2026-10-27, the card agent)."""
+    if waits_for is not None or not card_root.is_dir():
+        return None
+    try:
+        return resolve_facts(proposal_review.conversation_facts(card_root))
+    except Exception:  # noqa: BLE001 - the talk then waits for a message
+        return None
+
+
+def _card_notes(card_root: Path) -> list[str] | None:
+    """The saved do-file notes of the variable of the card, or None for a
+    card with no variable folder. A file that cannot be read gives [], so
+    the talk can set the notes again (Added 2026-10-27, do-file notes)."""
+    path = proposal_review.notes_path(card_root)
+    if path is None or not path.parent.is_dir():
+        return None
+    try:
+        return proposal_review.read_notes(path)
+    except proposal_review.ProposalReviewError:
+        return []
+
+
+def _mark_lines(screen: Any, kind: str, text: str) -> None:
+    """One mark line (done, flag or fail) that wraps at its words, with each
+    next line under the first letter of the text and in the color of the
+    mark. No text is cut (Added 2026-10-27, do-file notes)."""
+    said = " ".join(proposal_review._terminal_text(text).split())
+    marks = getattr(screen, "marks", None) or theme.GLYPH_SETS["plain"]
+    lead = len(marks[kind]) + 1 if screen.styled else max(6, len(marks[kind]))
+    pieces = textwrap.wrap(said, width=proposal_review.LINE_LIMIT - 4 - lead,
+                           break_on_hyphens=False) or [said]
+    screen.mark(kind, pieces[0], whole=True)
+    color = {"done": "g", "flag": "y", "fail": "r"}[kind]
+    for piece in pieces[1:]:
+        screen.line(" " * lead + screen.c(color, piece))
+
+
+def _save_notes(screen: Any, card_root: Path, session: Any,
+                saved: list[str] | None) -> list[str] | None:
+    """Save the do-file notes of the session when the message changed them,
+    and confirm each new and each removed note in one line (NOTE_ADDED,
+    NOTE_REMOVED). It returns the saved notes. A failed save prints
+    NOTES_FAILED and keeps the notes of before. Added (2026-10-27, do-file
+    notes)."""
+    current = getattr(session, "do_file_notes", None)
+    if saved is None or current is None or list(current) == list(saved):
+        return saved
+    try:
+        proposal_review.save_do_file_notes(card_root, current)
+        now = proposal_review.do_file_notes(card_root)
+    except (proposal_review.ProposalReviewError, OSError) as error:
+        _mark_lines(screen, "fail", NOTES_FAILED.format(reason=type(error).__name__))
+        return saved
+    for note in now:
+        if note not in saved:
+            _mark_lines(screen, "done", NOTE_ADDED.format(note=note))
+    for note in saved:
+        if note not in now:
+            _mark_lines(screen, "done", NOTE_REMOVED.format(note=note))
+    return now
+
+
 def talk(
     survey: Path | str,
     payload: Any,
@@ -1626,17 +2209,16 @@ def talk(
     revised proposal: its attempt is then the current attempt. False when
     the person ended the conversation or a turn failed.
 
-    An empty line or the end of input ends it. A message of more than 4,000
-    characters gets one line and no request. A Ctrl-C at the question goes
-    up. CHANGED (2026-10-02, stop one message): a cut while the agent works
-    on a message cancels that message only (CUT_LINE), and the question
-    comes again. CHANGED (2026-10-02, Escape stops one message): Escape
-    makes the cut (KEYS gives the key source of each message). A Ctrl-C
-    while the agent works goes up as a KeyboardInterrupt, and the rule of
-    a second Ctrl-C goes. The next message waits until the request of the
-    cut message ends, with the dim line WAIT_LINE. Another error ends the
-    conversation with one line, and nothing is saved. ``readme`` is the
-    gated note tool (readme_tool), or None.
+    An empty line or the end of input ends it. A Ctrl-C at the question
+    goes up. CHANGED (2026-10-02, stop one message): a cut while the agent
+    works on a message cancels that message only (CUT_LINE), and the
+    question comes again. CHANGED (2026-10-02, Escape stops one message):
+    Escape makes the cut (KEYS gives the key source of each message). A
+    Ctrl-C while the agent works goes up as a KeyboardInterrupt. The next
+    message waits until the request of the cut message ends, with the dim
+    line WAIT_LINE. Another error ends the conversation with one line, and
+    nothing is saved. ``readme`` is the gated note tool (readme_tool), or
+    None.
 
     CHANGED (2026-10-03, hotfix): ``find`` None means that no find is held
     or saved. The conversation then opens with the card facts and the
@@ -1646,35 +2228,40 @@ def talk(
     of the assembled dataset into the evidence (a card of LS).
 
     CHANGED (2026-10-06, earlier years): talk makes the provider of the
-    earlier years once (earlier_years.EarlierYears.for_survey). A message
-    that asks about another year and names no source gets no token
-    question. Under each reply, one dim line names the source of each
-    look-up of another year.
+    earlier years once (earlier_years.EarlierYears.for_survey). Under each
+    reply, one dim line names the source of each look-up of another year.
 
     CHANGED (2026-10-08, no word triggers): no word of a message chooses
-    the mode or the tools. The conversation starts in question mode, and a
-    change session keeps its mode for the later messages. The token question
-    of a comparison comes at the first comparison tool of a message
-    (compare_ask, with stored_compare.call_question), with the tokens of a
-    request of that session. Before, the words of the message (a word of
-    compare or benchmark, or a named source) brought the stored comparison
-    check and the token question before the message, and the words of a
-    change request (message_mode) opened change mode at once.
+    the tools. The token question of a comparison comes at the first
+    comparison tool of a message (compare_ask, with
+    stored_compare.call_question), with the tokens of a request of that
+    session.
 
     CHANGED (2026-10-16, card log step 2): the talk writes its card events
     (card_log.TalkLog) when the card attempt folder exists: person_message
     at the Enter of each typed message, agent_reply after each reply, the
-    revision events of change mode (CardConversation._revision_call), and
+    revision events (CardConversation._revision_call), and
     revision_accepted, which waits for the result of the revision
-    (card_log.hold_revision). Nothing on the screen changes. A failed write
-    gives one dim line (card_log.FAILED_LINE) in the talk.
+    (card_log.hold_revision). A failed write gives one dim line
+    (card_log.FAILED_LINE) in the talk.
 
-    CHANGED (2026-10-20, the waiting cards): ``waits_for`` (waits_facts) is
-    the wait of a card whose parent has no approval. The talk then answers
-    questions only: the opening holds the wait, request_change refuses with
-    WAITS_CHANGE_RULE, no change session starts, and after the reply one
-    flag line says that the card does not change (WAITS_NO_CHANGE). Owner,
-    2026-10-20, issue 4 option A: "Yes do this"."""
+    CHANGED (2026-10-27, the card agent): one session serves the whole
+    talk. A message has no length cap. After the runtime accepts a
+    proposal, the talk shows the reply of the agent, else the reason and
+    the new limitations as bullets (_show_changes), then REVISED. On an
+    unresolved card (resolve_facts) the first turn starts at once with no
+    typed message (RESOLVE_LINE); when it ends with no accepted proposal,
+    the talk prints RESOLVE_KEPT and the chat box comes back. The turns of
+    the talk go to _RECENT, so a later [s] on the same variable in the same
+    run gets them. ``waits_for`` (waits_facts) goes into the opening of a
+    card that waits; a change runs, and the dependency check decides.
+    Before, a change on such a card was refused, and the line
+    WAITS_NO_CHANGE came after the reply.
+
+    CHANGED (2026-10-27, do-file notes): after each message that set the
+    do-file notes (set_do_file_notes), the talk saves them for the variable
+    (proposal_review.save_do_file_notes) and prints one green line for each
+    new or removed note (_save_notes). A cut message saves no note."""
     section = str(section).upper()
     if not re.fullmatch(r"[A-Z][A-Z0-9_]*", section):
         raise section_session.SectionSessionError("The section code is invalid")
@@ -1686,29 +2273,37 @@ def talk(
     held: dict[str, Any] = {}
     # The session of a cut message whose request can still run.
     pending: CardConversation | None = None
-    # CHANGED (2026-10-07, small [s] context): the messages and replies of a
-    # question session, which a change session gets in its opening, and the
-    # message that a typed yes sends again in change mode.
-    earlier: list[dict[str, str]] = []
-    again: str | None = None
+    # CHANGED (2026-10-27, the card agent): the turns of the earlier talk of
+    # this card, then each turn of this talk (_RECENT).
+    key = _recent_key(survey, variable)
+    turns: list[dict[str, Any]] = [dict(turn) for turn in _RECENT.get(key, [])]
+    resolve = _card_resolve(card_root, waits_for)
+    # True until the resolve turn of an unresolved card starts.
+    resolve_due = resolve is not None
+    # CHANGED (2026-10-27, do-file notes): the saved do-file notes of the
+    # variable, or None for a card with no variable folder.
+    saved_notes = _card_notes(card_root)
 
     # CHANGED (2026-10-06, earlier years): the provider of the earlier years
     # of this survey (None when the folder name gives no country and year).
-    # CHANGED (2026-10-07, earlier years in both modes): it was ``earlier``,
-    # which now holds the messages of a question session. Every session of
-    # either mode gets it.
     earlier_provider = earlier_years.EarlierYears.for_survey(survey)
 
-    def start(text: str, mode: str, factory: Callable[..., Any] | None,
+    def start(text: str | None, factory: Callable[..., Any] | None,
               **extra: Any) -> CardConversation:
+        # CHANGED (2026-10-27, the card agent marks): a fresh copy of the
+        # turns at each start, so a session that follows a cut which the
+        # runner cannot rewind (chain_lost) gets the turns of this talk too,
+        # and its message numbers go on. Before, every start passed the copy
+        # of the turns that the talk had at its first message.
+        earlier = [dict(turn) for turn in turns]
         return _start(survey, payload, variable=variable, card_root=card_root,
                       section=section, find=find, message=text,
                       column_loader=column_loader, runner_factory=factory,
                       labor_universe=labor_universe, column_index=column_index,
-                      batch_proposals=batch_proposals,
-                      mode=mode, earlier=earlier,
+                      batch_proposals=batch_proposals, earlier=earlier,
                       earlier_provider=earlier_provider, talk_log=talk_log,
                       **({"waits_for": waits_for} if waits_for is not None else {}),
+                      **({"resolve": resolve} if text is None else {}),
                       **extra)
 
     def compare_ask(tokens: int | None) -> bool:
@@ -1722,6 +2317,19 @@ def talk(
             if before_turn is not None:
                 before_turn()
 
+    def remember(message: str | None, reply: str) -> None:
+        """One answered turn for _RECENT (Added 2026-10-27, the card
+        agent)."""
+        shown = "" if str(reply).strip() == FINISHED else str(reply)
+        if message is None:
+            turns.append({"resolve": True, "reply": shown})
+        else:
+            numbered = getattr(session, "person_messages", None) or []
+            last = numbered[-1] if numbered else {}
+            turns.append({"number": last.get("number"), "at": last.get("at"),
+                          "person_message": message, "reply": shown})
+        _RECENT[key] = [dict(turn) for turn in turns]
+
     screen.dim(TALK_HELP)
     # CHANGED (2026-10-16, multi-line messages): on the terminal screen of a
     # run, a message can hold several lines (_talk_message).
@@ -1729,11 +2337,14 @@ def talk(
     # the chat box (ui.message_hint), so the talk prints no hint line here.
     terminal = terminal_screen(screen)
     while True:
-        if again is not None:
-            # After request_change: the same message, in a change
-            # session, with no second question.
-            message, again = again, None
-            mode = CHANGE_MODE
+        message: str | None
+        if resolve_due:
+            resolve_due = False
+            # CHANGED (2026-10-27, the card agent): the resolve turn of an
+            # unresolved card starts at once. The key [s] already says
+            # "(billable)". Only the first turn has no typed message.
+            message = None
+            screen.dim(RESOLVE_LINE)
         else:
             answer = _talk_message(screen, terminal)
             if answer is None:
@@ -1742,56 +2353,35 @@ def talk(
             message = answer.strip()
             # CHANGED (2026-10-04, lstatus fix A1, F5): a message with no
             # printable character (an Escape and Enter) ends the talk as an
-            # empty line does. Before, it went to the agent as a paid message.
+            # empty line does.
             if not proposal_review._terminal_text(message).strip():
                 return False
-            if len(message) > MAX_MESSAGE_CHARS:
-                screen.mark("flag", TOO_LONG, whole=True)
-                continue
-            # CHANGED (2026-10-08, no word triggers): every message starts
-            # in question mode, and a change session stays in change mode.
-            # The words of the message chose the mode (message_mode), and a
-            # message with a word of compare or benchmark, or a named
-            # source, went through stored_compare.gate before it was sent.
-            # The token question now comes at the first comparison tool
-            # (compare_ask).
-            mode = (CHANGE_MODE if session is not None
-                    and session.mode == CHANGE_MODE else START_MODE)
+            # CHANGED (2026-10-27, the card agent): no length cap. It
+            # printed TOO_LONG above 4,000 characters and sent nothing.
             # CHANGED (2026-10-16, card log step 2): the typed message, in
-            # full, with the mode of the session that gets it. A message
-            # that request_change sends again is not typed again.
+            # full. CHANGED (2026-10-27, the card agent): the mode is
+            # always LOG_MODE.
             if talk_log is not None:
-                talk_log.message(mode, message)
+                talk_log.message(LOG_MODE, message)
                 talk_log.warn(screen)
+        resolving = message is None
         # CHANGED (2026-10-08, s-start-speed): the start of the message for
-        # the log row of request 1 (prep_seconds): the Enter. The token
-        # question of a comparison now comes at the first comparison tool
-        # (compare_ask), after request 1, so it is not in prep_seconds.
+        # the log row of request 1 (prep_seconds): the Enter.
         entered = readiness_chat.start_clock()
         try:
             if pending is not None:
                 pending.settle(lambda: screen.dim(WAIT_LINE))
                 pending = None
-            carried: dict[str, Any] = {}
-            if session is not None and session.mode != mode:
-                # CHANGED (2026-10-07, small [s] context): a change after
-                # questions starts a change session. It gets the earlier
-                # messages and the temporary variables of the question
-                # session.
-                if session.crosstab is not None:
-                    carried = dict(session.crosstab.temporary)
-                session = None
             # CHANGED (2026-10-08, s-start-speed): the live line starts
             # before the session is built, and names each start step with
-            # its seconds. Before, it started after the build and the
-            # sign-in, so the person saw nothing until request 1.
+            # its seconds.
             if before_turn is not None:
                 before_turn()
             _start_step(status, PREPARING_CARD if session is None
                         else section_session.PREPARING_REQUEST)
             if session is None:
-                session = start(message, mode, runner_factory, status=status,
-                                held=held, readme=readme, temporary=carried,
+                session = start(message, runner_factory, status=status,
+                                held=held, readme=readme,
                                 calc_ask=calc_ask, compare_ask=compare_ask,
                                 prep_started=entered)
             reply = session.ask(message, keys=KEYS())
@@ -1816,7 +2406,22 @@ def talk(
             return False
         if after_turn is not None:
             after_turn()
-        _show_reply(screen, reply)
+        label = not getattr(session, "status_shown", False)
+        shown = "" if str(reply).strip() == FINISHED else str(reply)
+        if session.accepted:
+            # CHANGED (2026-10-27, the card agent): the words of the agent
+            # (``reply`` of the submit call), else its text, else the
+            # reason and the new limitations as bullets.
+            words = getattr(session, "change_reply", None) or shown
+            if words.strip():
+                _show_reply(screen, words, label=label)
+            else:
+                _show_changes(screen, [
+                    *([session.reason_for_change] if session.reason_for_change else []),
+                    *new_limitations(session.card_facts.get("proposal"),
+                                     session.accepted_proposal)], label=label)
+        else:
+            _show_reply(screen, reply, label=label)
         # CHANGED (2026-10-06, earlier years): one dim source line for each
         # look-up of another year, so the person sees the source even when
         # the agent does not cite it.
@@ -1826,21 +2431,33 @@ def talk(
         # calculation of the message.
         for line in getattr(session, "calc_lines", ()) or ():
             screen.dim(line, 4)
+        # CHANGED (2026-10-27, do-file notes): the do-file notes that the
+        # message set are saved now, and one green line confirms each new
+        # or removed note.
+        saved_notes = _save_notes(screen, card_root, session, saved_notes)
         # CHANGED (2026-10-16, card log step 2): the reply in full, with the
         # tools and the cost of the requests of the message.
         if talk_log is not None:
-            talk_log.reply(session.mode,
-                           "" if str(reply).strip() == FINISHED else str(reply),
+            talk_log.reply(LOG_MODE, getattr(session, "change_reply", None) or shown,
                            getattr(session, "message_tools", ()),
                            _spent(session, "message_cost"))
             talk_log.warn(screen)
+        remember(message, getattr(session, "change_reply", None) or shown)
         if session.accepted:
+            fields: dict[str, Any] = {"conversation_of": card_root.name}
+            if message is not None:
+                fields["human_review_feedback"] = message
+                # CHANGED (2026-10-27, the card agent marks): the UTC date of
+                # the message, so a later note fill names the date of the
+                # note (section_session.NOTE_DATE_FIELD).
+                numbered = getattr(session, "person_messages", None) or []
+                if numbered and numbered[-1].get("at"):
+                    fields[section_session.NOTE_DATE_FIELD] = numbered[-1]["at"]
             section_session.write_fill_task(
                 held["attempt_root"], held["root"], payload, variable=variable,
                 section=section, batch=session.batch_id,
                 started_at=held["started_at"], agent=TALK_AGENT_NAME,
-                fields={"conversation_of": card_root.name,
-                        "human_review_feedback": message})
+                fields=fields)
             # CHANGED (2026-10-16, card log step 2): revision_accepted waits
             # for the result of the revision; the card loop writes it after
             # the execution (card_log.release_revision).
@@ -1855,33 +2472,18 @@ def talk(
                 else:
                     card_log.hold_revision(survey, held["attempt_root"], event,
                                            card_root)
-            screen.mark("done", REVISED.format(variable=variable), whole=True)
+            screen.mark("done", REVISED, whole=True)
             return True
-        # CHANGED (2026-10-20, the waiting cards): a change request on a card
-        # that waits gets one plain line from code, and the talk goes on.
-        if getattr(session, "change_refused", False):
-            names = [str(name) for name in (waits_for or {}).get("parents") or []]
-            screen.mark("flag", WAITS_NO_CHANGE.format(
-                variable=variable, names=_names_text(names),
-                them="it has" if len(names) == 1 else "they have"), whole=True)
-        if session.mode == QUESTION_MODE:
-            shown = "" if str(reply).strip() == FINISHED else str(reply)
-            turn = {"person_message": message, "reply": shown}
-            if session.change_requested is not None:
-                turn["agent_change_reason"] = session.change_requested
-            earlier.append(turn)
-            if session.change_requested is not None:
-                # Continue without another question, carrying the mapping
-                # just explained and the agent's reason for the change.
-                screen.dim(CHANGE_SENT)
-                again = message
-                continue
+        # CHANGED (2026-10-27, the card agent): the line WAITS_NO_CHANGE and
+        # the switch of request_change to a change session are gone.
         if session.stalled:
             screen.mark("flag", STALL_LINE.format(
                 stalls=section_session.MAX_CONSECUTIVE_NO_PROGRESS), whole=True)
         elif session.limit_reached:
             screen.mark("flag", LIMIT_LINE.format(limit=MAX_TALK_REQUESTS),
                         whole=True)
+        if resolving:
+            screen.mark("flag", RESOLVE_KEPT, whole=True)
 
 
 def _spent(session: Any, name: str) -> dict[str, Any] | None:
@@ -1948,7 +2550,7 @@ def extract_find(variable: str, proposal: Any, shared: Mapping[str, Any],
 
 
 def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
-           section: str, find: Mapping[str, Any] | None, message: str,
+           section: str, find: Mapping[str, Any] | None, message: str | None,
            column_loader: Callable[[], Mapping[str, Any]] | None,
            runner_factory: Callable[..., Any] | None,
            status: Callable[..., None] | None,
@@ -1957,7 +2559,6 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
            readme: Callable[[Mapping[str, Any]], str] | None = None,
            column_index: bool = False,
            batch_proposals: Mapping[str, Mapping[str, Any]] | None = None,
-           mode: str = CHANGE_MODE,
            earlier: Iterable[Mapping[str, Any]] | None = None,
            temporary: Mapping[str, Any] | None = None,
            earlier_provider: Any = None,
@@ -1966,6 +2567,7 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
            prep_started: float | None = None,
            talk_log: Any = None,
            waits_for: Mapping[str, Any] | None = None,
+           resolve: Mapping[str, Any] | None = None,
            ) -> CardConversation:
     """Build the conversation at the first message: the payload checks of
     the fill (section_session.fill_inputs, CHECKER K7), the attempt folder
@@ -1995,7 +2597,12 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
     the card log of the talk, or None.
 
     CHANGED (2026-10-20, the waiting cards): ``waits_for`` goes to the
-    session: the wait of a card whose parent has no approval, or None."""
+    session: the wait of a card whose parent has no approval, or None.
+
+    CHANGED (2026-10-27, the card agent): the parameter ``mode`` is gone with
+    the two modes. ``earlier`` holds the turns of the last talk of the card.
+    ``message`` is None for the resolve turn, and ``resolve`` then goes to
+    the session."""
     if find is not None:
         shortlist = find.get("shortlist") if isinstance(find, Mapping) else None
         if (not isinstance(shortlist, Mapping)
@@ -2030,11 +2637,15 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
         root=card_root, variable=variable,
         values=bench.card_values(survey, payload, card_root, section=section,
                                  column_loader=column_loader))
+    # CHANGED (2026-10-27, do-file notes): the do-file notes of the variable
+    # (None for a card with no variable folder, which then offers no
+    # set_do_file_notes).
     session = CardConversation(
         card_facts=facts, card_attempt=card_root.name, message=message,
-        readme=readme, benchmark_card=card, mode=mode, earlier=earlier,
+        readme=readme, benchmark_card=card, earlier=earlier,
         earlier_provider=earlier_provider, calc_ask=calc_ask,
         compare_ask=compare_ask, talk_log=talk_log, waits_for=waits_for,
+        resolve=resolve, do_file_notes=_card_notes(card_root),
         shared_payload=inputs.shared, task_payloads=inputs.tasks,
         questionnaire_paths=inputs.questionnaire_paths,
         categorical_profiles=inputs.categorical, find=find,

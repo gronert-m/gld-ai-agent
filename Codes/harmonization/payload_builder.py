@@ -39,6 +39,7 @@ replace the LAB pointer of the lstatus run.
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
 import json
@@ -1278,7 +1279,43 @@ def _slug(text: str) -> str:
     return held or "document"
 
 
-def _questionnaire_manifest(survey: Path) -> dict[str, Any]:
+# CHANGED (2026-10-27, check audit): the switch of the harmonization run
+# (leaving_out_unreadable). While it is on, questionnaire_manifest leaves a
+# questionnaire PDF that pypdf cannot open, or that has no page, out of the
+# manifest. While it is off, such a PDF raises PayloadBuildError, as before.
+# Prep's label fill (label_fill_sources.fill_sources) needs that error: its
+# document list fails, so the legacy proposer does not run with no document
+# (the guard of respondent data, spec 5.6). The switch is a count of this
+# process and not a context variable, because the find and the fill run in
+# worker threads (escape_keys.watch). Prep runs in its own process.
+_LEAVE_OUT_UNREADABLE = 0
+
+
+@contextlib.contextmanager
+def leaving_out_unreadable():
+    """Turn on the switch of the harmonization run for the block (Added
+    2026-10-27, check audit). The entry points of the run use it as a
+    decorator: harmonize.run and harmonize.export_command, survey_run.run,
+    section_run.run, run_start.check and resume_scan.scan. The payload
+    build and the payload load leave the file out with no switch.
+    CHANGED (2026-10-28, unreadable questionnaire): harmonize_compare.run
+    turns it on around the packet of the reuse assessment too."""
+    global _LEAVE_OUT_UNREADABLE
+    _LEAVE_OUT_UNREADABLE += 1
+    try:
+        yield
+    finally:
+        _LEAVE_OUT_UNREADABLE -= 1
+
+
+def leaves_out_unreadable() -> bool:
+    """True while the switch of the harmonization run is on (Added
+    2026-10-27, check audit)."""
+    return _LEAVE_OUT_UNREADABLE > 0
+
+
+def _questionnaire_manifest(survey: Path, *, leave_out: bool = False
+                            ) -> dict[str, Any]:
     """The PDFs in ``documents`` and the other readable files in ``files``.
 
     CHANGED (2026-09-29, lstatus MVP): every file in Doc/Questionnaires is
@@ -1293,6 +1330,10 @@ def _questionnaire_manifest(survey: Path) -> dict[str, Any]:
     (item 4). Owner, 2026-10-01: "PLease ensure no duplicate questionnaire
     to avoid token waste". The manifest gets no new key, so a survey with
     no copy keeps its manifest and its payload revisions.
+
+    CHANGED (2026-10-27, check audit): with ``leave_out`` True, a PDF that
+    pypdf cannot open or that has no page stays out of the manifest. With
+    ``leave_out`` False, it raises PayloadBuildError, as before.
     """
     import questionnaire_set  # noqa: PLC0415
     from pypdf import PdfReader  # noqa: PLC0415
@@ -1307,20 +1348,33 @@ def _questionnaire_manifest(survey: Path) -> dict[str, Any]:
         is_pdf = path.suffix.casefold() == ".pdf"
         pages = 0
         if is_pdf:
+            # CHANGED (2026-10-27, check audit): in the harmonization run
+            # (``leave_out``), a PDF that pypdf cannot open or that has no
+            # page stays out of the manifest, as an empty file that is not a
+            # PDF does. The plan page marks it "cannot be read", and the run
+            # shows one flag line before the first find
+            # (unreadable_questionnaires). Before, the build stopped, so the
+            # whole run stopped until the person moved the file. Owner,
+            # 2026-10-26: "Stop being so anal". Prep keeps the error (see
+            # _LEAVE_OUT_UNREADABLE).
             try:
                 pages = len(PdfReader(str(path)).pages)
-            except Exception as error:
-                raise PayloadBuildError(
-                    f"Questionnaire PDF cannot be read: {Path(ref).name} "
-                    f"({type(error).__name__})."
-                ) from None
+            except Exception as error:  # noqa: BLE001 - the file stays out in the run
+                if not leave_out:
+                    raise PayloadBuildError(
+                        f"Questionnaire PDF cannot be read: {Path(ref).name} "
+                        f"({type(error).__name__})."
+                    ) from None
+                pages = 0
         after = _fingerprint(path)
         if before != after:
             raise PayloadBuildError(
                 f"Questionnaire changed while the payload was built: {Path(ref).name}"
             )
         if is_pdf and pages < 1:
-            raise PayloadBuildError(f"Questionnaire has no pages: {Path(ref).name}")
+            if not leave_out:
+                raise PayloadBuildError(f"Questionnaire has no pages: {Path(ref).name}")
+            continue
         if not is_pdf and before[0] < 1:
             # An empty file holds nothing to read.
             continue
@@ -1349,15 +1403,34 @@ def _questionnaire_manifest(survey: Path) -> dict[str, Any]:
     return manifest
 
 
-def questionnaire_manifest(survey: Path | str) -> dict[str, Any]:
+def unreadable_questionnaires(survey: Path | str) -> list[str]:
+    """The names of the questionnaire PDFs that the manifest leaves out,
+    because pypdf cannot open them or they have no page (Added 2026-10-27,
+    check audit). The names come from questionnaire_set.read_set, in its
+    order. No file content is read beyond the page count."""
+    import questionnaire_set  # noqa: PLC0415
+
+    return [item.name for item in questionnaire_set.read_set(Path(survey)).files
+            if item.pdf and not item.pages]
+
+
+def questionnaire_manifest(survey: Path | str, *,
+                           leave_out: bool | None = None) -> dict[str, Any]:
     """Return the verified questionnaire manifest used by every model stage.
 
     Label completion runs before the harmonization payload exists, so it needs
     the same document identities without reaching into a private payload helper.
     Keeping this thin public entry point also ensures later variable agents and
     the earlier label specialist hash the same questionnaire files.
+
+    CHANGED (2026-10-27, check audit): ``leave_out`` None follows the switch
+    of the harmonization run (leaves_out_unreadable). So prep, which never
+    turns the switch on, still gets PayloadBuildError for an unreadable
+    questionnaire PDF, and the harmonization run leaves the file out.
     """
-    return _questionnaire_manifest(Path(survey))
+    if leave_out is None:
+        leave_out = leaves_out_unreadable()
+    return _questionnaire_manifest(Path(survey), leave_out=leave_out)
 
 
 def questionnaire_change(saved: Any, current: Any, *, most: int = 3) -> str:
@@ -1545,7 +1618,7 @@ def _task_payload(*, survey_id: str, section: str, variable: str,
                   input_revision: InputRevision, shared_sha: str,
                   contract: Mapping[str, Any], output: Mapping[str, Any],
                   dependencies: Mapping[str, Mapping[str, Any]],
-                  has_questionnaires: bool) -> dict[str, Any]:
+                  has_questionnaires: bool, deferred: bool = False) -> dict[str, Any]:
     structured_routing = variable in schema_catalog.STRUCTURED_ROUTE_VARIABLES
     questionnaire_requirements = {
         "policy": (
@@ -1556,6 +1629,10 @@ def _task_payload(*, survey_id: str, section: str, variable: str,
         "structured_routing": structured_routing,
         "captures": list(QUESTIONNAIRE_CAPTURES),
     }
+    # CHANGED (2026-10-26, cards at the end): a payload of the whole run with
+    # deferred dependencies gets the tier 1 sentence for those names. The
+    # other payloads keep their bytes. Owner, 2026-10-26: "you have still
+    # the 9 agents, like the 9 separate find and fill sessions".
     instructions = [
         f"Prepare exactly one proposal for {variable}.",
         "Follow the contract knowledge and conform to the complete output schema.",
@@ -1565,6 +1642,10 @@ def _task_payload(*, survey_id: str, section: str, variable: str,
          "approval. Do not invent dependency revisions; code binds those "
          "references only after the parent is approved."
          if section == "TIER1" else
+         "A draft may reference a variable in deferred_dependencies before its "
+         "approval. Do not invent dependency revisions; code binds those "
+         "references only after the parent is approved."
+         if deferred else
          "Use only dependencies whose approved revision is present in this task."),
     ]
     if has_questionnaires:
@@ -1853,18 +1934,31 @@ def build_and_persist_payload(
     approved_dependencies: Mapping[str, Mapping[str, Any]] | None = None,
     confirmation: plan_choices.DatasetConfirmation | None = None,
     on_read: Any = None,
+    deferred_dependencies: Sequence[str] = (),
 ) -> PayloadBuild:
     """Build, validate and atomically publish one section payload revision.
 
     CHANGED (2026-10-20, saved profile): the profile of the dataset comes
     from ``_dataset_profile``, so an unchanged dataset is not read again.
-    ``on_read`` is called just before a full read of the dataset."""
+    ``on_read`` is called just before a full read of the dataset.
+
+    CHANGED (2026-10-26, cards at the end): ``deferred_dependencies`` names
+    the variables of earlier agents with no decision yet (the whole run).
+    The shared payload lists them, and each task gets
+    the tier 1 sentence about a draft parent. With no names, the bytes do
+    not change. A name that is approved or assigned is refused."""
     section = str(section).upper()
     if not _SECTION.fullmatch(section):
         raise PayloadBuildError("The section code is invalid.")
     variables = tuple(dict.fromkeys(str(item) for item in assigned_variables))
     if not variables or any(not item for item in variables):
         raise PayloadBuildError("At least one non-empty assigned variable is required.")
+    deferred = tuple(dict.fromkeys(str(item) for item in deferred_dependencies))
+    if any(not item or item in variables or item in (approved_dependencies or {})
+           for item in deferred):
+        raise PayloadBuildError(
+            "A deferred dependency must be a variable with no approval and no task "
+            "in this payload.")
     inputs = _assembly_inputs(survey_dir, confirmation)
 
     # CHANGED (2026-10-20, saved profile): the row key and the period keys
@@ -1933,7 +2027,9 @@ def build_and_persist_payload(
     _validate("categories", categories_payload)
     categories_bytes = _json_bytes(categories_payload)
 
-    questionnaires = questionnaire_manifest(inputs.survey)
+    # CHANGED (2026-10-27, check audit): the payload leaves an unreadable
+    # questionnaire PDF out with no switch, so the build and the load agree.
+    questionnaires = questionnaire_manifest(inputs.survey, leave_out=True)
     categories_sha = _sha256(categories_bytes)
     reviewed_labels_sha = _sha256(reviewed_bytes)
     assembly = _assembly_summary(inputs.plan)
@@ -1954,6 +2050,8 @@ def build_and_persist_payload(
         dependencies=dependencies,
         assembly=assembly,
     )
+    if deferred:
+        shared["deferred_dependencies"] = list(deferred)
     _validate("shared", shared)
     shared_bytes = _json_bytes(shared)
     shared_sha = _sha256(shared_bytes)
@@ -1976,6 +2074,7 @@ def build_and_persist_payload(
             dependencies=dependencies,
             has_questionnaires=bool(questionnaires.get("documents")
                                     or questionnaires.get("files")),
+            deferred=bool(deferred),
         )
         _validate("task", task)
         artifacts[f"tasks/{variable}.json"] = _json_bytes(task)
@@ -2477,7 +2576,7 @@ def load_current_payload(
                 "A GLD contract or output schema changed after this payload.",
                 cause="code")
 
-    held_questionnaires = questionnaire_manifest(survey)
+    held_questionnaires = questionnaire_manifest(survey, leave_out=True)
     if held_questionnaires != shared["questionnaires"]:
         detail = questionnaire_change(shared["questionnaires"], held_questionnaires)
         raise PayloadBuildError(

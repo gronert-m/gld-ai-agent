@@ -137,12 +137,55 @@ MAX_SEARCH_RESULTS = 30
 MAX_PAGES_PER_READ = 12
 MAX_QUERY_CHARS = 500
 MAX_CONSECUTIVE_NO_PROGRESS = 3
+# CHANGED (2026-10-27, the card agent): the reference that code writes for
+# a mark of the note of a fill (person_instruction "message 1").
+NOTE_REFERENCE = "note of {date}"
+# CHANGED (2026-10-27, the card agent marks): the task.json field of the UTC
+# date of a note (human_review_feedback), and its form.
+NOTE_DATE_FIELD = "human_review_feedback_at"
+_NOTE_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+class ReviewNote(str):
+    """The text of a saved note, with the UTC date of the note in
+    ``noted_at`` (None when the saved record has no date).
+
+    Added (2026-10-27, the card agent marks). The reference of a mark of the
+    note reads the date of the note, not the date of the fill. A plain text
+    note has no date, and the fill then uses its own date."""
+
+    noted_at: str | None = None
+
+    def __new__(cls, text: str, noted_at: str | None = None) -> "ReviewNote":
+        note = super().__new__(cls, text)
+        note.noted_at = noted_at if isinstance(noted_at, str) \
+            and _NOTE_DATE.fullmatch(noted_at) else None
+        return note
+
+
+def note_date(note: Any) -> str | None:
+    """The UTC date of a note (ReviewNote.noted_at), or None."""
+    found = getattr(note, "noted_at", None)
+    return found if isinstance(found, str) and _NOTE_DATE.fullmatch(found) else None
 # CHANGED (2026-09-30, B1 run loop): the two request ceilings live in
 # session_limits, so the plan page can read them with no model module.
 MAX_MODEL_REQUESTS_PER_ATTEMPT = session_limits.MAX_MODEL_REQUESTS_PER_ATTEMPT
-# CHANGED (2026-09-29, lstatus MVP): up to two repairs. The second repair is
-# allowed only when the first repair left fewer errors than the submission.
-MAX_REPAIRS = 2
+# CHANGED (2026-10-27, check audit): MAX_REPAIRS is gone with the budget of
+# one submission and two repairs. A slot of the fill and of the talk can
+# submit and repair while it has no accepted proposal. A failed submission or
+# repair is progress only when it leaves fewer errors, or the same number of
+# errors at other places (VariableAgentSession._failure_progress). The stop
+# after MAX_CONSECUTIVE_NO_PROGRESS requests with no progress and the
+# request limits end a stuck loop. Before, a variable whose first repair did
+# not lower the error count had no path left. Owner, 2026-10-26: "Stop being
+# so anal."
+# The runtime rule of the fill about submissions and repairs. The talk puts
+# its own rule in its place (card_conversation.TALK_RULE).
+FILL_BUDGET_RULE = (
+    "Submit or repair a variable as often as you need inside request_limit. "
+    "A failed submission or repair is progress only when it leaves fewer "
+    "errors, or errors at other places. Three requests in a row with no "
+    "progress stop the fill.")
 ACCEPTANCE_RECEIPT = "acceptance.json"
 # The fill session of a section (2026-09-30, GEO section run).
 FILL_PROMPT = HERE / "prompts" / "section-fill.md"
@@ -256,6 +299,30 @@ def model_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
         construction["oneOf"] = [shape for shape in construction["oneOf"]
                                  if not (isinstance(shape, Mapping)
                                          and shape.get("x-code-only") is True)]
+    return result
+
+
+# CHANGED (2026-10-27, the card agent marks): the line of a code-only
+# operation shape in the schema of the card talk (talk_schema).
+CODE_ONLY_LINE = ("Code builds this operation. Use it only when the person "
+                  "asks for it, and cite the message of the person on the "
+                  "construction.")
+
+
+def talk_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
+    """The output schema that the card talk shows the model: the whole
+    schema, with the code-only operation shapes, and CODE_ONLY_LINE as the
+    description of each such shape.
+
+    Added (2026-10-27, the card agent marks). A model proposal with a
+    code-only operation runs when the person directed the whole
+    construction (section_run._cannot_run). The fill keeps model_schema."""
+    result = copy.deepcopy(dict(schema))
+    construction = (result.get("properties") or {}).get("construction")
+    if isinstance(construction, dict) and isinstance(construction.get("oneOf"), list):
+        for shape in construction["oneOf"]:
+            if isinstance(shape, dict) and shape.get("x-code-only") is True:
+                shape["description"] = CODE_ONLY_LINE
     return result
 
 
@@ -3405,9 +3472,11 @@ class VariableAgentSession:
         self.agent_name = agent_name
         if review_feedback is not None:
             review_feedback = str(review_feedback).strip()
-            if not review_feedback or len(review_feedback) > 4000:
+            # CHANGED (2026-10-27, the card agent): no length cap. Owner,
+            # 2026-10-26: "Don't add a check on what I'm saying."
+            if not review_feedback:
                 raise SectionSessionError(
-                    "Review feedback must contain 1 to 4,000 characters"
+                    "Review feedback must not be blank"
                 )
         self.review_feedback = review_feedback
         expected_revision = self.task_payload.get("input_revision")
@@ -3554,6 +3623,18 @@ class VariableAgentSession:
         # The last safe check message, for a plain failure reason.
         self.last_check_message: str | None = None
         self.submission_attempted = False
+        # CHANGED (2026-10-27, check audit): the flag talk_budget is gone. It
+        # was True in a slot of the card talk, which had no budget of one
+        # submission and two repairs. Now no slot has that budget: a new
+        # submission is allowed while the slot has no accepted proposal, and
+        # a repair while a draft waits. The progress rule (_failure_progress)
+        # and the stop after three requests with no progress hold for the
+        # fill and for the talk. Owner, 2026-10-26: "Stop being so anal."
+        # The lowest error count and the fault locations of the failed
+        # submissions and repairs: of the fill, or of the current message of
+        # the talk (new_message starts them again).
+        self._talk_lowest: int | None = None
+        self._talk_faults: set[tuple[str, ...]] = set()
         self.consecutive_no_progress = 0
         self.observed_requests = 0
         self._request_made_progress = False
@@ -3589,6 +3670,18 @@ class VariableAgentSession:
         )
         if factory is None:
             raise SectionSessionError("The proposal repair transport is unavailable")
+        # CHANGED (2026-10-26, cards at the end): the names whose proposal
+        # pin may be DRAFT come from the trusted context of the payload
+        # (run_common._batch_dependency_context): the assigned variables of
+        # tier 1, as before, and the deferred dependencies of an agent
+        # payload of the whole run. run_common imports this module, so the
+        # import is here.
+        import run_common  # noqa: PLC0415
+
+        try:
+            batch_context = run_common._batch_dependency_context(self.shared_payload)
+        except run_common.RunError as error:
+            raise SectionSessionError(str(error)) from None
         self.draft = factory(
             expected_variable=variable,
             available_columns=list(self.profiles.names),
@@ -3607,12 +3700,13 @@ class VariableAgentSession:
             ),
             expected_dependency_revisions=dependency_revisions,
             **({
-                "allowed_batch_variables": list(assigned),
-                "deferred_dependencies": [name for name in assigned
-                              if name != variable
-                              and name not in dependency_revisions],
+                "allowed_batch_variables": list(
+                    batch_context["allowed_batch_variables"]),
+                "deferred_dependencies": [
+                    name for name in batch_context["deferred_dependencies"]
+                    if name != variable and name not in dependency_revisions],
                 "batch_proposals": batch_proposals,
-            } if self.shared_payload.get("section") == "TIER1" else {}),
+            } if batch_context else {}),
             # CHANGED (2026-10-01, B4b item 14): the recode label rule.
             semantic_check=self._label_problems,
         )
@@ -3727,8 +3821,9 @@ class VariableAgentSession:
         variable session. The runner and the prompt get this list.
 
         Added (2026-10-03, compare). A variable session keeps every tool.
-        The comparison of one card (benchmark_compare.CompareSession) keeps
-        the comparison tools only."""
+        A subclass can keep fewer tools. CHANGED (2026-10-27, check audit):
+        benchmark_compare.CompareSession, which kept the comparison tools
+        only, is gone."""
         return tools
 
     def _label_problems(self, proposal: Mapping[str, Any]) -> list:
@@ -3830,12 +3925,14 @@ class VariableAgentSession:
         return _canonical_json(response)
 
     def _repair_allowed(self) -> bool:
-        """The first repair, or a second one after a repair that helped."""
-        if self.repair_attempts == 0:
-            return True
-        return (self.repair_attempts < MAX_REPAIRS
-                and len(self._error_counts) >= 2
-                and self._error_counts[-1] < self._error_counts[-2])
+        """A repair is allowed while a draft waits that did not pass.
+
+        CHANGED (2026-10-27, the card agent): in the talk a repair is
+        allowed while a draft waits. CHANGED (2026-10-27, check audit): in
+        the fill too. It allowed the first repair, and a second one only
+        after a repair that left fewer errors (MAX_REPAIRS)."""
+        return bool(getattr(self.draft, "has_draft", False)) and not bool(
+            getattr(self.draft, "is_valid", False))
 
     def _note_check_failure(self, error: BaseException) -> None:
         count = getattr(error, "error_count", 1)
@@ -3844,6 +3941,49 @@ class VariableAgentSession:
         self.last_check_message = message[:300] if message else None
         errors = self._error_counts[-1]
         self._tell(action=f"repairing {errors:,} error{'' if errors == 1 else 's'}")
+
+    def _failure_progress(self, error: BaseException) -> bool:
+        """The progress rule for one failed submission or repair.
+
+        Added (2026-10-27, the card agent) as _talk_progress. The failure is
+        progress in two cases: its error count is below the lowest count of
+        the message, or its count is the same and its set of fault locations
+        is new in the message. Every other failure is no progress. Code
+        reads no word for this rule. So the same fault three times in a row
+        stops the message (MAX_CONSECUTIVE_NO_PROGRESS).
+
+        CHANGED (2026-10-27, check audit): the fill uses the same rule, and
+        its counts cover the whole fill. Before, a failed submission and an
+        allowed failed repair of the fill counted as progress. The error
+        count of a reference fault is the number of faults
+        (schema_catalog.ProposalReferenceError.count), with no cap."""
+        count = self._error_counts[-1] if self._error_counts else 1
+        faults = tuple(sorted(str(item) for item in
+                              (getattr(error, "locations", None) or ())))
+        lowest = self._talk_lowest
+        progress = (lowest is None or count < lowest
+                    or (count == lowest and faults not in self._talk_faults))
+        if lowest is None or count < lowest:
+            self._talk_lowest = count
+        self._talk_faults.add(faults)
+        return progress
+
+    def new_message(self) -> None:
+        """A new message of the person in the talk: the slot starts its
+        submission state and its draft again, unless it saved a proposal.
+        Added (2026-10-27, the card agent)."""
+        if self.proposal_persisted or self.accepted_persisted:
+            return
+        self.submission_attempted = False
+        self.repair_attempts = 0
+        self._error_counts = []
+        self.no_valid_path_remaining = False
+        self._talk_lowest = None
+        self._talk_faults = set()
+        draft = self.draft
+        if hasattr(draft, "_draft") and hasattr(draft, "_validation"):
+            draft._draft = None
+            draft._validation = None
 
     def _tell_tokens(self, record: Mapping[str, Any]) -> None:
         """Report the tokens of one reply, and its cached tokens above zero."""
@@ -3937,20 +4077,10 @@ class VariableAgentSession:
         return str(name) in self.profiles.names or (
             crosstab is not None and str(name) in crosstab.temporary)
 
-    @staticmethod
-    def _repair_failed_reply(error: BaseException) -> str:
-        response = {
-            "status": "repair_failed",
-            "reason": (
-                "The allowed proposal repairs did not pass local validation; "
-                "this attempt cannot save a proposal."
-            ),
-            "detail": str(error),
-        }
-        locations = getattr(error, "locations", None)
-        if locations is not None:
-            response["locations"] = locations
-        return _canonical_json(response)
+    # CHANGED (2026-10-27, check audit): _repair_failed_reply is gone. Its
+    # reply "The allowed proposal repairs did not pass local validation"
+    # ended a slot after the last allowed repair. A failed repair now gets
+    # the repair reply, and the progress rule counts it.
 
     def _made_progress(self) -> None:
         self._request_made_progress = True
@@ -4166,11 +4296,13 @@ class VariableAgentSession:
         if self.accepted_persisted:
             self.no_valid_path_remaining = True
             return
-        has_draft = bool(getattr(self.draft, "has_draft", False))
-        is_valid = bool(getattr(self.draft, "is_valid", False))
-        can_submit = not self.submission_attempted
-        can_repair = has_draft and not is_valid and self._repair_allowed()
-        self.no_valid_path_remaining = not (can_submit or can_repair)
+        # CHANGED (2026-10-27, the card agent): the talk allows a new
+        # submission while the slot has no accepted proposal.
+        # CHANGED (2026-10-27, check audit): the fill allows it too, so a
+        # slot with no accepted proposal always has a path. The stop after
+        # three requests with no progress and the request limit end it. A
+        # failed request audit keeps the slot closed.
+        self.no_valid_path_remaining = bool(getattr(self, "request_audit_failed", False))
 
     def should_stop(self) -> bool:
         """Stop at acceptance, exhaustion, three stalls, or the hard cap."""
@@ -4255,9 +4387,8 @@ class VariableAgentSession:
             return
 
     def _open_variables(self) -> list[str]:
-        """The variable of the session when it has no saved proposal and a
-        submission or a repair is left, else []. Added (2026-10-01, B4b
-        item 28)."""
+        """The variable of the session when it has no saved proposal and is
+        not closed, else []. Added (2026-10-01, B4b item 28)."""
         if self.proposal_persisted or self.no_valid_path_remaining:
             return []
         return [self.variable]
@@ -4404,16 +4535,10 @@ class VariableAgentSession:
             # CHANGED (2026-10-01, B4b item 27): the request log names the
             # variable of this call.
             self._note_request_variable(self.variable)
-            if self.submission_attempted:
-                self._made_no_progress()
-                self._refresh_valid_path()
-                return _canonical_json({
-                    "status": "refused",
-                    "reason": (
-                        "This attempt already used its one complete proposal "
-                        "submission. Use the repair tool only when requested."
-                    ),
-                })
+            # CHANGED (2026-10-27, the card agent): the talk allows a new
+            # submission. CHANGED (2026-10-27, check audit): the fill too.
+            # It refused a second submission with "This attempt already used
+            # its one complete proposal submission."
             self.submission_attempted = True
             # CHANGED (2026-10-08, category thesaurus): a slot of a fill that
             # offered thesaurus_changes takes the argument out before the
@@ -4428,7 +4553,15 @@ class VariableAgentSession:
             except Exception as error:
                 if self._repair_required(error):
                     self._note_check_failure(error)
-                    self._made_progress()
+                    # CHANGED (2026-10-27, the card agent): the talk counts
+                    # a failed submission by its progress rule.
+                    # CHANGED (2026-10-27, check audit): the fill too. A
+                    # failed submission of the fill always counted as
+                    # progress.
+                    if self._failure_progress(error):
+                        self._made_progress()
+                    else:
+                        self._made_no_progress()
                     self._refresh_valid_path()
                     return self._repair_reply(error)
                 self._refresh_valid_path()
@@ -4448,16 +4581,12 @@ class VariableAgentSession:
             # CHANGED (2026-10-01, B4b item 27): the request log names the
             # variable of this call.
             self._note_request_variable(self.variable)
-            if not self._repair_allowed():
-                self._made_no_progress()
-                self._refresh_valid_path()
-                return _canonical_json({
-                    "status": "refused",
-                    "reason": (
-                        "No proposal repair is left. A second repair is allowed "
-                        "only when the first one left fewer errors."
-                    ),
-                })
+            # CHANGED (2026-10-27, the card agent): the talk has no repair
+            # budget. The two checks below still refuse a repair with no
+            # draft that waits. CHANGED (2026-10-27, check audit): the fill
+            # has none too. It refused with "No proposal repair is left. A
+            # second repair is allowed only when the first one left fewer
+            # errors."
             if not self.submission_attempted or not bool(
                     getattr(self.draft, "has_draft", False)):
                 self._made_no_progress()
@@ -4479,14 +4608,18 @@ class VariableAgentSession:
             except Exception as error:
                 if self._repair_required(error):
                     self._note_check_failure(error)
-                    if self._repair_allowed():
-                        # The repair left fewer errors, so one more is allowed.
+                    # CHANGED (2026-10-27, the card agent): in the talk the
+                    # draft waits for the next repair, and the progress rule
+                    # of the talk counts the failure.
+                    # CHANGED (2026-10-27, check audit): the fill too. The
+                    # fill ended the slot after the last allowed repair
+                    # ("repair_failed").
+                    if self._failure_progress(error):
                         self._made_progress()
-                        self._refresh_valid_path()
-                        return self._repair_reply(error)
-                    self._made_no_progress()
+                    else:
+                        self._made_no_progress()
                     self._refresh_valid_path()
-                    return self._repair_failed_reply(error)
+                    return self._repair_reply(error)
                 self._refresh_valid_path()
                 raise
             try:
@@ -4831,6 +4964,10 @@ class SectionFillSession(VariableAgentSession):
     # 2026-10-08: "ok yes please remove that tool out of find and fill". The
     # card conversation of [s] keeps it (CardConversation.CALC_MOUNTED).
     CALC_MOUNTED = False
+    # CHANGED (2026-10-27, the card agent marks): True when the output schema
+    # of the opening keeps the code-only operation shapes (talk_schema). The
+    # card talk sets it; the fill keeps model_schema.
+    CODE_ONLY_SHAPES = False
 
     # CHANGED (2026-10-01, B4b item 28): the limit of a fill. The lines that
     # name the limit read it. CHANGED (2026-10-08, JOB fill of 20): __init__
@@ -4920,10 +5057,17 @@ class SectionFillSession(VariableAgentSession):
         stop_question: Callable[[list[str], Callable[[str], bool]], None]
         | None = None,
         prep_started: float | None = None,
+        review_feedback_at: str | None = None,
     ) -> None:
         # CHANGED (2026-10-08, s-start-speed): ``prep_started`` is the start
         # of the session on readiness_chat.start_clock (the Enter of an [s]
         # message), or None for the start of this build.
+        # CHANGED (2026-10-27, the card agent marks): ``review_feedback_at``
+        # is the UTC date of the note, or None for the date of this fill.
+        self._review_feedback_at = (review_feedback_at
+                                    if isinstance(review_feedback_at, str)
+                                    and _NOTE_DATE.fullmatch(review_feedback_at)
+                                    else None)
         self._prep_started = (readiness_chat.start_clock()
                               if prep_started is None else float(prep_started))
         # CHANGED (2026-10-06, Escape stops one variable): the key source and
@@ -4957,9 +5101,11 @@ class SectionFillSession(VariableAgentSession):
             raise SectionSessionError("The fill batch has no variable")
         if review_feedback is not None:
             review_feedback = str(review_feedback).strip()
-            if not review_feedback or len(review_feedback) > 4000:
+            # CHANGED (2026-10-27, the card agent): no length cap. Owner,
+            # 2026-10-26: "Don't add a check on what I'm saying."
+            if not review_feedback:
                 raise SectionSessionError(
-                    "Review feedback must contain 1 to 4,000 characters"
+                    "Review feedback must not be blank"
                 )
         self.review_feedback = review_feedback
         self.variables = names
@@ -5001,9 +5147,27 @@ class SectionFillSession(VariableAgentSession):
         # also counts when the find text of its page holds it.
         for slot in self.slots.values():
             slot._label_find = find
+        # CHANGED (2026-10-27, the card agent): the note of the person in
+        # human_review_feedback is the basis of the fill, as a message of
+        # the card talk is. The fill can mark a part that the note directs
+        # with person_instruction "message 1", and code writes the reference
+        # "note of <UTC date>" (proposal_transport._person_evidence). A fill
+        # with no note has no person, so it can mark nothing.
+        # CHANGED (2026-10-27, the card agent marks): the date is the UTC date
+        # of the note when the saved note has one (review_feedback_at), else
+        # the date of this fill. It was always the date of the fill.
+        if self.review_feedback is not None:
+            noted = NOTE_REFERENCE.format(
+                date=self._review_feedback_at
+                or datetime.now(timezone.utc).date().isoformat())
+            for slot in self.slots.values():
+                slot.draft.person_basis = True
+                slot.draft.person_messages = (noted,)
         # CHANGED (2026-10-04, routes build, additions C and D): the route
         # rules of each variable that may use routes: the classification of
         # the find, the chain check and the counts of the data steps.
+        # CHANGED (2026-10-27, check audit): the rules give flags of the card
+        # (_route_rule), and the counts of the data steps are on the card.
         self._column_loader = column_loader
         for name in route_variables(names):
             found = route_chain.classification_of(find, name)
@@ -5205,7 +5369,10 @@ class SectionFillSession(VariableAgentSession):
             schema = output.get("schema") if isinstance(output, Mapping) else None
             # CHANGED (2026-10-01, B2 new constructions): the model does not
             # see the code-only operation shapes.
-            schemas[name] = model_schema(schema) if isinstance(schema, Mapping) \
+            # CHANGED (2026-10-27, the card agent marks): the card talk
+            # (CODE_ONLY_SHAPES) sees them, with CODE_ONLY_LINE.
+            shown = talk_schema if self.CODE_ONLY_SHAPES else model_schema
+            schemas[name] = shown(schema) if isinstance(schema, Mapping) \
                 else schema
             contract = task.get("contract")
             tasks.append({
@@ -5248,7 +5415,9 @@ class SectionFillSession(VariableAgentSession):
                 "rules": [
                     "One submit call is one variable. A reply may hold "
                     "several calls.",
-                    "Each variable gets one submission and up to two repairs.",
+                    # CHANGED (2026-10-27, check audit): it was "Each
+                    # variable gets one submission and up to two repairs."
+                    FILL_BUDGET_RULE,
                     "The profile and cross-tab tools accept every column name "
                     "of the assembled dataset.",
                 ],
@@ -5465,9 +5634,11 @@ class SectionFillSession(VariableAgentSession):
             return self._stop_refusal(variable)
         if slot.accepted_persisted or slot.proposal_persisted:
             return self._refused("This variable is already accepted.")
+        # CHANGED (2026-10-27, check audit): a slot with no accepted proposal
+        # is closed only after a failed request audit now. The text said
+        # "This variable has no submission or repair left."
         if slot.no_valid_path_remaining:
-            return self._refused(
-                "This variable has no submission or repair left.")
+            return self._refused("This variable is closed.")
         # CHANGED (2026-10-06, check round 2): the person answered a stop
         # of this open variable, and the stop waits for the lock.
         if variable in self._stop_pending:
@@ -5500,15 +5671,15 @@ class SectionFillSession(VariableAgentSession):
         return route_chain.runtime_facts(self.chain_check)
 
     def _route_rule(self, kind: str | None) -> Callable[[Mapping[str, Any], bool], list]:
-        """The route rules of one slot (route_chain.route_problems). The
-        counts of the data steps read the columns when the session has a
-        column loader and the proposal has a data step; another proposal
-        loads no column."""
+        """The route flags of one slot (route_chain.route_problems).
+
+        CHANGED (2026-10-27, check audit): the rule gives flags, and the
+        transport writes them as limitations. The counts of the data steps
+        are no rule of the fill now, so the rule loads no column. Owner,
+        2026-10-17: "checks flag, never block"."""
         def rule(proposal: Mapping[str, Any], person_basis: bool) -> list:
-            columns = (self._column_loader() if self._column_loader is not None
-                       and route_chain.data_routes(proposal) else None)
             return route_chain.route_problems(
-                proposal, kind=kind, chain=self.chain_check, columns=columns,
+                proposal, kind=kind, chain=self.chain_check,
                 person_basis=person_basis)
         return rule
 
@@ -5536,6 +5707,14 @@ class SectionFillSession(VariableAgentSession):
                 f"{route_chain.MAX_SKIP_ANSWERS} answers.")
         return _canonical_json({"question": question, "given": given, **result})
 
+    def _classification_allowed(self, column: str) -> bool:
+        """True when analyze_gld_classification may count ``column``: in a
+        fill, a column that the find shortlisted for an industry or
+        occupation variable. Added (2026-10-27, the card agent): the card
+        talk overrides it and accepts every column of the assembled
+        dataset, as read_column_profiles does."""
+        return column in self._classification_columns
+
     def _classification(self, arguments: Mapping[str, Any]) -> str:
         """One call of analyze_gld_classification on the counts of one
         assembled column (B2 plan, section 4.2). The run counts the codes,
@@ -5548,7 +5727,9 @@ class SectionFillSession(VariableAgentSession):
         if not isinstance(column, str) or column not in self.profiles.names:
             raise SectionSessionError("The column is not in the assembled dataset")
         # CHANGED (2026-10-01, B3, R7): the refusal comes before any data read.
-        if column not in self._classification_columns:
+        # CHANGED (2026-10-27, the card agent): _classification_allowed
+        # decides, so the card talk can accept every column.
+        if not self._classification_allowed(column):
             raise SectionSessionError(
                 f"{column} is refused: the find did not shortlist it for an "
                 "industry or occupation variable")
@@ -5588,9 +5769,10 @@ class SectionFillSession(VariableAgentSession):
                     "kept. Start the fill again."
                 )
         if not any(self._slot_open(slot) for slot in self.slots.values()):
+            # CHANGED (2026-10-27, check audit): "or is closed". It said "or
+            # no submission left", which the budget of before gave.
             return ("Every variable of this batch has an accepted proposal or "
-                    "no submission left. Do not call any tool again; end this "
-                    "turn now.")
+                    "is closed. Do not call any tool again; end this turn now.")
         # CHANGED (2026-10-02, document access): the lost chain took its
         # reads with it, so the reads and the progress keys start again.
         # CHANGED (2026-10-06, check round 1): the lost chain also took the
@@ -5829,12 +6011,18 @@ def load_review_feedback(
     feedback = task.get("human_review_feedback")
     if feedback is None:
         return None
+    # CHANGED (2026-10-27, the card agent): no length cap, so the note of a
+    # long card talk reaches the next fill. Owner, 2026-10-26: "Don't add a
+    # check on what I'm saying."
     if (not isinstance(feedback, str) or feedback != feedback.strip()
-            or not feedback or len(feedback) > 4000):
+            or not feedback):
         raise SectionSessionError(
             "The variable attempt has invalid human review feedback"
         )
-    return feedback
+    # CHANGED (2026-10-27, the card agent marks): the note keeps the UTC date
+    # that its record names (NOTE_DATE_FIELD), so a mark of the note reads
+    # "note of <that date>".
+    return ReviewNote(feedback, task.get(NOTE_DATE_FIELD))
 
 
 def run_variable_agent(
@@ -5877,9 +6065,11 @@ def run_variable_agent(
         raise SectionSessionError("attempt_id must be one safe path segment")
     if review_feedback is not None:
         review_feedback = str(review_feedback).strip()
-        if not review_feedback or len(review_feedback) > 4000:
+        # CHANGED (2026-10-27, the card agent): no length cap. Owner,
+        # 2026-10-26: "Don't add a check on what I'm saying."
+        if not review_feedback:
             raise SectionSessionError(
-                "Review feedback must contain 1 to 4,000 characters"
+                "Review feedback must not be blank"
             )
 
     expected_revision = str(getattr(payload_build, "revision", ""))
@@ -6391,15 +6581,23 @@ def run_section_fill(
         raise SectionSessionError("The fill batch has no variable")
     for name in names:
         proposal_transport.tool_schema(name)
+    # CHANGED (2026-10-27, the card agent marks): the UTC date of a saved
+    # note (ReviewNote), else the date of this fill. task.json keeps it, so a
+    # later fill with the same note keeps the date of the note.
+    noted_at = note_date(review_feedback)
     if review_feedback is not None:
         review_feedback = str(review_feedback).strip()
-        if not review_feedback or len(review_feedback) > 4000:
+        # CHANGED (2026-10-27, the card agent): no length cap. Owner,
+        # 2026-10-26: "Don't add a check on what I'm saying."
+        if not review_feedback:
             raise SectionSessionError(
-                "Review feedback must contain 1 to 4,000 characters"
+                "Review feedback must not be blank"
             )
         if len(names) != 1:
             raise SectionSessionError(
                 "Review feedback belongs to exactly one variable")
+        if noted_at is None:
+            noted_at = datetime.now(timezone.utc).date().isoformat()
     shortlist = find.get("shortlist") if isinstance(find, Mapping) else None
     if (not isinstance(shortlist, Mapping)
             or not isinstance(find.get("questions"), list)
@@ -6448,11 +6646,13 @@ def run_section_fill(
         write_fill_task(
             attempt_root, harmonization_root, payload_build, variable=name,
             section=section, batch=batch, started_at=started_at,
-            fields=({"human_review_feedback": review_feedback}
+            fields=({"human_review_feedback": review_feedback,
+                     NOTE_DATE_FIELD: noted_at}
                     if review_feedback is not None else None))
     session: SectionFillSession | None = None
     try:
         session = SectionFillSession(
+            review_feedback_at=noted_at,
             shared_payload=shared,
             task_payloads=tasks,
             questionnaire_paths=questionnaire_paths,
