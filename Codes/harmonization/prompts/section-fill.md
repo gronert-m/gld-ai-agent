@@ -428,7 +428,7 @@ the code list, and a cross-tab with a broad column. Put the width in
 `width`, the evidence in `width_basis` and a short note in `width_note`.
 Use `undecided` when no evidence decides.
 For a numeric code, set `domain.inspection_request.digit_levels` to [1, 2,
-3, 4]. The runtime refuses a list without every level.
+3, 4]. The runtime counts the code matches only at the levels in the list.
 <!-- tool: analyze_gld_classification -->
 Use `analyze_gld_classification` to test how the codes of a column match
 the bundled ISIC or ISCO code lists of each version. Give the documented

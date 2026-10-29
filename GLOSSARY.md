@@ -953,8 +953,12 @@ For a survey with no `Work/harmonization-readiness` folder, data-check
 runs into a temporary folder, and prep makes that folder only for a
 record of two copies of one dataset. When data-check fails again, the
 rule names the gap as a **readiness flag**. Since 2026-10-28, two copies
-of one dataset still stop prep then: the courtesy check counts them in
-its own process, with no record, and one line says what it found. A doc record that was never written or that the run cannot read
+of one dataset still stop prep then: the courtesy check counts them
+itself, with no record, and one line says what it found. The
+copy count gets the time that data-check left of its 15 minutes. When that
+time ends, one line says that the copy count did not finish, and the gap
+stays a flag. After a data-check timeout, no time is left, so the copy
+count does not start. A doc record that was never written or that the run cannot read
 runs nothing. The rule names it as a **readiness flag**, and prep goes on
 (since 2026-10-27; before, prep said to run harmonization-readiness
 first). A doc check that cannot run is said in one line, and the rule
@@ -2767,7 +2771,10 @@ forms, as the owner chose them ("Ten parts"):
 - floor: the term rounded down to a whole number.
 
 A formula has no cap on its terms or levels. Code refuses a formula whose
-Stata line passes the limits that Stata itself sets. Code also refuses a formula with
+Stata line passes the limits that Stata itself sets: a cost of 2,400 for one
+expression, 300 distinct numbers in one expression and 250 arguments of one
+function (tests on Stata 19.0 MP, 2026-10-27). The transport limits a
+proposal to 100 JSON levels. Code also refuses a formula with
 no column or no operator, a column that is not a `raw_answer` source, one
 column with two units or two blank rules, the number 0 as a term of
 multiply, and the number 0 as a divisor. Code computes left to right, one
@@ -3454,9 +3461,10 @@ column.
 conversation fills the variables of the section batch. The parts of the
 output schemas that are the same for every variable go once, with the
 rule to rebuild each schema. One submit call is one variable, and each
-variable has its own attempt folder. A try with no fewer errors counts as
-no progress, and no repair budget applies
-(`variables/<variable>/attempts/<id>`). The session has at most 10
+variable has its own attempt folder (`variables/<variable>/attempts/<id>`).
+One progress rule takes the place of the repair budget of each variable
+(since 2026-10-27): a try with no fewer errors counts as no progress. The
+session has at most 10
 requests (build B4b; it was 4) and stops after 3 requests with no progress.
 Since 2026-10-08 the fill of JOB, with its 11 model variables, has at most
 20 requests (owner: "20 for JOB only"). A variable with no

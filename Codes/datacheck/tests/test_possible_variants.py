@@ -13,6 +13,7 @@ import contextlib
 import csv
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -626,6 +627,33 @@ class TestTheCopyCounts(DataCheckCase):
     def test_nothing_delivered_gives_zero(self):
         self.assertEqual({"duplicate_file_groups": 0, "possible_variant_groups": 0},
                          data_check.copy_counts(self.folders["survey"]))
+
+    def copy_counts_child(self) -> subprocess.CompletedProcess:
+        """data_check.py --copy-counts in a child, as the courtesy check runs
+        it (added 2026-10-28, copy count limit)."""
+        return subprocess.run(
+            [sys.executable, str(Path(data_check.__file__).resolve()),
+             str(self.folders["survey"]), "--copy-counts"],
+            capture_output=True, text=True, timeout=300,
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+
+    def test_the_child_prints_the_counts_and_writes_nothing(self):
+        # Added 2026-10-28 (copy count limit). Both directions: a copy gives
+        # its count, and one dataset gives zero.
+        self.dta(self.data, vf.VALUE_LABELLED, value_labels=True)
+        for copy in (False, True):
+            with self.subTest(copy=copy):
+                if copy:
+                    shutil.copy(self.folders["stata"] / vf.VALUE_LABELLED,
+                                self.folders["stata"] / "EPHPM COPIA.dta")
+                before = sorted(Path(self._tmp.name).rglob("*"))
+                done = self.copy_counts_child()
+                self.assertEqual(0, done.returncode, done.stderr)
+                self.assertEqual({"duplicate_file_groups": int(copy),
+                                  "possible_variant_groups": 0},
+                                 json.loads(done.stdout.splitlines()[-1]))
+                self.assertEqual(before, sorted(Path(self._tmp.name).rglob("*")))
+                self.assertFalse(self.meta.exists())
 
 
 if __name__ == "__main__":

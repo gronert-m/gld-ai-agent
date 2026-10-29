@@ -35,6 +35,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -917,7 +918,7 @@ class TestThePrepGate(Case):
         self.assertEqual(1, code, screen)
         self.assertIn("so prep ran data-check: data-check failed (exit 2) and "
                       "wrote no record.", flat)
-        self.assertIn("A copy count in this process found 1 duplicate "
+        self.assertIn("A copy count in this run found 1 duplicate "
                       "file group(s) in the data folders, so prep stops until "
                       "you decide.", flat)
         self.assertIn("not run:", screen)
@@ -944,6 +945,44 @@ class TestThePrepGate(Case):
         self.assertEqual(0, code, screen)
         self.assertIn("--force given, proceeding anyway", screen)
 
+    # Added 2026-10-28 (copy count limit): the tests above run on the long
+    # screen, because conftest.py sets GLD_SCREEN=long. This test runs the
+    # held stop on the default vertical screen. The courtesy line and the
+    # stop show in the READINESS block. The other direction: one .dta gives
+    # no copy count line, and prep goes on.
+    def test_the_held_stop_on_the_vertical_screen(self):
+        for copies in (True, False):
+            with self.subTest(copies=copies):
+                s = self.make()
+                if copies:
+                    shutil.copyfile(s.stata / "hh.dta", s.stata / "hh copy.dta")
+                with mock.patch.dict(os.environ, {"GLD_SCREEN": ""}), \
+                        self.failing_data_check():
+                    code, screen = self.prep(s)
+                flat = " ".join(screen.split())
+                block = " ".join(screen.split("READINESS", 1)[-1].split())
+                self.assertIn("READINESS", screen)
+                self.assertNotIn("--force given", screen)
+                self.assertIn("data-check has no recorded run, so prep ran "
+                              "data-check: data-check failed (exit 2) and "
+                              "wrote no record.", block)
+                if copies:
+                    self.assertEqual(1, code, screen)
+                    self.assertIn("A copy count in this run found 1 "
+                                  "duplicate file group(s) in the data "
+                                  "folders, so prep stops until you decide.",
+                                  block)
+                    self.assertIn("A copy count found 1 duplicate file "
+                                  "group(s) in the data folders after a "
+                                  "data-check run that left no record that "
+                                  "this rule can read", block)
+                    self.assertIn("NOT READY for harmonization-prep", block)
+                else:
+                    self.assertEqual(0, code, screen)
+                    self.assertNotIn("copy count", flat)
+                    self.assertTrue(block.startswith("READY"), block)
+                    self.assertNotIn("NOT READY for harmonization-prep", flat)
+
 
 class TestTheHeldCopies(Case):
     """Added 2026-10-28 (the stop for two copies). The courtesy check holds
@@ -961,6 +1000,9 @@ class TestTheHeldCopies(Case):
         return s
 
     def test_a_timeout_with_two_copies_stops(self):
+        # The mocked timeout returns at once, so the copy count gets the
+        # whole time of data-check. TestTheCopyCountLimit tests a timeout
+        # that used the whole time (added 2026-10-28, copy count limit).
         for copies in (True, False):
             with self.subTest(copies=copies):
                 s = self.two_copies() if copies else self.make()
@@ -1100,6 +1142,182 @@ class TestTheHeldCopies(Case):
         self.assertEqual(1, len(result.lines))
         decision = readiness_rule.decide_readiness(s.meta, s.survey)
         self.assertEqual(readiness_rule.READY, decision.verdict)
+
+
+class FakeClock:
+    """A clock that moves only when a test moves it."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def after(self, seconds: float, answer):
+        """A side effect that moves the clock, then gives ``answer``."""
+        def run(*_args, **_kwargs):
+            self.now += seconds
+            return answer
+        return run
+
+
+class TestTheCopyCountLimit(Case):
+    """Added 2026-10-28 (copy count limit). The copy count of the courtesy
+    check gets the time that data-check left of DATA_TIMEOUT_SECONDS. When
+    the time ends, the count gives no stop, and one courtesy line says
+    that it did not finish. Each rule is tested in both directions."""
+
+    LATE = ("Courtesy check: the copy count did not finish in the 15 minutes "
+            "that prep gives data-check, so prep cannot tell if a dataset has "
+            "two copies. The flag of the data-check record stays.")
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.clock = FakeClock()
+        patch = mock.patch.object(fresh_checks, "_clock", self.clock)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def courtesy(self, s: Survey, **options):
+        return self.quiet(fresh_checks.courtesy_check, s.survey, s.meta,
+                          s.docs, confirm=self.boom, **options)
+
+    def two_copies(self) -> Survey:
+        s = self.make()
+        shutil.copyfile(s.stata / "hh.dta", s.stata / "hh copy.dta")
+        return s
+
+    def assert_flag_only(self, s: Survey, result) -> None:
+        self.assertEqual({}, result.copies)
+        self.assertEqual({}, readiness_rule.found_copies(s.meta))
+        decision = readiness_rule.decide_readiness(s.meta, s.survey)
+        self.assertEqual(readiness_rule.READY, decision.verdict)
+        self.assertEqual([], decision.stops)
+
+    def test_a_timeout_that_used_the_whole_time_starts_no_count(self):
+        s = self.two_copies()
+        timeout = self.clock.after(fresh_checks.DATA_TIMEOUT_SECONDS,
+                                   (-1, None))
+        with mock.patch.object(fresh_checks, "rerun_data_check",
+                               side_effect=timeout), \
+                mock.patch.object(fresh_checks.subprocess, "run",
+                                  side_effect=AssertionError("a child ran")) as child:
+            result = self.courtesy(s)
+        child.assert_not_called()
+        self.assertEqual(2, len(result.lines), result.lines)
+        self.assertIn("data-check failed (exit -1) and wrote no record",
+                      result.lines[0])
+        self.assertEqual(self.LATE, result.lines[1])
+        self.assert_flag_only(s, result)
+
+    def test_the_time_that_data_check_left_lets_the_count_find_two_copies(self):
+        # The other direction: data-check used 600 of its 900 seconds, so
+        # the count gets the other 300, finds the copy and stops prep.
+        s = self.two_copies()
+        crash = self.clock.after(600, (2, None))
+        real = subprocess.run
+        with mock.patch.object(fresh_checks, "rerun_data_check",
+                               side_effect=crash), \
+                mock.patch.object(fresh_checks.subprocess, "run",
+                                  side_effect=real) as child:
+            result = self.courtesy(s)
+        self.assertEqual(1, child.call_count)
+        self.assertEqual(300, child.call_args.kwargs["timeout"])
+        self.assertEqual({"duplicate_file_groups": 1}, result.copies)
+        self.assertNotIn(self.LATE, result.lines)
+        decision = readiness_rule.decide_readiness(s.meta, s.survey)
+        self.assertEqual(readiness_rule.NEEDS_HUMAN, decision.verdict)
+
+    def test_one_dta_and_time_left_adds_no_line(self):
+        s = self.make()
+        with mock.patch.object(fresh_checks, "rerun_data_check",
+                               side_effect=self.clock.after(5, (2, None))):
+            result = self.courtesy(s)
+        self.assertEqual(1, len(result.lines), result.lines)
+        self.assert_flag_only(s, result)
+
+    def test_a_count_that_runs_past_the_limit_is_stopped(self):
+        # A copy count that does not end: the child stops at the limit,
+        # and the line says so. The real clock runs here.
+        s = self.two_copies()
+        slow = self.tmp / "slow_count.py"
+        slow.write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
+        with mock.patch.object(fresh_checks, "_clock", time.monotonic), \
+                mock.patch.object(fresh_checks, "DATA_TIMEOUT_SECONDS", 2), \
+                mock.patch.object(fresh_checks, "COPY_COUNT_SCRIPT", slow), \
+                mock.patch.object(fresh_checks, "rerun_data_check",
+                                  return_value=(-1, None)):
+            started = time.monotonic()
+            result = self.courtesy(s)
+            spent = time.monotonic() - started
+        self.assertLess(spent, 30)
+        self.assertEqual(
+            "Courtesy check: the copy count did not finish in the 2 seconds "
+            "that prep gives data-check, so prep cannot tell if a dataset has "
+            "two copies. The flag of the data-check record stays.",
+            result.lines[-1])
+        self.assert_flag_only(s, result)
+
+    def test_the_doc_check_does_not_use_the_time_of_the_count(self):
+        # Both records are not clean, so the doc check runs after
+        # data-check. Its time does not count against the copy count.
+        s = self.two_copies()
+        s.old_data_record("REVIEW")
+        s.record(doc={"state": "REVIEW"})
+        doc = fresh_checks.DocRerun(False, None, "The doc check could not run "
+                                    "again. The old doc check record stands.")
+        with mock.patch.object(fresh_checks, "rerun_data_check",
+                               side_effect=self.clock.after(10, (2, "REVIEW"))), \
+                mock.patch.object(fresh_checks, "rerun_doc_check",
+                                  side_effect=self.clock.after(3600, doc)):
+            result = self.courtesy(s)
+        self.assertEqual({"duplicate_file_groups": 1}, result.copies)
+        self.assertNotIn(self.LATE, result.lines)
+
+    def test_no_readiness_folder_and_a_crash_after_the_whole_time(self):
+        for minutes, copies in ((15, True), (5, True), (15, False)):
+            with self.subTest(minutes=minutes, copies=copies):
+                s = self.two_copies() if copies else self.make()
+                shutil.rmtree(s.meta.parent)
+                crash = self.clock.after(minutes * 60, (None, {}, "MemoryError"))
+                with mock.patch.object(fresh_checks, "_data_check_here",
+                                       side_effect=crash):
+                    result = self.courtesy(s)
+                self.assertIn("data-check could not run (MemoryError) and "
+                              "wrote no record.", result.lines[0])
+                self.assertFalse(s.meta.exists())
+                if minutes == 15:
+                    self.assertEqual([result.lines[0], self.LATE], result.lines)
+                    self.assert_flag_only(s, result)
+                else:
+                    self.assertEqual({"duplicate_file_groups": 1}, result.copies)
+                    self.assertEqual(readiness_rule.NEEDS_HUMAN,
+                                     readiness_rule.decide_readiness(
+                                         s.meta, s.survey).verdict)
+
+    def test_a_count_that_fails_in_another_way_holds_nothing_and_adds_no_line(self):
+        # A fault of the count is a flag, as before: no stop and no line.
+        for answer in (ValueError("an invented fault"),
+                       subprocess.CompletedProcess([], 0, stdout="no json here"),
+                       subprocess.CompletedProcess([], 2, stdout="")):
+            with self.subTest(answer=repr(answer)):
+                s = self.two_copies()
+                run = ({"side_effect": answer} if isinstance(answer, Exception)
+                       else {"return_value": answer})
+                with mock.patch.object(fresh_checks, "rerun_data_check",
+                                       return_value=(-2, None)), \
+                        mock.patch.object(fresh_checks.subprocess, "run", **run):
+                    result = self.courtesy(s)
+                self.assertEqual(1, len(result.lines), result.lines)
+                self.assert_flag_only(s, result)
+
+    def test_the_limit_words(self):
+        for seconds, words in ((900, "15 minutes"), (60, "1 minute"),
+                               (90, "90 seconds"), (1, "1 second")):
+            with self.subTest(seconds=seconds), \
+                    mock.patch.object(fresh_checks, "DATA_TIMEOUT_SECONDS",
+                                      seconds):
+                self.assertEqual(words, fresh_checks._limit_words())
 
 
 # ---------------------------------------------------------------------------

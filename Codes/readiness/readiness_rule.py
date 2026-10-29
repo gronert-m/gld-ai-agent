@@ -277,7 +277,8 @@ class Readiness:
     waivers_used: list[str] = field(default_factory=list)
     waivers_not_counted: list[dict[str, str]] = field(default_factory=list)
     # One line per data file that a waiver moved to Data/Original/Archive
-    # (added 2026-10-15, data waiver), from waiver_caveat.
+    # or Data/Stata/Archive (added 2026-10-15, data waiver), from
+    # waiver_caveat.
     caveats: list[str] = field(default_factory=list)
     # The reasons of the run logs that the run could not read (added
     # 2026-10-17, owner's report). Each one is also in state_reasons.
@@ -883,10 +884,14 @@ def _decide_waivers(result: Readiness, metadata_dir: Path,
 
 
 def moved_data_waiver(entry: dict[str, Any]) -> bool:
-    """True for a waiver that moved its data file to Data/Original/Archive.
+    """True for a waiver that moved its data file into the Archive of its
+    own folder, Data/Original/Archive or Data/Stata/Archive.
 
     survey_tools.waive writes moved_from and moved_to on such an entry, and
-    the target is the new path (added 2026-10-15, data waiver)."""
+    the target is the new path (added 2026-10-15, data waiver). CHANGED
+    (2026-10-28, stale texts): this docstring named Data/Original/Archive
+    only. A waiver moves a file in Data/Stata into Data/Stata/Archive since
+    2026-10-27."""
     return bool(entry.get("moved_from")) and bool(entry.get("moved_to"))
 
 

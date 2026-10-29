@@ -4,15 +4,18 @@ Added (2026-10-15, reply style, item 1). Owner, 2026-10-15: "I dont want
 any prose limit.. They should share the same block I agree". The block is
 the file reply-rules.md beside this module. It has no word limit.
 
-Four places put a prompt together, and each adds the block at its end, so
+Three places put a prompt together, and each adds the block at its end, so
 that it is the last rule that the model reads:
 
 * readiness_chat.system_text_for: the readiness, prep, plan and doc-check
   chats;
 * wba.build_system_text: wba;
 * card_conversation.CardConversation._prompt_text: [s] in question mode,
-  in change mode and on the lstatus card;
-* benchmark_compare.CompareSession: the comparison reply.
+  in change mode and on the lstatus card.
+
+CHANGED (2026-10-28, stale texts): the list named a fourth place,
+benchmark_compare.CompareSession, the comparison reply. The check audit of
+2026-10-27 removed that module and card-compare.md.
 
 readiness_chat.build_runner never adds it, because build_runner also builds
 the agents that answer in JSON (the key, duplicate, fill and label agents).

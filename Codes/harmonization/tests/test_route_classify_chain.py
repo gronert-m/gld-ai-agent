@@ -843,7 +843,11 @@ class DecisionOrderTests(unittest.TestCase):
         found = self.check()
         self.assertEqual(1, self.searches)
         self.assertEqual("data", found["source"])
-        self.assertEqual("Each route needs chain_source data and data_steps.",
+        # CHANGED (2026-10-28, stale texts): the rule was "Each route needs
+        # chain_source data and data_steps." A route without them gets a
+        # flag since the check audit, and the rule says so.
+        self.assertEqual("Give each route with a step chain_source data and its "
+                         "data_steps. A route without them gets a flag on the card.",
                          route_chain.runtime_facts(found)["rule"])
         # CHANGED (2026-10-27, check audit): the fill check flags a printed
         # chain, and gives no flag for the data chain. It refused the printed
@@ -922,9 +926,12 @@ class DecisionOrderTests(unittest.TestCase):
                     runner_factory=geo.factory(runners, [[geo.call(
                         "urban", geo.urban_recode())]]))
             opening = json.loads(runners[0].texts[0])
+            # CHANGED (2026-10-28, stale texts): the rule was "Each route
+            # needs chain_source data and data_steps."
             self.assertEqual({"source": "data", "codebook": None, "reason": "none",
-                              "rule": "Each route needs chain_source data and "
-                                      "data_steps."},
+                              "rule": "Give each route with a step chain_source "
+                                      "data and its data_steps. A route without "
+                                      "them gets a flag on the card."},
                              opening["runtime"]["route_chain"])
         finally:
             case.doCleanups()

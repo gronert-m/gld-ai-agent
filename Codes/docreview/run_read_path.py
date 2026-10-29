@@ -237,8 +237,10 @@ def run_read_path(
         if not effective_cached_only:
             check_cost_guard(model_bound, config)
         packets, skipped = build_packets(manifest, readability_by_file, contracts, config)
-        # Resolve every answer up front so a single schema failure still halts
-        # the whole batch, exactly as the contract requires.
+        # Resolve every answer up front, so every answer is in before the
+        # blocking conditions are evaluated. CHANGED (2026-10-28, stale
+        # texts): this said that a single schema failure halts the whole
+        # batch. A schema failure sends only its own file to a person now.
         provider.prefetch(list(packets.values()))
         if effective_cached_only and hasattr(provider, "misses"):
             # The provider is the one counting authority: memory and disk are
@@ -337,7 +339,8 @@ def run_read_path(
             "name_already_aligned": aligned,
             # For collision resolution: two files that want one name and
             # hold different bytes are different documents, and the batch
-            # can tell them apart instead of halting over them.
+            # can tell them apart instead of sending them to a person as a
+            # collision.
             "sha256": rec.sha256,
         })
 

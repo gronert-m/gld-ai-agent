@@ -691,8 +691,11 @@ class TestAnInvalidAnswerStopsTheBatch(unittest.TestCase):
     A well-formed but WRONG answer is a verdict. A reply that will not parse or
     will not validate is a transport-shaped failure, so it is retried once - and
     if the repair cap is exhausted the LAST INVALID object comes back, the
-    existing schema_validation_failed fires, and its contract action stops the
-    batch. Nothing is filed.
+    existing schema_validation_failed fires, and its contract action sends
+    that file to a person. The file with the bad answer is not filed.
+    CHANGED (2026-10-28, stale texts): this said that the contract action
+    stops the batch and that nothing is filed, the rule before 2026-10-27.
+    The class keeps its old name, so its test ids do not change.
     """
 
     @classmethod

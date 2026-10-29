@@ -4,8 +4,9 @@ Added (2026-10-15, reply style, item 1). Owner, 2026-10-15: "I dont want
 any prose limit.. They should share the same block I agree". The block is
 the last rule of the readiness, prep, plan and doc-check chats
 (readiness_chat.system_text_for) and of wba (wba.build_system_text). The
-[s] card agents and the comparison get it in
-Codes/harmonization/tests/test_reply_rules_cards.py. build_runner never
+[s] card agents get it in Codes/harmonization/tests/test_reply_rules_cards.py
+(CHANGED 2026-10-28, stale texts: the comparison reply is gone with
+benchmark_compare). build_runner never
 adds it, because it also builds the agents that answer in JSON. Every text
 in here is invented. No model call and no network call happens.
 """

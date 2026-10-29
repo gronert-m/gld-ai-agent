@@ -1315,20 +1315,28 @@ def new_source_rows(result: Any, review: list[dict[str, Any]],
     return rows
 
 
-def _path_lines(page: _Page, head: str, path: Any) -> list[list[Segment]]:
-    """``head``, the path in dim and a period, at INDENT.
+def _path_lines(page: _Page, head: str | Sequence[Segment], path: Any, *,
+                color: str | None = "dim", end: str = ".") -> list[list[Segment]]:
+    """``head``, the path in ``color`` and ``end``, at INDENT.
 
     Added (2026-10-28, whole path). The text folds only between the words of
     ``head``. When the whole text does not fit on one line, the path goes on
     its own line in one piece, also when it is longer than the line, so the
     person can copy it. Before, text_lines broke a path that was longer than
-    the line inside a word."""
+    the line inside a word.
+
+    CHANGED (2026-10-28, the next line): ``head`` can be a list of segments,
+    so a lead word keeps its color, and ``color`` and ``end`` can change, so
+    the line 'Next: harmonization "<container>"' folds in the same way."""
+    segments = [(str(head), None)] if isinstance(head, str) else list(head)
+    words = "".join(str(piece) for piece, _tint in segments)
     path = str(path)
-    if len(head) + len(path) + 2 <= PROSE - INDENT:
-        return page.text_lines([(head + " ", None), (path, "dim"), (".", None)],
+    tail: list[Segment] = [(end, None)] if end else []
+    if len(words) + 1 + len(path) + len(end) <= PROSE - INDENT:
+        return page.text_lines([*segments, (" ", None), (path, color), *tail],
                                INDENT)
-    return (page.text_lines([(head, None)], INDENT)
-            + [[(" " * INDENT, None), (path, "dim"), (".", None)]])
+    return (page.text_lines(segments, INDENT)
+            + [[(" " * INDENT, None), (path, color), *tail]])
 
 
 def show_assessment(screen: plan_page.Screen, result: compare_plan.Result,
@@ -1455,8 +1463,12 @@ def show_assessment(screen: plan_page.Screen, result: compare_plan.Result,
     if not next_line:
         page.items([saved])
         return
-    page.items([page.text_lines(_tagged(f'Next: harmonization "{result.new.container}"'),
-                                INDENT), saved])
+    # CHANGED (2026-10-28, the next line): the line folds as the saved line
+    # does. A container path that does not fit goes whole on its own line.
+    # Before, text_lines broke a long path inside a word.
+    page.items([_path_lines(page, _tagged("Next: harmonization"),
+                            f'"{result.new.container}"', color=None, end=""),
+                saved])
 
 
 def has_dataset(survey: Path) -> bool:

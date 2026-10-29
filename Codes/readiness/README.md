@@ -144,23 +144,34 @@ paid run asks first, with the cost text of the chat's `run_doc_check`).
 The rule then decides on the fresh records, and one line says what
 changed, for example `Courtesy check: a recorded state was not clean, so
 prep ran the checks again: data-check REVIEW -> OK; the doc check still
-PROCEED.` When a state was never recorded, nothing runs and prep says to
-run `harmonization-readiness` first. When the doc check cannot run, for
-example with no `live_config.yaml` from an earlier live doc run, one line
-says so and the rule decides on the old record. `--force` still overrides. The
+PROCEED.` When the data-check record cannot answer the rule (no record, a
+data log that the run cannot read, or a record that is not OK and has no
+`stops` field), the free data-check runs alone (2026-10-27). When it fails
+again and leaves no such record, a copy count looks for two copies of one
+dataset (2026-10-28). The copy count gets the time that data-check left of
+its 15 minutes. When that time ends, one line says that the copy count did
+not finish, and the gap stays a flag. A doc record that was never written
+runs nothing, and the rule names it as a flag. When the doc check cannot
+run, for example because a paid run is not confirmed, one line says so and
+the rule decides on the old record. `--force` still overrides. The
 readiness chat's `assess_readiness` and the closing lines of
 `harmonization-readiness` ask the same rule, so the three never disagree.
 The rule reads readiness's own logs (`data_log.jsonl` and `doc_log.jsonl`,
 in the survey's `Work/harmonization-readiness/metadata`) and `waivers.json`
-beside them. A survey is ready when three things are true:
+beside them. Since 2026-10-27, the rule stops prep for two things only:
 
-1. The last data-check run says `OK`, and the last doc check says `PROCEED`.
-2. The last doc check left no classified document unfiled.
-3. The waivers that the last doc check applied are still active.
+1. Data/Stata holds no `.dta`.
+2. data-check found two copies of one dataset: a duplicate file group, or a
+   group of possible alternate representations in Data/Stata. This stop
+   waits for your decision.
 
-When the run cannot read one of the two logs after 3 tries, the rule says
-not ready. Its reason names the file and the error, and it says what to do
-in OneDrive when OneDrive keeps the file online only.
+Every other open item is a flag: a data-check run that is not `OK` for
+another reason, a doc check that is not `PROCEED` or never ran, documents
+that the doc check left unfiled, waivers that changed after the last doc
+check, a file that changed after its waiver, and a run log that the run
+cannot read after 3 tries. The verdict names each flag, and prep goes on.
+The reason of an unreadable log names the file and the error, and it says
+what to do in OneDrive when OneDrive keeps the file online only.
 
 A waiver counts only where a check applies it. The doc check applies a
 waiver to each file that its intake takes in and that needs a person: a
@@ -184,12 +195,15 @@ questionnaire, a scanned questionnaire and a waived questionnaire are flags
 on the doc screen and never a stop. The agents read a scanned page as an
 image.
 
-When the rule says no, prep gives the reasons and the next steps:
+When the rule stops prep, prep gives every open item and the next steps.
+In this example, the duplicate file group is the stop, and the other items
+are flags. Without the duplicate group, the same record lets prep go on.
 
 ```
 $ harmonization-prep GHA_2025_QLFS
-not run: data-check's last recorded run was REVIEW, not clean (2 file(s) still need converting); doc-review's last recorded run was BLOCKED, not clean (target filename exists).
+not run: data-check's last recorded run was REVIEW, not clean (2 file(s) still need converting; 1 duplicate file group(s) in the data folders); doc-review's last recorded run was BLOCKED, not clean (target filename exists).
   - Convert each file: harmonization-readiness converts with Stata. Or move a file the survey does not need to the Archive of its own folder, Data/Original/Archive or Data/Stata/Archive.
+  - Move the extra copy in each duplicate group to the Archive of its own folder, Data/Original/Archive or Data/Stata/Archive.
   - A waiver on a data file in Data/Original or Data/Stata moves the file to the Archive of its own folder, which no check reads, and the verdict names the file with your reason.
   - Rerun data-check (rerun_check in the chat).
   - Fix the block. For a duplicate, archive it (apply_proposed_action in the chat). A waiver never clears a block.
@@ -206,9 +220,9 @@ When the survey is ready because of a waiver, prep says so on one dim line,
 for example `readiness clear, relying on 1 waiver(s): Doc/notes.pdf.` The
 line also names each waived data file with its reason.
 
-There is no point checking the labels of a dataset that is still going to be
-converted, or labelling a survey whose documents nobody has filed. `--force`
-runs it anyway, and says so.
+`--force` runs prep past the two stops, and says so. A file that still needs
+converting or a document that nobody filed is a flag, so prep runs with no
+`--force` (2026-10-27).
 
 Prep prints the vertical screen (`prep_screen.py` with `blocks.py`): a
 blue title box, then one block for each step with a blue label in a left
@@ -725,8 +739,9 @@ confined to the survey folder and size-capped:
 - **review loop**: `rerun_check` re-runs data-check; `diff_reports` shows what
   a rerun cleared or added; `read_proposals` recalls earlier sessions
 - **record**: `log_proposal` appends to `chat_proposals.md`; `waive` records a
-  human dismissal (asks the person at the keyboard to type yes, and voids
-  itself if the file changes); `assess_readiness` gives the one verdict,
+  human dismissal (asks the person at the keyboard to type yes; when the file
+  changes later, the waiver still counts, and the doc check and the verdict
+  flag the file); `assess_readiness` gives the one verdict,
   the same one harmonization-prep uses, and writes it to
   `readiness_assessment.json`: ready, needs_human, or not_ready, with the
   reasons and the next steps
