@@ -434,6 +434,10 @@ def data_block(run: Run) -> None:
         for number, note in enumerate(notes, 1):
             mark = f"[{number}] "
             view.line(mark + " ".join(note.split()), hang=len(mark))
+    # Added 2026-10-27 (check audit): the flags of data-check, one flag line
+    # each. They do not change the state.
+    for flag in (run.report or {}).get("flags") or []:
+        view.flag(" ".join(str(flag).split()))
     view.fact("time", _took(run.data_seconds))
 
 
@@ -902,8 +906,12 @@ def ask_map(run: Run, doc_dir: Path | None, backend: str | None) -> None:
         return
     if backend is None or run.args.docs_live is False:
         run.map_line = "only the free outline is kept"
+        # CHANGED (2026-10-27, check audit): a sign-in that did not complete
+        # has its own reason.
+        off = _rr()._MODEL_OFF.get("why")
         view.line("Only the free outline is kept: "
-                  + ("no model connection." if backend is None
+                  + (f"{gateway_sign_in.NOT_SIGNED_IN}." if backend is None
+                     and off else "no model connection." if backend is None
                      else "you gave --no-docs."))
         return
     view.blank()
@@ -1031,6 +1039,11 @@ def doc_items(run: Run, doc_dir: Path | None) -> list[tuple[str, str]]:
         elif why == "--no-docs was given":
             items.append(("documents", "Classify the documents. Run again "
                                        "without --no-docs."))
+        elif why == gateway_sign_in.NOT_SIGNED_IN:
+            # Added 2026-10-27 (check audit): the sign-in did not complete.
+            items.append(("documents", "Classify the documents. Complete "
+                                       "the gateway sign-in that the flag "
+                                       "names, then run again."))
         elif why == "not confirmed":
             items.append(("documents", "Classify the documents. You said no "
                                        "to doc-review this run."))
@@ -1133,10 +1146,12 @@ def doc_items(run: Run, doc_dir: Path | None) -> list[tuple[str, str]]:
             items.append(("documents",
                           _doc_check().old_names_sentence(len(old))))
     if doc_dir is not None:
+        # CHANGED (2026-10-27, check audit): the item said that the
+        # waiver is void. The waiver of a changed file still counts now.
         for name, reason in sorted(rr.voided_waiver_names(
                 run.metadata_dir, doc_dir).items()):
-            items.append(("documents", f"The waiver for {name} is void: the "
-                                       f"file changed. It said: {reason}"))
+            items.append(("documents", _doc_check().changed_waiver_sentence(
+                name, reason)))
     if run.doc_code == 1:
         items.append(("documents", "doc-review: a file failed to move."))
     return items
@@ -1145,17 +1160,45 @@ def doc_items(run: Run, doc_dir: Path | None) -> list[tuple[str, str]]:
 def verdict(run: Run, doc_dir: Path | None) -> Any:
     """The verdict of the readiness rule, the open items, next and
     details."""
-    readiness = decide_readiness(run.metadata_dir, run.survey, doc_dir=doc_dir)
+    # The verdict writes the readiness record with its flags (added
+    # 2026-10-27, check audit).
+    readiness = decide_readiness(run.metadata_dir, run.survey,
+                                 doc_dir=doc_dir, record=True)
     items = data_items(run) + doc_items(run, doc_dir)
+
+    def sentence(reason: str) -> str:
+        return (reason[0].upper() + reason[1:]
+                + ("" if reason.endswith(".") else "."))
+
     if not readiness.ready and not items:
-        items = [("readiness", reason[0].upper() + reason[1:]
-                  + ("" if reason.endswith(".") else "."))
-                 for reason in readiness.reasons]
+        items = [("readiness", sentence(reason))
+                 for reason in (readiness.stops or readiness.reasons)]
     if readiness.ready and not run.ran_docs:
         items = [item for item in items if item[0] != "documents"]
+        # CHANGED (2026-10-27, check audit): a ready verdict can carry a doc
+        # record that is not clean, as a flag. The item then says the
+        # state of the record.
+        clean = readiness.doc_state == "PROCEED"
         items.append(("documents", "The documents were not classified this "
                                    "run. The last recorded doc check is "
-                                   "clean."))
+                      + ("clean." if clean else
+                         f"{readiness.doc_state or 'missing'}, and that is a "
+                         "flag.")))
+    if readiness.ready and readiness.flags:
+        # Added 2026-10-27 (check audit): each flag of the rule is an item
+        # of the READY verdict. prep and the run go on. The owner: "checks
+        # flag, never block".
+        def same(text: str) -> str:
+            # A flag of a check starts with its name, and the item of the
+            # check says the same words without it.
+            for head in ("data-check: ", "doc check: "):
+                if text.startswith(head):
+                    text = text[len(head):]
+            return text.casefold().rstrip(".")
+
+        shown = {same(text) for _, text in items}
+        items += [("readiness", sentence(flag)) for flag in readiness.flags
+                  if same(flag) not in shown]
     run.view.verdict(
         readiness.ready, "harmonization-prep", items,
         next_command=("harmonization-prep "
@@ -1241,14 +1284,32 @@ def run_blocks(args: argparse.Namespace, survey: Path, out_root: Path,
     run = Run(args, survey, out_root, metadata_dir, docreview_dir, view)
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
     view.title(f"GLD READINESS · {survey.name} · {stamp}")
+    rr._MODEL_OFF.clear()
     backend = rr.detect_model_backend()
     if backend is None:
         screen.emit("  " + view.mark_text("flag", child_screen.NO_CONNECTION))
     if rr.asks_sign_in(args, backend):
-        _, stop = prep_screen.sign_in_block(view, gateway_sign_in.settle,
-                                            args.sign_in)
-        if stop:
-            return 1
+        # CHANGED (2026-10-27, check audit): a sign-in that did not
+        # complete ended the run with exit code 1, before the free data
+        # check. It is a flag now. The SIGN-IN block shows "not set", one
+        # flag line names the missing value, and the run skips the model
+        # steps and runs the free steps. The owner: "checks flag, never
+        # block".
+        stopped: dict[str, str] = {}
+
+        def settle(flag, **kwargs):
+            method, stop = gateway_sign_in.settle(flag, **kwargs)
+            if stop:
+                stopped["text"] = stop
+                return "", ""
+            return method, stop
+
+        def run_settle(flag):
+            prep_screen.sign_in_block(view, settle, flag)
+            return "", stopped.get("text", "")
+
+        if rr.sign_in_or_flag(args, run_settle, view.flag):
+            backend = None
 
     _data_check(run)
     data_block(run)

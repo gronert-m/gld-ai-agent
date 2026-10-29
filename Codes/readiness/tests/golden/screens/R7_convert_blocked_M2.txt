@@ -29,26 +29,37 @@ DOCUMENTS   3 documents to classify
             sent            3 (billable)
             You gave --docs-live, so doc-review runs with no question.
 
-            BLOCKED
+            REVIEW
             documents       3
             to file         2
             to decide       1
             classifier      fixture answers, no model was called
             ReadMe          missing
-            No ReadMe. Write Where is this data from - ReadMe.txt and put it in Doc/Technical.
-            Nothing is filed until it is there.
+
+            flag The provenance ReadMe is missing. Write Where is this data from - ReadMe.txt in
+              Doc/Technical. The doc check can file the other documents without it.
+
+            1  Doc/annual report.pdf
+               → Technical/MSY_2024_LFS_AR-Main.pdf
+            2  Doc/questionnaire final v2.pdf
+               → Questionnaires/MSY_2024_LFS_Q-Household.pdf
 
             memo.pdf  classified unknown, you decide
 
             Write the ReadMe now? I ask three short questions. (y / Enter): no
-            not written. Nothing is filed until the ReadMe is there.
+            not written. The missing ReadMe stays a flag.
+
+            doc agent
+            Type yes to open it (Enter skips):             File 1? (y/n):             skipped.
+            File 2? (y/n):             skipped.
             time            <t> s
 ==================================================================
 NOT READY for harmonization-prep
 
   1  data        Keep one of hh_roster.dta and hh_roster (1).dta.
-  2  documents   Write Where is this data from - ReadMe.txt in Doc/Technical. Then run again to
-                 file the 2 document(s).
+  2  documents   The provenance ReadMe is missing. Write Where is this data from - ReadMe.txt in
+                 Doc/Technical. The doc check can file the other documents without it.
   3  documents   Decide what memo.pdf is.
+  4  documents   2 proposed action(s) are still open. proposed_actions.json lists them.
 
   details  MSY_2024_LFS_V01_M_V01_A_GLD/Work/harmonization-readiness/

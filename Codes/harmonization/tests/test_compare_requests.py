@@ -29,7 +29,6 @@ import functools
 import hashlib
 import json
 from pathlib import Path
-import re
 import socket
 import sys
 import tempfile
@@ -44,7 +43,6 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
-import benchmark_compare  # noqa: E402
 import benchmark_tools as bt  # noqa: E402
 import benchmarks  # noqa: E402
 import card_conversation  # noqa: E402
@@ -54,7 +52,6 @@ import proposal_review  # noqa: E402
 import section_session  # noqa: E402
 import stored_compare  # noqa: E402
 import test_section_run as run_tests  # noqa: E402
-import test_section_session as session_tests  # noqa: E402
 import theme  # noqa: E402
 
 _HELD_SOCKET = None
@@ -307,14 +304,15 @@ class TheToolOfferTests(CardCase):
         # test_the_words_of_a_comparison_request. It asserted asks_compare and
         # compare_only for four comparison messages, three messages that
         # named a source and seven plain messages. Both functions and
-        # COMPARE_WORDS are gone. (C) The names are gone. (W) asks_report
-        # stays for the direct call benchmark_compare.compare_card.
+        # COMPARE_WORDS are gone. (C) The names are gone.
+        # CHANGED (2026-10-27, check audit): asks_report and _REPORT are gone
+        # too, with benchmark_compare.compare_card. The test asserted that
+        # asks_report finds the word report. Owner, 2026-10-08: "please no
+        # word triggers".
         for name in ("asks_compare", "compare_only", "COMPARE_WORDS", "_STRONG",
-                     "_SOURCE"):
+                     "_SOURCE", "asks_report", "_REPORT"):
             with self.subTest(name=name):
                 self.assertFalse(hasattr(bt, name))
-        self.assertTrue(bt.asks_report("compare with the official report"))
-        self.assertFalse(bt.asks_report("compare with ILOSTAT"))
 
     def test_a_named_source_comes_first_in_a_card_session(self):
         # Owner: "it should just do what i told it to do". (W) In a session of
@@ -862,13 +860,16 @@ class TheConversationTests(unittest.TestCase):
             COMPARE, "yes", QUESTION, "no")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
+        # CHANGED (2026-10-27, the card agent): the one session offers the
+        # submit tool in every message, and request_change is gone. The
+        # test asserted request_change and no submit tool. Owner,
+        # 2026-10-26: "Yes please" (one session).
         compare, plain = offered
         for names in (compare, plain):
             for name in (bt.SEARCH_ILOSTAT_TOOL, bt.SEARCH_WDI_TOOL, bt.SHARES_TOOL,
                          bt.RECORD_TOOL, bt.LOOKUP_TOOL,
-                         card_conversation.CHANGE_TOOL):
+                         "submit_variable_proposal"):
                 self.assertIn(name, names)
-            self.assertNotIn("submit_variable_proposal", names)
         self.assertEqual(2, text.count(stored_compare.CALL_LEAD))
         self.assertEqual(1, text.count(stored_compare.CALL_SKIPPED))
         self.assertNotIn(stored_compare.NOT_STORED, text)
@@ -907,12 +908,17 @@ class TheConversationTests(unittest.TestCase):
         # COMPARE_ONLY (a word of compare); it is now refused with
         # QUESTION_ONLY, because the session is in question mode and the
         # agent did not call request_change. The proposal stays as it is.
+        # CHANGED (2026-10-27, the card agent): code no longer refuses a
+        # submit call in a message that compares. The prompt rule "A
+        # comparison never changes the proposal" holds it, so the scripted
+        # agent of a comparison sends no submit call (compare_turn with no
+        # submit). The test sent one and asserted the refusal QUESTION_ONLY.
+        # The checks that the proposal and the approval do not change are
+        # as before. Owner, 2026-10-26: "Yes please" (one session).
         code, lines, replies, offered, held = self.run_geo(
-            [self.compare_turn(submit=True)], COMPARE, "yes")
+            [self.compare_turn()], COMPARE, "yes")
         self.assertEqual(0, code, "\n".join(lines))
-        # (C) The submit call of a question session is refused.
-        self.assertEqual({"status": "refused", "reason": card_conversation.QUESTION_ONLY},
-                         replies[-1])
+        self.assertFalse(hasattr(card_conversation, "QUESTION_ONLY"))
         self.assertNotIn("Revised urban proposal received", "\n".join(lines))
         attempt = held["attempt"]
         attempts = sorted((self.case.work / "variables" / "urban" / "attempts").iterdir())
@@ -942,8 +948,11 @@ class TheConversationTests(unittest.TestCase):
         code, lines, _replies, offered, _held = self.run_geo(
             [[]], "Recode urban as WDI defines it.")
         self.assertEqual(0, code, "\n".join(lines))
+        # CHANGED (2026-10-27, the card agent): the submit tool comes with
+        # the comparison tools again. It asserted request_change. Owner,
+        # 2026-10-26: "Yes please" (one session).
         self.assertIn(bt.RECORD_TOOL, offered[0])
-        self.assertIn(card_conversation.CHANGE_TOOL, offered[0])
+        self.assertIn("submit_variable_proposal", offered[0])
         self.assertNotIn(stored_compare.QUESTION, "\n".join(lines))
 
     def test_every_message_gets_the_document_tools(self):
@@ -1122,215 +1131,13 @@ class TheNoteTests(unittest.TestCase):
                 self.assertTrue((self.attempt / proposal_review.RETRY_RECORD).is_file())
 
 
-class CallsRunner:
-    """A runner that sends one request for each list of calls, through the
-    real dispatch and observer, while the session goes on."""
-
-    def __init__(self, dispatch, observer, calls, reply):
-        self.dispatch = dispatch
-        self.observer = observer
-        self.calls = list(calls)
-        self.reply = reply
-        self.requests = 0
-        self.replies: list = []
-        self.opening = None
-        self.should_stop = lambda: False
-
-    def configure_limits(self, *, max_requests, should_stop):
-        self.should_stop = should_stop
-
-    def queue_documents(self, documents):
-        return 0
-
-    def run_turn(self, text, *, retry_text=None):
-        self.opening = json.loads(text)
-        for batch in self.calls:
-            if self.should_stop():
-                break
-            self.requests += 1
-            for name, arguments in batch:
-                self.replies.append(json.loads(str(self.dispatch(name, arguments))))
-            self.observer({"request_no": self.requests, "status": "completed",
-                           "input_tokens": 100, "output_tokens": 20,
-                           "tool_calls": [name for name, _ in batch],
-                           "outcomes": ["dispatched"] * len(batch),
-                           "empty_reply": False, "elapsed_seconds": 0.1})
-        return self.reply
-
-    def usage(self):
-        return {"requests": self.requests}
-
-
-class TheCompareSessionTests(unittest.TestCase):
-    """The comparison session of the lstatus card on the lstatus fixture of
-    test_section_session.py (borrowed, so its tests do not run twice)."""
-
-    def setUp(self):
-        session_tests.SectionSessionCase.setUp(self)
-        bt.clear()
-        self.addCleanup(bt.clear)
-        self.folder = self.root / "Work" / "harmonization"
-        self.card = self.folder / "variables" / "lstatus" / "attempts" / "a1"
-        self.card.mkdir(parents=True)
-        (self.card / "proposal.json").write_text('{"variable": "lstatus"}',
-                                                 encoding="utf-8")
-        bt.register(bt.RunContext(survey=self.root, folder=self.folder,
-                                  country="TST", year=2024, lookups=True,
-                                  opener=opener_of(UNE_2023),
-                                  store=Store(weight=WEIGHT, age=AGE)))
-
-    def session(self, calls, message="Compare the unemployment rate with ILOSTAT."):
-        held = {}
-
-        def factory(_provider, system, tools, dispatch, *, observer=None):
-            held["runner"] = CallsRunner(dispatch, observer, calls, "ILOSTAT 2023: 9.5.")
-            held["tools"] = tools
-            held["system"] = system
-            return held["runner"]
-
-        built = benchmark_compare.CompareSession(
-            card=bt.CardBinding(root=self.card, variable="lstatus",
-                                values=lambda: list(LSTATUS)),
-            message=message, card_facts={"variable": "lstatus"},
-            shared_payload=self.shared, task_payload=self.task,
-            questionnaire_paths={"labor-form": self.pdf},
-            categorical_profiles=self.categories,
-            proposal_path=self.card / "proposal.json",
-            request_log_path=self.folder / "request-log" / "today.jsonl",
-            attempt_id="a1-compare", runner_factory=factory,
-            output_root=self.folder)
-        return built, held
-
-    def test_the_session_compares_and_never_saves_a_proposal(self):
-        import geo_fixtures as geo  # noqa: PLC0415
-
-        before = (self.card / "proposal.json").read_bytes()
-        built, held = self.session([
-            [(bt.SEARCH_ILOSTAT_TOOL, {"words": "unemployment rate"})],
-            [(bt.LOOKUP_TOOL, {"variable": "lstatus", "indicator": UNE,
-                               "filters": UNE_FILTERS})],
-            [(bt.RECORD_TOOL, {"variable": "lstatus", "source": "ILOSTAT",
-                               "indicator": UNE, "filters": UNE_FILTERS,
-                               "ours": OURS, "pairing": "ILOSTAT 15+ vs ours"})],
-            [("submit_variable_proposal", {"variable": "lstatus",
-                                           "proposal": geo.urban_recode()})]])
-        names = [tool["name"] for tool in held["tools"]]
-        self.assertEqual([bt.LOOKUP_TOOL, bt.SEARCH_ILOSTAT_TOOL, bt.SEARCH_WDI_TOOL,
-                          bt.SHARES_TOOL, bt.RECORD_TOOL], names)
-        self.assertEqual("ILOSTAT 2023: 9.5.", built.ask())
-        runner = held["runner"]
-        self.assertEqual(benchmark_compare.COMPARE_TASK, runner.opening["message_type"])
-        self.assertEqual("Compare the unemployment rate with ILOSTAT.",
-                         runner.opening["person_message"])
-        search, found, recorded, submit = runner.replies
-        self.assertEqual(UNE, search["series"][0]["id"])
-        self.assertEqual(("found", 2023), (found["status"], found["year"]))
-        self.assertEqual(("recorded", UNEMPLOYED), (recorded["status"],
-                                                    recorded["row"]["ours"]))
-        # (C) The submit call is refused, and nothing of the card changes.
-        self.assertEqual("refused", submit["status"])
-        self.assertIn("This session does not offer that tool", submit["reason"])
-        self.assertEqual(before, (self.card / "proposal.json").read_bytes())
-        self.assertFalse((self.card / "acceptance.json").exists())
-        self.assertEqual(1, len(bt.read_record(self.card)["rows"]))
-        rows = [json.loads(line) for line in
-                (self.folder / "request-log" / "today.jsonl").read_text().splitlines()]
-        self.assertEqual(4, len(rows))
-        self.assertEqual({"card-compare"}, {row["agent"] for row in rows})
-        # The prompt says what the session is, and it holds no document passage.
-        self.assertIn("You cannot change the proposal in this session", held["system"])
-
-    def test_a_note_that_names_a_listed_report_offers_the_document_tools(self):
-        with mock.patch.object(bt, "report_documents",
-                               lambda _documents: {"labor-form": "labor.pdf"}):
-            _built, held = self.session([], message="Compare with the official report.")
-            self.assertIn("search_questionnaire", [tool["name"] for tool in held["tools"]])
-            # (C) A note that names no report offers no document tool.
-            _built, held = self.session([], message="Compare with ILOSTAT.")
-            self.assertNotIn("search_questionnaire",
-                             [tool["name"] for tool in held["tools"]])
-        # (C) No listed report: no document tool for the report either.
-        _built, held = self.session([], message="Compare with the official report.")
-        self.assertNotIn("search_questionnaire", [tool["name"] for tool in held["tools"]])
-
-    def test_the_prompt_names_only_the_tools_of_the_session(self):
-        # Added (2026-10-03, compare fix): CompareSession rendered
-        # card-compare.md with every tool of a variable session and then
-        # kept a part of the tools, so the prompt named the document tools
-        # of a note that names no report. The prompt now gets the tools that
-        # the session offers, as the other prompts do.
-        universe = (bt.TOOL_NAMES | set(card_conversation.DOCUMENT_TOOLS)
-                    | card_conversation.CHANGE_TOOLS
-                    | {"read_column_profiles", section_session.CROSSTAB_TOOL})
-
-        def named(held):
-            offered = {tool["name"] for tool in held["tools"]}
-            shown = {name for name in universe
-                     if re.search(rf"\b{name}\b", held["system"])}
-            # (C) The prompt names no tool that the session does not offer.
-            self.assertEqual(set(), shown - offered, shown)
-            return shown
-
-        # A note that names ILOSTAT: the lookup tools and the row, no
-        # document tool.
-        _built, held = self.session([], message="Compare with ILOSTAT.")
-        shown = named(held)
-        for name in (bt.SEARCH_ILOSTAT_TOOL, bt.LOOKUP_TOOL, bt.RECORD_TOOL):
-            self.assertIn(name, shown)
-        self.assertNotIn("read_questionnaire_pages", shown)
-        with mock.patch.object(bt, "report_documents",
-                               lambda _documents: {"labor-form": "labor.pdf"}):
-            # (W) A note that names a listed report: the document passage.
-            _built, held = self.session([], message="Compare with the official report.")
-            self.assertIn("read_questionnaire_pages", named(held))
-            # (C) The lookups are off: no search and no lookup in the prompt.
-            bt.context(self.folder).lookups = False
-            _built, held = self.session([], message="Compare with the official report.")
-            shown = named(held)
-            self.assertNotIn(bt.LOOKUP_TOOL, shown)
-            self.assertNotIn(bt.SEARCH_ILOSTAT_TOOL, shown)
-            self.assertIn(bt.RECORD_TOOL, shown)
-            self.assertNotIn("\n\n\n", held["system"])
-
-    def test_a_card_with_no_comparison_gets_one_line_and_no_request(self):
-        def no_runner(*_args, **_kwargs):
-            raise AssertionError("a model runner was built")
-
-        def compare(payload=None):
-            lines: list[str] = []
-            changed = benchmark_compare.compare_card(
-                self.root, payload, self.card, "Compare with ILOSTAT.",
-                section="LS_POINTER", column_loader=None, runner_factory=no_runner,
-                screen=plan_page.Screen(say=lines.append))
-            self.assertFalse(changed)
-            self.assertEqual(1, len(lines), lines)
-            self.assertTrue(lines[0].startswith("flag "))
-            return lines[0]
-
-        # (C) No run context, no approved weight, and no lookups with no
-        # report: one line each, and no runner is built.
-        found = bt.context(self.folder)
-        found.store = Store(age=AGE)
-        self.assertTrue(compare().endswith(benchmark_compare.NO_WEIGHT))
-        found.store = Store(weight=WEIGHT, age=AGE)
-        found.lookups = False
-        self.assertTrue(compare(Payload(self)).endswith(benchmark_compare.NO_SOURCE))
-        bt.clear()
-        self.assertTrue(compare().endswith(benchmark_compare.NO_TOOLS))
-
-
-class Payload:
-    """The payload build of the lstatus fixture, written to the card's folder."""
-
-    def __init__(self, case):
-        folder = case.folder / "payload"
-        folder.mkdir(parents=True, exist_ok=True)
-        for name, value in (("shared.json", case.shared), ("task.json", case.task),
-                            ("categorical.json", case.categories)):
-            (folder / name).write_text(json.dumps(value), encoding="utf-8")
-        self.shared_path = folder / "shared.json"
-        self.task_paths = {"lstatus": folder / "task.json"}
-        self.categorical_profiles_path = folder / "categorical.json"
+# CHANGED (2026-10-27, check audit): CallsRunner, TheCompareSessionTests
+# and Payload are gone with benchmark_compare (compare_card and
+# CompareSession), which no live path called. The four tests were
+# test_the_session_compares_and_never_saves_a_proposal,
+# test_a_note_that_names_a_listed_report_offers_the_document_tools,
+# test_the_prompt_names_only_the_tools_of_the_session and
+# test_a_card_with_no_comparison_gets_one_line_and_no_request.
 
 
 if __name__ == "__main__":

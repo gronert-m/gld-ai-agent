@@ -88,20 +88,21 @@ class TheRunStartQuestionsTests(unittest.TestCase):
                         Path("GEO_2024_LFS"), screen))
 
     def test_the_retry_question(self):
+        # CHANGED (2026-10-27, from the comparison to the run): the retry
+        # asks no question, because the yes at the start of the run covers
+        # it (the owner's answer of 2026-10-26). Every word, a yes or not,
+        # gives the agent, and no prompt shows. The test asserted that a
+        # word other than yes gave no agent.
         failed = (resume_scan.FailedFind(code="DEM", reason="no submission",
                                          variables=("age",)),)
         with mock.patch.object(run_start.resume_scan, "failed_finds",
                                lambda _survey, _scan: failed):
-            for word in YES:
+            for word in YES + NO + ("", None):
                 with self.subTest(word=word):
-                    screen, _ = screen_of(word)
+                    screen, lines = screen_of(word)
                     self.assertEqual(frozenset({"DEM"}), run_start.confirm_retry(
                         Path("GEO_2024_LFS"), None, screen))
-            for word in NO + ("", None):
-                with self.subTest(word=word):
-                    screen, _ = screen_of(word)
-                    self.assertEqual(frozenset(), run_start.confirm_retry(
-                        Path("GEO_2024_LFS"), None, screen))
+                    self.assertNotIn(run_start.RETRY_PROMPT, "\n".join(lines))
 
 
 class TheStopQuestionTests(unittest.TestCase):

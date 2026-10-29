@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -17,6 +18,21 @@ import pandas as pd
 import pyreadstat
 
 import export_verify as verify
+
+
+def shown_text(report, folder: str) -> str:
+    """The text of a report with its random parts taken out.
+
+    Added (2026-10-28, a test that failed by chance). The sha256 of the
+    candidate depends on the temporary folder, and a path holds the random
+    name of that folder. So both can hold "999" by chance, and neither is a
+    value of the data. Each run of 64 hex characters becomes "<sha256>", and
+    the temporary folder becomes "<tmp>"."""
+    text = json.dumps(report)
+    for name in sorted({folder, os.path.realpath(folder)}, key=len, reverse=True):
+        text = text.replace(json.dumps(name)[1:-1], "<tmp>")
+    return re.sub(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])",
+                  "<sha256>", text)
 
 
 class ExportFixture(unittest.TestCase):
@@ -77,10 +93,31 @@ class TestValues(ExportFixture):
         report = self.finish(changed=True)
         self.assertEqual("failed", report["status"])
         self.assertIn("age", report["reason"])
-        self.assertNotIn("999", json.dumps(report))
+        # CHANGED (2026-10-28, a test that failed by chance): the check read
+        # "999" in the whole report, and a random sha256 or folder name could
+        # hold those digits. It reads the report with those parts taken out
+        # now (shown_text). The value 999 still must not show anywhere else.
+        self.assertNotIn("999", shown_text(report, self.tmp.name))
         self.assertTrue(report["repairable"])
         self.assertEqual("final_compare", report["repair"]["phase"])
         self.assertEqual("age", report["repair"]["block"])
+
+    def test_the_shown_text_finds_a_value_but_not_a_random_part(self):
+        """Added (2026-10-28, a test that failed by chance). The two
+        directions of shown_text: "999" inside a sha256 or inside the name of
+        the temporary folder is not found, and a value in any other text or
+        number of the report is found. The folder name is invented."""
+        folder = os.path.join(tempfile.gettempdir(), "tmpab999cd")
+        hashed = "999" + "a" * 61
+        self.assertNotIn("999", shown_text({"candidate_sha256": hashed}, folder))
+        self.assertNotIn("999", shown_text(
+            {"path": os.path.join(folder, "TST.verification.json")}, folder))
+        for leaked in ({"reason": "age is 999 in row 2."}, {"value": 999},
+                       {"repair": {"messages": ["age: 999.0"]}},
+                       {"path": os.path.join(folder, "TST_999.json")},
+                       {"candidate_sha256": hashed + " 999"}):
+            with self.subTest(leaked=leaked):
+                self.assertIn("999", shown_text(leaked, folder))
 
     def test_missing_and_nonunique_keys_never_fall_back_to_row_position(self):
         for keys in ((), ("absent",), ("age",)):
@@ -176,14 +213,17 @@ class TestValues(ExportFixture):
         actual = pd.DataFrame({"age": [20.1], "raw_age": [20.]})
         final_meta = SimpleNamespace(column_names_to_labels={"age": "Individual age", "raw_age": "Original survey age"},
                                      variable_value_labels={"raw_age": {20: "Twenty"}})
-        verify._compare_labels(expected, actual, final_meta)
+        self.assertEqual([], verify._compare_labels(expected, actual, final_meta, {"age"}))
+        # CHANGED (2026-10-27, check audit): a label difference is a flag.
+        # The test asserted an ExportVerificationError. Owner, 2026-10-26:
+        # "checks flag, never block".
         final_meta.column_names_to_labels["age"] = ""
-        with self.assertRaisesRegex(verify.ExportVerificationError, "variable-label metadata for age"):
-            verify._compare_labels(expected, actual, final_meta)
+        self.assertEqual(["age: the variable label differs from the GLD template."],
+                         verify._compare_labels(expected, actual, final_meta, {"age"}))
         final_meta.column_names_to_labels["age"] = "Individual age"
         final_meta.variable_value_labels["raw_age"] = {}
-        with self.assertRaisesRegex(verify.ExportVerificationError, "value-label metadata for raw_age"):
-            verify._compare_labels(expected, actual, final_meta)
+        self.assertEqual(["raw_age: the value labels differ from its source column in 1 code."],
+                         verify._compare_labels(expected, actual, final_meta, {"age"}))
         self.result.records = (SimpleNamespace(inputs=("age",), proposal={"preserve_and_compare": {
             "preserved_names": [{"name": "raw_age", "source_id": "age"}]}}),)
         expected = verify._expected_labels(self.result, {"template": template.provenance}, meta)
@@ -195,8 +235,56 @@ class TestValues(ExportFixture):
         self.assertEqual(("Labor status", {1: "Employed", 2: "Unemployed", 3: "Non-LF"}), expected["lstatus"])
         actual = pd.DataFrame({"lstatus": [1.]})
         meta = SimpleNamespace(column_names_to_labels={"lstatus": "Labor status"}, variable_value_labels={})
-        with self.assertRaisesRegex(verify.ExportVerificationError, "value-label metadata for lstatus"):
-            verify._compare_labels({"lstatus": expected["lstatus"]}, actual, meta)
+        # CHANGED (2026-10-27, check audit): the difference is a flag with
+        # the count of codes. The test asserted an ExportVerificationError.
+        self.assertEqual(["lstatus: the value labels differ from the GLD template in 3 codes."],
+                         verify._compare_labels({"lstatus": expected["lstatus"]}, actual, meta,
+                                                {"lstatus"}))
+        meta.variable_value_labels["lstatus"] = dict(expected["lstatus"][1])
+        self.assertEqual([], verify._compare_labels({"lstatus": expected["lstatus"]}, actual,
+                                                    meta, {"lstatus"}))
+
+    def test_a_label_difference_passes_with_a_flag_and_publishes(self):
+        # Added (2026-10-27, check audit): a label difference failed the
+        # verification as repairable, so a paid repair started. Now the
+        # report passes with the flags, and the do-file publishes.
+        self.result.report_path = self.work / "report.md"
+        self.result.report_path.write_text("Candidate. Stata verification has not run.\n")
+        self.result.control_paths = (self.result.report_path,)
+        labels = {"age": ("Individual age", {1: "One", 2: "Two"})}
+        with mock.patch.object(verify, "_expected_labels", return_value=labels):
+            report = self.finish()
+        self.assertEqual("passed", report["status"], report)
+        self.assertFalse(report["repairable"])
+        self.assertEqual(["age: the variable label differs from the GLD template.",
+                          "age: the value labels differ from the GLD template in 2 codes."],
+                         report["label_flags"])
+        saved = json.loads(verify._report_path(self.result).read_text())
+        self.assertEqual(report["label_flags"], saved["label_flags"])
+        human = self.result.report_path.read_text()
+        self.assertIn(f"### {verify.LABEL_FLAGS_HEAD}", human)
+        self.assertIn("- age: the value labels differ from the GLD template in 2 codes.", human)
+        self.assertEqual(self.result.path.read_bytes(),
+                         verify.publish_export(self.result).read_bytes())
+
+    def test_a_value_difference_still_fails_with_a_label_difference(self):
+        # Added (2026-10-27, check audit): the value check stays. A changed
+        # value fails and invites the repair, also with a label difference.
+        labels = {"age": ("Individual age", {})}
+        with mock.patch.object(verify, "_expected_labels", return_value=labels):
+            report = self.finish(changed=True)
+        self.assertEqual("failed", report["status"])
+        self.assertTrue(report["repairable"])
+        self.assertNotIn("label_flags", report)
+        self.assertNotIn("999", json.dumps(report))
+        with self.assertRaises(verify.ExportVerificationError):
+            verify.publish_export(self.result)
+
+    def test_an_export_with_no_label_difference_has_no_flags(self):
+        with mock.patch.object(verify, "_expected_labels", return_value={}):
+            report = self.finish()
+        self.assertEqual("passed", report["status"])
+        self.assertNotIn("label_flags", report)
 
     def test_validation_changes_only_generated_save_and_keep(self):
         text = self.result.path.read_text()
@@ -249,6 +337,23 @@ class TestPublication(ExportFixture):
         with self.assertRaisesRegex(verify.ExportVerificationError, "draft"):
             verify.publish_export(self.result)
         self.assertFalse(self.result.programs_path.exists())
+
+    def test_a_draft_with_no_standard_name_stays_in_work(self):
+        # Added (2026-10-27, check audit): only a do-file with the standard
+        # GLD file name goes to Programs, also when Stata passed.
+        self.assertEqual("passed", self.finish()["status"])
+        for name_flag, programs in (("The folder names do not give it.", self.result.programs_path),
+                                    ("", None)):
+            with self.subTest(name_flag=name_flag, programs=programs):
+                flagged = SimpleNamespace(**{**vars(self.result), "name_flag": name_flag,
+                                             "programs_path": programs})
+                with self.assertRaisesRegex(verify.ExportVerificationError,
+                                            verify.NAME_REFUSAL):
+                    verify.publish_export(flagged)
+        self.assertFalse(self.result.programs_path.parent.exists())
+        # The other direction: the same verified candidate with the standard
+        # name publishes.
+        self.assertTrue(verify.publish_export(self.result).is_file())
 
     def test_changed_candidate_or_raw_input_invalidates_publication(self):
         self.finish()

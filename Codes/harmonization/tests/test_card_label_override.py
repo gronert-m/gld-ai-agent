@@ -50,8 +50,18 @@ class CardLabelOverrideTests(unittest.TestCase):
         script = run_tests.Script()
         # The autonomous fill leaves the unknown interpretation unresolved.
         script.proposals["urban"] = geo.urban_unresolved
-        script.talk_with = run_tests.change_then(
-            lambda _opening, _first: [geo.call("urban", geo.urban_recode())])
+        # CHANGED (2026-10-27, the card agent): the unresolved urban card
+        # starts the resolve turn at once. Its scripted agent sends nothing,
+        # so the card stays, and MESSAGE then goes to the same session,
+        # which submits the recode. The person directs the recode, so the
+        # flag keeps "Applied at your request". The test read MESSAGE in the
+        # opening and one request; the opening holds ``resolve`` now,
+        # MESSAGE is the second message, and the talk makes two requests.
+        # Owner, 2026-10-26: "Yes please" (on an unresolved card [s]
+        # resolves it).
+        script.talk_with = lambda opening, _first: (
+            [] if "resolve" in opening
+            else [geo.call("urban", geo.urban_recode())])
         code, lines = self.case.front_door(
             script, "yes", "a", "s", MESSAGE, None)
         self.assertEqual(2, code, "\n".join(lines))
@@ -60,8 +70,9 @@ class CardLabelOverrideTests(unittest.TestCase):
         talks = run_tests.change_talks(script)
         self.assertEqual(1, len(talks))
         self.assertEqual("accepted", talks[0]["replies"][0]["status"])
-        self.assertEqual(1, talks[0]["requests"])
-        self.assertEqual(MESSAGE, talks[0]["opening"]["person_message"])
+        self.assertEqual(2, talks[0]["requests"])
+        self.assertIn("resolve", talks[0]["opening"])
+        self.assertEqual(MESSAGE, talks[0]["openings"][1]["text"])
         self.assertEqual("review", proposal_review.inspect_attempt(attempt).next_action)
         return attempt, lines
 

@@ -283,7 +283,15 @@ class TheStartTests(unittest.TestCase):
                                  "EMP_DWAP_SEX_AGE_RT_A": OSError("off"),
                                  "EAP_DWAP_SEX_AGE_RT_A": OSError("off"),
                                  "POP_XWAP_SEX_AGE_EDU_NB_A": OSError("off"),
-                                 "EMP_TEMP_SEX_OCU_NB_A": OSError("off")})
+                                 "EMP_TEMP_SEX_OCU_NB_A": OSError("off"),
+                                 # CHANGED (2026-10-25, benchmark counts): the
+                                 # network is off for the 4 count series of
+                                 # lstatus too. They are new requests of the
+                                 # stored series. The assertions do not change.
+                                 "EMP_TEMP_SEX_AGE_NB_A": OSError("off"),
+                                 "UNE_TUNE_SEX_AGE_NB_A": OSError("off"),
+                                 "EAP_TEAP_SEX_AGE_NB_A": OSError("off"),
+                                 "POP_XWAP_SEX_AGE_NB_A": OSError("off")})
         # CHANGED (2026-10-03, compare): one "yes" (the lookup question is
         # gone), and the flag line is the last line; the test asserted a blank
         # line after it. Owner, 2026-10-03: "ok pls remove the part where it asys "agents
@@ -319,8 +327,11 @@ class TheStartTests(unittest.TestCase):
         # 12 web requests. It said "3 of 11". Owner, 2026-10-08: "why ILOStat
         # estimates only showing paid employee, how about self-employed,
         # etc???".
+        # CHANGED (2026-10-25, benchmark counts): the stored series send 2 more
+        # requests (the lstatus counts), which answer, so the line counts 14
+        # web requests. It said "3 of 12".
         self.assertEqual(["flag  benchmark fetch: population of 2024, WDI 1 of 9, "
-                          "ILOSTAT 0 of 11, 3 of 12 web requests failed"],
+                          "ILOSTAT 0 of 11, 3 of 14 web requests failed"],
                          held.lines[answered + 1:])
 
     # Added (2026-10-03, benchmarks finish, item 2). When every request of the
@@ -373,8 +384,11 @@ class TheStartTests(unittest.TestCase):
         # ILOSTAT gets a request of its own, which answers with no row, so the
         # line counts 14 web requests. It said "1 of 13". Owner, 2026-10-08:
         # "how about self-employed, etc???".
+        # CHANGED (2026-10-25, benchmark counts): the stored series send 2 more
+        # requests (the lstatus counts), which answer with no row, so the line
+        # counts 16 web requests. It said "1 of 14".
         self.assertEqual("flag  benchmark fetch: no WDI population within 5 years of "
-                         "2024, WDI 0 of 9, ILOSTAT 0 of 11, 1 of 14 web requests "
+                         "2024, WDI 0 of 9, ILOSTAT 0 of 11, 1 of 16 web requests "
                          "failed. The weight card shows no population.",
                          held.lines[answered + 1])
 

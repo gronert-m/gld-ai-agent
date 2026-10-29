@@ -408,7 +408,12 @@ class ProposalDraftSessionTests(unittest.TestCase):
         proposal["domain"]["unit"] = "days"
         self.assertEqual(session.accepted()[0]["domain"]["unit"], "years")
 
-    def test_required_questionnaire_evidence_cannot_be_skipped(self):
+    # CHANGED (2026-10-27, check audit): the test asserted that a proposal
+    # with no question is refused at /questions when the task requires
+    # questionnaire evidence. The rule gives a flag now (item PC-11, owner:
+    # "checks flag, never block"): the proposal is accepted, and one
+    # limitation of the fill flags it. The test name says the new rule.
+    def test_required_questionnaire_evidence_gives_a_flag_when_it_is_missing(self):
         proposal = age_exact()
         session = transport.ProposalDraftSession(
             expected_variable="age",
@@ -419,9 +424,10 @@ class ProposalDraftSessionTests(unittest.TestCase):
             questionnaire_documents={"household-form": 10},
             require_questionnaire_evidence=True,
         )
-        with self.assertRaises(transport.ProposalRepairRequired) as caught:
-            session.submit(self.envelope(proposal))
-        self.assertIn("/questions", caught.exception.locations)
+        accepted, _validation = session.submit(self.envelope(proposal))
+        self.assertEqual([{"affected_refs": [], "issue": transport.NO_QUESTION_FLAG,
+                           "needed_evidence": transport.FILL_FLAG_EVIDENCE}],
+                         accepted["limitations"])
 
     def test_required_questionnaire_routes_need_matched_source_bindings(self):
         proposal = json.loads((

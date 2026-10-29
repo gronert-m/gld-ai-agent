@@ -303,7 +303,12 @@ def policy(answers):
             queue = queues.get(name)
             answer = queue.pop(0) if queue else "k"
         lines.append(prompt + answer)
-        if len(lines) > 200:
+        # CHANGED (2026-10-26, screen layout): the guard against a run that
+        # asks with no end counts the printed lines, and a card has more
+        # lines now (a blank line before each block, one bullet for each
+        # note and each route). It was 200 lines; it is 400. The number of
+        # questions does not change.
+        if len(lines) > 400:
             raise AssertionError("The run asked too many questions.")
         return answer
 
@@ -311,12 +316,20 @@ def policy(answers):
 
 
 def with_lstatus(proposal, opening):
-    """The scope lstatus == 1 with its pin from the opening (invented)."""
+    """The scope lstatus == 1 with its pin from the opening (invented).
+
+    CHANGED (2026-10-26, cards at the end): a payload of the whole run lists
+    an lstatus with no approval yet as a deferred dependency. The scripted
+    agent then sends no pin, as the task tells a model ("Do not invent
+    dependency revisions"), and the transport writes the pin DRAFT. With an
+    approved lstatus the pin comes from the opening, as before. This is a
+    change of the scripted agent only; no assertion changed."""
     pins = opening["shared_payload"]["approved_dependencies"]
     proposal["scope"]["applies_if"] = {"input": {"gld_variable": "lstatus"},
                                        "operator": "eq", "value": 1}
     proposal["dependencies"] = ["lstatus"]
-    proposal["dependency_revisions"] = {"lstatus": pins["lstatus"]["result_revision"]}
+    proposal["dependency_revisions"] = (
+        {"lstatus": pins["lstatus"]["result_revision"]} if "lstatus" in pins else {})
     return proposal
 
 
@@ -477,7 +490,11 @@ class TheIndustryRunTests(ClassificationRunCase):
         self.assertNotIn("proposal: proposed", card)
         self.assertIn('version: "isic_4" (ISIC Revision 4), set by code from the codes',
                       card)
-        self.assertIn("version basis: the 2 distinct codes fully match isic_4", card)
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("* version basis  the 2 distinct codes fully match isic_4",
+                      card)
         self.assertEqual("code_built", self.task("isic_version")["origin"])
         # The derived card: the same universe line as the detailed card, the
         # map of the version, and the comparison with the NSO section.
@@ -629,7 +646,10 @@ class TheEarlierVersionTests(ClassificationRunCase):
         # CHANGED (2026-10-04, build D2b): the line "version basis: ..." folds
         # on the pair card, so the basis is read from the card with its line
         # breaks joined; the words do not change.
-        self.assertIn("basis: the 2 distinct codes fully match isic_3 and isic_3.1: "
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("basis the 2 distinct codes fully match isic_3 and isic_3.1: "
                       "the earlier version", " ".join(card.split()))
         self.assertIn("flag the version rule gives isic_3, and the industrycat_isic "
                       "proposal declares isic_4", " ".join(card.split()))
@@ -674,7 +694,10 @@ class TheOccupationRunTests(ClassificationRunCase):
         # The basis is on the pair card. Owner, 2026-10-04: "1 2 6 7 ... I think pretty much they are all important".
         self.assertEqual(["occup_orig", "occup_isco", "occup", "occup_skill"], asked)
         self.assertIn("isco_version approved", text)
-        self.assertIn("version basis: the 2 distinct codes fully match isco_2008",
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("* version basis  the 2 distinct codes fully match isco_2008",
                       self.card(text, "isco_version"))
         card = self.card(text, "occup")
         self.assertIn("occup from the first digit of occup_isco (isco_2008)", card)
@@ -695,7 +718,11 @@ class TheOccupationRunTests(ClassificationRunCase):
                 "occup_isco": ["a"], "isco_version": ["a"]})
         self.assertEqual("done", code, text)
         card = self.card(text, "occup")
-        self.assertIn("the first-digit rule holds for ISCO-88 and ISCO-08 only", card)
+        # CHANGED (2026-10-26, screen layout): a line wider than the block
+        # wraps at its words, so the words are read with the line breaks
+        # joined; the words do not change.
+        self.assertIn("the first-digit rule holds for ISCO-88 and ISCO-08 only",
+                      " ".join(card.split()))
         self.assertIn("proposal: unresolved", card)
         # CHANGED (2026-10-20, the derivation fallback): the origin is
         # derive_refused, and it was cannot_run. The agent gave no occup

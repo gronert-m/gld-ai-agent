@@ -66,10 +66,12 @@ def flat(text: str) -> str:
     return " ".join(text.split())
 
 
-def conversation(mode: str, variables: list[str], section: str):
-    """A CardConversation with only the fields that _prompt_text reads."""
+def conversation(variables: list[str], section: str):
+    """A CardConversation with only the fields that _prompt_text reads.
+
+    CHANGED (2026-10-27, the card agent): the session has no mode, so the
+    helper takes none. Owner, 2026-10-26: "Yes please" (one session)."""
     talk = object.__new__(cc.CardConversation)
-    talk.mode = mode
     talk.variables = variables
     talk.section = section
     return talk
@@ -100,22 +102,21 @@ class ThePromptTests(unittest.TestCase):
         self.assertNotIn("—", text)
 
     def test_change_mode_gets_the_rule_and_the_fill_does_not(self):
-        lstatus = flat(conversation(cc.CHANGE_MODE, ["lstatus"], "LS")
-                       ._prompt_text())
-        urban = flat(conversation(cc.CHANGE_MODE, ["urban"], "GEO")
-                     ._prompt_text())
+        lstatus = flat(conversation(["lstatus"], "LS")._prompt_text())
+        urban = flat(conversation(["urban"], "GEO")._prompt_text())
         for text in (lstatus, urban):
             self.assertIn(RECORD_RULE[1], text)
             self.assertNotIn(OLD_RULE, text)
         self.assertIn(LSTATUS_RULE[0], lstatus)
         self.assertLess(lstatus.index(RECORD_RULE[1]), lstatus.index(LSTATUS_RULE[0]))
         # The other direction: the lstatus rule stays on the lstatus card,
-        # and question mode and the fill get neither rule.
+        # and the fill gets neither rule.
+        # CHANGED (2026-10-27, the card agent): question mode is gone, so
+        # the loop checks the fill only. It checked the prompt of question
+        # mode too. Owner, 2026-10-26: "Yes please" (one session).
         self.assertNotIn(LSTATUS_RULE[0], urban)
-        question = flat(conversation(cc.QUESTION_MODE, ["lstatus"], "LS")
-                        ._prompt_text())
         fill = flat(section_session.FILL_PROMPT.read_text(encoding="utf-8"))
-        for text in (question, fill):
+        for text in (fill,):
             self.assertNotIn(RECORD_RULE[1], text)
             self.assertNotIn(LSTATUS_RULE[0], text)
 
@@ -172,12 +173,19 @@ class TheCheckTests(unittest.TestCase):
         self.assertEqual("Questionnaire condition names an unknown question: "
                          "Q33", str(caught.exception))
         # A binding of an id with no record is refused first.
+        # CHANGED (2026-10-27, check audit): one error now names every
+        # reference fault with their count, so the condition on Q33 comes
+        # after the binding. The assertion was the one message "Unknown bound
+        # question: Q33".
         p["bindings"].append({"question_id": "Q33", "status": "matched",
                               "source_ids": ["q33"], "code_map": [],
                               "explanation": "Invented binding."})
         with self.assertRaises(catalog.ProposalReferenceError) as caught:
             catalog.validate_proposal(p)
-        self.assertEqual("Unknown bound question: Q33", str(caught.exception))
+        self.assertEqual("2 faults: Unknown bound question: Q33; Questionnaire "
+                         "condition names an unknown question: Q33",
+                         str(caught.exception))
+        self.assertEqual(2, caught.exception.count)
 
     def test_a_complete_record_of_a_page_read_in_the_talk_passes(self):
         p = with_record(without_record())

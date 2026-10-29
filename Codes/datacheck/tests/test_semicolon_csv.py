@@ -162,9 +162,16 @@ def test_a_lone_file_that_is_not_a_table_has_a_row_and_a_plain_note(tmp_path):
     assert "notes.csv: could not read (content_not_tabular)" in row["reasons"]
     cells, notes = data_check.review_cells(summary)
     assert cells[0][2][0] == "not read" and cells[0][3] == "[1]"
-    assert notes == ["No .dta in Data/Stata. Conversion needed for notes.csv. notes.csv "
-                     "is not a table. Its first line does not split into columns at a "
-                     "comma, a semicolon or a tab."]
+    # CHANGED (2026-10-27, check audit): the note said "Conversion needed
+    # for notes.csv". A source that no reader opens is a flag now, with no
+    # conversion, and the state stays OK. The owner: "checks flag, never
+    # block".
+    assert notes == ["No .dta in Data/Stata. notes.csv is not converted. notes.csv "
+                     "is not a table. Its first line does not split into columns at "
+                     "a comma, a semicolon or a tab."]
+    assert summary["status"] == "success"
+    assert summary["flags"] == ["notes.csv: no reader opens it as a table, so it is "
+                                "not converted."]
 
 
 def test_a_lone_file_that_reads_keeps_single_file(tmp_path):

@@ -112,9 +112,12 @@ class WholeRunTests(rf.RunCase):
         # Added (2026-10-02, card titles): the survey box shows once, before
         # the first card, and no card title holds the survey name.
         self.assertEqual(1, lines.count(rf.SURVEY_BOX))
+        # CHANGED (2026-10-27, card no cuts): the constants title takes two
+        # lines, so the checks read the first line of each title
+        # (rf.title_starts). They read single lines with rf.shown_cards.
         self.assertLess(lines.index(rf.SURVEY_BOX),
-                        lines.index(rf.plain_title(rf.FIXTURE_CONSTANTS)))
-        titles = [line for line in lines if rf.shown_cards([line])]
+                        lines.index(rf.plain_title(rf.FIXTURE_CONSTANTS).split("\n")[0]))
+        titles = rf.title_starts(lines)
         self.assertEqual(len(card_order()), len(titles))
         self.assertFalse(any("TST_2024_LFS" in line for line in titles))
         # Each agent with no route makes one find; LS makes no model find.
@@ -195,9 +198,15 @@ class WholeRunTests(rf.RunCase):
         self.assertEqual(1, lines.count(rf.SURVEY_BOX))
         self.assertEqual([], held)
         # SUR, DEM and GEO reuse every saved step: no find and no fill.
-        self.assertEqual(["EDU", "JOB", "IND", "OCC", "WAGE"],
-                         script.sections("section_find_task"))
-        self.assertEqual(["LS"], script.sections("section_fill_task"))
+        # CHANGED (2026-10-26, cards at the end): every agent reuses its
+        # saved steps, because the first run made the finds and the fills of
+        # all 9 agents before its first card. The assertions were the finds
+        # ["EDU", "JOB", "IND", "OCC", "WAGE"] and the fill ["LS"] of the
+        # agents after the pause. Owner, 2026-10-26: "all the variable cards
+        # would just happen in the end".
+        self.assertEqual([], script.sections("section_find_task"))
+        self.assertEqual([], script.sections("section_fill_task"))
+        self.assertEqual([], script.sessions)
 
     def test_a_pause_gives_exit_2_and_the_summary(self):
         code, lines, _held = self.run_all(rf.RunScript(), "k", "k")
@@ -260,13 +269,30 @@ class WholeRunTests(rf.RunCase):
             return section_run._load_or_build_payload(survey, section=section,
                                                       **options)
 
-        answers = rf.card_answers()
-        code, lines, _held = self.run_all(rf.RunScript(), *answers,
-                                          build_payload=build)
+        # CHANGED (2026-10-27, check audit): an error inside one agent no
+        # longer stops the run. JOB gets the FAIL line and one dim line, and
+        # the run goes on: IND, OCC and WAGE run their finds and fills, and
+        # the cards follow. The first card gets the end of input, so the run
+        # pauses there (exit 2). The test asserted exit 1, the line
+        # FAILED_MESSAGE, no card and no request of a later agent. The guard
+        # stays: a gateway error and a Ctrl-C still stop the run
+        # (test_gateway_stop.py, test_a_ctrl_c_gives_130_and_the_summary).
+        # Owner, 2026-10-26: "Stop being so anal".
+        script = rf.RunScript()
+        code, lines, held = self.run_all(script, build_payload=build)
         text = "\n".join(lines)
-        self.assertEqual(1, code, text)
+        self.assertEqual(2, code, text)
         self.assertIn("FAIL  The invented JOB payload cannot be built.", text)
-        self.assertIn(survey_run.FAILED_MESSAGE, text)
+        self.assertNotIn(survey_run.FAILED_MESSAGE, text)
+        self.assertIn(section_run.AGENT_STOPPED_NO_CARD.format(code="JOB"),
+                      " ".join(text.split()))
+        for later in ("IND", "OCC", "WAGE"):
+            self.assertIn(later, script.sections("section_find_task"))
+        self.assertNotIn("JOB", script.sections("section_find_task"))
+        self.assertIn(survey_run.CARDS_LINE.format(count=len(schema_catalog.AGENTS)),
+                      lines)
+        self.assertNotIn("empstat", boxes(lines))
+        # The history of the count line of before:
         # The 21 variables of the first five agents are decided, and the 18
         # variables of JOB, IND, OCC and WAGE are open.
         # CHANGED (2026-10-01, B2 new constructions): SUR holds 14 variables
@@ -280,10 +306,8 @@ class WholeRunTests(rf.RunCase):
         # CHANGED (2026-10-04, build D2a): 21 unresolved and 23 open, it was
         # 20 and 20. DEM has hsize, which waits for hhid (unresolved), and JOB
         # has 11 variables (3 more open). Owner, 2026-10-04: "1 2 6 7... I
-        # think pretty much they are all important".
-        self.assertIn("TST_2024_LFS: 11 approved, 0 skipped, 21 unresolved, 23 open",
-                      text)
-        self.assertNotIn("empstat", boxes(lines))
+        # think pretty much they are all important". The line was "11
+        # approved, 0 skipped, 21 unresolved, 23 open".
 
     def test_a_failed_find_gives_find_failed_cards_and_the_next_agent_runs(self):
         # Decision D5: "A failed find makes that agent's variables
@@ -294,11 +318,19 @@ class WholeRunTests(rf.RunCase):
         # find_failed card now, so it gets [k], and lstatus and its
         # dependents wait for age. Decision D3: "A skipped or unresolved
         # parent makes its dependents unresolved, with no model call."
-        code, lines, _held = self.run_all(script, *rf.card_answers(skip_age=True))
+        # CHANGED (2026-10-27, check audit): the failed find asks the retry
+        # question at once, and Enter ("") skips it. The flag line and the
+        # skip line say that the variables get unresolved cards. The test
+        # asserted the flag line of find_failed, which the skip line replaces
+        # after the question. Owner, 2026-10-26: "Stop being so anal".
+        code, lines, _held = self.run_all(script, "",
+                                          *rf.card_answers(skip_age=True))
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
-        self.assertIn("The DEM find gave no valid result. Its variables get "
-                      "unresolved cards.", text)
+        self.assertIn("flag  " + section_run.FIND_AGAIN_LEAD.format(agent="DEM"), lines)
+        self.assertIn(section_run.FIND_AGAIN_PROMPT.format(agent="DEM"), lines)
+        self.assertIn(section_run.FIND_AGAIN_SKIPPED, " ".join(text.split()))
+        self.assertEqual(1, script.sections("section_find_task").count("DEM"))
         work = self.work / "variables"
         # CHANGED (2026-10-02, build D head rule): relationharm needs the
         # approved hhid, pid, male and age for the head rule (owner,
@@ -328,13 +360,81 @@ class WholeRunTests(rf.RunCase):
         # CHANGED (2026-10-05, option B): and no fill holds lstatus (the LS
         # fill fills lstatus now; no lstatus session exists).
         self.assertEqual(0, script.kinds().count("harmonization_specialist_task"))
-        self.assertEqual([], lstatus_fills(script))
+        # CHANGED (2026-10-26, cards at the end): the LS fill runs before the
+        # age card, while age has no decision and [s] on the age card can
+        # still give it an approval, so one LS fill holds lstatus. The
+        # assertion was no such fill. The owner accepted that a later fill
+        # is paid before its parent card ("I think 2 is the relevant one").
+        # The rule of the test stays at the card: the lstatus proposal never
+        # ran, and the lstatus card waits for age.
+        self.assertEqual(1, len(lstatus_fills(script)))
+        pointer = json.loads((work / "lstatus" / "current.json").read_text())
+        task = json.loads((self.work / pointer["task"]["ref"]).read_text())
+        self.assertEqual(("waits_for", "age"), (task["origin"], task["waits_for"]))
+        model = (self.work / pointer["attempt_ref"]).parent / task["model_attempt"]
+        self.assertFalse((model / "result.json").exists())
         # The other direction: GEO, the next agent, still runs its find and
         # its fill, and its cards are approved.
         self.assertIn("GEO", script.sections("section_find_task"))
         self.assertIn("GEO", script.sections("section_fill_task"))
         self.assertIn("subnatid1 approved", text)
         self.assertNotIn("The GEO find gave no valid result", text)
+
+    def test_a_fill_that_stops_before_its_attempts_gives_unresolved_cards(self):
+        # Added (2026-10-27, check audit): the example of the audit. The GEO
+        # fill stops before its attempts exist. Each GEO variable gets an
+        # unresolved fill_failed card whose text names the error type and
+        # never the text of the error, and the later agents run. Owner,
+        # 2026-10-26: "Stop being so anal".
+        real = section_session.run_section_fill
+
+        def fill(survey, payload, *, section, **options):
+            if section == "GEO":
+                raise section_session.SectionSessionError(
+                    "invented text that a card must not hold")
+            return real(survey, payload, section=section, **options)
+
+        script = rf.RunScript()
+        code, lines, _held = self.run_all(script, fill=fill)
+        text = "\n".join(lines)
+        self.assertEqual(2, code, text)
+        self.assertIn("FAIL  invented text that a card must not hold", text)
+        self.assertIn("The GEO agent stopped. 2 open variables got an unresolved "
+                      "card, and the run goes on with the next agent.",
+                      " ".join(text.split()))
+        for variable in schema_catalog.agent_variables("GEO"):
+            pointer = json.loads((self.work / "variables" / variable
+                                  / "current.json").read_text())
+            attempt = (self.work / pointer["attempt_ref"])
+            task = json.loads((attempt / "task.json").read_text())
+            self.assertEqual("fill_failed", task["origin"], variable)
+            proposal = (attempt / "proposal.json").read_text()
+            self.assertIn("(SectionSessionError)", proposal)
+            self.assertNotIn("invented text", proposal)
+        for later in ("EDU", "JOB", "IND", "OCC", "WAGE"):
+            self.assertIn(later, script.sections("section_find_task"))
+
+    def test_a_yes_at_the_retry_question_runs_the_find_again_now(self):
+        # Added (2026-10-27, check audit): a yes runs the failed find again
+        # in this run (paid), so the agent does not wait for a new run. The
+        # find that fails again gives the find_failed cards with no second
+        # question. Owner, 2026-10-26: "Stop being so anal".
+        script = rf.RunScript()
+        script.find_fail = {"DEM"}
+        code, lines, _held = self.run_all(script, "yes",
+                                          *rf.card_answers(skip_age=True))
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual(2, script.sections("section_find_task").count("DEM"))
+        self.assertEqual(1, sum(line.startswith(section_run.FIND_AGAIN_PROMPT.format(
+            agent="DEM")) for line in lines))
+        # The second failure says so with the flag line of find_failed.
+        self.assertIn("The DEM find gave no valid result. Its variables get "
+                      "unresolved cards.", text)
+        work = self.work / "variables"
+        pointer = json.loads((work / "age" / "current.json").read_text())
+        task = json.loads((self.work / pointer["task"]["ref"]).read_text())
+        self.assertEqual("find_failed", task["origin"])
 
     def test_the_summary_line_holds_the_counts_lists_deferred_and_usage(self):
         script = rf.RunScript(tokens=(3000, 250))
@@ -617,12 +717,16 @@ class LaborStatusAgentTests(rf.RunCase):
         # (the answers before B4b item 15 removed the "reviewed" prompt).
         script = rf.RunScript()
         script.read_fail = True
-        code, lines, held = self.run_ls(script, "k", "k", "k")
+        # CHANGED (2026-10-27, check audit): the failed read asks the retry
+        # question at once, and Enter ("") skips it. The skip line says that
+        # the variables get unresolved cards, in place of the flag line of
+        # find_failed. Owner, 2026-10-26: "Stop being so anal".
+        code, lines, held = self.run_ls(script, "", "k", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
-        self.assertIn("The LS find gave no valid result. Its variables get "
-                      "unresolved cards.", text)
+        self.assertIn("flag  " + section_run.FIND_AGAIN_LEAD.format(agent="LS"), lines)
+        self.assertIn(section_run.FIND_AGAIN_SKIPPED, " ".join(text.split()))
         self.assertEqual(0, script.kinds().count("section_fill_task"))
         # One read only, and no lstatus session.
         self.assertEqual(["questionnaire_read_task"], script.kinds())
@@ -672,38 +776,41 @@ class LaborStatusAgentTests(rf.RunCase):
         # [a]. The test asserted that the lstatus session then got the full
         # questionnaire (READ_FAILED_MESSAGE) after the one read; the
         # lstatus session is gone, and no second read runs.
-        code, lines, _held = self.run_ls(script, "s", NOTE, "a", "k", "k")
+        # CHANGED (2026-10-27, the card agent): the minlaborage card is a
+        # find_failed card, so [s] starts the resolve turn at once, and the
+        # scripted agent submits in it. No message is typed, and one
+        # conversation holds ``resolve``. The test typed NOTE and asserted
+        # two conversations and NOTE as the person_message. The other
+        # checks are as before. Owner, 2026-10-26: "Yes please" (on an
+        # unresolved card [s] resolves it).
+        # CHANGED (2026-10-27, check audit): Enter ("") skips the retry
+        # question of the failed read first, so no second read runs. Owner,
+        # 2026-10-26: "Stop being so anal".
+        code, lines, _held = self.run_ls(script, "", "s", "a", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(1, len(reads))
         self.assertEqual(0, script.kinds().count("section_fill_task"))
         self.assertEqual(1, text.count(section_run.NO_SAVED_FIND.format(
             agent="LS")))
-        # CHANGED (2026-10-08, no word triggers): the talk starts in question
-        # mode, and the scripted agent calls request_change, so a question
-        # session comes before the change session: the test asserted one
-        # conversation and the kinds [read, conversation]. The change
-        # session keeps the other assertions.
-        talks = [item for item in script.sessions
-                 if item["kind"] == "card_conversation_task"]
-        self.assertEqual(2, len(talks))
         talks = rf.change_talks(script)
         self.assertEqual(1, len(talks))
-        self.assertEqual(NOTE, talks[0]["opening"]["person_message"])
+        self.assertNotIn("person_message", talks[0]["opening"])
+        self.assertIn("resolve", talks[0]["opening"])
         self.assertEqual(["minlaborage"], [
             task["variable"] for task in talks[0]["opening"]["tasks"]["variables"]])
         self.assertEqual([], talks[0]["opening"]["evidence"]["questions"])
         self.assertIn("minlaborage approved", text)
         # No second read and no lstatus session.
         self.assertNotIn(OLD_READ_FAILED, text)
-        self.assertEqual(["questionnaire_read_task", "card_conversation_task",
-                          "card_conversation_task"], script.kinds())
+        self.assertEqual(["questionnaire_read_task", "card_conversation_task"],
+                         script.kinds())
 
-    def test_a_saved_extract_that_does_not_validate_stops_the_run(self):
+    def spoil_extract(self) -> Path:
+        """The first run reads and saves an extract. Spoil it, and remove the
+        saved LS find, so the run needs the extract again."""
         code, _lines, _held = self.run_ls(rf.RunScript(), None)
         self.assertEqual(2, code)
-        # The first run read and saved an extract. Spoil it, and remove the
-        # saved LS find, so the run needs the extract again.
         path = questionnaire_extract.extract_path(
             self.work, self.lstatus_payload().revision)
         record = json.loads(path.read_text())
@@ -712,10 +819,45 @@ class LaborStatusAgentTests(rf.RunCase):
         self.find_file().unlink()
         for name in ("minlaborage", "icls_v"):
             (self.work / "variables" / name / "current.json").unlink()
+        return path
+
+    def test_a_saved_extract_that_does_not_validate_stops_the_run(self):
+        # CHANGED (2026-10-27, check audit): the bad extract moves into
+        # Work/harmonization/archive with one flag line, nothing is deleted,
+        # and the retry question asks before a new paid read. The end of
+        # input skips it, so no request runs and the variables get
+        # find_failed cards. The test asserted exit 1 and the stop line "The
+        # saved questionnaire extract is not valid". The guard stays: no
+        # second paid read starts without a yes (the runner refuses every
+        # request here). Owner, 2026-10-26: "Stop being so anal".
+        path = self.spoil_extract()
+        spoiled = path.read_bytes()
         code, lines, _held = self.run_ls(None)
         text = "\n".join(lines)
-        self.assertEqual(1, code, text)
-        self.assertIn("The saved questionnaire extract is not valid", text)
+        self.assertEqual(2, code, text)
+        self.assertNotIn("FAIL", text)
+        self.assertIn("The saved LS questionnaire extract does not pass the check "
+                      "of this run, so it moved to", " ".join(text.split()))
+        self.assertFalse(path.exists())
+        moved = [item for item in (self.work / "archive").rglob(path.name)]
+        self.assertEqual(1, len(moved))
+        self.assertEqual(spoiled, moved[0].read_bytes())
+        self.assertIn(section_run.FIND_AGAIN_PROMPT.format(agent="LS"), lines)
+        pointer = json.loads((self.work / "variables" / "minlaborage"
+                              / "current.json").read_text())
+        task = json.loads((self.work / pointer["task"]["ref"]).read_text())
+        self.assertEqual("find_failed", task["origin"])
+
+    def test_a_yes_after_a_bad_saved_extract_reads_again(self):
+        # Added (2026-10-27, check audit): the other direction. A yes at the
+        # retry question reads the questionnaire again (one paid read).
+        self.spoil_extract()
+        script = rf.RunScript()
+        code, lines, _held = self.run_ls(script, "yes")
+        text = "\n".join(lines)
+        self.assertEqual(2, code, text)
+        self.assertEqual(1, script.kinds().count("questionnaire_read_task"))
+        self.assertNotIn("FAIL", text)
 
     def test_the_ls_pointer_never_changes_current_json(self):
         # CHANGED (2026-10-05, option B): the LS payload holds the three
@@ -859,7 +1001,11 @@ class FailedLstatusSessionTests(rf.RunCase):
         # calls request_change first (rf.change_then), and the test reads
         # the change session. It asserted one conversation.
         def change(opening, first):
-            if opening["message_type"] != "card_conversation_task":
+            # CHANGED (2026-10-27, the card agent): the fill_failed card
+            # starts the resolve turn at once, and its scripted agent sends
+            # nothing; NOTE then submits in the same session. The scripted
+            # agent submitted in the opening, which held NOTE before.
+            if "resolve" in opening:
                 return []
             # CHANGED (2026-10-05, option B): the proposal comes from the
             # opening of the conversation (rf.lstatus_proposal); it read the
@@ -883,13 +1029,17 @@ class FailedLstatusSessionTests(rf.RunCase):
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
         self.assertEqual(1, len(self.lstatus_sessions(script)))
+        # CHANGED (2026-10-27, the card agent): one conversation, whose
+        # opening holds ``resolve`` and whose second message is NOTE. The
+        # test asserted two conversations, NOTE as the person_message and
+        # "Revised lstatus proposal received". Owner, 2026-10-26: "Yes
+        # please".
         talks = [item for item in script.sessions
                  if item.get("kind") == "card_conversation_task"]
-        self.assertEqual(2, len(talks))
-        talks = rf.change_talks(script)
         self.assertEqual(1, len(talks))
-        self.assertEqual(NOTE, talks[0]["opening"]["person_message"])
-        self.assertIn("Revised lstatus proposal received", text)
+        self.assertIn("resolve", talks[0]["opening"])
+        self.assertEqual(NOTE, talks[0]["openings"][1]["text"])
+        self.assertIn("Applying the change...", text)
         self.assertIn("set by you in the conversation: " + NOTE, text)
         self.assertIsNone(self.lstatus_origin())
         self.assertIn("LS: 3 approved, 0 skipped, 0 unresolved, 0 open", text)
@@ -1002,9 +1152,17 @@ class EntryTests(unittest.TestCase):
         # section_session.MAX_FILL_REQUESTS for every agent. Owner, 2026-10-08: "how many variables do we have for JOB? I think
         # we should also incrase the request there", and the answer "20 for
         # JOB only".
+        # CHANGED (2026-10-28, second look): the fill of each agent also
+        # counts the user lens (2) and one second look with the fill limit
+        # of the agent, so ``fill`` is fill_requests + LENS_REQUESTS +
+        # fill_requests. One more fill request then adds two for each agent
+        # except JOB. The sum had the fill only, and the patched case
+        # asserted expected + len(schema_catalog.AGENTS) - 1. Owner,
+        # 2026-10-28: "Yes, good Lets try to do everything".
         expected = 0
         for agent in schema_catalog.AGENTS:
-            fill = session_limits.fill_requests(agent.code)
+            fill = (2 * session_limits.fill_requests(agent.code)
+                    + session_limits.LENS_REQUESTS)
             if not agent.extract_find:
                 expected += (questionnaire_extract.SectionFindSession.MAX_REQUESTS
                              + fill)
@@ -1028,7 +1186,7 @@ class EntryTests(unittest.TestCase):
         # assertion was expected + len(schema_catalog.AGENTS).
         with mock.patch.object(session_limits, "MAX_FILL_REQUESTS",
                                session_limits.MAX_FILL_REQUESTS + 1):
-            self.assertEqual(expected + len(schema_catalog.AGENTS) - 1,
+            self.assertEqual(expected + 2 * (len(schema_catalog.AGENTS) - 1),
                              survey_run.max_requests())
 
 

@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import readiness_chat as rc  # noqa: E402
 import runlog  # noqa: E402
+import flag_helpers  # noqa: E402
 import survey_tools  # noqa: E402
 from survey_tools import (CHANGES_FILENAME, COPY_DATA_FLAG,  # noqa: E402
                           COPY_DATA_INTO_DOC_FLAG, COPY_DOC_FLAG,
@@ -253,7 +254,6 @@ class TestTheCopyRefuses(CopyCase):
         # Data/Original/Archive and Data/Stata/Archive"). The case uses the
         # misplaced Data/Stata/2022/archive and the new rule sentence.
         (self.stata / "2022" / "archive").mkdir(parents=True)
-        no_meta = SurveyTools(self.survey, metadata_dir=None)
         cases = {
             "the ReadMe is the source": (
                 self.tools, f"{MASTER}/Doc/Technical/{PROTECTED_FILENAME}",
@@ -266,25 +266,20 @@ class TestTheCopyRefuses(CopyCase):
                 self.tools, f"{MASTER}/Doc/Technical/{CODEBOOK}",
                 f"{MASTER}/Doc/Technical", PROTECTED_FILENAME,
                 "never renamed, moved or copied"),
-            # CHANGED (2026-10-06, archive rule): the words were "An archive
-            # folder belongs directly in Data, Data/Original or Data/Stata".
-            # The owner, 2026-10-04: "It should not create the Archive in
-            # Data or Doc top folders". The refusal names the new rule and
-            # the Archive of the Data/Stata folder.
-            "a misplaced archive": (
+            # CHANGED (2026-10-27, check audit): three cases left this table:
+            # a misplaced archive, a destination folder that does not exist,
+            # and no metadata folder. They protect no file from loss, so
+            # they are flags in the panel now, and the copy happens after
+            # the yes (test_tool_flags.py).
+            # The owner's rule of 2026-10-01: flag a file operation, and do
+            # not restrict it. A destination that is a file stays refused.
+            "a destination that is a file": (
                 self.tools, f"{MASTER}/Data/Stata/hh.dta",
-                f"{MASTER}/Data/Stata/2022/archive", "",
-                f"{survey_tools.ARCHIVE_RULE} The convention place is "
-                f"{MASTER}/Data/Stata/Archive."),
-            "a destination that is not a folder": (
-                self.tools, f"{MASTER}/Data/Stata/hh.dta",
-                f"{MASTER}/Data/Nowhere", "", "is not a folder in this survey"),
+                f"{MASTER}/Doc/Technical/{CODEBOOK}", "",
+                "is not a folder in this survey"),
             "a source that is not a file": (
                 self.tools, f"{MASTER}/Doc/missing.pdf",
                 f"{MASTER}/Doc", "", "is not a file in this survey"),
-            "no metadata folder": (
-                no_meta, f"{MASTER}/Doc/Technical/{CODEBOOK}",
-                f"{MASTER}/Doc/Questionnaires", "", "no metadata folder"),
             "a new name that is a folder": (
                 self.tools, f"{MASTER}/Doc/Technical/{CODEBOOK}",
                 f"{MASTER}/Doc/Questionnaires", "..", "not a folder"),
@@ -415,17 +410,25 @@ class TestDataArchiveTakesAnyFile(CopyCase):
         # Data/Stata/archive, a valid archive now (the owner: "it should be
         # possible to create for Data/Original/Archive and
         # Data/Stata/Archive"). A deeper archive folder is misplaced.
+        # CHANGED (2026-10-27, check audit): the misplaced archive was
+        # refused with no question. It is a flag in the panel now, and a no
+        # moves nothing. The owner's rule of 2026-10-01: flag a file
+        # operation, and do not restrict it.
         (self.stata / "2022" / "archive").mkdir(parents=True)
-        out = self.tools.move_file(f"{MASTER}/Data/Original/extra.csv",
-                                   f"{MASTER}/Data/Stata/2022/archive",
-                                   confirm=self.yes)
+        with flag_helpers.panel_lines() as lines:
+            out = self.tools.move_file(f"{MASTER}/Data/Original/extra.csv",
+                                       f"{MASTER}/Data/Stata/2022/archive",
+                                       confirm=flag_helpers.no)
         # CHANGED (2026-10-06, archive rule): the words were "An archive
         # folder belongs directly in Data, Data/Original or Data/Stata". The
         # owner, 2026-10-04: "It should not create the Archive in Data or Doc
         # top folders".
-        self.assertIn(f"{survey_tools.ARCHIVE_RULE} The convention place is "
-                      f"{MASTER}/Data/Stata/Archive.", out)
-        self.assertEqual([], self.asked)
+        self.assertEqual(flag_helpers.DECLINED, out)
+        self.assertTrue(any(
+            f"{survey_tools.ARCHIVE_RULE} The convention place is "
+            f"{MASTER}/Data/Stata/Archive." in line for line in lines), lines)
+        self.assertTrue((self.master / "Data" / "Original" / "extra.csv")
+                        .is_file())
 
     def test_any_file_type_moves_into_a_folder_archive(self):
         (self.stata / "archive").mkdir()

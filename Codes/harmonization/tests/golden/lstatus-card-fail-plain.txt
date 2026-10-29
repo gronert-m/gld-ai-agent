@@ -6,26 +6,31 @@
 
 11:23:45 WHAT       Labor status (7-day ref period) (GLD: 1 Employed, 2 Unemployed, 3 Not-in-labor force)
 11:23:45            proposal: partial
+
 ------------------------------------------------------------------
 11:23:45 SOURCE     source variable kind            question                            page
 11:23:45            q1              raw answer      Q1 "Did you work on your farm for   1
 11:23:45                                            at least one hour?"
 11:23:45            q2              raw answer      Q2 "Was production mainly for       1
 11:23:45                                            sale?"
+
 ------------------------------------------------------------------
-11:23:45 LOGIC         questionnaire                                conclusion
-11:23:45            1  Q1 "Did you work on your farm for at..." =   employed (1)
-11:23:45                 Yes  ->  Q2 "Was production mainly for
-11:23:45                 sale?" = Yes
+11:23:45 LOGIC      questionnaire
            
-11:23:45               otherwise                                    no labor status
+11:23:45            1   employed (1)
+11:23:45                  * Q1 "Did you work on your farm for at least one hour?" = Yes, then Q2 "Was
+11:23:45                    production mainly for sale?" = Yes
            
-11:23:45               data                       interpretation                GLD map
-11:23:45            1  q1 == 1 & q2 == 1          One synthetic employment      lstatus == 1
-11:23:45                                            path requiring work and
-11:23:45                                            market orientation.
+11:23:45            otherwise   no labor status
            
-11:23:45               otherwise                  No route fits                 lstatus == .
+11:23:45            data
+           
+11:23:45            1   lstatus = 1
+11:23:45                One synthetic employment path requiring work and market orientation.
+11:23:45                  * q1 == 1 & q2 == 1
+           
+11:23:45            otherwise   lstatus = .
+11:23:45                No route fits
            
 11:23:45            codes used
 11:23:45            q1
@@ -33,8 +38,10 @@
            
 11:23:45            q2
 11:23:45              1 = Yes (questionnaire)
+
 ------------------------------------------------------------------
 11:23:45 MAP        The dataset labels could not be read. The full map is in proposal.json.
+
 ------------------------------------------------------------------
 11:23:45 NUMBERS    universe       everyone
 11:23:45            people asked   5
@@ -51,19 +58,21 @@
 11:23:45            -      no route fits  . missing         0
 11:23:45            flag Partial result: 0 people have no labor status, because no route supports them
 11:23:45            A person must review a partial result. It is never approved automatically.
+
 ------------------------------------------------------------------
-11:23:45 NOTES      limit: Other employment and unemployment paths omitted from this example.
-11:23:45            Own-use production: Own-use work alone does not establish this employment path.
+11:23:45 NOTES      * limit   Other employment and unemployment paths omitted from this example.
+           
+11:23:45            * Own-use production  Own-use work alone does not establish this employment path.
 
 --------------------------------------------------------------------
 11:23:45 FAIL  Approval is unavailable for this result
 11:23:45 FAIL eligible coverage: One route still needs a person to review it.
 
-11:23:45 [s] spawn agent (billable)   [k] skip   [c] show the harmonization code
+11:23:45 [s] spawn agent (billable)   [k] skip   [m] set to missing   [c] show the harmonization code
 lstatus > a
 11:23:45 FAIL  A fail result cannot be approved.
 
-11:23:45 [s] spawn agent (billable)   [k] skip   [c] show the harmonization code
+11:23:45 [s] spawn agent (billable)   [k] skip   [m] set to missing   [c] show the harmonization code
 lstatus > 
 11:23:45 No review decision was saved.
 == decision ==

@@ -1,4 +1,12 @@
-"""Official-template fidelity and structured-construction regression checks."""
+"""Official-template fidelity and structured-construction regression checks.
+
+CHANGED (2026-10-28, readable code): the render gives the plain form of a
+block of the fixed value, the copy, the recode, the code maps and the
+expression. render_compiled gives the compiled form with _plain_lines
+patched to None, and the tests of the compiled text use it. The Stata
+parity tests run both forms (FORMS, block_form and both_forms).
+"""
+import contextlib
 import copy
 import hashlib
 import json
@@ -6,6 +14,7 @@ from pathlib import Path
 import re
 import sys
 import unittest
+from unittest import mock
 
 from jsonschema import ValidationError
 
@@ -147,6 +156,45 @@ def render(proposal, *, available_columns=None, column_types=None,
     return adapter.render_proposal(proposal, **context, **kwargs)
 
 
+# CHANGED (2026-10-28, readable code): the two forms of a block. The plain
+# form is the form of the render. The compiled form is the form of the
+# render with _plain_lines patched to None: the tempvar form of before.
+FORMS = ("plain", "compiled")
+
+
+def block_form(form):
+    """The context in which a render gives the block of ``form``."""
+    if form == "compiled":
+        return mock.patch.object(adapter, "_plain_lines", return_value=None)
+    return contextlib.nullcontext()
+
+
+def render_compiled(proposal, **kwargs):
+    """The compiled form of the block (_plain_lines patched to None)."""
+    with block_form("compiled"):
+        return render(proposal, **kwargs)
+
+
+def form_texts(build):
+    """[(form, build())] for each form whose text differs: the plain form,
+    then the compiled form when its text is not the text of the plain form.
+    ``build`` makes the lines of one do-file part with render."""
+    texts = []
+    for form in FORMS:
+        with block_form(form):
+            text = build()
+        if all(text != other for _form, other in texts):
+            texts.append((form, text))
+    return texts
+
+
+def both_forms(build):
+    """The lines of ``build()`` in the plain form and then in the compiled
+    form, so one Stata run asserts the rows of both forms. A compiled text
+    that equals the plain text is not repeated."""
+    return [line for _form, text in form_texts(build) for line in text]
+
+
 def render_batch(proposals, *, available_columns=None, column_types=None,
                  approved_dependencies=None, **kwargs):
     proposals = list(proposals)
@@ -246,25 +294,39 @@ class TemplateAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(adapter.TemplateError, 'Duplicate proposal'):
             render_batch([age_exact(), age_exact()])
 
+    # CHANGED (2026-10-28, readable code): the five tests below asserted the
+    # compiled text of the render. The render gives the plain form now, so
+    # each one asserts the compiled text of render_compiled, as before, and
+    # the plain line of the render.
+
     def test_direct_copy_honors_missing_codes(self):
         p = age_exact(); p['sources'][0]['missing_codes'] = [999]
-        result = render(p, available_columns=['raw_value'],
-                        column_types={'raw_value': 'numeric'})
+        result = render_compiled(p, available_columns=['raw_value'],
+                                 column_types={'raw_value': 'numeric'})
         self.assertIn('confirm numeric variable raw_value', result)
         self.assertIn('raw_value != 999', result)
         self.assertIn('!missing(raw_value)', result)
         self.assertIn("rename `gld_result2' age", result)
+        plain = render(p, available_columns=['raw_value'],
+                       column_types={'raw_value': 'numeric'})
+        self.assertIn('gen double age = raw_value if !missing(raw_value) '
+                      '& raw_value != 999\n', plain)
 
     def test_recode_initializes_missing_without_implicit_carrythrough(self):
-        result = render(recode(), column_types={'raw_value': 'numeric'})
+        result = render_compiled(recode(), column_types={'raw_value': 'numeric'})
         self.assertIn("generate double `gld_result2' = .", result)
         self.assertIn('raw_value == 1', result)
         self.assertIn('raw_value == 2', result)
         self.assertNotIn('recode raw_value', result)
         self.assertNotIn("replace `gld_result2' = raw_value", result)
+        plain = render(recode(), column_types={'raw_value': 'numeric'})
+        self.assertIn('gen double male = .\n', plain)
+        self.assertIn('replace male = 1 if raw_value == 1\n', plain)
+        self.assertNotIn('= raw_value if', plain)
 
     def test_constant_and_shared_numeric_arithmetic(self):
-        self.assertIn("replace `gld_result2' = 2024", render(constant()))
+        self.assertIn("replace `gld_result2' = 2024", render_compiled(constant()))
+        self.assertIn('gen double year = 2024\n', render(constant()))
         rendered = render(calculation(), column_types={'raw_value': 'numeric'})
         self.assertIn('(raw_value / 100.0)', rendered)
         self.assertIn('!missing(raw_value)', rendered)
@@ -286,10 +348,13 @@ class TemplateAdapterTests(unittest.TestCase):
                     render(proposal, column_types={'raw_value': 'numeric'})
 
     def test_interval_imputation_and_original_zero(self):
-        result = render(age_bands(), column_types={'raw_value': 'string'})
+        result = render_compiled(age_bands(), column_types={'raw_value': 'string'})
         self.assertIn("replace `gld_result2' = 2", result)
         self.assertIn("replace `gld_result2' = 85", result)
         self.assertIn('raw_value == "85+"', result)
+        plain = render(age_bands(), column_types={'raw_value': 'string'})
+        self.assertIn('replace age = 2 if raw_value == "0-4"\n', plain)
+        self.assertIn('replace age = 85 if raw_value == "85+"\n', plain)
         self.assertIn('150.0', render(wage_brackets(), column_types={'raw_value': 'numeric'}))
         original = render(industry_original())
         self.assertNotIn('raw_value != 0', original)
@@ -453,9 +518,12 @@ class TemplateAdapterTests(unittest.TestCase):
                           for k in ['definition', 'universe', 'reference_period', 'codes_and_units']},
             'evidence_refs': ['e1'], 'explanation': 'Verified age in years.',
         }
-        result = render(p)
+        result = render_compiled(p)
         self.assertIn("replace age = `gld_result2'", result)
         self.assertNotIn('drop age', result)
+        plain = render(p)
+        self.assertIn('replace age = . if missing(age)\n', plain)
+        self.assertNotIn('drop age', plain)
 
     def test_batch_identity_and_trusted_expected_revision_are_enforced(self):
         first, second = age_exact(), recode()
@@ -556,7 +624,13 @@ class TemplateAdapterTests(unittest.TestCase):
                 'approval_scope': 'complete',
             },
         }
-        self.assertIn('(year >= 2024)', render(
+        # CHANGED (2026-10-28, readable code): the arithmetic operation gets
+        # the plain form now, so the compiled text '(year >= 2024)' is read
+        # on render_compiled. The plain form tests the universe on its last
+        # line. Before, this assertion read the render.
+        self.assertIn('(year >= 2024)', render_compiled(
+            p, approved_dependencies=approved, column_types={'raw_value': 'numeric'}))
+        self.assertIn('replace int_year = . if !(!missing(year) & year >= 2024)\n', render(
             p, approved_dependencies=approved, column_types={'raw_value': 'numeric'}))
 
         approved['year']['result_revision'] = 'e' * 64
@@ -571,7 +645,10 @@ class TemplateAdapterTests(unittest.TestCase):
             render(p, approved_dependencies=approved)
         approved['year']['result_revision'] = 'c' * 64
         approved['year']['shared_payload_sha256'] = 'e' * 64
-        self.assertIn('(year >= 2024)', render(
+        # CHANGED (2026-10-28, readable code): render_compiled, as above.
+        self.assertIn('(year >= 2024)', render_compiled(
+            p, approved_dependencies=approved, column_types={'raw_value': 'numeric'}))
+        self.assertIn('!(!missing(year) & year >= 2024)', render(
             p, approved_dependencies=approved, column_types={'raw_value': 'numeric'}))
         approved['year']['input_revision']['assembled_dataset']['sha256'] = 'e' * 64
         with self.assertRaisesRegex(ValueError, 'trusted revision'):

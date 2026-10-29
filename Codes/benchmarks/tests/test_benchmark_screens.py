@@ -115,17 +115,24 @@ class TestTheBenchmarkScreens(unittest.TestCase):
         # 14 and 11 is 12. The words do not change. Owner, 2026-10-08: "why
         # ILOStat estimates only showing paid employee, how about
         # self-employed, etc???".
-        self.assertEqual(14, len(heard))
-        self.assertEqual((2, 14, "ILOSTAT population aged 15+ (UN estimates)"),
+        # CHANGED (2026-10-25, benchmark counts): each total grows by 2: 14 is 16. The words do not change. The lstatus series of
+        # ILOSTAT are four count series with a request each, in place of two
+        # rate series with a request each, so the stored series send 7
+        # requests, not 5. Owner, 2026-10-25: "So can we pull the counts
+        # instead of the percent".
+        self.assertEqual(16, len(heard))
+        self.assertEqual((2, 16, "ILOSTAT population aged 15+ (UN estimates)"),
                          heard[1])
-        self.assertEqual((3, 14, "ILOSTAT population aged 0 to 14 (UN estimates)"),
+        self.assertEqual((3, 16, "ILOSTAT population aged 0 to 14 (UN estimates)"),
                          heard[2])
         # CHANGED (2026-10-01, B2 new constructions): the one WDI request also
         # fetches the total population (spec S5: "The benchmark step also
         # fetches the WDI total population (SP.POP.TOTL)"). The words were
         # "WDI, 9 rates". The request count stays 7, and the rate counts stay
         # over the 9 rates.
-        self.assertEqual((1, 12, "WDI, 9 rates and the population"), heard[0])
+        # CHANGED (2026-10-25, benchmark counts): the total is 14, not 12: the
+        # stored series send 2 more requests (the lstatus counts).
+        self.assertEqual((1, 14, "WDI, 9 rates and the population"), heard[0])
         self.assertIn("ILOSTAT unemployment rate", [row[2] for row in heard])
         self.assertEqual({"wdi": (1, 9), "ilostat": (0, 11)},
                          result["counts"])

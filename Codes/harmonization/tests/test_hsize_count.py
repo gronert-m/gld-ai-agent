@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
+import re
 import sys
 import unittest
 
@@ -25,6 +26,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness"):
 import checker_layer  # noqa: E402
 import code_built  # noqa: E402
 import constructions  # noqa: E402
+import plan_page  # noqa: E402
 import proposal_executor as executor  # noqa: E402
 import proposal_review as review  # noqa: E402
 import schema_catalog as catalog  # noqa: E402
@@ -172,7 +174,9 @@ class TheCheckTests(unittest.TestCase):
         wrong = list(EXPECTED)
         wrong[0] = 2  # household a has two sizes
         found = finding(self.check(wrong), "household_size_consistency")
-        self.assertEqual(("fail", 1), (found["status"],
+        # CHANGED (2026-10-27, check audit): review with the count; it was
+        # "fail" (item CF-09, owner: "checks flag, never block").
+        self.assertEqual(("review", 1), (found["status"],
                                        found["metrics"]["affected_households"]))
         self.assertEqual(1, found["metrics"]["sizes"]["other_households"])
         # The replay of an outside executor finds the row too.
@@ -211,6 +215,52 @@ class TheCardTests(unittest.TestCase):
         sizes = next(item for item in saved["report"]["findings"]
                      if item["check"] == "household_size_consistency")["metrics"]["sizes"]
         self.assertEqual(3, sizes["households"])
+
+    def test_the_count_of_two_sizes_shows_in_one_place(self):
+        """Added (2026-10-28, one place for each count). The card showed the
+        row "two sizes or no size" and the flag "two or more sizes in one
+        household". The row counts more (two sizes, no size and a size
+        outside the bands), so the row stays with the flag mark, and the
+        flag line goes. Every count here is invented."""
+        keys = (["a", "a", "a", "b", "c"], [1, 2, 3, 1, 1])
+        root = self.case.attempt(count_proposal(), approved={"hhid": keys[0]},
+                                 keys=keys)
+        proposal, result, checker = review._display_records(root)
+
+        def numbers(status, two, other):
+            held = json.loads(json.dumps(checker))
+            for item in held["report"]["findings"]:
+                if item["check"] == "household_size_consistency":
+                    item["status"] = status
+                    item["metrics"]["affected_households"] = two
+                    item["metrics"]["sizes"]["other_households"] = other
+            for styled in (False, True):
+                screen = plan_page.Screen(say=lambda _line: None)
+                screen.styled = styled
+                screen.marks = plan_page.theme.GLYPH_SETS["unicode" if styled else "plain"]
+                yield styled, [re.sub(r"\x1b\[[0-9;]*m", "", line) for line in
+                               review._variable_number_lines(screen, proposal, result,
+                                                             checker=held, root=root)]
+
+        for styled, lines in numbers("review", 2, 3):
+            with self.subTest(styled=styled):
+                text = "\n".join(lines)
+                # (C) The flag line of the check is gone, and the row has
+                # the flag mark, with its count in the column of the others.
+                self.assertNotIn("two or more sizes in one household", text)
+                row = next(line for line in lines if "two sizes or no size" in line)
+                self.assertTrue(row.startswith("⚑ " if styled else "flag "), row)
+                total = next(line for line in lines if line.strip().startswith("households")
+                             and not line.strip().startswith("households by"))
+                self.assertEqual(len(total), len(row))
+                self.assertTrue(row.endswith("3"))
+        for styled, lines in numbers("pass", 0, 1):
+            with self.subTest(styled=styled, status="pass"):
+                # (W) A household with no size and no review: the plain row
+                # of before, and no flag.
+                row = next(line for line in lines if "two sizes or no size" in line)
+                self.assertTrue(row.startswith("  two sizes or no size"), row)
+                self.assertNotIn("two or more sizes", "\n".join(lines))
 
 
 if __name__ == "__main__":

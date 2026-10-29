@@ -138,7 +138,7 @@
     "source_binding_policy": null,
     "family": "education",
     "literal_constraint_basis": null,
-    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "policy_precedence": "The instruction of the person on the card, and the person's note in human_review_feedback, come first. Requirements marked User decision record current session overrides of older guidance. The other requirements, the guidance and the cautions guide the agent's own proposals. An escalation trigger names a flag for the card. It never stops a proposal. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
     "allowed_strategies": {
       "verified_gld_variable_retained": "Retain a verified GLD current-attendance indicator.",
       "direct_copy": "Copy an explicit current-attendance source already using 0/1 meanings.",
@@ -161,14 +161,19 @@
         "id": "education_age",
         "statement": "Apply the education-module age universe.",
         "source_heading": "Consistency checks"
+      },
+      {
+        "id": "best_source",
+        "statement": "When the only source of a variable differs from the GLD definition, use that source. Code the variable from it, and write the difference as a limitation: name the GLD rule or the knowledge-page line that the source does not meet, and say how the source differs. The card shows the limitation as a flag, and the do-file gets it as a note. Leave a variable missing only when no source in the data or the documents measures the concept. An escalation trigger in the contract guidance is a flag of this kind. It never stops a proposal. When a User decision of the contract covers the case, the User decision comes first.",
+        "source_heading": "User decision"
       }
     ],
     "guidance": {
       "Definition": "`school` indicates whether the person currently attends school or another formal education program covered by the source question.",
       "Construction notes": "Use a current-attendance question and its documented reference period. Code 1 for an explicit attending response and 0 for an explicit eligible response that the person is not attending. Keep unknown, unasked, and out-of-universe cases missing.\n\nDo not derive `school` from an attainment level or from a question that asks only whether the person ever attended school. When enrollment and attendance are separate concepts in the survey, use the source that matches current attendance and document the choice.\n\nUse only the canonical output codes listed above. Source nonresponse, unknown, refused, and not-applicable codes remain standard missing (`.`).",
       "Consistency checks": "- Every populated value must be one of: 0, 1.\n- Apply the education-module age universe before constructing this variable.\n- Code 0 requires an explicit nonattendance response in the applicable universe.\n- Current attendance should agree with the source routing to current-grade questions when those questions exist.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
-      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.\n- The source identifies enrollment or past attendance but does not identify current attendance.",
-      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Inferring current attendance from highest attainment or age.\n- Coding 0 for people who were not asked the attendance question.\n- Applying an undocumented mapping when the source categories are ambiguous."
+      "Escalation triggers": "- The questionnaire, data, and documentation imply contradictory universes or reference periods.\n- The source identifies enrollment or past attendance but does not identify current attendance.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Inferring current attendance from highest attainment or age.\n- Coding 0 for people who were not asked the attendance question."
     },
     "cautions": [
       "Do not reproduce table fixed-value or arithmetic examples as permission to infer attendance from age or attainment."

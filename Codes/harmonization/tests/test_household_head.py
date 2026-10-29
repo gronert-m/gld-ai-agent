@@ -520,7 +520,10 @@ class TheCheckerTests(unittest.TestCase):
         return checker_layer.check_result("relationharm", dict(source), after,
                                           proposal=relationharm_recode(), context=ctx)
 
-    def test_the_result_of_the_rule_passes_and_two_heads_fail(self):
+    # CHANGED (2026-10-27, check audit): a household with two heads or no
+    # head gives review with its count, and the test asserted "fail" (item
+    # CF-09, owner: "checks flag, never block"). Both directions stay.
+    def test_the_result_of_the_rule_passes_and_two_heads_give_a_review(self):
         found = finding(self.check(list(EXPECTED)), "household_heads")
         self.assertEqual(("pass", 0, 1), (found["status"],
                                           found["metrics"]["affected_households"],
@@ -528,11 +531,11 @@ class TheCheckerTests(unittest.TestCase):
         wrong = list(EXPECTED)
         wrong[12] = 1  # household e gets two heads again
         found = finding(self.check(wrong), "household_heads")
-        self.assertEqual(("fail", 1), (found["status"],
-                                       found["metrics"]["affected_households"]))
+        self.assertEqual(("review", 1), (found["status"],
+                                         found["metrics"]["affected_households"]))
         wrong = list(EXPECTED)
         wrong[3] = 2  # household b has no head
-        self.assertEqual("fail", finding(self.check(wrong), "household_heads")["status"])
+        self.assertEqual("review", finding(self.check(wrong), "household_heads")["status"])
 
     def test_the_outside_replay_applies_the_rule(self):
         source, _columns = people_columns()
@@ -606,8 +609,12 @@ class TheCardTests(unittest.TestCase):
                          lines[at + 7].strip())
         self.assertEqual("universe       everyone", lines[at + 8].strip())
         self.assertTrue(lines[at + 9].lstrip().startswith("people asked "))
-        notes = [line for line in lines if "head rule:" in line]
-        self.assertEqual(["NOTES      " + review.HEAD_RULE_NOTE], notes)
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        tag, rest = review.HEAD_RULE_NOTE.split(": ", 1)
+        notes = [line for line in lines if line.startswith("NOTES")]
+        self.assertEqual([f"NOTES      * {tag}  {rest}"], notes)
         self.assertLessEqual(len(review.HEAD_RULE_NOTE),
                              review.LINE_LIMIT - review.CARD_LABEL - 4)
         saved = json.loads((root / review.RESULT_RECORD).read_text())
@@ -720,8 +727,12 @@ class TheMappingTextTests(unittest.TestCase):
         self.assertEqual("User decision", found["other_relatives"]["source_heading"])
         policy = json.loads((schema_catalog.ROOT / "schema-policies.json")
                             .read_text())["relationharm"]
-        self.assertEqual(self.contract()["x-gld"]["semantic_requirements"],
-                         policy["requirements"])
+        # CHANGED (2026-10-27, the card agent): the contract adds the
+        # requirement best_source after the requirements of the policy. It
+        # asserted that the two lists are equal.
+        self.assertEqual([*policy["requirements"],
+                          schema_catalog.BEST_SOURCE_REQUIREMENT],
+                         self.contract()["x-gld"]["semantic_requirements"])
         # The other direction: no text keeps the rule of the linking spouse.
         text = json.dumps(self.contract()["x-gld"]["semantic_requirements"])
         self.assertNotIn("only when the linking spouse", text)
@@ -751,8 +762,10 @@ class TheMappingTextTests(unittest.TestCase):
 
     def test_the_head_rule_replaces_the_rule_of_two_heads(self):
         found = self.requirements()
+        # CHANGED (2026-10-27, the card agent): and best_source, the
+        # requirement that every contract gets.
         self.assertEqual({"country_mapping", "relationship_groups", "other_relatives",
-                          "one_head", "other_members"}, set(found))
+                          "one_head", "other_members", "best_source"}, set(found))
         statement = found["one_head"]["statement"]
         for words in ("do not repair the heads", "exactly one head",
                       "the rank-1 spouse becomes the head",

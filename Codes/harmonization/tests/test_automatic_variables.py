@@ -152,8 +152,10 @@ class AutomaticCheckTests(unittest.TestCase):
                                      context={"row_ids_before": [0], "row_ids_after": [0]})
         domain = next(item for item in report["findings"] if item["check"] == "type_domain")
         self.assertEqual("review", domain["status"])
-        evidence = next(item for item in report["findings"] if item["check"] == "evidence")
-        self.assertEqual("pass", evidence["status"])
+        # CHANGED (2026-10-27, check audit): the finding evidence is gone, so
+        # an automatic result has no evidence pass line. The assertion was
+        # that its status is "pass".
+        self.assertNotIn("evidence", [item["check"] for item in report["findings"]])
 
     def test_a_value_outside_the_parent_universe_fails(self):
         record = template_adapter.automatic_derivatives()["educat5"]
@@ -192,7 +194,10 @@ class AutomaticCardTests(unittest.TestCase):
         text = "\n".join(lines)
         self.assertEqual("done", result, text)
         self.assertIn("computed by code from the approved educat7", " ".join(text.split()))
-        self.assertIn("[a] approve   [k] skip   [c] show the harmonization code", text)
+        # CHANGED (2026-10-26, set to missing): [m] follows [k]. Owner,
+        # 2026-10-26: "a s k c and m for missing".
+        self.assertIn("[a] approve   [k] skip   [m] set to missing   "
+                      "[c] show the harmonization code", text)
         self.assertNotIn("spawn agent", text)
         self.assertIn(review.CODE_BUILT_NO_SPAWN, text)
         # [c] shows the template block.

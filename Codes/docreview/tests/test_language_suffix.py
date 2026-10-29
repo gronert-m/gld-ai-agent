@@ -135,10 +135,15 @@ class TestDeterministicDisambiguation(unittest.TestCase):
             })
             (doc / "q_b.pdf").write_bytes((doc / "q_a.pdf").read_bytes())
             result = _run(doc, responses)
-            self.assertIn(
-                "duplicate_proposed_filename", result.summary["batch_conditions"]
-            )
-            self.assertTrue(result.summary["halted"])
+            # CHANGED (2026-10-27, check audit): the duplicate name was a
+            # batch condition, and the batch halted. It holds only the two
+            # files now (route_to_human_review). They are still a genuine
+            # duplicate: both carry the code.
+            for row in result.rows:
+                self.assertIn("duplicate_proposed_filename",
+                              row["blocking_conditions"])
+            self.assertEqual([], result.summary["batch_conditions"])
+            self.assertFalse(result.summary["halted"])
 
     def test_a_confirmed_plan_archives_the_copy_and_files_the_keeper(self):
         """The whole journey, one question per step now: a batch halted

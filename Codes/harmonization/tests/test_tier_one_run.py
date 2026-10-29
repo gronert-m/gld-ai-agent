@@ -328,10 +328,18 @@ class TheGroupsAndCountsTests(rf.unittest.TestCase):
     def test_the_counts_take_two_tier_1_fills(self):
         tier = schema_catalog.TIER1_AGENT
         find = session_limits.find_requests("TIER1")
-        fill = session_limits.fill_requests("TIER1")
-        self.assertEqual(240, find + 2 * fill)
-        self.assertEqual(240, session_limits.max_requests([tier]))
-        self.assertEqual(40, session_limits.requests_left([tier], {}, {"TIER1"}))
+        # CHANGED (2026-10-28, second look): each tier 1 fill also counts the
+        # user lens (2) and one second look of 20 (after_fill_requests), so
+        # ``fill`` is the fill and what comes after it: 20 + 2 + 20 = 42. It
+        # was fill_requests alone (20). The totals were 240, 240 and 40, the
+        # whole run 300 and the JOB agent 20 + 20. Each new value comes from
+        # the same formula. Owner, 2026-10-28: "Yes, good Lets try to do
+        # everything".
+        fill = session_limits.fill_requests("TIER1") + session_limits.after_fill_requests(
+            "TIER1")
+        self.assertEqual(284, find + 2 * fill)
+        self.assertEqual(284, session_limits.max_requests([tier]))
+        self.assertEqual(84, session_limits.requests_left([tier], {}, {"TIER1"}))
         # A rerun with only fill 2 open counts one fill, and with only fill 1
         # open one fill too.
         self.assertEqual(fill, session_limits.requests_left(
@@ -340,10 +348,11 @@ class TheGroupsAndCountsTests(rf.unittest.TestCase):
             [tier], {"TIER1": SECOND}, {"TIER1"}))
         self.assertEqual(find + fill, session_limits.requests_left(
             [tier], {"TIER1": FIRST}, ()))
-        # The whole run and a JOB agent do not change.
-        self.assertEqual(300, session_limits.max_requests())
+        # The whole run and a JOB agent take the user lens and the second
+        # look after their fill too.
+        self.assertEqual(418, session_limits.max_requests())
         job = schema_catalog.agent_for("JOB")
-        self.assertEqual(20 + 20, session_limits.max_requests([job]))
+        self.assertEqual(20 + 20 + 2 + 20, session_limits.max_requests([job]))
 
 
 class TheFillPromptTests(rf.unittest.TestCase):

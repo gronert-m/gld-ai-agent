@@ -142,7 +142,7 @@
     "source_binding_policy": null,
     "family": "classification_version",
     "literal_constraint_basis": null,
-    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "policy_precedence": "The instruction of the person on the card, and the person's note in human_review_feedback, come first. Requirements marked User decision record current session overrides of older guidance. The other requirements, the guidance and the cautions guide the agent's own proposals. An escalation trigger names a flag for the card. It never stops a proposal. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
     "allowed_strategies": {
       "verified_gld_variable_retained": "Retain a supported ISIC token only when verified across all populated harmonized ISIC outputs.",
       "fixed_value_or_metadata": "Assign the ISIC revision actually produced by the source codes or documented crosswalk."
@@ -167,6 +167,11 @@
         "id": "linked_codes",
         "statement": "Populate one invariant version if any industrycat_isic variable for main, secondary or annual jobs is populated; leave blank when all such variables are empty.",
         "source_heading": "Consistency checks"
+      },
+      {
+        "id": "best_source",
+        "statement": "When the only source of a variable differs from the GLD definition, use that source. Code the variable from it, and write the difference as a limitation: name the GLD rule or the knowledge-page line that the source does not meet, and say how the source differs. The card shows the limitation as a flag, and the do-file gets it as a note. Leave a variable missing only when no source in the data or the documents measures the concept. An escalation trigger in the contract guidance is a flag of this kind. It never stops a proposal. When a User decision of the contract covers the case, the User decision comes first.",
+        "source_heading": "User decision"
       }
     ],
     "guidance": {

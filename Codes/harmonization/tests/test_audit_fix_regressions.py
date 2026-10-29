@@ -322,33 +322,47 @@ class LstatusAuditRegressionTests(unittest.TestCase):
         page = json.loads(str(library.read_pages("labor-form", [1])))
         self.assertIn("ORIGINAL QUESTIONNAIRE TOKEN", page["text_pages"][0]["text"])
 
-    def test_session_allows_one_submit_and_one_invalid_draft_repair(self):
+    # CHANGED (2026-10-27, check audit): the budget of one submission and
+    # two repairs is gone. The test was
+    # test_session_allows_one_submit_and_one_invalid_draft_repair, and it
+    # asserted the refusal of the second submission, the reply
+    # "repair_failed" of the repair and the stop after it. Now a new
+    # submission and more repairs are allowed, and the stop after three
+    # requests with no progress ends the stuck loop. Owner, 2026-10-26: "Stop
+    # being so anal."
+    def test_a_stuck_draft_stops_after_three_requests_with_no_progress(self):
         draft = _AlwaysInvalidDraft()
         built = self._session(draft)
         submission = {"variable": "lstatus", "proposal": {"variable": "lstatus"}}
+        replies = []
 
-        first = json.loads(built.dispatch(proposal_transport.TOOL_NAME, submission))
-        second = json.loads(built.dispatch(proposal_transport.TOOL_NAME, submission))
+        def request(name, arguments):
+            replies.append(json.loads(built.dispatch(name, arguments)))
+            built._observe_request({"request_no": len(replies), "status": "completed"})
+
+        request(proposal_transport.TOOL_NAME, submission)
+        self.assertEqual(0, built.consecutive_no_progress)
         repair = {
             "variable": "lstatus",
-            "base_revision": first["base_revision"],
+            "base_revision": replies[0]["base_revision"],
             "patch": [{"op": "add", "path": "/status", "value": "partial"}],
         }
-        failed = json.loads(
-            built.dispatch(proposal_transport.REPAIR_TOOL_NAME, repair)
-        )
-        refused = json.loads(
+        # The same error count at the same place is no progress.
+        request(proposal_transport.TOOL_NAME, submission)
+        request(proposal_transport.REPAIR_TOOL_NAME, repair)
+        self.assertFalse(built.should_stop())
+        request(proposal_transport.REPAIR_TOOL_NAME, repair)
+        stopped = json.loads(
             built.dispatch(proposal_transport.REPAIR_TOOL_NAME, repair)
         )
 
-        self.assertEqual("repair_required", first["status"])
-        self.assertEqual("refused", second["status"])
-        self.assertEqual("repair_failed", failed["status"])
-        self.assertIn("cannot save", failed["reason"])
-        self.assertEqual("stopped", refused["status"])
+        self.assertEqual(["repair_required"] * 4, [reply["status"] for reply in replies])
+        self.assertEqual(3, built.consecutive_no_progress)
+        self.assertEqual("stopped", stopped["status"])
         self.assertTrue(built.should_stop())
-        self.assertEqual(1, draft.submit_calls)
-        self.assertEqual(1, draft.repair_calls)
+        self.assertEqual(2, draft.submit_calls)
+        self.assertEqual(2, draft.repair_calls)
+        self.assertFalse(built.proposal_persisted)
 
     def test_request_log_records_section(self):
         root = self.survey / "Work" / "harmonization"

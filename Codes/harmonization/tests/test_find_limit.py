@@ -142,17 +142,28 @@ class TheLimitTests(unittest.TestCase):
         # (schema_catalog.TIER1_FILLS), so it counts 240, and 40 with a saved
         # find. The assertions were 220 (TIER1_FIND + 20) and 20. The whole
         # run (300) does not change.
-        self.assertEqual(FIND + TEN, session_limits.max_requests([agent("GEO")]))
-        self.assertEqual(2 * FIND + TEN, session_limits.max_requests([agent("LS")]))
-        self.assertEqual(FIND + 20, session_limits.max_requests([agent("JOB")]))
-        self.assertEqual(TIER1_FIND + 20 + 20,
+        # CHANGED (2026-10-28, second look): each fill also counts the user
+        # lens (LENS, 2) and one second look with the fill limit of the agent
+        # (session_limits.after_fill_requests). The assertions were FIND +
+        # TEN, 2 * FIND + TEN, FIND + 20, TIER1_FIND + 20 + 20 (twice), 300
+        # and 40. Each new value is the old value plus LENS and the fill
+        # limit for each fill, so no assertion is weaker. Owner, 2026-10-28:
+        # "Yes, good Lets try to do everything".
+        lens = session_limits.LENS_REQUESTS
+        self.assertEqual(FIND + TEN + lens + TEN,
+                         session_limits.max_requests([agent("GEO")]))
+        self.assertEqual(2 * FIND + TEN + lens + TEN,
+                         session_limits.max_requests([agent("LS")]))
+        self.assertEqual(FIND + 20 + lens + 20,
+                         session_limits.max_requests([agent("JOB")]))
+        self.assertEqual(TIER1_FIND + 2 * (20 + lens + 20),
                          session_limits.max_requests([agent("TIER1")]))
-        self.assertEqual(300, session_limits.max_requests())
+        self.assertEqual(418, session_limits.max_requests())
         # A saved find counts no find; the two fills stay.
         tier = agent("TIER1")
-        self.assertEqual(TIER1_FIND + 20 + 20,
+        self.assertEqual(TIER1_FIND + 2 * (20 + lens + 20),
                          session_limits.requests_left([tier], {}, ()))
-        self.assertEqual(40, session_limits.requests_left([tier], {}, {"TIER1"}))
+        self.assertEqual(84, session_limits.requests_left([tier], {}, {"TIER1"}))
         self.assertEqual(0, session_limits.requests_left(
             [tier], {"TIER1": tier.variables}, ()))
 
@@ -474,10 +485,16 @@ class ThePageTests(unittest.TestCase):
         return " ".join(word for word in text.split() if word != fx.CLOCK)
 
     def test_the_whole_run_page_counts_300(self):
+        # CHANGED (2026-10-28, second look): the maximum holds the user lens
+        # and the second look after each fill, 300 + 9 x 2 + (8 x 10 + 20) =
+        # 418. It asserted "at most 300". The test keeps its name, and it
+        # also refuses the old value now. Owner, 2026-10-28: "Yes, good Lets
+        # try to do everything".
         text = self.page()
-        self.assertIn("at most 300 requests in all for harmonization sessions",
+        self.assertIn("at most 418 requests in all for harmonization sessions",
                       text)
         self.assertNotIn("at most 200 requests in all", text)
+        self.assertNotIn("at most 300 requests in all", text)
 
     def test_the_tier1_page_names_200_and_240(self):
         # CHANGED (2026-10-21, tier 1 in one run): tier 1 has one find of 200
@@ -486,9 +503,14 @@ class ThePageTests(unittest.TestCase):
         # ..._200_and_220, and it expected "At most 220 requests for these
         # two harmonization sessions." and "One session, at most 20
         # requests. [s] on a card".
+        # CHANGED (2026-10-28, second look): the line counts the user lens
+        # and the second look after each fill: 200 + 2 x (20 + 2 + 20) =
+        # 284. It asserted "At most 240 requests for these three
+        # harmonization sessions."
         text = self.page("TIER1")
-        self.assertIn("At most 240 requests for these three harmonization "
-                      "sessions.", text)
+        self.assertIn("At most 284 requests for these harmonization sessions: one "
+                      "find, two fills, and a user lens and a second look after each "
+                      "fill.", text)
         self.assertIn("One session, at most 200 requests, the PDFs attached once.",
                       text)
         self.assertIn("Two sessions, one after the other, at most 20 requests "

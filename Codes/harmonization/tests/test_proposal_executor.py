@@ -312,10 +312,15 @@ class LstatusExecutorTests(unittest.TestCase):
 
     def test_every_admitted_direct_copy_conversion_executes_and_renders(self):
         cases = {
+            # CHANGED (2026-10-28, readable code): the new execution writes
+            # the plain form. An identity copy of a trusted number column
+            # has no confirm line there, because gen stops on a text column
+            # too. The test asserted the confirm line of the compiled form.
             "identity": {
                 "before": {"provided_status": [1, 2, 3]},
                 "column_type": "numeric",
-                "rendered": "confirm numeric variable provided_status",
+                "rendered": "gen double lstatus = provided_status if "
+                            "!missing(provided_status)",
             },
             "lossless_numeric": {
                 "before": {"provided_status": ["1", "2", "3"]},

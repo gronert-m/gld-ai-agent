@@ -501,7 +501,15 @@ class VariableExecutorTests(unittest.TestCase):
             block = render(fixed_proposal(), column_types=TYPES)
         self.assertIn('gen strL survey = "LFS"', block)
         self.assertNotIn("tempvar", block)
-        self.assertIn("tempvar", render(fixed_proposal(), column_types=TYPES))
+        # CHANGED (2026-10-28, readable code): a block that the GEO form
+        # refuses gets the plain form now. So the test switches the plain
+        # form off (_Plain.lines gives None) to see the GEO form alone. The
+        # test asserted the compiled form of the render before.
+        no_plain = mock.patch.object(template_adapter._Plain, "lines",
+                                     return_value=None)
+        with no_plain:
+            self.assertIn("tempvar", render(fixed_proposal(), column_types=TYPES))
+        self.assertNotIn("tempvar", render(fixed_proposal(), column_types=TYPES))
         scoped = geo.urban_recode()
         scoped["scope"]["applies_if"] = {
             "input": {"source_id": "Urban_Rural"}, "operator": "ne", "value": 9}
@@ -522,18 +530,31 @@ class VariableExecutorTests(unittest.TestCase):
         self.assertIn("bysort hhid (urban): replace urban = urban[1] if", block)
         self.assertIn("drop _hh_row _hh_first _hh_values", block)
         self.assertNotIn("tempvar", block)
+        # (proposal, available columns, whether the block gets the plain form)
         compiled = [
-            (scoped, None),
-            (preserved, {"Urban_Rural", "urban"}),
-            (missing_code, None),
-            (retained_proposal(), {"urban"}),
-            (filled, {"Urban_Rural", "hhid", "_hh_row"}),
+            (scoped, None, True),
+            (preserved, {"Urban_Rural", "urban"}, True),
+            (missing_code, None, True),
+            (retained_proposal(), {"urban"}, True),
+            # CHANGED (2026-10-28, readable code): a household fill with a
+            # helper name in the assembly gets the plain form now, and the
+            # helper gets a number (_hh_row2). Before, it kept the compiled
+            # form, and this line expected False.
+            (filled, {"Urban_Rural", "hhid", "_hh_row"}, True),
         ]
-        for proposal, available in compiled:
+        for proposal, available, plain in compiled:
             with self.subTest(compiled=proposal["construction"]["strategy"]):
+                with no_plain:
+                    block = render(proposal, column_types=TYPES,
+                                   available_columns=available)
+                self.assertIn("tempvar", block)
                 block = render(proposal, column_types=TYPES,
                                available_columns=available)
-                self.assertIn("tempvar", block)
+                self.assertEqual(plain, "tempvar" not in block, block)
+        block = render(filled, column_types=TYPES,
+                       available_columns={"Urban_Rural", "hhid", "_hh_row"})
+        self.assertIn("gen long _hh_row2 = _n", block)
+        self.assertIn("drop _hh_row2 _hh_first _hh_values", block)
 
     def test_the_geo_form_never_answers_for_another_variable(self):
         for variable in ("lstatus", "male", "age"):

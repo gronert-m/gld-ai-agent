@@ -883,8 +883,13 @@ class WindowsCopyShortcutTests(unittest.TestCase):
         self.assertEqual([(21, signal.default_int_handler)], signal_calls)
 
     def test_windows_refuses_to_start_when_copy_safety_cannot_be_set(self):
+        # CHANGED (2026-10-27, check audit): the error no longer says "did
+        # not start", because main() now starts the command with a flag
+        # line (test_main_starts_with_a_flag_when_windows_refuses). The
+        # function still raises, so it never claims to be copy-safe. Owner,
+        # 2026-10-26: "Stop being so anal".
         signal_calls: list[tuple] = []
-        with self.assertRaisesRegex(OSError, "did not start"):
+        with self.assertRaisesRegex(OSError, "could not reserve Ctrl-C"):
             harmonize.reserve_windows_ctrl_c_for_copying(
                 os_name="nt",
                 set_console_ctrl_handler=lambda *_parts: False,
@@ -892,6 +897,42 @@ class WindowsCopyShortcutTests(unittest.TestCase):
                 sigbreak=21,
             )
         self.assertEqual([], signal_calls)
+
+    def test_main_starts_with_a_flag_when_windows_refuses(self):
+        # Added (2026-10-27, check audit): a refusal of Windows gives one
+        # flag line, and the run starts.
+        order: list[str] = []
+        shown: list[str] = []
+
+        def run(*_args, **_kwargs):
+            order.append("run")
+            return 0
+
+        def mark(_screen, kind, text, *_rest, **_options):
+            shown.append(f"{kind}: {text}")
+
+        with mock.patch.object(
+            harmonize, "reserve_windows_ctrl_c_for_copying",
+            side_effect=OSError("Windows could not reserve Ctrl-C for copying.")
+        ), mock.patch.object(harmonize, "run", side_effect=run), \
+                mock.patch.object(harmonize.plan_page.Screen, "mark", mark):
+            with self.assertRaises(SystemExit) as stopped:
+                harmonize.main(["/survey", "--plan-only"])
+        self.assertEqual(0, stopped.exception.code)
+        self.assertEqual(["run"], order)
+        self.assertEqual(["flag: " + harmonize.CTRL_C_FLAG], shown)
+
+    def test_main_shows_no_flag_when_windows_reserves_ctrl_c(self):
+        # Added (2026-10-27, check audit): the other direction.
+        shown: list[str] = []
+        with mock.patch.object(
+            harmonize, "reserve_windows_ctrl_c_for_copying", return_value=True
+        ), mock.patch.object(harmonize, "run", return_value=0), \
+                mock.patch.object(harmonize.plan_page.Screen, "mark",
+                                  lambda _screen, *parts, **_options: shown.append(parts)):
+            with self.assertRaises(SystemExit):
+                harmonize.main(["/survey", "--plan-only"])
+        self.assertEqual([], shown)
 
     def test_main_installs_the_policy_before_the_run(self):
         order: list[str] = []

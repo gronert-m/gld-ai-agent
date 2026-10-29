@@ -132,7 +132,10 @@ class TheFallbackRunTests(ClassificationRunCase):
         self.assertIn("proposal: unresolved", card)
         self.assertIn("code could not derive occup from occup_isco: the first-digit "
                       "rule holds for ISCO-88 and ISCO-08 only", flat(card))
-        self.assertIn("needed: A valid proposal from the agent ([s] on the card).",
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("needed A valid proposal from the agent ([s] on the card).",
                       flat(card))
         self.assertNotIn(LATER, card)
         self.assertIn("[s] spawn agent (billable)", card)

@@ -123,7 +123,12 @@ class TheCardTests(numbers.NumberCardCase):
                                    {**approved, "firmsize_l": lower})
         text = self.text(root)
         self.assertIn(f"{OPEN_BAND} (blank)", text)
-        self.assertRegex(text, r"5  f1 == 2 & f3 == 4\s+firmsize_u == \.")
+        # CHANGED (2026-10-26, screen layout): the LOGIC layout of the
+        # approved mockup. The result (or the GLD value) comes first on the
+        # line of the route number, the condition is a bullet under it, and
+        # "then" takes the place of the arrow. The tables with the columns
+        # "conclusion" and "GLD map" are gone. The words do not change.
+        self.assertRegex(text, r"5   firmsize_u = \.\n +\* f1 == 2 & f3 == 4\n")
         self.assertRegex(text, r"50 - blank +1\n")
         self.assertNotIn("50 or more to F3, but no route fits", text)
         self.assertIn("Ready for your decision", text)

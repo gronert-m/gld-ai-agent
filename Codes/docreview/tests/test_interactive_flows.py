@@ -446,6 +446,151 @@ class TestScreenWaiver(FlowCase):
         self.assertLessEqual(len(reason), 500)
 
 
+class TestWaiversInDocSubfolders(FlowCase):
+    """Added 2026-10-27 (check audit). The intake takes in a file from
+    Doc/Questionnaires or Doc/Technical whose name does not follow the
+    naming convention. A waiver on such a file was recorded and never
+    counted, because the readers took only files directly in Doc. The
+    owner: "Override that! I'm already telling you what to do." The file
+    names and their bytes are invented."""
+
+    def entry(self, target, path, reason="a person looked"):
+        return {"target": target, "sha256": self.sha(path), "reason": reason}
+
+    def store(self, *entries):
+        self.waivers.write_text(json.dumps({"waivers": list(entries)}))
+
+    def test_a_waiver_on_a_technical_file_counts(self):
+        path = self.filed("Technical", "raw_export.csv", b"code,label\n1,a\n")
+        self.store(self.entry("Doc/Technical/raw_export.csv", path))
+        self.assertEqual({"raw_export.csv": "a person looked"},
+                         doc_check.load_waivers(self.waivers, self.doc))
+        self.assertEqual({}, doc_check.voided_waivers(self.waivers, self.doc))
+        # The other direction: a change of the bytes is named. CHANGED
+        # (2026-10-27, check audit): the change voided the waiver. The
+        # waiver still counts now, and voided_waivers names the file for
+        # the flag. The owner's rule of 2026-10-17: a record follows its
+        # file, with a flag.
+        path.write_bytes(b"code,label\n1,b\n")
+        self.assertEqual({"raw_export.csv": "a person looked"},
+                         doc_check.load_waivers(self.waivers, self.doc))
+        self.assertEqual({"raw_export.csv": "a person looked"},
+                         doc_check.voided_waivers(self.waivers, self.doc))
+
+    def test_a_waiver_on_a_questionnaires_file_counts(self):
+        path = self.filed("Questionnaires", "hh form.pdf")
+        self.store(self.entry("Doc/Questionnaires/hh form.pdf", path))
+        self.assertEqual({"hh form.pdf": "a person looked"},
+                         doc_check.load_waivers(self.waivers, self.doc))
+
+    def test_a_file_that_the_intake_does_not_read_gets_no_waiver(self):
+        (self.doc / "Technical" / "Archive").mkdir()
+        archived = self.filed("Technical/Archive", "old.pdf")
+        (self.doc / "Other").mkdir()
+        other = self.filed("Other", "notes.pdf")
+        top = self.top("twin.pdf", b"top bytes")
+        twin = self.filed("Technical", "twin.pdf", b"technical bytes")
+        self.store(self.entry("Doc/Technical/Archive/old.pdf", archived),
+                   self.entry("Doc/Other/notes.pdf", other),
+                   self.entry("Doc/Technical/twin.pdf", twin))
+        # The intake reads the top-of-Doc twin.pdf, so the waiver on the
+        # copy in Doc/Technical binds to nothing.
+        self.assertEqual({}, doc_check.load_waivers(self.waivers, self.doc))
+        self.assertEqual({}, doc_check.voided_waivers(self.waivers, self.doc))
+        self.store(self.entry("Doc/twin.pdf", top))
+        self.assertEqual({"twin.pdf": "a person looked"},
+                         doc_check.load_waivers(self.waivers, self.doc))
+
+    def test_intake_file_names_the_file_of_each_intake_row(self):
+        import intake  # noqa: PLC0415
+
+        self.top("report.pdf")
+        self.filed("Questionnaires", "form a.pdf", b"q bytes")
+        self.filed("Technical", "form a.pdf", b"t bytes")
+        self.filed("Technical", "raw notes.txt", b"notes")
+        survey = self.survey.parent / "THA_2003_LFS_V01_M"
+        self.survey.rename(survey)
+        doc = survey / "Doc"
+        manifest = intake.scan(doc, self.contracts.readme_filename(),
+                               self.contracts)
+        self.assertEqual({"report.pdf", "form a.pdf", "raw notes.txt"},
+                         {rec.name for rec in manifest.files})
+        for rec in manifest.files:
+            with self.subTest(name=rec.name):
+                self.assertEqual(Path(rec.path),
+                                 doc_check.intake_file(doc, rec.name).resolve())
+        self.assertIsNone(doc_check.intake_file(doc, "missing.pdf"))
+
+    def test_the_screen_waiver_writes_the_real_place(self):
+        import survey_tools
+        path = self.filed("Technical", "notes on weights.txt")
+        self.assertEqual("", run_full.record_screen_waiver(
+            self.waivers, self.doc, path.name, "the year is right", self.log))
+        [entry] = json.loads(self.waivers.read_text())["waivers"]
+        self.assertEqual("Doc/Technical/notes on weights.txt", entry["target"])
+        self.assertEqual({"notes on weights.txt": "the year is right"},
+                         doc_check.load_waivers(self.waivers, self.doc))
+        tools = survey_tools.SurveyTools(self.survey, metadata_dir=self.meta)
+        self.assertEqual("active", tools.waiver_status(entry))
+        self.assertEqual("Doc/Technical/notes on weights.txt",
+                         self.log.of_kind("waived")[0]["file"])
+
+    def test_the_screen_waiver_refuses_a_file_that_is_gone(self):
+        self.assertEqual("gone.pdf is not in Doc any more",
+                         run_full.record_screen_waiver(
+                             self.waivers, self.doc, "gone.pdf", "fine"))
+        self.assertFalse(self.waivers.exists())
+
+
+class TestYearConversationInDocSubfolders(FlowCase):
+    """Added 2026-10-27 (check audit): the year conversation asks about a
+    file that the intake took from a Doc subfolder, as it asks about a file
+    at the top of Doc."""
+
+    def technical_row(self, name):
+        row = self.row(name, action="needs_human",
+                       codes=["document_year_mismatch"],
+                       evidence="The title page says 2001.",
+                       parent=self.doc / "Technical")
+        row["location"] = "Doc/Technical"
+        return row
+
+    def ask(self, rows, confirm, spawn=None):
+        return run_full.ask_year_questions(
+            lambda: rows, self.doc, self.waivers, confirm, self.log,
+            spawn or (lambda findings: None))
+
+    def test_w_waives_a_technical_file(self):
+        self.filed("Technical", "old notes.pdf")
+        confirm, left = scripted("w", "the questionnaire is reused")
+        self.assertTrue(self.ask([self.technical_row("old notes.pdf")],
+                                 confirm))
+        self.assertEqual([], left)
+        [entry] = json.loads(self.waivers.read_text())["waivers"]
+        self.assertEqual("Doc/Technical/old notes.pdf", entry["target"])
+        self.assertEqual({"old notes.pdf": "the questionnaire is reused"},
+                         doc_check.load_waivers(self.waivers, self.doc))
+
+    def test_agent_then_archive_moves_it_to_its_own_archive(self):
+        target = self.filed("Technical", "old notes.pdf")
+        confirm, left = scripted("a", "a", "y")
+        self.assertTrue(self.ask([self.technical_row("old notes.pdf")],
+                                 confirm))
+        self.assertEqual([], left)
+        self.assertFalse(target.exists())
+        self.assertTrue((self.doc / "Technical" / "Archive"
+                         / "old notes.pdf").is_file())
+
+    def test_a_row_whose_file_is_not_the_intake_file_is_not_asked(self):
+        # A file of the same name at the top of Doc is the intake row, so
+        # the copy in Doc/Technical gets no question.
+        self.top("old notes.pdf")
+        self.filed("Technical", "old notes.pdf")
+        confirm, _ = scripted()
+        self.assertFalse(self.ask([self.technical_row("old notes.pdf")],
+                                  confirm))
+
+
 class TestYearConversation(FlowCase):
     def rows_for(self, *names):
         return [self.row(n, action="needs_human",

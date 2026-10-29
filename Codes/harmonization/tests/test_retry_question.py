@@ -17,6 +17,14 @@ of input run nothing. --section limits the list to its agent, and
 The fixture is the invented survey of run_fixtures. A scripted runner
 answers every session. Every name, value and label is invented. No model
 call and no network call happen. Each rule is tested in both directions.
+
+CHANGED (2026-10-27, from the comparison to the run): the retry asks no
+question. The owner's answer of 2026-10-26: a failed find runs again with
+no second question, because the one yes at the start of the run covers it.
+The block shows the lead, one line per agent, the billable line and the
+line run_start.retry_covered, and every listed find runs again. The tests
+of the question and its answers now give no answer to the retry, and they
+check that the prompt does not come and that the find runs.
 """
 from __future__ import annotations
 
@@ -158,7 +166,11 @@ class TheListTests(RetryCase):
     def test_a_decided_card_is_not_listed(self):
         # [k] on the subnatid1 card only: urban still waits, so GEO is listed
         # with urban alone. [k] on both leaves nothing to list.
-        self.first_run("GEO", "k")
+        # CHANGED (2026-10-27, check audit): the failed find of the first run
+        # asks the retry question at once, and Enter ("") skips it, so the
+        # first answer is "". The test gave "k" first. Owner, 2026-10-26:
+        # "Stop being so anal".
+        self.first_run("GEO", "", "k")
         self.assertEqual(("urban",), self.failed("GEO")[0].variables)
         self.rerun("GEO", "", "k")
         self.assertEqual((), self.failed("GEO"))
@@ -226,30 +238,40 @@ class TheQuestionTests(RetryCase):
         self.assertEqual(["section_fill_task"], script.kinds())
         self.assertIsNone(self.origin("subnatid1"))
 
-    def test_a_failed_find_with_no_saved_find_asks(self):
+    def test_a_failed_find_with_no_saved_find_runs_again_with_no_question(self):
+        # CHANGED (2026-10-27, from the comparison to the run): this test was
+        # test_a_failed_find_with_no_saved_find_asks. It asserted one retry
+        # prompt and that Enter ran nothing. Now no prompt comes, the line of
+        # retry_covered takes its place, and the find runs again.
         self.first_run("GEO")
         attempts = {name: self.card(name).name for name in GEO}
-        code, lines, prompts, held = self.rerun("GEO", "", "k", "k")
+        script = rf.RunScript()
+        code, lines, prompts, held = self.rerun("GEO", "a", "a", script=script)
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
-        self.assertEqual(1, prompts.count(run_start.RETRY_PROMPT))
+        self.assertEqual(0, prompts.count(run_start.RETRY_PROMPT))
         # One block: the lead, one line per agent, the billable line, then
-        # the prompt, in this order, after the benchmark question.
+        # the line of the yes, in this order, after the benchmark question.
         lead = lines.index("flag  " + resume_scan.RETRY_LEAD_ONE)
         self.assertEqual(GEO_LINE, lines[lead + 1])
         self.assertEqual(ONE_FIND, lines[lead + 2])
-        self.assertEqual(run_start.RETRY_PROMPT, lines[lead + 3])
-        self.assertEqual(run_start.RETRY_SKIPPED, lines[lead + 4])
+        self.assertEqual(run_start.retry_covered(["GEO"]), lines[lead + 3])
+        self.assertEqual("This find runs again now with no question. The yes at "
+                         "the start of the run covers it.", lines[lead + 3])
+        self.assertNotIn(run_start.RETRY_SKIPPED, text)
         self.assertLess(text.index(benchmark_tools.FETCH_PROMPT.strip()),
                         text.index(resume_scan.RETRY_LEAD_ONE))
-        # Enter runs nothing, and the cards stay.
-        self.assertEqual({name: self.card(name).name for name in GEO}, attempts)
+        # The find ran again, so the cards are new cards.
+        self.assertEqual(["section_find_task", "section_fill_task"], script.kinds())
+        self.assertNotEqual({name: self.card(name).name for name in GEO}, attempts)
 
     def test_yes_runs_one_find_and_fills_the_cards(self):
+        # CHANGED (2026-10-27, from the comparison to the run): no answer to
+        # the retry; the first answer "yes" is gone. The assertions stay.
         self.first_run("GEO")
         script = rf.RunScript()
-        code, lines, prompts, held = self.rerun("GEO", "yes", "a", "a", script=script)
+        code, lines, prompts, held = self.rerun("GEO", "a", "a", script=script)
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
@@ -266,11 +288,13 @@ class TheQuestionTests(RetryCase):
         self.assertEqual((), self.failed("GEO"))
 
     def test_yes_with_a_find_that_fails_again_runs_one_find(self):
+        # CHANGED (2026-10-27, from the comparison to the run): no answer to
+        # the retry; the first answer "yes" is gone. The assertions stay.
         self.first_run("GEO")
         before = {name: self.card(name).name for name in GEO}
         script = rf.RunScript()
         script.find_fail = {"GEO"}
-        code, lines, _prompts, _held = self.rerun("GEO", "yes", "k", "k", script=script)
+        code, lines, _prompts, _held = self.rerun("GEO", "k", "k", script=script)
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(["section_find_task"], script.kinds())
@@ -281,39 +305,54 @@ class TheQuestionTests(RetryCase):
             self.assertEqual("find_failed", self.origin(name))
             self.assertNotEqual(before[name], self.card(name).name)
 
-    def test_no_runs_nothing(self):
+    def test_no_answer_is_needed_and_a_no_goes_to_the_card(self):
+        # CHANGED (2026-10-27, from the comparison to the run): this test was
+        # test_no_runs_nothing. It asserted that "no" at the retry question
+        # ran nothing and kept the cards of the first run. Now no question
+        # comes: the find runs again, and a "no" goes to the first card,
+        # which asks again for one of its keys.
         self.first_run("GEO")
         before = {name: self.card(name).name for name in GEO}
-        code, lines, _prompts, held = self.rerun("GEO", "no", "k", "k")
+        script = rf.RunScript()
+        script.find_fail = {"GEO"}
+        code, lines, prompts, held = self.rerun("GEO", "no", "k", "k", script=script)
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
-        self.assertIn(run_start.RETRY_SKIPPED, lines)
-        # The run goes on: the two cards are shown and skipped, and they are
-        # the cards of the first run.
+        self.assertNotIn(run_start.RETRY_SKIPPED, lines)
+        self.assertNotIn(run_start.RETRY_PROMPT, prompts)
+        self.assertEqual(["section_find_task"], script.kinds())
+        self.assertIn("subnatid1 > no", lines)
         self.assertIn("urban skipped for now", text)
-        self.assertEqual(before, {name: self.card(name).name for name in GEO})
+        self.assertNotEqual(before, {name: self.card(name).name for name in GEO})
 
-    def test_the_end_of_input_runs_nothing(self):
-        # The end of input at the question: nothing runs, and the run goes on
-        # to the first card, which waits.
+    def test_the_end_of_input_at_the_first_card_after_the_retry(self):
+        # CHANGED (2026-10-27, from the comparison to the run): this test was
+        # test_the_end_of_input_runs_nothing. It asserted the retry prompt
+        # and that the end of input there ran nothing. Now the find runs
+        # with no question, and the end of input comes at the first card,
+        # which waits.
         self.first_run("GEO")
         before = {name: self.card(name).name for name in GEO}
-        code, lines, prompts, _held = self.rerun("GEO")
+        script = rf.RunScript()
+        code, lines, prompts, _held = self.rerun("GEO", script=script)
         text = "\n".join(lines)
         self.assertEqual(section_run.REVIEW_PENDING, code, text)
-        self.assertIn(run_start.RETRY_PROMPT, prompts)
-        self.assertIn(run_start.RETRY_SKIPPED, lines)
+        self.assertNotIn(run_start.RETRY_PROMPT, prompts)
+        self.assertIn(run_start.retry_covered(["GEO"]), lines)
         self.assertIn("subnatid1 > ", lines)
-        self.assertEqual(before, {name: self.card(name).name for name in GEO})
+        self.assertEqual(["section_find_task", "section_fill_task"], script.kinds())
+        self.assertNotEqual(before, {name: self.card(name).name for name in GEO})
 
     def test_section_limits_the_list(self):
         self.first_run("DEM")
         self.first_run("GEO")
         self.assertEqual(["DEM", "GEO"], [item.code for item in self.failed()])
         # --section GEO: only GEO is listed, and only its find runs.
+        # CHANGED (2026-10-27, from the comparison to the run): no answer to
+        # the retry; the answer "yes" is gone. The assertions stay.
         script = rf.RunScript()
-        code, lines, _prompts, _held = self.rerun("GEO", "yes", script=script)
+        code, lines, _prompts, _held = self.rerun("GEO", script=script)
         text = "\n".join(lines)
         self.assertEqual(section_run.REVIEW_PENDING, code, text)
         self.assertIn(GEO_LINE, lines)
@@ -323,14 +362,19 @@ class TheQuestionTests(RetryCase):
         self.assertEqual("find_failed", self.origin("age", "DEM"))
 
     def test_the_whole_run_lists_every_agent(self):
+        # CHANGED (2026-10-27, from the comparison to the run): no answer to
+        # the retry. The check asserted no agent after Enter and both agents
+        # after a typed YES. Now both agents come with no answer, the line
+        # of retry_covered follows the billable line, and no answer is read.
         self.first_run("DEM")
         self.first_run("GEO")
-        ask, lines, _held = self.answers(*self.start_answers(), "")
+        ask, lines, held = self.answers(*self.start_answers(), "YES")
         screen = plan_page.Screen(say=lines.append, ask=ask)
         start = run_start.check(self.survey, screen,
                                 plan_choices.confirmed_dataset_confirmation(self.survey),
                                 codes=schema_catalog.AGENT_CODES)
-        self.assertEqual(frozenset(), start.retry)
+        self.assertEqual(frozenset({"DEM", "GEO"}), start.retry)
+        self.assertEqual(["YES"], held)
         lead = lines.index("flag  " + resume_scan.RETRY_LEAD_MANY.format(count=2))
         self.assertTrue(lines[lead + 1].startswith("  DEM: "), lines[lead + 1])
         self.assertEqual(GEO_LINE, lines[lead + 2])
@@ -338,13 +382,8 @@ class TheQuestionTests(RetryCase):
         # line said 10.
         self.assertEqual("Billable: 2 finds of at most 20 requests each, then the "
                          "fill of their cards.", lines[lead + 3])
-        # A yes names both agents.
-        ask, lines, _held = self.answers(*self.start_answers(), "YES")
-        screen = plan_page.Screen(say=lines.append, ask=ask)
-        start = run_start.check(self.survey, screen,
-                                plan_choices.confirmed_dataset_confirmation(self.survey),
-                                codes=schema_catalog.AGENT_CODES)
-        self.assertEqual(frozenset({"DEM", "GEO"}), start.retry)
+        self.assertEqual("These finds run again now with no question. The yes at "
+                         "the start of the run covers them.", lines[lead + 4])
 
     def test_the_whole_run_runs_the_find_of_its_yes(self):
         # A whole run decides SUR and DEM and stops at the first GEO card,
@@ -358,21 +397,25 @@ class TheQuestionTests(RetryCase):
                               runner_factory=first.factory)
         self.assertEqual(section_run.REVIEW_PENDING, code, "\n".join(lines))
         self.assertEqual("find_failed", self.origin("subnatid1"))
+        # CHANGED (2026-10-27, from the comparison to the run): no answer to
+        # the retry, and no retry prompt (it asserted one prompt).
         script = rf.RunScript()
-        code, lines, prompts, _held = self.rerun(None, "yes", script=script)
+        code, lines, prompts, _held = self.rerun(None, script=script)
         text = "\n".join(lines)
         self.assertEqual(section_run.REVIEW_PENDING, code, text)
-        self.assertEqual(1, prompts.count(run_start.RETRY_PROMPT))
+        self.assertEqual(0, prompts.count(run_start.RETRY_PROMPT))
         self.assertIn(GEO_LINE, lines)
         self.assertEqual(["section_find_task", "section_fill_task"], script.kinds())
         self.assertEqual(["GEO"], script.sections("section_find_task"))
         self.assertEqual([None, None], [self.origin(name) for name in GEO])
 
     def test_ls_yes_runs_one_questionnaire_read(self):
+        # CHANGED (2026-10-27, from the comparison to the run): no answer to
+        # the retry; the answer "yes" is gone. The assertions stay.
         rf.approve_age(self)
         self.first_run("LS")
         script = rf.RunScript()
-        code, lines, _prompts, _held = self.rerun("LS", "yes", script=script)
+        code, lines, _prompts, _held = self.rerun("LS", script=script)
         text = "\n".join(lines)
         self.assertEqual(section_run.REVIEW_PENDING, code, text)
         # CHANGED (2026-10-20, find limit): the read of LS has 20 requests.

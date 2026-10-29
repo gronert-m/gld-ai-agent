@@ -202,7 +202,11 @@ class TheCardCutTests(unittest.TestCase):
         what = next(index for index, line in enumerate(lines)
                     if line.startswith("WHAT "))
         # WHAT holds only the variable line, and the rule of SOURCE follows.
-        self.assertEqual(layout.PLAIN_RULE, lines[what + 1])
+        # CHANGED (2026-10-26, screen layout): one blank line comes before
+        # the rule of each block. Owner, 2026-10-26: "I want the outputs in
+        # the screen to have some white space".
+        self.assertEqual("", lines[what + 1])
+        self.assertEqual(layout.PLAIN_RULE, lines[what + 2])
 
     def test_a_partial_and_an_unresolved_card_keep_their_line(self):
         self.assertEqual(["proposal: partial"],

@@ -17,15 +17,15 @@
   stage before starting another model attempt.
   [2mApproval is unavailable because there is no complete checked result.[0m
 
-  [1m[s][0m spawn agent [33m(billable)[0m   [1m[k][0m skip
+  [1m[s][0m spawn agent [33m(billable)[0m   [1m[k][0m skip   [1m[m][0m set to missing
 [36mlstatus ▶ [0ma
   [31m✗ A failed local attempt cannot be approved.[0m
 
-  [1m[s][0m spawn agent [33m(billable)[0m   [1m[k][0m skip
+  [1m[s][0m spawn agent [33m(billable)[0m   [1m[k][0m skip   [1m[m][0m set to missing
 [36mlstatus ▶ [0ms
 [36mWhat should the agent change? [0m
 
-  [1m[s][0m spawn agent [33m(billable)[0m   [1m[k][0m skip
+  [1m[s][0m spawn agent [33m(billable)[0m   [1m[k][0m skip   [1m[m][0m set to missing
 [36mlstatus ▶ [0ms
 [36mWhat should the agent change? [0mrevise the routing
   [33m⚑ Agent revision requested[0m

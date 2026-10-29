@@ -36,6 +36,7 @@ from unittest import mock
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
+import flag_helpers  # noqa: E402
 import readiness_chat  # noqa: E402
 import readiness_rule  # noqa: E402
 import survey_tools  # noqa: E402
@@ -54,13 +55,20 @@ NO_TOP = "No tool creates a new Data/Archive or Doc/Archive."
 
 
 def tree(root: Path) -> dict[str, bytes | None]:
-    """Every file and folder below ``root``, with the bytes of each file."""
+    """Every file and folder below ``root``, with the bytes of each file.
+
+    CHANGED (2026-10-27, check audit): the run logs of the metadata folder
+    are left out. The tools ask now where they refused, and a no is a
+    decision that the run log keeps, so a declined call writes a log entry
+    and changes nothing else."""
     found: dict[str, bytes | None] = {}
     for dirpath, dirnames, filenames in os.walk(root):
         here = Path(dirpath)
         for name in dirnames:
             found[(here / name).relative_to(root).as_posix()] = None
         for name in filenames:
+            if name.endswith(("_log.jsonl", "_log.md")):
+                continue
             path = here / name
             found[path.relative_to(root).as_posix()] = path.read_bytes()
     return found
@@ -102,13 +110,37 @@ class MasterNameCase(unittest.TestCase):
 
     def setUp(self) -> None:
         self.asked: list[str] = []
-        panel = mock.patch.object(survey_tools.ui, "confirm_panel")
+        # CHANGED (2026-10-27, check audit): the panels keep their lines,
+        # because the refusals of the archive rule are panel flags now.
+        self.lines: list[str] = []
+        panel = mock.patch.object(survey_tools.ui, "confirm_panel",
+                                  side_effect=lambda title, shown:
+                                  self.lines.extend(shown))
         panel.start()
         self.addCleanup(panel.stop)
 
     def yes(self, prompt: str) -> str:
         self.asked.append(prompt)
         return "yes"
+
+    def no(self, prompt: str) -> str:
+        self.asked.append(prompt)
+        return "no"
+
+    def assert_flagged(self, out: str, refusal: str, before: dict,
+                       base: Path) -> None:
+        """A call answered no: the decline, the flag of ``refusal`` in the
+        panel, one question, and no change. Added 2026-10-27 (check
+        audit): the tools refused these places before any question. The
+        owner's rule of 2026-10-01: flag a file operation, and do not
+        restrict it."""
+        self.assertEqual(flag_helpers.DECLINED, out)
+        self.assertIn(flag_helpers.flag_of(refusal), self.lines)
+        self.assertIn(flag_helpers.SURE, self.lines)
+        self.assertEqual(1, len(self.asked))
+        self.assertEqual(before, tree(base))
+        self.asked.clear()
+        self.lines.clear()
 
     def survey(self, master: str, parent: str = "") -> dict[str, Path]:
         """A survey folder that holds ``master`` and its harmonized folder.
@@ -263,15 +295,18 @@ class TestConvertDocumentInAnyMaster(MasterNameCase):
                         b"an invented broken workbook")
                     before = tree(folders["base"])
                     self.asked.clear()
+                    self.lines.clear()
+                    # CHANGED (2026-10-27, check audit): a flag in the
+                    # panel, and a no changes nothing (assert_flagged).
                     with stubbed_converter():
                         out = tools.convert_document(
-                            f"{prefix}Data/survey.xls", confirm=self.yes)
-                    self.assertEqual(
+                            f"{prefix}Data/survey.xls", confirm=self.no)
+                    self.assert_flagged(
+                        out,
                         f"refusing: the original {prefix}Data/survey.xls "
                         f"would land in the new folder {prefix}Data/Archive. "
-                        f"{RULE} {NO_TOP} Nothing changed.", out)
-                    self.assertEqual([], self.asked)
-                    self.assertEqual(before, tree(folders["base"]))
+                        f"{RULE} {NO_TOP} Nothing changed.", before,
+                        folders["base"])
                     self.assertEqual([], top_archives(folders["base"]))
 
     def test_the_other_folders_keep_their_archives(self) -> None:
@@ -334,13 +369,19 @@ class TestCreateFolderInAnyMaster(MasterNameCase):
                                       inner=inner):
                         before = tree(folders["base"])
                         self.asked.clear()
+                        self.lines.clear()
+                        # CHANGED (2026-10-27, check audit): a flag in the
+                        # panel, and a no changes nothing.
                         out = tools.create_folder(f"{prefix}{inner}",
-                                                  confirm=self.yes)
-                        self.assertTrue(out.startswith(
-                            f"refusing: the folder {prefix}{inner} "), out)
-                        self.assertIn(f"{RULE} {NO_TOP} Nothing changed.",
-                                      out)
-                        self.assertEqual([], self.asked)
+                                                  confirm=self.no)
+                        self.assertEqual(flag_helpers.DECLINED, out)
+                        self.assertTrue(any(
+                            line.startswith(f"The folder {prefix}{inner} ")
+                            and line.endswith(
+                                f"{RULE} "
+                                f"{survey_tools.NEW_TOP_ARCHIVE_FLAG}")
+                            for line in self.lines), self.lines)
+                        self.assertEqual(1, len(self.asked))
                         self.assertEqual(before, tree(folders["base"]))
 
     def test_the_harmonized_folder_takes_only_the_doc_archives(self) -> None:
@@ -356,13 +397,19 @@ class TestCreateFolderInAnyMaster(MasterNameCase):
                     self.assertTrue(out.startswith("created:"), out)
             for inner in ("Data/Original/Archive", "Data/Stata/Archive"):
                 with self.subTest(master=master, inner=inner):
+                    # CHANGED (2026-10-27, check audit): a flag in the
+                    # panel, and a no changes nothing.
+                    self.asked.clear()
+                    self.lines.clear()
+                    before = tree(folders["base"])
                     out = tools.create_folder(f"{harmonized}/{inner}",
-                                              confirm=self.yes)
-                    self.assertEqual(
+                                              confirm=self.no)
+                    self.assert_flagged(
+                        out,
                         f"refusing: {inner} belongs in the master folder "
                         "only, because the harmonized folder's Data holds "
                         "outputs, not deliveries. The convention place is "
-                        f"{master}/{inner}.", out)
+                        f"{master}/{inner}.", before, folders["base"])
                     self.assertFalse((folders["harmonized"] / inner).exists())
 
     def test_a_folder_the_contract_does_not_name_is_still_refused(self) -> None:
@@ -373,10 +420,16 @@ class TestCreateFolderInAnyMaster(MasterNameCase):
                               "Data/Stata/2022/Archive"):
                     with self.subTest(master=master, rooted=rooted,
                                       inner=inner):
+                        # CHANGED (2026-10-27, check audit): the folder was
+                        # refused. It is a flag in the panel now, and a no
+                        # changes nothing.
                         before = tree(folders["base"])
+                        self.asked.clear()
+                        self.lines.clear()
                         out = tools.create_folder(f"{prefix}{inner}",
-                                                  confirm=self.yes)
-                        self.assertTrue(out.startswith("refusing:"), out)
+                                                  confirm=self.no)
+                        self.assertEqual(flag_helpers.DECLINED, out)
+                        self.assertIn(flag_helpers.SURE, self.lines)
                         self.assertEqual(before, tree(folders["base"]))
 
 
@@ -467,15 +520,18 @@ class TestASurveyBelowAFolderNamedLikeASurveyFolder(MasterNameCase):
                         b"an invented broken workbook")
                     before = tree(folders["base"])
                     self.asked.clear()
+                    self.lines.clear()
+                    # CHANGED (2026-10-27, check audit): a flag in the
+                    # panel, and a no changes nothing (assert_flagged).
                     with stubbed_converter():
                         out = tools.convert_document(
-                            f"{prefix}Data/stray.xls", confirm=self.yes)
-                    self.assertEqual(
+                            f"{prefix}Data/stray.xls", confirm=self.no)
+                    self.assert_flagged(
+                        out,
                         f"refusing: the original {prefix}Data/stray.xls "
                         f"would land in the new folder {prefix}Data/Archive. "
-                        f"{RULE} {NO_TOP} Nothing changed.", out)
-                    self.assertEqual([], self.asked)
-                    self.assertEqual(before, tree(folders["base"]))
+                        f"{RULE} {NO_TOP} Nothing changed.", before,
+                        folders["base"])
                     self.assertEqual([], top_archives(folders["base"]))
 
     def test_the_other_folders_keep_their_archives(self) -> None:
@@ -518,15 +574,18 @@ class TestASurveyBelowAFolderNamedLikeASurveyFolder(MasterNameCase):
                         b"an invented broken workbook")
                     before = tree(folders["base"])
                     self.asked.clear()
+                    self.lines.clear()
+                    # CHANGED (2026-10-27, check audit): a flag in the
+                    # panel, and a no changes nothing (assert_flagged).
                     with stubbed_converter():
                         out = tools.convert_document(
-                            f"{prefix}Data/stray.xls", confirm=self.yes)
-                    self.assertEqual(
+                            f"{prefix}Data/stray.xls", confirm=self.no)
+                    self.assert_flagged(
+                        out,
                         f"refusing: the original {prefix}Data/stray.xls "
                         f"would land in the new folder {prefix}Data/Archive. "
-                        f"{RULE} {NO_TOP} Nothing changed.", out)
-                    self.assertEqual([], self.asked)
-                    self.assertEqual(before, tree(folders["base"]))
+                        f"{RULE} {NO_TOP} Nothing changed.", before,
+                        folders["base"])
                     self.assertFalse((root / level / "Technical").exists())
                 self.assertEqual([], top_archives(folders["base"]))
 
@@ -539,13 +598,19 @@ class TestASurveyBelowAFolderNamedLikeASurveyFolder(MasterNameCase):
                                       inner=inner):
                         before = tree(folders["base"])
                         self.asked.clear()
+                        self.lines.clear()
+                        # CHANGED (2026-10-27, check audit): a flag in the
+                        # panel, and a no changes nothing.
                         out = tools.create_folder(f"{prefix}{inner}",
-                                                  confirm=self.yes)
-                        self.assertTrue(out.startswith(
-                            f"refusing: the folder {prefix}{inner} "), out)
-                        self.assertIn(f"{RULE} {NO_TOP} Nothing changed.",
-                                      out)
-                        self.assertEqual([], self.asked)
+                                                  confirm=self.no)
+                        self.assertEqual(flag_helpers.DECLINED, out)
+                        self.assertTrue(any(
+                            line.startswith(f"The folder {prefix}{inner} ")
+                            and line.endswith(
+                                f"{RULE} "
+                                f"{survey_tools.NEW_TOP_ARCHIVE_FLAG}")
+                            for line in self.lines), self.lines)
+                        self.assertEqual(1, len(self.asked))
                         self.assertEqual(before, tree(folders["base"]))
 
     def test_create_folder_makes_the_four_archives(self) -> None:
@@ -761,15 +826,18 @@ class TestAMasterBelowAFolderNamedArchive(MasterNameCase):
                             b"an invented broken workbook")
                         before = tree(base)
                         self.asked.clear()
+                        self.lines.clear()
+                        # CHANGED (2026-10-27, check audit): a flag in the
+                        # panel, and a no changes nothing (assert_flagged).
                         with stubbed_converter():
                             out = tools.convert_document(shown,
-                                                         confirm=self.yes)
-                        self.assertEqual(
+                                                         confirm=self.no)
+                        self.assert_flagged(
+                            out,
                             f"refusing: the original {shown} would land in "
                             f"the new folder {prefix}{folder.name}/Data/"
-                            f"Archive. {RULE} {NO_TOP} Nothing changed.", out)
-                        self.assertEqual([], self.asked)
-                        self.assertEqual(before, tree(base))
+                            f"Archive. {RULE} {NO_TOP} Nothing changed.",
+                            before, base)
                         self.assertFalse((folder / "Data" / "Archive")
                                          .exists())
 
@@ -816,14 +884,21 @@ class TestAMasterBelowAFolderNamedArchive(MasterNameCase):
                     source.parent.mkdir()
                     source.write_bytes(b"an invented broken workbook")
                     before = tree(base)
+                    self.asked.clear()
+                    self.lines.clear()
+                    # CHANGED (2026-10-27, check audit): the misplaced
+                    # archive is a flag in the panel now, and a no changes
+                    # nothing.
                     with stubbed_converter():
                         out = tools.convert_document(
                             f"{prefix}{master}/Data/Stata/2022/s.xls",
-                            confirm=self.yes)
-                    self.assertTrue(out.startswith(
-                        f"refusing: the original {prefix}{master}/Data/Stata/"
+                            confirm=self.no)
+                    self.assertEqual(flag_helpers.DECLINED, out)
+                    self.assertTrue(any(line.startswith(
+                        f"The original {prefix}{master}/Data/Stata/"
                         f"2022/s.xls would land in {prefix}{master}/Data/"
-                        "Stata/2022/Archive. "), out)
+                        "Stata/2022/Archive. ") for line in self.lines),
+                        self.lines)
                     self.assertEqual(before, tree(base))
 
     def test_create_folder_refuses_a_new_top_archive(self) -> None:
@@ -840,14 +915,16 @@ class TestAMasterBelowAFolderNamedArchive(MasterNameCase):
                                           path=shown):
                             before = tree(base)
                             self.asked.clear()
+                            self.lines.clear()
+                            # CHANGED (2026-10-27, check audit): a flag in
+                            # the panel, and a no changes nothing.
                             out = tools.create_folder(shown,
-                                                      confirm=self.yes)
-                            self.assertEqual(
+                                                      confirm=self.no)
+                            self.assert_flagged(
+                                out,
                                 f"refusing: the folder {shown} is a new "
                                 f"archive at the top of {top}. {RULE} "
-                                f"{NO_TOP} Nothing changed.", out)
-                            self.assertEqual([], self.asked)
-                            self.assertEqual(before, tree(base))
+                                f"{NO_TOP} Nothing changed.", before, base)
 
     def test_the_pack_dispatch_refuses_a_new_top_archive(self) -> None:
         """convert_nesstar_to_dta makes its output_directory after a yes.
@@ -968,28 +1045,37 @@ class TestAMasterBelowAFolderNamedArchive(MasterNameCase):
             tools = SurveyTools(root, metadata_dir=folders["meta"],
                                 docs_dir=folders["docs"])
             prefix = f"Work/data/archive/GEO_2024_LFS/{master}/"
+            # CHANGED (2026-10-27, check audit): the two places were
+            # refused. They are flags in the panel now, and a no changes
+            # nothing (assert_flagged).
             with self.subTest(master=master, rel="Data/x.xls"):
                 (raw / "Data" / "x.xls").write_bytes(b"an invented workbook")
                 before = tree(folders["base"])
+                self.asked.clear()
+                self.lines.clear()
                 with stubbed_converter():
                     out = tools.convert_document(f"{prefix}Data/x.xls",
-                                                 confirm=self.yes)
-                self.assertEqual(
+                                                 confirm=self.no)
+                self.assert_flagged(
+                    out,
                     f"refusing: the original {prefix}Data/x.xls would land "
                     f"in the new folder {prefix}Data/Archive. {RULE} "
-                    f"{NO_TOP} Nothing changed.", out)
-                self.assertEqual(before, tree(folders["base"]))
+                    f"{NO_TOP} Nothing changed.", before, folders["base"])
             with self.subTest(master=master, rel="Data/Stata/2022/s.xls"):
                 source = raw / "Data" / "Stata" / "2022" / "s.xls"
                 source.parent.mkdir()
                 source.write_bytes(b"an invented workbook")
                 before = tree(folders["base"])
+                self.asked.clear()
+                self.lines.clear()
                 with stubbed_converter():
                     out = tools.convert_document(
-                        f"{prefix}Data/Stata/2022/s.xls", confirm=self.yes)
-                self.assertTrue(out.startswith(
-                    f"refusing: the original {prefix}Data/Stata/2022/s.xls "
-                    f"would land in {prefix}Data/Stata/2022/Archive. "), out)
+                        f"{prefix}Data/Stata/2022/s.xls", confirm=self.no)
+                self.assertEqual(flag_helpers.DECLINED, out)
+                self.assertTrue(any(line.startswith(
+                    f"The original {prefix}Data/Stata/2022/s.xls "
+                    f"would land in {prefix}Data/Stata/2022/Archive. ")
+                    for line in self.lines), self.lines)
                 self.assertEqual(before, tree(folders["base"]))
             with self.subTest(master=master, step="misplaced above a copy"):
                 held = (raw / "Data" / "Original" / "2022" / "archive"

@@ -511,7 +511,9 @@ class EducationAgeStataTests(unittest.TestCase):
     """The rendered blocks with the correction lines of the rendered do-file
     give the Python values in Stata, for a number and a text."""
 
-    def text(self, *, wrong=False):
+    def text(self, *, wrong=False, passed=True):
+        """CHANGED (2026-10-28, readable code): ``passed`` False leaves out
+        the last display line, so two forms can share one do-file."""
         import test_construction_stata_parity as parity  # noqa: PLC0415
         from test_geo_stata_parity import assertion_lines  # noqa: PLC0415
         from test_template_adapter import render, render_batch  # noqa: PLC0415
@@ -551,27 +553,39 @@ class EducationAgeStataTests(unittest.TestCase):
                   "gen byte educat5 = .", "gen byte educat4 = .",
                   "gen educat_isced = .", *dofile[start:end].splitlines(),
                   *assertion_lines("educat7", educat7),
-                  *assertion_lines("educat_orig", original),
-                  f'display "{parity.PASSED}"']
+                  *assertion_lines("educat_orig", original)]
+        if passed:
+            lines.append(f'display "{parity.PASSED}"')
         return "\n".join(lines) + "\n", educat7, original
+
+    # CHANGED (2026-10-28, readable code): the do-file runs the plain form
+    # of the blocks and then the compiled form (_plain_lines patched to
+    # None). The other direction runs each form alone.
 
     def test_python_and_stata_agree(self):
         import test_construction_stata_parity as parity  # noqa: PLC0415
+        from test_template_adapter import form_texts  # noqa: PLC0415
 
-        text, educat7, original = self.text()
+        _text, educat7, original = self.text()
         self.assertEqual([None, 1, 1, 1], educat7)
         self.assertEqual([None, "P2", "S1", "U1"], original)
+        forms = form_texts(lambda: self.text(passed=False)[0])
+        self.assertEqual(2, len(forms))
+        text = "".join(part for _form, part in forms) + f'display "{parity.PASSED}"\n'
         output = parity.run_stata(text)
         self.assertIn(f"\n{parity.PASSED}\n", output, output[-6000:])
 
     def test_a_python_result_without_the_rule_fails_in_stata(self):
         import test_construction_stata_parity as parity  # noqa: PLC0415
+        from test_template_adapter import form_texts  # noqa: PLC0415
 
-        text, educat7, _original = self.text(wrong=True)
+        _text, educat7, _original = self.text(wrong=True)
         self.assertEqual([1, 1, 1, 1], educat7)
-        output = parity.run_stata(text)
-        self.assertNotIn(f"\n{parity.PASSED}\n", output)
-        self.assertIn("assertion is false", output)
+        for form, text in form_texts(lambda: self.text(wrong=True)[0]):
+            with self.subTest(form=form):
+                output = parity.run_stata(text)
+                self.assertNotIn(f"\n{parity.PASSED}\n", output)
+                self.assertIn("assertion is false", output)
 
 
 if __name__ == "__main__":

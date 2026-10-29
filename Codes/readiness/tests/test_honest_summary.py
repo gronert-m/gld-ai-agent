@@ -167,13 +167,16 @@ class TestDocPendingItems(unittest.TestCase):
             True, [], screen, NO_ACTIONS, {})
         self.assertEqual(items, [])
 
+    # CHANGED (2026-10-27, check audit): the item said that the waiver is
+    # void. The waiver of a changed file still counts now, and the item is
+    # its flag. The owner's rule of 2026-10-17: a record follows its file.
     def test_a_void_waiver_is_listed_with_its_old_reason(self):
         items = run_readiness.doc_pending_items(
             True, [], proceed_screen(), NO_ACTIONS,
             {"scan.pdf": "the scan is legible enough"})
-        self.assertEqual(items, ["the waiver for scan.pdf is void, the file "
-                                 "changed; it said: the scan is legible "
-                                 "enough"])
+        self.assertEqual(items, ["scan.pdf changed after your waiver, and "
+                                 "the waiver still counts; it said: the scan "
+                                 "is legible enough"])
 
     def test_a_failed_filing_is_listed_from_the_board(self):
         board = [("FAIL", "doc-review",
@@ -336,6 +339,46 @@ class TestVoidedWaiverNames(unittest.TestCase):
         (self.meta / "waivers.json").write_text("{broken", encoding="utf-8")
         self.assertEqual(
             run_readiness.voided_waiver_names(self.meta, self.doc_dir), {})
+
+    # Added 2026-10-27 (check audit): the board reads a waiver on a file
+    # that the intake took from Doc/Technical, the same as the doc check.
+    def test_a_waiver_in_technical_counts_on_the_board(self):
+        technical = self.doc_dir / "Technical"
+        technical.mkdir()
+        (technical / "raw scan.pdf").write_bytes(b"old bytes")
+        import hashlib
+        digest = hashlib.sha256(b"old bytes").hexdigest()
+        path = self.meta / "waivers.json"
+        path.write_text(json.dumps({"waivers": [
+            {"target": "Doc/Technical/raw scan.pdf", "sha256": digest,
+             "reason": "legible enough"}]}), encoding="utf-8")
+        self.assertEqual({"raw scan.pdf"}, run_readiness.active_waiver_names(
+            self.meta, self.doc_dir))
+        self.assertEqual({}, run_readiness.voided_waiver_names(
+            self.meta, self.doc_dir))
+        (technical / "raw scan.pdf").write_bytes(b"new bytes")
+        # CHANGED (2026-10-27, check audit): the changed file lost its
+        # waiver (set()). The waiver stays active now, and the file is
+        # named as changed. The owner's rule of 2026-10-17: a record
+        # follows its file, with a flag.
+        self.assertEqual({"raw scan.pdf"}, run_readiness.active_waiver_names(
+            self.meta, self.doc_dir))
+        self.assertEqual({"raw scan.pdf": "legible enough"},
+                         run_readiness.voided_waiver_names(
+                             self.meta, self.doc_dir))
+
+    def test_a_waiver_on_an_archived_document_does_not_count(self):
+        archive = self.doc_dir / "Technical" / "Archive"
+        archive.mkdir(parents=True)
+        (archive / "old.pdf").write_bytes(b"bytes")
+        import hashlib
+        path = self.meta / "waivers.json"
+        path.write_text(json.dumps({"waivers": [
+            {"target": "Doc/Technical/Archive/old.pdf",
+             "sha256": hashlib.sha256(b"bytes").hexdigest(),
+             "reason": "set aside"}]}), encoding="utf-8")
+        self.assertEqual(set(), run_readiness.active_waiver_names(
+            self.meta, self.doc_dir))
 
 
 class TestTheGateInputsAreUntouched(unittest.TestCase):

@@ -479,7 +479,9 @@ class ShapeLimitTests(unittest.TestCase):
     def test_the_schema_refuses_a_form_outside_the_limits(self):
         refused = {
             "subtract of 3": {"subtract": [col("x"), col("y"), num(1)]},
-            "add of 9": {"add": [col(f"x{index}") for index in range(9)]},
+            # CHANGED (2026-10-27, check audit): "add of 9" left this list,
+            # because add has no cap of 8 terms now
+            # (test_the_code_rules_accept_9_terms_7_levels_and_25_nodes).
             "divide of 3": {"divide": [col("x"), col("y"), num(2)]},
             "minimum of 1": {"minimum": [col("x")]},
             "number of 1e16": {"multiply": [col("x"), num(1e16)]},
@@ -500,16 +502,230 @@ class ShapeLimitTests(unittest.TestCase):
                 with self.assertRaises(ValidationError):
                     catalog.validate_proposal(arithmetic_proposal("whours", formula))
 
-    def test_the_code_rules_refuse_7_levels_and_25_nodes(self):
+    # CHANGED (2026-10-27, check audit): the caps of 6 levels, 24 nodes and 8
+    # terms are gone. The test test_the_code_rules_refuse_7_levels_and_25_nodes
+    # asserted the refusals "deeper than 6 levels" and "more than 24 nodes".
+    # Owner, 2026-10-26: "Stop being so anal."
+    def test_the_code_rules_accept_9_terms_7_levels_and_25_nodes(self):
         self.assertEqual(7, self.depth(chain(6)))
         self.assertEqual(25, node_count(many(25)))
-        for formula, message in ((chain(6), "deeper than 6 levels"),
-                                 (many(25), "more than 24 nodes")):
+        nine = {"add": [col(f"x{index}") for index in range(9)]}
+        for name, formula in (("7 levels", chain(6)), ("25 nodes", many(25)),
+                              ("9 terms", nine), ("40 terms", {"multiply": [
+                                  col(f"x{index}") for index in range(40)]})):
+            with self.subTest(name=name):
+                result = catalog.validate_proposal(arithmetic_proposal("whours", formula))
+                self.assertTrue(result["references_valid"])
+        self.assertNotIn("deep", catalog.FORMULA_PROBLEMS)
+        self.assertNotIn("nodes", catalog.FORMULA_PROBLEMS)
+
+    def test_the_number_bound_and_the_zero_rules_stay(self):
+        # Added (2026-10-27, check audit): the guards next to the caps hold.
+        with self.assertRaises(ValidationError):
+            catalog.validate_proposal(arithmetic_proposal(
+                "whours", {"add": [col("x"), num(1e16)]}))
+        for formula, message in (
+                ({"multiply": [col("x"), num(0)]}, "has the number 0 as a term"),
+                ({"divide": [col("x"), num(0)]}, "has the number 0 as its divisor")):
             with self.subTest(message=message):
-                with self.assertRaisesRegex(catalog.ProposalReferenceError, message) as found:
+                with self.assertRaisesRegex(catalog.ProposalReferenceError, message):
                     catalog.validate_proposal(arithmetic_proposal("whours", formula))
-                self.assertTrue(all(item.startswith("/construction/formula")
-                                    for item in found.exception.locations))
+
+
+class _LineCompiler:
+    """The three parts of the template compiler that the arithmetic line
+    uses, for a test of the line alone."""
+
+    def __init__(self, sources):
+        self.sources = sources
+
+    def source_kind(self, _name):
+        return "numeric"
+
+    def validate_literal(self, _name, _code):
+        return None
+
+
+# The tokens of a Stata expression of the render, for the cost of Stata.
+_TOKEN = re.compile(r"(?P<function>[A-Za-z_]\w*)\(|(?P<name>[A-Za-z_]\w*)"
+                    r"|(?P<number>\d+(?:\.\d*)?(?:[eE][-+]?\d+)?)|(?P<missing>\.)"
+                    r"|(?P<operator>>=|!=|==|[-+*/|&!])|(?P<other>[(), ])")
+
+
+def text_size(text):
+    """(cost, distinct numbers) of one Stata expression, from its text, by
+    the costs that Stata 19 MP showed (schema_catalog.STATA_EXPRESSION_COST).
+    A second count from the text, so a change of the render that the size
+    of schema_catalog does not follow fails the test."""
+    cost, numbers, at = 0, set(), 0
+    while at < len(text):
+        match = _TOKEN.match(text, at)
+        if match is None:
+            raise AssertionError(f"An unknown token at {text[at:at + 20]!r}")
+        at = match.end()
+        group = match.lastgroup
+        if group == "function":
+            cost += {"floor": 1, "missing": 3}.get(match.group("function"), 2)
+        elif group in ("name", "number", "missing"):
+            cost += 2
+            if group == "number":
+                numbers.add(float(match.group("number")))
+            if group == "missing":
+                numbers.add(".")
+        elif group == "operator":
+            cost += 1
+    return cost, len(numbers)
+
+
+def nested_minimum(levels):
+    """A minimum in a maximum in a minimum ..., ``levels`` deep, of two
+    invented columns."""
+    node = col("x")
+    for level in range(levels):
+        node = {("minimum" if level % 2 else "maximum"): [node, col("y")]}
+    return node
+
+
+class StataBoundTests(unittest.TestCase):
+    """CHANGED (2026-10-27, check audit): the bounds of Stata on the line of
+    one formula take the place of the invented caps of terms, levels and
+    nodes. A check found that the caps also kept a nested minimum inside
+    what Stata runs, so the bound stays as Stata itself sets it. The
+    numbers come from tests on Stata 19.0 MP: an add of 800 columns runs,
+    and an add of 801 columns gets r(130)."""
+
+    SOURCES = {name: {"kind": "raw_answer"} for name in ("x", "y", "z")}
+
+    def problem(self, formula, sources=None):
+        return catalog.formula_problem(formula, sources or self.SOURCES)
+
+    def test_a_formula_in_the_bounds_passes(self):
+        passing = {
+            "9 terms": {"add": [col(f"x{index}") for index in range(9)]},
+            "40 terms": {"multiply": [col(f"x{index}") for index in range(40)]},
+            "7 levels": chain(6),
+            "40 levels of add": chain(40),
+            "6 levels of minimum and maximum": nested_minimum(6),
+            "an add of 800 columns": {"add": [col("x")] * 800},
+            "a minimum of 250 terms": {"minimum": [col("x")] * 250},
+            "300 distinct numbers": {"add": [col("x")] + [num(n + 1) for n in range(300)]},
+        }
+        for name, formula in passing.items():
+            with self.subTest(name=name):
+                result = catalog.validate_proposal(arithmetic_proposal("whours", formula))
+                self.assertTrue(result["references_valid"])
+        for count, cost in ((800, 2399), (801, 2402)):
+            with self.subTest(columns=count):
+                self.assertEqual(cost, catalog.formula_stata_size(
+                    {"add": [col("x")] * count}, self.SOURCES)["cost"])
+
+    def test_a_formula_over_the_bounds_is_refused_with_its_place(self):
+        size = catalog.FORMULA_PROBLEMS["stata_size"]
+        refused = {
+            "7 levels of minimum and maximum": (nested_minimum(7), size, "/construction/formula"),
+            "14 levels of minimum and maximum": (nested_minimum(14), size,
+                                                 "/construction/formula"),
+            "45 levels of minimum and maximum": (nested_minimum(45), size,
+                                                 "/construction/formula"),
+            "an add of 801 columns": ({"add": [col("x")] * 801}, size, "/construction/formula"),
+            "a minimum of 251 terms": ({"add": [col("y"), {"minimum": [col("x")] * 251}]},
+                                       catalog.FORMULA_PROBLEMS["stata_terms"],
+                                       "/construction/formula/add/1"),
+            "301 distinct numbers": ({"add": [col("x")] + [num(n + 1) for n in range(301)]},
+                                     catalog.FORMULA_PROBLEMS["stata_numbers"],
+                                     "/construction/formula"),
+        }
+        for name, (formula, message, place) in refused.items():
+            with self.subTest(name=name):
+                with self.assertRaises(catalog.ProposalReferenceError) as found:
+                    catalog.validate_proposal(arithmetic_proposal("whours", formula))
+                self.assertIn(message, str(found.exception))
+                self.assertIn(place, found.exception.locations)
+        with self.assertRaises(catalog.ProposalReferenceError) as found:
+            catalog.validate_proposal(arithmetic_proposal("whours", nested_minimum(7)))
+        self.assertIn("Stata writes each term of a minimum or a maximum two times",
+                      str(found.exception))
+
+    def test_the_render_refuses_a_deep_minimum_before_it_builds_the_text(self):
+        # The old caps refused this formula at level 7. With no bound, the
+        # render wrote one line of 737,347 characters at 14 levels.
+        for levels, refused in ((6, False), (14, True)):
+            with self.subTest(levels=levels):
+                proposal = arithmetic_proposal("whours", nested_minimum(levels))
+                if refused:
+                    with self.assertRaisesRegex((adapter.UnsupportedConstruction,
+                                                 catalog.ProposalReferenceError),
+                                                "too large for one Stata expression"):
+                        render(proposal, column_types=COLUMNS, available_columns=set(COLUMNS))
+                else:
+                    text = render(proposal, column_types=COLUMNS,
+                                  available_columns=set(COLUMNS))
+                    self.assertLess(max(len(line) for line in text.splitlines()), 4000)
+        with self.assertRaisesRegex(constructions.OperationError, "too large"):
+            constructions._arithmetic_lines(_LineCompiler(self.SOURCES), nested_minimum(30),
+                                            "whours", "_gld_scope == 1")
+
+    def test_the_if_condition_has_its_own_bound(self):
+        # 171 columns of the rule blank give an if condition of cost 2399,
+        # and 172 columns give 2413. The expression stays small.
+        for count, refused in ((171, False), (172, True)):
+            with self.subTest(columns=count):
+                proposal = arithmetic_proposal(
+                    "whours", {"add": [col(f"c{index}") for index in range(count)]})
+                if refused:
+                    with self.assertRaises(catalog.ProposalReferenceError) as found:
+                        catalog.validate_proposal(proposal)
+                    self.assertIn(catalog.FORMULA_PROBLEMS["stata_guard"], str(found.exception))
+                    self.assertIn("/sources", found.exception.locations)
+                else:
+                    self.assertTrue(catalog.validate_proposal(proposal)["references_valid"])
+        # The scope test (s == 1) holds the number 1, so 299 more codes fit.
+        for count, refused in ((299, False), (300, True)):
+            with self.subTest(codes=count):
+                sources = {"x": {"kind": "raw_answer",
+                                 "missing_codes": [5000 + n for n in range(count)]},
+                           "y": {"kind": "raw_answer"}}
+                found = self.problem({"add": [col("x"), col("y")]}, sources)
+                self.assertEqual(catalog.FORMULA_PROBLEMS["stata_guard"] if refused else None,
+                                 found and found[0])
+
+    def test_the_size_follows_the_text_of_the_render(self):
+        rng = random.Random(20261027)
+        names = {"b0": "blank", "b1": "blank", "z0": "zero", "z1": "zero"}
+        sources = {name: {"kind": "raw_answer",
+                          "missing_codes": [rng.choice([97, -99, 98.5, 1])]}
+                   for name in names}
+
+        def formula(depth):
+            if depth <= 0 or rng.random() < 0.25:
+                if rng.random() < 0.7:
+                    name = rng.choice(sorted(names))
+                    return col(name, "u", names[name])
+                return num(rng.choice([-5, -0.25, 0.5, 12, 1e-05, 1e15, -1e15, 123.456]))
+            kind = rng.choice(["add", "subtract", "multiply", "divide", "minimum",
+                               "maximum", "round", "floor"])
+            if kind == "round":
+                return {"round": formula(depth - 1), "to": rng.choice([0.25, 1, 5])}
+            if kind == "floor":
+                return {"floor": formula(depth - 1)}
+            count = 2 if kind in ("subtract", "divide") else rng.randint(2, 4)
+            return {kind: [formula(depth - 1) for _ in range(count)]}
+
+        checked = 0
+        while checked < 200:
+            tree = {"add": [formula(rng.randint(1, 4)), col("b0")]}
+            size = catalog.formula_stata_size(tree, sources)
+            if size["cost"] > catalog.STATA_EXPRESSION_COST:
+                continue
+            with self.subTest(formula=checked):
+                self.assertEqual((size["cost"], size["numbers"]),
+                                 text_size(constructions._stata_formula(tree)))
+                if catalog.formula_problem(tree, sources) is None:
+                    line = constructions._arithmetic_lines(
+                        _LineCompiler(sources), tree, "whours", "_gld_scope == 1")[0]
+                    self.assertEqual((size["guard_cost"], size["guard_numbers"]),
+                                     text_size(line.split(" if ", 1)[1]))
+            checked += 1
 
 
 class ReferenceTests(unittest.TestCase):
@@ -756,13 +972,22 @@ class TypeTests(unittest.TestCase):
             column_types={"h1": "numeric", "h2": "numeric"}).result.after["whours"])
 
     def test_the_block_keeps_the_template_line(self):
-        rendered = render(arithmetic_proposal("whours", HOURS),
-                          column_types={"h1": "numeric", "h2": "numeric"},
-                          available_columns={"h1", "h2"})
-        self.assertIn("replace whours = . if lstatus != 1", rendered)
+        # CHANGED (2026-10-28, readable code): the arithmetic operation gets
+        # the plain form now. The compiled line is read on render_compiled,
+        # with the same text. The plain line keeps the formula and the same
+        # terms, with no scope term. Before, both assertions read the render.
+        from test_template_adapter import render_compiled  # noqa: PLC0415
+        arguments = dict(column_types={"h1": "numeric", "h2": "numeric"},
+                         available_columns={"h1", "h2"})
+        compiled = render_compiled(arithmetic_proposal("whours", HOURS), **arguments)
+        rendered = render(arithmetic_proposal("whours", HOURS), **arguments)
+        for block in (compiled, rendered):
+            self.assertIn("replace whours = . if lstatus != 1", block)
+            self.assertNotIn("hours per day", block)
         self.assertIn("(h1 * h2) if (`gld_scope1' == 1) & !missing(h1) & !missing(h2) "
-                      "& (!missing(h1) | !missing(h2))", rendered)
-        self.assertNotIn("hours per day", rendered)
+                      "& (!missing(h1) | !missing(h2))", compiled)
+        self.assertIn("gen double whours = (h1 * h2) ///\n\t    if !missing(h1) & "
+                      "!missing(h2) & (!missing(h1) | !missing(h2))\n", rendered)
 
 
 class CheckerTests(unittest.TestCase):

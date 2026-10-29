@@ -582,20 +582,44 @@ class SchemaCatalogTests(unittest.TestCase):
                 proposal['domain']['source_selection']['higher_detail_reviews'].pop()
                 self.reject(proposal)
 
-    def test_classification_source_selection_is_complete_and_consistent(self):
+    # CHANGED (2026-10-27, check audit): the agreement refusals of the
+    # selection are gone (PC-13). The test was
+    # test_classification_source_selection_is_complete_and_consistent. Two
+    # self.reject(p) became accepts: a declared source with no candidate,
+    # and a declared detail of 3 digits that differs from the selected
+    # candidate. The reference refusals stay: a candidate source outside
+    # sources, a duplicate candidate id and an unknown selected candidate.
+    # The selection of a triangulation candidate is still refused, now by the
+    # rule of the most detailed supported candidate. Owner, 2026-10-26:
+    # "Stop being so anal."
+    def test_classification_source_selection_keeps_only_its_reference_rules(self):
         p=classification();p['sources'].append(source('broad_check'))
-        self.reject(p)
+        catalog.validate_proposal(p)
         p['domain']['source_selection']['candidates'].append({
             'id':'broad-check','source_id':'broad_check','role':'triangulation_only',
             'transformation':'as_documented','representation':'broad_category',
             'target_detail_digits':None,'assessment':'supported','evidence_refs':['e1'],
             'explanation':'A broad check does not compete with detailed coding.'})
         catalog.validate_proposal(p)
-        p['domain']['source_selection']['selected_candidate_id']='broad-check';self.reject(p)
-        p=classification();p['domain']['source_selection']['candidates'][0]['source_id']='other';self.reject(p)
+        p['domain']['source_selection']['selected_candidate_id']='broad-check'
+        with self.assertRaisesRegex(catalog.ProposalReferenceError,
+                                    'more detailed supported classification candidate'):
+            catalog.validate_proposal(p)
+        p=classification();p['domain']['source_selection']['candidates'][0]['source_id']='other'
+        with self.assertRaisesRegex(catalog.ProposalReferenceError,'Unknown source: other'):
+            catalog.validate_proposal(p)
         p=classification();p['domain']['source_selection']['candidates'].append(
-            copy.deepcopy(p['domain']['source_selection']['candidates'][0]));self.reject(p)
-        p=classification();p['domain']['accepted_detail_digits']=3;self.reject(p)
+            copy.deepcopy(p['domain']['source_selection']['candidates'][0]))
+        with self.assertRaisesRegex(catalog.ProposalReferenceError,'Duplicate id'):
+            catalog.validate_proposal(p)
+        p=classification();p['domain']['source_selection']['selected_candidate_id']='nothing'
+        with self.assertRaisesRegex(catalog.ProposalReferenceError,
+                                    'Unknown selected classification candidate'):
+            catalog.validate_proposal(p)
+        p=classification();p['domain']['accepted_detail_digits']=3
+        catalog.validate_proposal(p)
+        p=classification();p['domain']['inspection_request']['digit_levels']=[4]
+        catalog.validate_proposal(p)
 
     def test_original_industry_zero_is_not_silently_lost(self):
         # CHANGED (2026-09-30, B1 run loop): the owner deferred every
@@ -605,7 +629,14 @@ class SchemaCatalogTests(unittest.TestCase):
             with self.subTest(variable=variable):
                 p=industry_original(variable)
                 self.assertEqual([],catalog.validate_proposal(p)['flags'])
-                p['sources'][0]['missing_codes']=[0];self.reject(p)
+                # CHANGED (2026-10-27, check audit): the agreement refusals
+                # of the zero treatment are gone (PC-13). Two
+                # self.reject(p) of this test became accepts: a missing
+                # zero with the treatment preserve_as_observed_code, and a
+                # documented missing zero on a source with no missing zero.
+                # The checker counts a lost zero (original_industry_zero).
+                p['sources'][0]['missing_codes']=[0]
+                self.assertEqual([],catalog.validate_proposal(p)['flags'])
                 p['domain']['zero_handling']['treatment']='documented_missing_code'
                 # CHANGED (2026-10-20, no quote rule): the next two cases
                 # were self.reject(p). A documented missing zero with no
@@ -622,7 +653,7 @@ class SchemaCatalogTests(unittest.TestCase):
                 self.assertEqual([],catalog.validate_proposal(p)['flags'])
                 p=industry_original(variable,'documented_missing_code')
                 p['evidence'][0].update(kind='codebook',quote='Code 0 means not stated.')
-                self.reject(p)
+                self.assertEqual([],catalog.validate_proposal(p)['flags'])
                 p=industry_original(variable)
                 p['construction']={'strategy':'recode_or_standardize','source_id':'raw_value',
                     'mapping':[{'source_codes':[1],'target':'1','evidence_refs':['e1']}],
@@ -632,6 +663,7 @@ class SchemaCatalogTests(unittest.TestCase):
                 p['construction']['mapping'].append(
                     {'source_codes':[0],'target':'0000','evidence_refs':['e1']})
                 catalog.validate_proposal(p)
+                # The schema still refuses a blank target.
                 p['construction']['mapping'][-1]['target']='';self.reject(p)
                 p=industry_original(variable)
                 p['construction']={'strategy':'recode_or_standardize','source_id':'raw_value',

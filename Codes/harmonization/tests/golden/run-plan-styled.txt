@@ -11,10 +11,20 @@
        [2mGEO 2, EDU 5, labor status 3, main job 11,[0m
        [2mindustry 3 by model and 1 by code,[0m
        [2moccupation 3 by model and 1 by code, wage 2 variables[0m
-       [2meach agent: one questionnaire read and one fill; at most 300[0m
-       [2mrequests in all for harmonization sessions[0m
+       [2meach agent: one questionnaire read and one fill; after each[0m
+       [2mfill, code computes the draft results with no request[0m
+       [2mthe user lens reads the draft results and the ILOSTAT rows[0m
+       [2mas a user of the data would, in at most 2 requests[0m
+       [2mthen one second look works again on the variables of that[0m
+       [2mfill that the lens flags, that have no proposal or no value,[0m
+       [2mor whose ILOSTAT rate differs by more than its limit[0m
+       [2mthe second look has the fill limit of the agent and stops[0m
+       [2mafter 3 requests with no progress[0m
+       [2mat most 418 requests in all for harmonization sessions[0m
+       [2mthe agents run one after the other, with no stop; all cards[0m
+       [2mcome after the last agent[0m
   [36m4[0m  calculate and check              [2mfree, local Python[0m
-  [36m5[0m  show one card per variable       [2mfree[0m
+  [36m5[0m  show all cards at the end        [2mfree[0m
   [2m4 automatic variables, by code after their parent[0m
 
   [2mAfter the last GLD variable, the run automatically creates the draft do-file, checks it in Stata[0m

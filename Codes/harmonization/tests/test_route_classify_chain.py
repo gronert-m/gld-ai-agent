@@ -294,37 +294,42 @@ class ClassifyFillTests(FillCase):
         self.assertEqual("recode_or_standardize", proposal["construction"]["strategy"])
         self.assertEqual("accepted", self.replies()[0]["status"])
 
-    def test_a_route_for_a_one_question_variable_is_refused_and_repaired(self):
-        recode = geo.urban_recode()
-        result = self.fill(ONE, [
-            [geo.call("urban", urban_routes())],
-            [self.repair([
-                {"op": "replace", "path": "/construction",
-                 "value": recode["construction"]},
-                {"op": "replace", "path": "/sources", "value": recode["sources"]},
-                {"op": "replace", "path": "/evidence", "value": recode["evidence"]},
-                {"op": "replace", "path": "/questions", "value": []},
-                {"op": "replace", "path": "/bindings", "value": []}])]])
-        first, second = self.replies()
-        self.assertEqual("repair_required", first["status"])
-        self.assertIn("The find marked urban as one question, so routes are "
-                      "refused. Use a copy, a recode or a fixed value.",
-                      first["detail"])
-        self.assertIn("RouteRuleError", first["detail"])
-        self.assertEqual(["/construction/strategy"], first["locations"])
-        self.assertEqual("accepted", second["status"])
-        self.assertEqual("recode_or_standardize",
-                         result.accepted["urban"].proposal["construction"]["strategy"])
+    # CHANGED (2026-10-27, check audit): the test asserted that routes for a
+    # "one question" variable are refused with RouteRuleError and repaired
+    # into a recode. The audit made the rule a flag of the card (item PC-10,
+    # owner: "checks flag, never block"), so the test now asserts that the
+    # routes are accepted at once with one flag limitation. The test of a
+    # "several questions" variable asserts the other direction: no flag.
+    def test_a_route_for_a_one_question_variable_is_accepted_with_a_flag(self):
+        result = self.fill(ONE, [[geo.call("urban", urban_routes())]])
+        (first,) = self.replies()
+        self.assertEqual("accepted", first["status"])
+        proposal = result.accepted["urban"].proposal
+        self.assertEqual("multi_question_construction",
+                         proposal["construction"]["strategy"])
+        self.assertEqual([{"affected_refs": [], "issue": (
+            "The find marked urban as one question, but the proposal uses routes."),
+            "needed_evidence": catalog.FILL_FLAG_EVIDENCE}],
+            [item for item in proposal["limitations"]
+             if item["needed_evidence"] == catalog.FILL_FLAG_EVIDENCE])
 
     def test_no_classification_means_one_question(self):
-        self.fill(None, [[geo.call("urban", urban_routes())]])
-        self.assertEqual("repair_required", self.replies()[0]["status"])
+        result = self.fill(None, [[geo.call("urban", urban_routes())]])
+        self.assertEqual("accepted", self.replies()[0]["status"])
+        self.assertIn("The find marked urban as one question, but the proposal "
+                      "uses routes.", [item["issue"] for item in
+                                       result.accepted["urban"].proposal["limitations"]])
 
     def test_a_several_question_variable_gets_routes(self):
         result = self.fill(SEVERAL, [[geo.call("urban", urban_routes())]])
         self.assertEqual("accepted", self.replies()[0]["status"])
+        proposal = result.accepted["urban"].proposal
         self.assertEqual("multi_question_construction",
-                         result.accepted["urban"].proposal["construction"]["strategy"])
+                         proposal["construction"]["strategy"])
+        # No flag of the fill on a route that the find allows.
+        self.assertEqual([], [item for item in proposal["limitations"]
+                              if item["needed_evidence"]
+                              == catalog.FILL_FLAG_EVIDENCE])
 
     def test_the_person_can_change_the_classification(self):
         # In the [s] conversation the person's message is the basis.
@@ -484,18 +489,17 @@ class StepCountTests(unittest.TestCase):
         self.assertEqual("skip", step["status"])
         self.assertEqual([99.6, 0.2], [item["percent"] for item in step["answers"]])
         self.assertEqual((1000, 2), (step["outside_rows"], step["answered_anyway"]))
-        self.assertEqual([], route_chain.step_problems(
-            data_chain_proposal(), step_rows(1000, 996, 1000, 2)))
 
-    def test_a_step_above_two_percent_is_refused(self):
+    # CHANGED (2026-10-27, check audit): the test asserted the refusal
+    # "Data step 1 of route 4 is refused: ... above 2%" of step_problems. The
+    # audit removed the refusal (item PC-03, owner: "checks flag, never
+    # block"); the card flags the step (DataChainCardTests). The count and
+    # the limit of 2% stay, in both directions.
+    def test_a_step_above_two_percent_is_counted_above(self):
         rows = step_rows(100, 100, 100, 3)
         step = step_of(route_chain.step_counts(data_chain_proposal(), rows), 4, 1)
         self.assertEqual("above", step["status"])
-        problems = route_chain.step_problems(data_chain_proposal(), rows)
-        self.assertIn(("Data step 1 of route 4 is refused: 3 of 100 people outside "
-                       "its condition answered E3 (3.0%), above 2%. Mark the step "
-                       "no_skip with a reason, or change asked_if.",
-                       "/construction/routes/3/data_steps/0"), problems)
+        self.assertFalse(hasattr(route_chain, "step_problems"))
         # At the limit the step passes: 2 of 100 is 2%.
         self.assertEqual("skip", step_of(route_chain.step_counts(
             data_chain_proposal(), step_rows(100, 100, 100, 2)), 4, 1)["status"])
@@ -509,7 +513,6 @@ class StepCountTests(unittest.TestCase):
         rows = step_rows(100, 100, 100, 40)
         self.assertEqual("no_skip", step_of(route_chain.step_counts(
             proposal, rows), 4, 1)["status"])
-        self.assertEqual([], route_chain.step_problems(proposal, rows))
 
     def test_the_skip_pattern_counts_blank_and_missing_codes(self):
         counted = route_chain.skip_pattern(
@@ -521,15 +524,29 @@ class StepCountTests(unittest.TestCase):
 
 
 class StepShapeTests(unittest.TestCase):
-    def test_a_data_step_needs_asked_if_or_no_skip_and_bound_questions(self):
+    # CHANGED (2026-10-27, check audit): the test asserted the refusal "A
+    # data step needs asked_if or no_skip". The audit removed it and the
+    # refusal of a data step with no matched binding (item PC-03, owner:
+    # "checks flag, never block"): a data step changes no value. Both now
+    # pass, and the card flags the step. The refusals of an unknown question
+    # and of a data chain with no step stay, in both directions.
+    def test_a_data_step_with_no_rule_or_no_binding_passes(self):
         schema = output_schema("educat7")
         proposal = data_chain_proposal()
         catalog.validate_proposal(proposal, output_schema=schema)
         no_rule = copy.deepcopy(proposal)
         del no_rule["construction"]["routes"][1]["data_steps"][0]["asked_if"]
-        with self.assertRaisesRegex(catalog.ProposalReferenceError,
-                                    "asked_if or no_skip"):
-            catalog.validate_proposal(no_rule, output_schema=schema)
+        catalog.validate_proposal(no_rule, output_schema=schema)
+        # A step question whose binding is not matched: the question stays
+        # in the routes, so the binding rule of the data condition reports
+        # it, and the data step itself gets no refusal.
+        unbound = copy.deepcopy(proposal)
+        question = unbound["construction"]["routes"][1]["data_steps"][0]["question"]
+        for binding in unbound["bindings"]:
+            if binding["question_id"] == question:
+                binding["status"] = "uncertain"
+        found = catalog.validate_proposal(unbound, output_schema=schema)
+        self.assertIn(question, found["question_inputs_without_confirmed_bindings"])
         unknown = copy.deepcopy(proposal)
         unknown["construction"]["routes"][1]["data_steps"][0]["given"] = "E9"
         with self.assertRaisesRegex(catalog.ProposalReferenceError,
@@ -555,24 +572,20 @@ class StepShapeTests(unittest.TestCase):
 
 
 class DataStepFillTests(FillCase):
-    def test_a_step_above_two_percent_is_refused_and_no_skip_repairs_it(self):
+    # CHANGED (2026-10-27, check audit): the test asserted that a step above
+    # 2% is refused and that no_skip repairs it. The audit removed the
+    # refusal (item PC-03, owner: "checks flag, never block"), so the fill
+    # accepts the step at once and the card flags it (DataChainCardTests).
+    def test_a_step_above_two_percent_is_accepted_at_once(self):
         result = self.fill(SEVERAL, [
-            [geo.call("urban", urban_routes(data=True))],
-            [self.repair([
-                {"op": "add", "path": "/construction/routes/0/data_steps/0/no_skip",
-                 "value": True},
-                {"op": "add", "path": "/construction/routes/1/data_steps/0/no_skip",
-                 "value": True}])]],
+            [geo.call("urban", urban_routes(data=True))]],
             columns=geo_columns(region_three_answered=5))
-        first, second = self.replies()
-        self.assertEqual("repair_required", first["status"])
-        self.assertIn("Data step 1 of route 1 is refused: 5 of 20 people outside "
-                      "its condition answered U1 (25.0%), above 2%.",
-                      first["detail"])
-        self.assertEqual(["/construction/routes/0/data_steps/0",
-                          "/construction/routes/1/data_steps/0"], first["locations"])
-        self.assertEqual("accepted", second["status"])
+        (first,) = self.replies()
+        self.assertEqual("accepted", first["status"])
         self.assertIn("urban", result.accepted)
+        self.assertEqual([], [item for item in
+                              result.accepted["urban"].proposal["limitations"]
+                              if item["needed_evidence"] == catalog.FILL_FLAG_EVIDENCE])
 
     def test_a_clean_step_is_accepted(self):
         self.fill(SEVERAL, [[geo.call("urban", urban_routes(data=True))]],
@@ -637,8 +650,13 @@ class DataChainCardTests(routes_tests.RouteCase):
         text = "\n".join(self.card(root))
         # The card folds long lines; the checks read the words in one line.
         words = " ".join(text.split())
-        self.assertRegex(text, r"LOGIC         chain inferred from the data "
-                               r"\(no questionnaire\)\s+conclusion")
+        # CHANGED (2026-10-26, screen layout): the LOGIC layout of the
+        # approved mockup. The result (or the GLD value) comes first on the
+        # line of the route number, the condition is a bullet under it, and
+        # "then" takes the place of the arrow. The tables with the columns
+        # "conclusion" and "GLD map" are gone. The words do not change.
+        self.assertRegex(text, r"LOGIC      chain inferred from the data "
+                               r"\(no questionnaire\)\n")
         self.assertIn("steps of the chain", text)
         self.assertIn("E2 is asked if e1 = 1 (from the data; routes 2, 3, 5, 6)", text)
         self.assertIn("E3 is asked if e1 = 1 (from the data; routes 2, 3, 4, 5, 6, 7, 8)",
@@ -651,8 +669,11 @@ class DataChainCardTests(routes_tests.RouteCase):
         self.assertIn("reason: E3 is blank when E1 is not Yes.", text)
         self.assertIn("Check the chain before you approve: 2 steps come from the "
                       "data, not from a printed filter.", words)
-        # The data table and the GLD map stay as in the mockup.
-        self.assertRegex(text, r"2  e1 == 1 & e2 == 2 & e3 == 1\s+educat7 == 2")
+        # The data part stays.
+        # CHANGED (2026-10-26, screen layout): the data part has the layout
+        # of the LOGIC mockup: the GLD value first, then the condition as a
+        # bullet. It was the table row with the column "GLD map".
+        self.assertRegex(text, r"2   educat7 = 2\n +\* e1 == 1 & e2 == 2 & e3 == 1\n")
         self.assertIn("Ready for your decision", text)
 
     def test_the_stata_block_does_not_change_with_the_chain_source(self):
@@ -692,7 +713,12 @@ class DataChainCardTests(routes_tests.RouteCase):
         saved = json.loads((root / "result.json").read_text())
         self.assertNotIn("chain_steps", saved["diagnostics"])
         text = "\n".join(self.card(root))
-        self.assertRegex(text, r"LOGIC         questionnaire\s+conclusion")
+        # CHANGED (2026-10-26, screen layout): the LOGIC layout of the
+        # approved mockup. The result (or the GLD value) comes first on the
+        # line of the route number, the condition is a bullet under it, and
+        # "then" takes the place of the arrow. The tables with the columns
+        # "conclusion" and "GLD map" are gone. The words do not change.
+        self.assertRegex(text, r"LOGIC      questionnaire\n")
         self.assertNotIn("steps of the chain", text)
         self.assertNotIn("Check the chain", text)
         self.assertNotIn("from the data", text)
@@ -817,23 +843,32 @@ class DecisionOrderTests(unittest.TestCase):
         found = self.check()
         self.assertEqual(1, self.searches)
         self.assertEqual("data", found["source"])
-        self.assertEqual("Each route needs chain_source data and data_steps.",
+        # CHANGED (2026-10-28, stale texts): the rule was "Each route needs
+        # chain_source data and data_steps." A route without them gets a
+        # flag since the check audit, and the rule says so.
+        self.assertEqual("Give each route with a step chain_source data and its "
+                         "data_steps. A route without them gets a flag on the card.",
                          route_chain.runtime_facts(found)["rule"])
-        # The fill check refuses a printed chain and accepts the data chain.
+        # CHANGED (2026-10-27, check audit): the fill check flags a printed
+        # chain, and gives no flag for the data chain. It refused the printed
+        # chain (item PC-03, owner: "checks flag, never block"). The texts
+        # are the flag texts now, and the call has no columns.
         printed = routes_tests.mockup_proposal()
         problems = route_chain.route_problems(printed, kind="several questions",
-                                              chain=found, columns=None)
+                                              chain=found)
         self.assertEqual(7, len(problems))
-        self.assertEqual("/construction/routes/1/chain_source", problems[0][1])
+        self.assertEqual(("Route 2: the documents print no skip rule (no "
+                          "questionnaire, and the codebook check found none), but "
+                          "the chain of the route comes from the questionnaire.",
+                          "/construction/routes/1/chain_source"), problems[0])
         self.assertEqual([], route_chain.route_problems(
-            data_chain_proposal(), kind="several questions", chain=found,
-            columns=None))
-        # A data route whose step has no data step is refused too.
+            data_chain_proposal(), kind="several questions", chain=found))
+        # A data route whose step has no data step gets a flag too.
         partial = data_chain_proposal(printed_e2=True)
         problems = route_chain.route_problems(partial, kind="several questions",
-                                              chain=found, columns=None)
-        self.assertIn(("Route 2: the steps of E2 need a data step, because no "
-                       "document prints their filter.",
+                                              chain=found)
+        self.assertIn(("Route 2: no document prints the filter of E2, and the "
+                       "route has no data step for it.",
                        "/construction/routes/1/data_steps"), problems)
 
     def test_only_codebooks_need_no_read(self):
@@ -891,9 +926,12 @@ class DecisionOrderTests(unittest.TestCase):
                     runner_factory=geo.factory(runners, [[geo.call(
                         "urban", geo.urban_recode())]]))
             opening = json.loads(runners[0].texts[0])
+            # CHANGED (2026-10-28, stale texts): the rule was "Each route
+            # needs chain_source data and data_steps."
             self.assertEqual({"source": "data", "codebook": None, "reason": "none",
-                              "rule": "Each route needs chain_source data and "
-                                      "data_steps."},
+                              "rule": "Give each route with a step chain_source "
+                                      "data and its data_steps. A route without "
+                                      "them gets a flag on the card."},
                              opening["runtime"]["route_chain"])
         finally:
             case.doCleanups()

@@ -40,7 +40,7 @@ import section_session  # noqa: E402
 import test_file_reads as files  # noqa: E402
 import test_questionnaire_extract as extract_tests  # noqa: E402
 import test_section_session as session_tests  # noqa: E402
-from test_checker_layer import finding, proposal, result  # noqa: E402
+from test_checker_layer import proposal, result  # noqa: E402
 
 PROMPTS = HERE.parent / "prompts"
 # Invented words that must never reach an error location.
@@ -228,18 +228,27 @@ class SavedPartTests(LayoutCase):
         bad = copy.deepcopy(found)
         bad["layout_variables"][0]["sheet"] = "Record 9"
         runners: list = []
+        dims: list[str] = []
         saved = qx.find_or_load(
             self.root, build, section="GEO",
             runner_factory=geo.factory(runners, [[(qx.FIND_TOOL, bad)],
-                                                 [(qx.FIND_TOOL, found)]]))
-        self.assertEqual(found, saved)
-        # The live check reads the sheets of the listed workbook.
-        self.assertEqual("repair_required", runners[0].replies[0][0]["status"])
-        self.assertIn("/layout_variables/0/sheet (unknown sheet)",
-                      runners[0].replies[0][0]["locations"])
-        self.assertEqual("accepted", runners[0].replies[1][0]["status"])
-        self.assertEqual(found, qx.load_saved_find(self.root, build,
-                                                   section="GEO"))
+                                                 [(qx.FIND_TOOL, found)]]),
+            dim=dims.append)
+        # CHANGED (2026-10-27, check audit): the test asserted that the
+        # unknown sheet asks for a repair of the whole find, and that the
+        # second submission is saved. One bad item no longer refuses the
+        # whole find (item FD-01, owner: "checks flag, never block"): the
+        # live check still reads the sheets of the listed workbook, finds
+        # the unknown sheet and drops that layout entry, and the rest is
+        # accepted at once with one dim line.
+        kept = copy.deepcopy(found)
+        kept["layout_variables"] = kept["layout_variables"][1:]
+        self.assertEqual(kept, saved)
+        self.assertEqual([[{"status": "accepted"}]], runners[0].replies)
+        self.assertEqual(["The GEO find gave 1 item that the check cannot use, so the "
+                          "check drops it: 1 layout entry."], dims)
+        self.assertEqual(kept, qx.load_saved_find(self.root, build,
+                                                  section="GEO"))
         # The other direction: a saved layout item with an unknown document.
         path = qx.find_path(self.work, "GEO", build.revision)
         record = json.loads(path.read_text(encoding="utf-8"))
@@ -460,14 +469,18 @@ class QuoteTests(LayoutCase):
         p = proposal()
         p["evidence"][0]["kind"] = "questionnaire"
         reference = p["evidence"][0]["reference"]
-        for quote, matched in (("Beta region", 1), ("Words found nowhere", 0)):
+        # CHANGED (2026-10-27, check audit): the finding evidence of the
+        # checker is gone, with its counts checked_quotes and
+        # extract_matched_quotes. The test keeps the page texts of the code
+        # labels and checks that no quote gives a finding. Owner,
+        # 2026-10-26: "Stop being so anal."
+        self.assertTrue(any("Beta region" in text for text in texts), texts)
+        for quote in ("Beta region", "Words found nowhere"):
             with self.subTest(quote=quote):
                 p["evidence"][0]["quote"] = quote
                 r = result("age", [20], p=p, ctx={"evidence_documents": {
                     reference: ["Page words here.", *texts]}})
-                metrics = finding(r, "evidence")["metrics"]
-                self.assertEqual(matched, metrics["checked_quotes"])
-                self.assertEqual(matched, metrics["extract_matched_quotes"])
+                self.assertNotIn("evidence", {item["check"] for item in r["findings"]})
 
 
 class PromptTests(unittest.TestCase):

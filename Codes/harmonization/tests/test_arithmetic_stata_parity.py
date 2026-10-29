@@ -35,7 +35,7 @@ import proposal_executor as executor  # noqa: E402
 from test_arithmetic import arithmetic_proposal, col, num  # noqa: E402
 from test_geo_stata_parity import assertion_lines  # noqa: E402
 from test_run_stata_parity import run_stata  # noqa: E402
-from test_template_adapter import render  # noqa: E402
+from test_template_adapter import both_forms, form_texts, render  # noqa: E402
 
 PASSED = "ARITHMETIC_STORAGE_PASSED"
 # The MAKE text of the review's probe (skeptic/min_parity.py), with a divisor
@@ -188,10 +188,14 @@ class StorageTypeParityTests(unittest.TestCase):
         self.assertEqual(1234.56005859375, float(self.frames["cases.dta"]["wf"][0]))
 
     def test_python_and_stata_give_the_same_rows(self):
+        # CHANGED (2026-10-28, readable code): each case runs the plain form
+        # of its block and then the compiled form (_plain_lines patched to
+        # None) when the two texts differ. The arithmetic operation has two
+        # forms since the second step of the plain form, so both forms run.
         text = ["clear all", "set more off"]
         rows = 0
         for case in CASES:
-            text += self.case_lines(case)
+            text += both_forms(lambda: self.case_lines(case))
             rows += len(next(iter(self.frames[case[2]].values())))
         text.append(f'display "{PASSED}"')
         output = run_stata("\n".join(text) + "\n")
@@ -273,12 +277,12 @@ class StorageTypeParityTests(unittest.TestCase):
 
     def test_a_python_row_that_differs_fails_in_stata(self):
         for case in CASES:
-            with self.subTest(case=case[0]):
-                text = ["clear all", "set more off", *self.case_lines(case, wrong=True),
-                        f'display "{PASSED}"']
-                output = run_stata("\n".join(text) + "\n")
-                self.assertNotIn(f"\n{PASSED}\n", output)
-                self.assertIn("assertion is false", output)
+            for form, lines in form_texts(lambda: self.case_lines(case, wrong=True)):
+                with self.subTest(case=case[0], form=form):
+                    text = ["clear all", "set more off", *lines, f'display "{PASSED}"']
+                    output = run_stata("\n".join(text) + "\n")
+                    self.assertNotIn(f"\n{PASSED}\n", output)
+                    self.assertIn("assertion is false", output)
 
 
 if __name__ == "__main__":

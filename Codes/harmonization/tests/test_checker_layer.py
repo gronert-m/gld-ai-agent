@@ -711,48 +711,68 @@ class CommonTests(unittest.TestCase):
         # little to no value, please just remove". R1: routing_incomplete is
         # gone, so the test no longer looks for it.
 
-    def test_evidence_quote_match_and_missing_text(self):
-        # CHANGED (2026-09-29, check cleanup): the owner ruled on group 1, "i
-        # think we need to fix them". F16: only questionnaire quotes are
-        # counted. A column profile item is not a missing quote.
+    # CHANGED (2026-10-27, check audit): the finding evidence is gone, so
+    # test_evidence_quote_match_and_missing_text and
+    # test_evidence_quote_normalizes_pdf_extraction_artifacts are gone. They
+    # pinned the counts checked_quotes, missing_evidence and
+    # unmatched_evidence of that finding. The quote normalization keeps its
+    # tests through the label rule (source_labels) and test_document_access.
+    # Owner, 2026-10-26: "Stop being so anal." CHANGED (2026-10-28, the
+    # normalization test comes back): those tests do not test the PDF
+    # artifacts, so test_quote_normalization_reads_past_pdf_extraction_artifacts
+    # below tests them again.
+    def test_no_evidence_finding_for_any_quote(self):
         p = proposal(); p['evidence'][0]['kind'] = 'questionnaire'
         p['evidence'][0]['quote'] = 'How old are you?'
         ref = p['evidence'][0]['reference']
-        r = result('age', [20], p=p, ctx={'evidence_documents': {ref: 'How old are you?'}})
-        self.assertEqual(finding(r, 'evidence')['metrics']['checked_quotes'], 1)
-        r = result('age', [20], p=p, ctx={'evidence_documents': {ref: 'Other text'}})
-        evidence = finding(r, 'evidence')
-        self.assertEqual(evidence['status'], 'review')
-        self.assertEqual(evidence['metrics']['unmatched_evidence'], [{
-            'id': 'e1', 'reference': ref, 'page': None,
-        }])
-        r = result('age', [20], p=p)
-        self.assertEqual(finding(r, 'evidence')['status'], 'review')
+        for ctx in ({'evidence_documents': {ref: 'How old are you?'}},
+                    {'evidence_documents': {ref: 'Other text'}}, {}):
+            with self.subTest(ctx=ctx):
+                r = result('age', [20], p=p, ctx=ctx)
+                self.assertNotIn('evidence', [f['check'] for f in r['findings']])
+                self.assertEqual('pass', r['status'])
+        empty = proposal(); empty['evidence'] = []
+        r = result('age', [20], p=empty)
+        self.assertNotIn('evidence', [f['check'] for f in r['findings']])
+        # The checks next to it hold: a result outside the age range still
+        # gets its review count.
+        r = result('age', [20, 250], p=p)
+        self.assertEqual('review', finding(r, 'type_domain')['status'])
 
-    def test_evidence_quote_normalizes_pdf_extraction_artifacts(self):
+    def test_quote_normalization_reads_past_pdf_extraction_artifacts(self):
+        """Added (2026-10-28, the normalization test comes back). The finding
+        evidence is gone, but its normalization (_normal) stays: the label
+        rule (source_labels) and the code-built cards (code_built._found_in)
+        look up a quote with it. The cases of the test that went with the
+        finding, and the other direction: a quote with other words is not
+        found. Every text is invented."""
+        def found(quote, extracted):
+            return checks._normal(quote) in checks._normal(extracted)
+
         cases = [
-            ("worker's status", 'worker\u2019s status'),
-            ('office', 'of\ufb01ce'),
-            ('Caf\u00e9', 'Cafe\u0301'),
+            ("worker's status", 'worker’s status'),
+            ('office', 'ofﬁce'),
+            ('Café', 'Café'),
             ('LAST BIRTHDAY?', 'last birthday?'),
-            ('self-employed', 'self\u2013employed'),
+            ('self-employed', 'self–employed'),
             ('last birthday?', 'last birth-\n day?'),
-            ('cooperate', 'co\u00adoperate'),
+            ('cooperate', 'co­operate'),
+            ('"How old are you?"', '“How old are you?”'),
+            ('How old  are\nyou?', 'How old are you?'),
         ]
         for quote, extracted in cases:
             with self.subTest(quote=quote, extracted=extracted):
-                # CHANGED (2026-09-29, check cleanup): the owner ruled on
-                # group 1, "i think we need to fix them". F16: only
-                # questionnaire quotes are counted. A column profile item is
-                # not a missing quote.
-                p = proposal(); p['evidence'][0]['kind'] = 'questionnaire'
-                p['evidence'][0]['quote'] = quote
-                ref = p['evidence'][0]['reference']
-                r = result('age', [20], p=p,
-                           ctx={'evidence_documents': {ref: extracted}})
-                evidence = finding(r, 'evidence')
-                self.assertEqual(evidence['status'], 'pass')
-                self.assertEqual(evidence['metrics']['checked_quotes'], 1)
+                self.assertTrue(found(quote, extracted))
+        other = [
+            ("worker's status", 'workers status'),
+            ('Café', 'Cafe'),
+            ('last birthday?', 'next birthday?'),
+            ('self-employed', 'self employed'),
+            ('How old are you?', ''),
+        ]
+        for quote, extracted in other:
+            with self.subTest(quote=quote, extracted=extracted):
+                self.assertFalse(found(quote, extracted))
 
     def test_provided_comparison_uses_reviewed_code_alignment(self):
         p = proposal()
@@ -1041,27 +1061,74 @@ class SpecializedTests(unittest.TestCase):
         self.assertEqual((0, 2, 0), (f['metrics']['affected_households'],
                                      f['metrics']['households'],
                                      f['metrics']['no_relationship_households']))
+        # CHANGED (2026-10-27, check audit): review with the count; it was
+        # 'fail' (item CF-09, owner: "checks flag, never block").
         f = finding(heads([1, 1, 2], ['h', 'h', 'h']), 'household_heads')
-        self.assertEqual(('fail', 1), (f['status'], f['metrics']['affected_households']))
+        self.assertEqual(('review', 1), (f['status'], f['metrics']['affected_households']))
         f = finding(heads([2, 3, 1], ['h', 'h', 'k']), 'household_heads')
-        self.assertEqual(('fail', 1), (f['status'], f['metrics']['affected_households']))
+        self.assertEqual(('review', 1), (f['status'], f['metrics']['affected_households']))
         f = finding(heads([None, None, 1], ['h', 'h', 'k']), 'household_heads')
         self.assertEqual(('pass', 1), (f['status'],
                                        f['metrics']['no_relationship_households']))
         f = finding(heads([1, 2, 1], ['h', 'h', 'k'], trusted=False), 'household_heads')
         self.assertEqual('blocked', f['status'])
 
-    def test_hsize_requires_complete_roster_to_compare_count(self):
-        r = result('hsize', [4, 4], columns={'hhid': ['h', 'h']})
-        self.assertEqual(finding(r, 'household_roster_size')['status'], 'review')
-        r = result('hsize', [4, 4], columns={'hhid': ['h', 'h']}, ctx={'complete_roster': True})
-        self.assertEqual(finding(r, 'household_roster_size')['status'], 'fail')
+    # CHANGED (2026-10-27, check audit): household_roster_size and
+    # marital_age never ran, because no caller supplies complete_roster or
+    # marital_review_age. The tests
+    # test_hsize_requires_complete_roster_to_compare_count and
+    # test_marital_age_does_not_invent_age_threshold pinned the fixed review
+    # line and the count of a context that no caller gives. Owner,
+    # 2026-10-26: "Stop being so anal."
+    def test_hsize_and_marital_have_no_fixed_lines(self):
+        r = result('hsize', [4, 4], columns={'hhid': ['h', 'h']},
+                   ctx={'complete_roster': True})
+        ids = [f['check'] for f in r['findings']]
+        self.assertNotIn('household_roster_size', ids)
+        # The household size check next to it holds.
+        self.assertEqual('pass', finding(r, 'household_size_consistency')['status'])
+        r = result('hsize', [4, 3], columns={'hhid': ['h', 'h']})
+        # CHANGED (2026-10-27, check audit): review with the count; it was
+        # 'fail' (item CF-09, owner: "checks flag, never block").
+        self.assertEqual(('review', 1), (
+            finding(r, 'household_size_consistency')['status'],
+            finding(r, 'household_size_consistency')['metrics']['affected_households']))
+        for columns in ({'age': [12]}, {}):
+            with self.subTest(columns=columns):
+                r = result('marital', [1], columns=columns,
+                           ctx={'marital_review_age': 15})
+                self.assertNotIn('marital_age', [f['check'] for f in r['findings']])
+        self.assertIn('marital_age', HANDLERS)
 
-    def test_marital_age_does_not_invent_age_threshold(self):
-        r = result('marital', [1], columns={'age': [12]})
-        self.assertEqual(finding(r, 'marital_age')['status'], 'review')
-        r = result('marital', [1], columns={'age': [12]}, ctx={'marital_review_age': 15})
-        self.assertEqual(finding(r, 'marital_age')['metrics']['affected_rows'], 1)
+    def test_education_hours_and_wage_have_no_fixed_lines(self):
+        # Added (2026-10-27, check audit): education_completion gave one
+        # fixed sentence on every educat7 card, and education_age,
+        # annual_hours_reference_bound and exact_wage_preservation needed
+        # context keys that no caller supplies.
+        context_keys = {'attainment_minimum_ages': {1: 5},
+                        'hours_reference_days': 365,
+                        'valid_exact_wages': [10, 20]}
+        gone = {'education_age', 'education_completion',
+                'annual_hours_reference_bound', 'exact_wage_preservation'}
+        for variable, group, after in (
+                ('educat7', 'education', {'educat7': [1, 2], 'age': [3, 30]}),
+                ('educat_orig', 'education', {'educat_orig': [1, 2]}),
+                ('ed_mod_age', 'education', {'ed_mod_age': [-1, 5]}),
+                ('t_hours_total', 'work_time', {'t_hours_total': [100, 9000]}),
+                ('wage_no_compen', 'wage', {'wage_no_compen': [-5, 20], 'lstatus': [1, 1]})):
+            for ctx in ({}, context_keys):
+                with self.subTest(variable=variable, ctx=ctx):
+                    ids = {f['check'] for f in
+                           handler_result(variable, group, after, ctx=ctx)['findings']}
+                    self.assertFalse(ids & gone, ids)
+        # The range checks next to them keep their review counts.
+        found = handler_result('ed_mod_age', 'education', {'ed_mod_age': [-1, 5]})
+        self.assertEqual('review', finding(found, 'education_module_age')['status'])
+        found = handler_result('t_hours_total', 'work_time', {'t_hours_total': [-1, 9]})
+        self.assertEqual('review', finding(found, 'annual_hours_nonnegative')['status'])
+        found = handler_result('wage_no_compen', 'wage',
+                               {'wage_no_compen': [-5, 20], 'lstatus': [1, 1]})
+        self.assertEqual('review', finding(found, 'wage_nonnegative')['status'])
 
     def test_labor_questions_bind_and_unknown_is_not_outside_lf(self):
         p = proposal('lstatus-routing')
@@ -1097,7 +1164,11 @@ class SpecializedTests(unittest.TestCase):
     def test_labor_employment_priority(self):
         p = proposal('lstatus-routing')
         r = result('lstatus', [2], columns={'q1': [1], 'q2': [1]}, p=p)
-        self.assertEqual(finding(r, 'employment_priority')['status'], 'fail')
+        # CHANGED (2026-10-27, check audit): review with the count; it was
+        # 'fail' (item CF-08, owner: "Override that! I'm already telling you
+        # what to do.").
+        self.assertEqual(finding(r, 'employment_priority')['status'], 'review')
+        self.assertEqual(finding(r, 'employment_priority')['metrics']['affected_rows'], 1)
 
     def test_employed_job_universe_includes_unknown(self):
         for var in ('empstat', 'ocusec', 'contract', 'underemployment', 'whours', 'wage_no_compen'):
@@ -1169,7 +1240,23 @@ class SpecializedTests(unittest.TestCase):
             },
         }
         r = result('industry_orig', [None, '1'], columns={sid: [0, 1], 'lstatus': [1, 1]}, p=p)
-        self.assertEqual(finding(r, 'original_industry_zero')['status'], 'fail')
+        # CHANGED (2026-10-27, check audit): a lost zero gives review with
+        # its count. It gave fail, which refused [a]. Owner, 2026-10-17:
+        # "checks flag, never block".
+        zero = finding(r, 'original_industry_zero')
+        self.assertEqual(zero['status'], 'review')
+        self.assertEqual(zero['metrics']['affected_rows'], 1)
+        self.assertEqual('review', r['status'])
+        r = result('industry_orig', ['0', '1'], columns={sid: [0, 1], 'lstatus': [1, 1]}, p=p)
+        self.assertEqual(finding(r, 'original_industry_zero')['status'], 'pass')
+        # A zero that becomes another code counts too, as a review.
+        r = result('industry_orig', ['9999', '1'], columns={sid: [0, 1], 'lstatus': [1, 1]}, p=p)
+        zero = finding(r, 'original_industry_zero')
+        self.assertEqual(('review', 1), (zero['status'], zero['metrics']['affected_rows']))
+        # A documented missing zero that stays missing passes.
+        p['domain']['zero_handling']['treatment'] = 'documented_missing_code'
+        r = result('industry_orig', [None, '1'], columns={sid: [0, 1], 'lstatus': [1, 1]}, p=p)
+        self.assertEqual(finding(r, 'original_industry_zero')['status'], 'pass')
 
     def test_classification_matches_and_independent_candidate_inventory(self):
         p = proposal('isco-recode')
@@ -1179,7 +1266,24 @@ class SpecializedTests(unittest.TestCase):
                         'classification_candidate_columns': ['unlisted_detail']})
         self.assertEqual(finding(r, 'classification_reference')['status'], 'fail')
         self.assertEqual(finding(r, 'classification_matches')['metrics']['matched_records'], 1)
-        self.assertEqual(finding(r, 'classification_inventory')['status'], 'fail')
+        # CHANGED (2026-10-27, check audit): a column of the find that the
+        # candidates leave out gives review with its name. It gave fail.
+        inventory = finding(r, 'classification_inventory')
+        self.assertEqual(inventory['status'], 'review')
+        self.assertEqual(inventory['metrics']['missing_candidates'], ['unlisted_detail'])
+        listed = [c['source_id'] for c in p['domain']['source_selection']['candidates']]
+        r = result('occup_isco', ['1234'], columns={'lstatus': [1]}, p=p,
+                   ctx={'classification_reference': {'revision': revision, 'codes': ['1234']},
+                        'classification_candidate_columns': listed})
+        self.assertEqual(finding(r, 'classification_inventory')['status'], 'pass')
+        # The fixture has one review line of its own (unmapped_codes), so
+        # the verdict is review, and no line blocks [a].
+        self.assertEqual('review', r['status'])
+        # With no saved find the card gets no line. It was blocked.
+        r = result('occup_isco', ['1234'], columns={'lstatus': [1]}, p=p,
+                   ctx={'classification_reference': {'revision': revision, 'codes': ['1234']}})
+        self.assertNotIn('classification_inventory', [f['check'] for f in r['findings']])
+        self.assertEqual('review', r['status'])
 
     def test_weight_positive_and_benchmark(self):
         # CHANGED (2026-10-01, B2 new constructions): weight_positive counts
@@ -1221,8 +1325,11 @@ class SpecializedTests(unittest.TestCase):
         self.assertEqual(finding(r, 'person_key')['metrics']['duplicate_rows'], 1)
 
     def test_geography_and_metadata_use_trusted_reference(self):
+        # CHANGED (2026-10-27, check audit): the count geography_codes is
+        # gone, because no caller supplies the context key geography_codes.
+        # The assertion of its count of 1 left this test.
         r = result('subnatid1', ['01', '02'], ctx={'geography_codes': ['01']})
-        self.assertEqual(finding(r, 'geography_codes')['metrics']['affected_rows'], 1)
+        self.assertNotIn('geography_codes', [f['check'] for f in r['findings']])
         r = result('year', [2024, 2025], ctx={'metadata_expected': {'year': 2024}})
         self.assertEqual(finding(r, 'metadata_value')['metrics']['affected_rows'], 1)
 
@@ -1234,14 +1341,13 @@ class SpecializedTests(unittest.TestCase):
             with self.subTest(variable=variable):
                 ids = [item['check'] for item in
                        handler_result(variable, 'geography', {variable: values})['findings']]
-                # With no recode and no lookup, nothing is left to report.
+                # With no recode, nothing is left to report.
                 self.assertEqual([], ids)
-        # The count against a trusted lookup stays: a wrong code fails and a
-        # listed code passes.
-        r = result('subnatid1', ['01', '02'], ctx={'geography_codes': ['01']})
-        self.assertEqual(finding(r, 'geography_codes')['status'], 'fail')
-        r = result('subnatid1', ['01', '02'], ctx={'geography_codes': ['01', '02']})
-        self.assertEqual(finding(r, 'geography_codes')['status'], 'pass')
+        # CHANGED (2026-10-27, check audit): the count against a trusted
+        # lookup is gone (no caller supplies geography_codes). The
+        # assertions that a wrong code fails and a listed code passes left
+        # this test. The coverage count of a recode stays
+        # (test_geo_section.py).
 
     def test_the_relationship_household_checks_wait_for_build_d(self):
         # Added (2026-09-30, B1 run loop): owner, "can we move the household
@@ -1318,13 +1424,18 @@ class SpecializedTests(unittest.TestCase):
         # we remove t_hours_total and t_hours-others here and njobs?" The
         # test calls the handler directly (handler_result), with the same
         # cases.
-        r = handler_result('njobs', 'job_count',
-                           {'njobs': [0, None, 2, None], 'lstatus': [1, 1, 2, 3]},
-                           ctx={'job_count_current_reference': True})
-        self.assertEqual(finding(r, 'job_count_employment')['metrics']['affected_rows'], 3)
-        r = handler_result('njobs', 'job_count', {'njobs': [0, 2], 'lstatus': [1, 2]},
-                           ctx={'job_count_current_reference': False})
-        self.assertEqual(finding(r, 'job_count_employment')['status'], 'review')
+        # CHANGED (2026-10-27, check audit): job_count_employment is gone,
+        # because no caller supplies job_count_current_reference. The test
+        # asserted its count of 3 and its fixed review line. Now no context
+        # gives the finding, and the job count range check stays.
+        for flag in (True, False):
+            with self.subTest(flag=flag):
+                r = handler_result('njobs', 'job_count',
+                                   {'njobs': [0, None, 2, None], 'lstatus': [1, 1, 2, 3]},
+                                   ctx={'job_count_current_reference': flag})
+                self.assertNotIn('job_count_employment', [f['check'] for f in r['findings']])
+        r = handler_result('njobs', 'job_count', {'njobs': [-1, 2], 'lstatus': [1, 2]})
+        self.assertEqual('review', finding(r, 'job_count')['status'])
 
     def test_job_count_respects_documented_questionnaire_maximum(self):
         # CHANGED (2026-09-30, B1 run loop): the owner deferred njobs: "can

@@ -333,6 +333,34 @@ in -card-review. The plain files and lstatus-reader.txt did not change.
 (lstatus-reader.txt already differed from its golden on
 origin/harmonization-2 at c869e21, after the doc map merge.)
 
+CHANGED (2026-10-27, the card screen): the eight card files were made
+again once from build_texts(): lstatus-card-pass, -card-review, -card-fail
+and -card-failure (plain and styled). Owner, 2026-10-26: "a s k c and m for
+missing" and "I want the outputs in the screen to have some white space
+... use bullet points or whatever", and he approved the NOTES and LOGIC
+mockups. The changed lines:
+- The keys. Each key row has "[m] set to missing" after "[k] skip". In
+  -card-pass and -card-review the row with [a] is then wider than the
+  screen, so "[c] show the harmonization code" goes on the next line.
+  In -card-failure only the three key rows changed.
+- The blank lines. One blank line comes before the thin rule of each
+  block but WHAT.
+- LOGIC. The routes have the layout of the mockup: the number and the
+  result first (bold in the styled files), one bullet for the condition,
+  "then" for the follow-up question, and the whole question in place of
+  'Q1 "Did you work on your farm for at..."'. The column heads
+  "conclusion", "interpretation" and "GLD map" are gone. The data part
+  has the GLD value first ("lstatus = 1" in place of "lstatus == 1"), the
+  interpretation under it and one bullet for the condition. One blank
+  line separates two routes.
+- NOTES. One bullet for each note, with its tag word (blue in the styled
+  files) and one blank line between two notes.
+A diff of the old and the new files holds only these lines. The counts,
+the decisions, the saved records and the order of the cards did not
+change.
+lstatus-reader.txt did not change, and it still differs from its golden,
+as on the base line.
+
 The texts are the reader session and the cards with their keys. Each
 temporary path, time stamp and hash becomes a fixed word before the save and
 before the comparison. The fixtures give no model call and no network call.

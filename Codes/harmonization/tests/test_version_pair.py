@@ -56,7 +56,10 @@ class TheIndustryPairTests(tc.ClassificationRunCase):
         card = pair_card(text)
         self.assertIn('version: "isic_4" (ISIC Revision 4), set by code from the codes',
                       card)
-        self.assertIn("version basis: the 2 distinct codes fully match isic_4",
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("version basis the 2 distinct codes fully match isic_4",
                       " ".join(card.split()))
         self.assertIn("isic_version approved", text)
         self.assertNotIn(f"\n{rf.plain_title(['isic_version'])}\n", text)
@@ -144,10 +147,14 @@ class TheIndustryPairTests(tc.ClassificationRunCase):
 
 
 class TheVersionThatFailsItsCheckTests(tc.ClassificationRunCase):
-    def test_a_version_result_that_fails_keeps_its_own_card(self):
-        # An invented trusted value that differs from the version: the check
-        # metadata_value of isic_version fails, so [a] on the pair card
-        # approves industrycat_isic only, and isic_version gets its own card.
+    # CHANGED (2026-10-27, check audit): the test asserted that a version
+    # whose metadata_value fails keeps its own card, that [a] on that card is
+    # refused ("A fail result cannot be approved.") and that the version is
+    # not approved. metadata_value gives review now (item CF-11, owner:
+    # "checks flag, never block"), so the pair card decides both, and NOTES
+    # shows one flag with the documented value and the count.
+    def test_a_version_that_differs_from_its_document_gets_a_flag_on_the_pair(self):
+        # An invented trusted value that differs from the version.
         real = section_run._classification_context
 
         def context(variable, proposal, saved, attempt):
@@ -158,21 +165,19 @@ class TheVersionThatFailsItsCheckTests(tc.ClassificationRunCase):
 
         with mock.patch.object(section_run, "_classification_context", context):
             code, text, asked = self.run_agent("IND", {"industrycat_isic": ["a"],
-                                                       "isic_version": ["a", "k"],
                                                        "industrycat10": ["k"]})
         self.assertEqual("done", code, text)
         flat = " ".join(pair_card(text).split())
-        self.assertIn("isic_version: approval is unavailable for its result; it keeps "
-                      "its own card", flat)
-        self.assertIn("isic_version keeps its own card: approval is unavailable for "
-                      "its result", text)
-        # The version card asks twice: [a] is refused, then [k].
-        self.assertEqual(["industry_orig", "industrycat_isic", "isic_version",
-                          "isic_version", "industrycat10", "industrycat4"], asked)
-        self.assertIn("A fail result cannot be approved.", text)
+        self.assertIn('isic_version: differs from the documented value "isic_3": 4',
+                      flat)
+        self.assertNotIn("approval is unavailable for its result", flat)
+        self.assertEqual(["industry_orig", "industrycat_isic", "industrycat10",
+                          "industrycat4"], asked)
+        self.assertNotIn("A fail result cannot be approved.", text)
         self.assertEqual("approved", proposal_review.outcome(
             self.attempt("industrycat_isic")))
-        self.assertNotIn("isic_version", self.state.approved)
+        self.assertEqual("approved", proposal_review.outcome(
+            self.attempt("isic_version")))
 
 
 class TheVersionThatCodeCannotSetTests(tc.ClassificationRunCase):
@@ -210,7 +215,10 @@ class TheOccupationPairTests(tc.ClassificationRunCase):
         self.assertEqual(["occup_orig", "occup_isco", "occup", "occup_skill"], asked)
         card = pair_card(text, OCC_PAIR)
         self.assertIn('version: "isco_2008"', card)
-        self.assertIn("version basis: the 2 distinct codes fully match isco_2008",
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("version basis the 2 distinct codes fully match isco_2008",
                       " ".join(card.split()))
         self.assertEqual([1, None, 5, None], self.state.approved.column("occup"))
 
@@ -243,7 +251,10 @@ class TheCrosswalkRunTests(tc.ClassificationRunCase):
         self.assertNotIn("not in table", flat)
         self.assertIn('version: "isic_4" (ISIC Revision 4), set by code from the '
                       "crosswalk table", flat)
-        self.assertIn("version basis: the crosswalk table nace2_isic4 gives isic_4 codes",
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("version basis the crosswalk table nace2_isic4 gives isic_4 codes",
                       flat)
         self.assertEqual(["0111", None, "4711", None],
                          self.state.approved.column("industrycat_isic"))

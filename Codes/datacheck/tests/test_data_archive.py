@@ -672,13 +672,38 @@ def before_archive_module(tmp: Path):
     # A dataclass looks its module up in sys.modules while the class is made.
     sys.modules[spec.name] = module
     saved = list(sys.path)
+    # CHANGED (2026-10-27, check audit): ensure_stata_inputs has no
+    # is_helper now (the word rule is gone), and the old module imports it.
+    # The old module gets a stand-in for its import only. Its one use is the
+    # likely_helper field, which the comparison below leaves out.
+    import ensure_stata_inputs  # noqa: PLC0415
+
+    stand_in = not hasattr(ensure_stata_inputs, "is_helper")
+    if stand_in:
+        ensure_stata_inputs.is_helper = lambda path: False
     try:
         spec.loader.exec_module(module)
     finally:
         # The module puts its own folder first on sys.path. Its imports are
         # already loaded from Codes/datacheck, so the entry is removed again.
         sys.path[:] = saved
+        if stand_in:
+            del ensure_stata_inputs.is_helper
     return module
+
+
+def without_helper_flag(value):
+    """``value`` with every likely_helper key left out (added 2026-10-27).
+
+    The check audit removed the field. The old module still writes it, so
+    the comparison of the summaries leaves it out and compares every other
+    key as before."""
+    if isinstance(value, dict):
+        return {key: without_helper_flag(item) for key, item in value.items()
+                if key != "likely_helper"}
+    if isinstance(value, list):
+        return [without_helper_flag(item) for item in value]
+    return value
 
 
 class TestWithoutTheFolderNothingChanges(ArchiveCase):
@@ -700,10 +725,20 @@ class TestWithoutTheFolderNothingChanges(ArchiveCase):
         (delivery / "extra.sav").write_bytes(b"x")
 
     def test_the_reports_are_byte_identical_to_the_old_module(self) -> None:
+        # CHANGED (2026-10-27, check audit): a scenario with a flag of
+        # data-check is left out of the byte comparison. The flags are new
+        # (a source or a format that no reader opens is a flag, and the
+        # state stays OK), so the old module cannot write them. Only S5 has
+        # a flag, and every other scenario is compared byte for byte as
+        # before. The owner: "checks flag, never block".
+        flagged: list[str] = []
         for scenario in self.SCENARIOS:
             with self.subTest(scenario=scenario):
                 container, master, meta = self.survey(scenario, scenario)
                 self.add_skipped_folder(master)
+                if run(container, meta).get("flags"):
+                    flagged.append(scenario)
+                    continue
                 old = run(container, meta, self.before)
                 old_md = markdown(old, meta / "old.md", self.before)
                 old_screen = screen(old, meta, self.before)
@@ -729,7 +764,15 @@ class TestWithoutTheFolderNothingChanges(ArchiveCase):
                 self.assertEqual([], new.pop("folder_archives"))
                 for summary in (old, new):
                     summary.pop("created_at_utc")
-                self.assertEqual(json.dumps(old, indent=2), json.dumps(new, indent=2))
+                # CHANGED (2026-10-27, check audit): the summaries are
+                # compared with no likely_helper field. The check audit
+                # removed the field ("checks flag, never block", and the
+                # owner's rule of 2026-10-08 against word rules). The new
+                # summary has no such key at all.
+                self.assertNotIn("likely_helper", json.dumps(new))
+                self.assertEqual(json.dumps(without_helper_flag(old), indent=2),
+                                 json.dumps(new, indent=2))
+        self.assertEqual(["S5_unreadable_and_unverifiable"], flagged)
 
     def test_the_comparison_can_fail(self) -> None:
         """The other direction: the same comparison sees the new line."""

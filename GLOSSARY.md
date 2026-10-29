@@ -158,7 +158,9 @@ any of them, and the pipeline deletes nothing in them.
 A folder with the same name in other capitals, such as `archive`, is the
 same folder. The check adds a note that asks for a rename, and the note
 never puts the survey in REVIEW. No tool creates a new `Data/Archive` or
-`Doc/Archive` (see Legacy archive folder). That rule is about the `Data`
+`Doc/Archive` on its own (see Legacy archive folder): a chat tool flags it
+and asks "Are you sure you want to proceed?", and it makes the folder only
+after a typed yes (since 2026-10-27). That rule is about the `Data`
 and `Doc` folders directly inside the master or harmonized folder. The
 tools find these two by the folders around them, whatever the master
 folder is called. A folder named data or doc below `Data`, `Doc`,
@@ -176,9 +178,9 @@ below them as it is.
 `Data/Archive` or `Doc/Archive`, that a survey already has. Before
 2026-10-06 the tools made these two. It stays: the checks still skip it and
 count its files, no step moves a file out of it, and the label steps do not
-read it. No tool creates a new one, and the pipeline puts no new archived
-file in it. `move_file` can still put a file into one that exists, after a
-typed yes. The GFFS contract lists the two in
+read it. The pipeline puts no new archived file in it. A chat tool makes
+a new one only after a flag and a typed yes (since 2026-10-27). `move_file`
+can still put a file into one that exists, after a typed yes. The GFFS contract lists the two in
 `legacy_archive_folders`.
 
 **Numbered archive name.** The name that a file takes when it moves into an
@@ -240,10 +242,12 @@ themselves are archive folders (2026-10-02). A misplaced archive is not an
 archive folder, so do not create one. The data check does not look in
 it, and its line tells the person to move the files to the Archive of that
 folder, such as `Data/Stata/Archive`.
-The chat refuses to put a file or a folder into it with
+The chat flags a file or a folder that goes into it with
 `rename_file`, `move_file`, `copy_file`, `create_folder`,
-`convert_document`, `split_pdf`, `merge_pdfs`, or
-`convert_nesstar_to_dta`. The chat has
+`convert_document`, `split_pdf`, `merge_pdfs` or `write_readme`, and asks
+"Are you sure you want to proceed?". It acts on a typed yes. Until
+2026-10-27 these tools refused it. `convert_nesstar_to_dta` still refuses
+it. The chat has
 no free-form Stata, and `run_assembly_do` saves only under `Work`, so no
 Stata run puts a file there. Until the files move, it is an ordinary
 folder for the label steps, and they can read its files. One exception
@@ -826,26 +830,34 @@ one additional request inside the attempt's one model session, not a second
 session.
 
 **Waiver.** A person's recorded decision that a finding is acceptable,
-with the reason. The file then shows `WA` on the screen. A waiver is
-tied to the file's exact content: change the file and the waiver dies
-by itself. A person can also revoke a waiver in the chat, behind a
+with the reason. The file then shows `WA` on the screen. A waiver records
+the sha256 of the file. When the file changes later, the waiver still
+counts, and a flag says that the file changed after the waiver (since
+2026-10-27; before, the waiver died). A person can also revoke a waiver in
+the chat, behind a
 typed yes: the entry is removed from the store, the removal is
 recorded in the run log with the original reason, and the finding
 returns on the next run. A waiver counts for the **readiness rule** only
-where a check applies it: the doc check applies a waiver to a file
-directly in `Doc` that needs a person. A waiver on a data file applies to
-a file in `Data/Original` only, and it moves the file to the archive: see
-**Waived data file**. The chat refuses a waiver on any other data file in
-one line and offers `move_file` to the Archive of its folder,
-`Data/Original/Archive` or `Data/Stata/Archive`. Until 2026-10-15 a
-waiver on a data file was recorded and settled nothing.
+where a check applies it: the doc check applies a waiver to each file that
+its intake takes in and that needs a person. These are the files at the
+top of `Doc`, and the files in `Doc/Questionnaires` or `Doc/Technical`
+whose names do not follow the naming convention (since 2026-10-27; before,
+only a file directly in `Doc` counted). A waiver on a data file applies to
+a file in `Data/Original` or `Data/Stata`, and it moves the file to the
+Archive of its own folder: see **Waived data file**. The chat refuses a
+waiver on any other data file in one line that says where the waive tool
+works, and it offers `move_file`. Until 2026-10-15 a waiver on a data file
+was recorded and settled nothing.
 
-**Waived data file.** A data file in `Data/Original` (directly in it, or
-in a subfolder that is not an archive) that a person waived in the
-readiness chat with a reason and one typed yes. The waiver moves the file
-to `Data/Original/Archive` with one rename, under a numbered name when the
-name is taken. No check reads an archive, so data-check, the converter of
-harmonization-readiness and harmonization-prep do not see the file. The
+**Waived data file.** A data file in `Data/Original` or `Data/Stata`
+(directly in it, or in a subfolder that is not an archive) that a person
+waived in the readiness chat with a reason and one typed yes. The waiver
+moves the file to the Archive of its own folder, `Data/Original/Archive` or
+`Data/Stata/Archive`, with one rename, under a numbered name when the
+name is taken. The file is never deleted. A file in `Data/Stata` can be a
+waived data file since 2026-10-27. No check reads an archive, so
+data-check, the converter of harmonization-readiness and
+harmonization-prep do not see the file. The
 record in `waivers.json` holds the file name, its sha256, the reason, the
 date and the old and the new path. The move is also in
 `chat_changes.json` and the data log. The readiness verdict and the
@@ -854,6 +866,18 @@ data-check report name the file: "LFS_2019.sav: waived by you on
 Stata file." When another program holds the file, nothing is waived and
 nothing moves. A revoked waiver leaves the file in the archive. Added
 2026-10-15.
+
+**`dta_is_right_over`.** The field of a person's decision that the `.dta`
+is right where a source disagrees with it. The decision is one entry in
+`manual_conversions.json`: `produced` names the `.dta`,
+`dta_is_right_over` names the source that disagrees, and `source_sha256`
+is the sha256 of that source. When each source that disagrees has a
+decision, data-check counts the disagreement as settled, and the row
+names who decided. A decision ends when its source changes. A conversion
+record in the same file is a note only and settles nothing, and an entry
+that a tool wrote is never a decision. A decision cannot settle a second
+`.dta` in `Data/Stata`, because harmonization-prep reads every `.dta`
+there. Added 2026-10-27.
 
 **Finding context.** The findings that the doc check showed before it
 opened the doc-check agent. Each one is a file, its finding in words, and
@@ -871,14 +895,38 @@ data value.
 harmonization-prep: `readiness_rule.decide_readiness`. The chat's
 `assess_readiness`, the harmonization-prep gate and the closing lines of
 harmonization-readiness all call it, so they give the same verdict and
-the same reasons. A survey is ready when the last data-check run says
-`OK`, the last doc check says `PROCEED` and left no classified document
-unfiled, and the waivers that the last doc check applied are still
-active. The verdict is ready, needs_human or not_ready, with the reasons
-and the next steps. A missing questionnaire is a flag on the doc screen
-and never stops the rule. A scanned questionnaire and a waived
+the same reasons. Two things stop harmonization-prep: no .dta in
+`Data/Stata` (not_ready), and two copies of one dataset that data-check
+found, a duplicate file group or a group of possible alternate
+representations (needs_human). Every other open item is a **readiness
+flag**, and the verdict is ready. The verdict gives the reasons, the
+flags and the next steps. A missing questionnaire is a flag on the doc
+screen and never stops the rule. A scanned questionnaire and a waived
 questionnaire are flags too: the doc check gives no reason for them, and
-the agents read a scanned page as an image. The rule writes nothing.
+the agents read a scanned page as an image. The rule writes the
+**readiness record**. Until 2026-10-27 a data record that was not `OK`, a
+doc record that was not `PROCEED`, an unfiled document and a change of the
+waivers stopped prep too.
+
+**Readiness flag.** An open item of the **readiness rule** that does not
+stop harmonization-prep: one sentence in the `flags` of the verdict.
+Examples are a data-check run that is not `OK` for a reason other than two
+copies of one dataset, a doc check that is not `PROCEED` or never ran ("the
+documents are not classified"), an unfiled document, a change of the
+waivers after the last doc check, a file that changed after its waiver, a
+corrupt `waivers.json` and a run log that the run cannot read. The flags
+that data-check and the doc check write on their run entries are readiness
+flags too, with "data-check:" or "doc check:" in front. Added 2026-10-27.
+
+**Readiness record.** `readiness_assessment.json` in the readiness
+metadata folder. The **readiness rule** writes it on each decision of the
+chat and at the end of harmonization-readiness. harmonization-prep writes
+nothing into that folder. The record holds the verdict, the stops
+(`unresolved`), the **readiness flags**, the next steps, the two states,
+the waivers and the caveats, never a data value. The **plan page** of a run
+and of one agent reads the flags and the stops from it and shows each one
+as a point in the block "readiness flags" before the one yes. Added
+2026-10-27; before, only the chat wrote it.
 
 **Fresh checks.** The checks that run again after an agent of
 harmonization-readiness changed something (`fresh_checks.py`). The data
@@ -897,17 +945,35 @@ last recorded state of a check is not clean (`REVIEW`, `BLOCKED`, `NOT RUN`
 or another word): data-check runs again, the doc check runs again (free
 from the answer cache, or after a typed yes for paid calls), and the
 **readiness rule** then decides on the fresh records. One line says what
-changed. A state that was never recorded runs nothing: prep says to run
-harmonization-readiness first. A doc check that cannot run is said in one
-line, and the rule decides on the old record. `--force` still overrides.
+changed. When the data-check record cannot answer the rule (no record, a
+data log that the run cannot read, or a record that is not OK and has no
+`stops` field), data-check runs alone, and the rule decides on its new
+record (since 2026-10-27). So two copies of one dataset still stop prep.
+For a survey with no `Work/harmonization-readiness` folder, data-check
+runs into a temporary folder, and prep makes that folder only for a
+record of two copies of one dataset. When data-check fails again, the
+rule names the gap as a **readiness flag**. Since 2026-10-28, two copies
+of one dataset still stop prep then: the courtesy check counts them
+itself, with no record, and one line says what it found. The
+copy count gets the time that data-check left of its 15 minutes. When that
+time ends, one line says that the copy count did not finish, and the gap
+stays a flag. After a data-check timeout, no time is left, so the copy
+count does not start. A doc record that was never written or that the run cannot read
+runs nothing. The rule names it as a **readiness flag**, and prep goes on
+(since 2026-10-27; before, prep said to run harmonization-readiness
+first). A doc check that cannot run is said in one line, and the rule
+decides on the old record. `--force` passes the two stops of the rule.
+When no live doc-review run wrote `live_config.yaml`, the doc check writes
+that file from the classifier defaults and runs (since 2026-10-27).
 
 **`copy_file`.** The chat's gated copy. It copies one file, data files
-included, into an existing folder of the survey, after a typed yes. The
-source does not change, nothing is overwritten, the provenance ReadMe is
-never copied, a misplaced archive is refused, and the copy is recorded in
+included, into a folder of the survey, after a typed yes. The source does
+not change, nothing is overwritten, the provenance ReadMe is never copied,
+and the copy is recorded in
 the doc log or the data log. The panel flags a copy into `Doc` and a copy
-into `Data`, where a second copy can make a check stop, and asks "Are you
-sure you want to proceed?". A name that exists at the destination is
+into `Data`, where a second copy can make a check stop, a misplaced
+archive, and a folder that does not exist (the copy makes it), and asks
+"Are you sure you want to proceed?". A name that exists at the destination is
 flagged, and the copy takes the free name `<stem>-copy<suffix>`. Compare
 `move_file`, which moves one file and keeps no copy.
 
@@ -1408,8 +1474,9 @@ shortlisted variable one of two kinds, with a one-line reason that names the
 questions. "one question": one question gives the value, so the fill uses a
 copy, a recode or a fixed value. "several questions": the value needs two or
 more questions, so the fill may use routes. With no classification the
-variable is "one question". The fill check refuses routes for a "one
-question" variable. A recode of a "several questions" variable is allowed,
+variable is "one question". Routes for a "one question" variable get a flag
+in NOTES (they were refused until 2026-10-27). A recode of a "several
+questions" variable is allowed,
 and its card shows a flag such as "the find named 3 questions (E1, E2, E3);
 the proposal uses 1". The card of a "several questions" variable has the
 WHAT line "built from 3 questions (E1, E2, E3)". In the [s] conversation the
@@ -1426,9 +1493,10 @@ of the filter column, and for blank, the people and the people who answered
 the question. The agent cannot type a count. People outside the condition
 of the step who answered count as answered anyway (the word of the universe
 block, here for one step) when they are at most 2% of the people outside the
-condition; above 2% code refuses the step unless the agent marks it "no
-skip" with a reason. Owner, 2026-10-04: "if no questionnaire, then it
-should imply the route based on the missing, or near missing responses".
+condition; above 2% the card flags the step unless the agent marks it "no
+skip" with a reason (code refused the step until 2026-10-27). Owner,
+2026-10-04: "if no questionnaire, then it should imply the route based on
+the missing, or near missing responses".
 
 **Decision order of the chain.** Before the fill, code reads the file names
 of Doc/Questionnaires. A name with no codebook word is a questionnaire, and
@@ -1611,9 +1679,56 @@ labor-status route can be decided. It has one `replace` command for each route
 and gives the same result as the executor. A proposal with an undecided route
 keeps the earlier form with temporary variables. From 2026-10-04 the routes
 of another category variable get a readable form too: one `replace` line for
-each route, then one line that clears the people outside the universe. The
-routes of relationharm keep the earlier form, because its block ends with the
-head rule.
+each route, then one line that clears the people outside the universe. From
+2026-10-28 the routes of relationharm get this form too, and the **head rule**
+follows at the end of the block. Before, they kept the earlier form, because
+the block ends with the head rule.
+
+**Compiled form.** The form of a saved Stata block that the compiler writes. It
+holds temporary names (`tempvar gld_scope1`, `` `gld_result2' ``), a test of
+four states for each condition and a `rename` of the result at the end. The
+owner calls it the code with "temp var". From 2026-10-28 a block keeps it only
+when it has no **readable Stata form** and no **plain form (Stata block)**. Its
+first code line is then one flag, for example "* Kept with tempvars: more than
+250 numbers in one condition". From the same day, the exported do-file keeps a
+saved block of the compiled form only when the new render keeps it too, when
+the new render fails, or when Stata does not pass the plain block.
+
+**Plain form (Stata block).** The form of a saved Stata block with no temporary
+name, from 2026-10-28. It writes `gen` and `replace ... if` lines on the GLD
+name, as a person writes Stata. A new run of a variable gives it to a block of
+a fixed value, a copy, a retained column, a recode, a crosswalk, a band
+imputation or the expression form. Since 2026-10-28, it also gives it to the 13
+operations, to a **household fill** outside the GEO blocks and to the **head
+rule** of `relationharm`. A universe gives the block the line `replace
+<variable> = . if !(<test>)`. A household fill and the head rule come after
+that line. A declared missing code gets no test, and one comment line names
+it, for example "* 99 is a missing code". A **helper column (Stata block)**
+holds one step of an operation, of a fill or of the head rule, and the last
+line of the block drops it. A block that does not fit keeps the **compiled
+form**, and its first code line is one flag, for example "* Kept with
+tempvars: more than 250 numbers in one condition". The comments read like the
+comments that a harmonizer types: a simple kind has no comment, and a step
+that the code does not explain has one short line. The export renders each
+approved block again in the plain form and writes it into the do-file. The
+saved block of the approval keeps its bytes, and export.json gives the form
+of each block. The **Plain form** of a review screen (below) is another term.
+Owner, 2026-10-26: "why we cannot automatically create readable version of
+the code". Owner, 2026-10-28: "we would convert those codes into like a
+readable format".
+
+**Helper column (Stata block).** A column that a **plain form (Stata block)**
+makes for one step and drops in its last line, for example `_code` (the text
+of a code), `_part1` (one part of a key), `_periods` (the count of the
+periods) or `_hh_row` (the order of the rows). Its name starts with "_", as
+the approved `_hh_row` of the GEO fill does. A name that the assembly holds
+already gets a number, for example `_hh_row2`. It takes the place of a
+temporary name of the **compiled form**. The export has two helpers of its
+own, from 2026-10-28: `_raw_<name>`, a copy of a raw column with a GLD name
+after the assembly, and `_hold_<name>`, the approved column while a later
+block reads the raw one. The export drops the raw copies before the final
+keep. The term **Helper (of an earlier year)** names another thing: a name of
+the do-file of an earlier year.
 
 **Partial construction.** A labor-status proposal with the status `partial`. It
 builds every route that the evidence supports and lists the rest as
@@ -1846,7 +1961,31 @@ only "yes" rebuilds them. A payload that stops loading later in the run,
 for an agent that the question did not name, stops the run with its cause.
 A **gateway error** stops the run with one line that names the agent, the
 step and the status. Since 2026-10-16 the rebuild question is the **resume
-question**.
+question**. Since 2026-10-26 the run makes two passes over the 9 agents. The
+first pass runs the find and the fills of each agent, one after the other,
+with no card and no stop. The second pass shows all the cards, in agent
+order, with each **automatic variable** after its parent. A later agent
+uses the open variables of the earlier agents as **deferred
+dependencies**. A stop in the first pass resumes at the agent where it stopped, and the
+saved finds and fills are not paid again. A rerun whose fills are all done
+starts at the first card with no decision. Owner, 2026-10-26: "all the
+proposals, all the variable cards would just happen in the end".
+
+**Deferred dependency.** A variable of an earlier **agent** that has no
+decision when the payload of a later agent is built in the **whole run**.
+The shared payload lists it in `deferred_dependencies`.
+A proposal of the later agent may name it, and the transport writes the
+pin `DRAFT` in place of a result revision. When the card shows, code binds
+the name to the **approved column** of that moment, and result.json records
+that approval. An approval from an earlier run is no deferred dependency:
+the payload lists it as an approval. A "no source" card, a failed find or
+fill, an unclear key and a stop are deferred dependencies too, so [s] on
+that card can still give the later cards an approved parent. A card that
+waits for its own parent is no deferred dependency, and its later
+dependents wait. A later card with no proposal waits for a deferred
+dependency that gets no approval, as before the cards came at the end.
+Tier 1 uses the same rule for its own variables. The code is
+`run_common._batch_dependency_context`.
 
 **Resume question.** The question at the start of a run when the saved
 work of an agent no longer matches the survey. A flag block in yellow
@@ -1863,7 +2002,9 @@ agent. Any other answer, an empty line and the end of input stop the run
 before any paid step. Each answer goes in the **start log** and in the
 **card log**. The code is `run_start.py` and `resume_change.py`. Owner,
 2026-10-15: "it should flag and say, something has changed... mention what
-file changed exactly".
+file changed exactly". Since 2026-10-27 the same question also comes during
+the run, for an agent whose saved payload stops loading after the start,
+with the same three answers. Before, the run stopped there.
 
 **Kept card.** A saved card that the **resume question**'s yes copies for
 the new inputs. The copy names the saved card in `task.json`
@@ -1891,7 +2032,10 @@ number reopens the card: a free copy of the decided attempt (task.json
 whose parent is approved now, shows with its normal keys. The new decision
 goes in the copy (`approval.json` or `skip.json`), `current.json` names the
 copy, and the old attempt keeps its record. The list shows no data value
-and makes no model call.
+and makes no model call. Since 2026-10-27 a reopen is never refused: a card
+that changed since the list showed opens as it is now, and a saved card
+that does not pass the check of the run opens as an **unresolved card**
+with the reason and `s`.
 
 **Start log.** The run log of the harmonization start, in
 `Work/harmonization/start_log.jsonl`, with `start_log.md` made from it.
@@ -2033,12 +2177,25 @@ closed operations (a later version of the app)"), an **operation** that
 code builds only, a
 date **operation** on a column that is no Stata date, a confirmed key of
 prep that is not clear for `hhid` and `pid` (`keys_unclear`, which names the
-problem), and an approved result that changed. The counts keep unresolved
+problem), and an approved result that changed. Since 2026-10-27 an approved
+result that changed gets a **changed-result copy** in place of this card,
+and the card "the approved result changed" stays for a copy that the check
+refuses and for a reopened card that does not pass the check of the run.
+Since 2026-10-27 an agent that stops with an error gives each of its
+variables with no card an unresolved card `fill_failed` with the type of
+the error, and the run goes on. The counts keep unresolved
 apart from skipped. Build B4a adds one reason: a fill that stopped before
 it finished the variable ("not looked at" or "not finished", see **Not
 looked at**). Since 2026-10-06 one more reason exists: the person stopped
 the variable during the fill ("stopped by you during the fill", see
 **Variable stop**).
+
+**Changed-result copy.** The free copy of an approved proposal whose new
+run gave another result, for example after a parent changed. `task.json`
+has the origin `result_changed_copy` (a proposal that code built keeps
+`code_built`) and a flag that NOTES shows, which starts "A new run of the
+approved <variable> proposal gave another result". The card is a normal card,
+and `a` approves the new result with no model call. Added 2026-10-27.
 
 **Not looked at.** The reason on the **unresolved card** of a variable that
 a **fill session** did not finish, because the fill stopped at its request
@@ -2165,6 +2322,84 @@ message in NOTES. Since 2026-10-07 a conversation has a **question mode**,
 a small first message with no fill evidence, and a **change mode**, the
 full context. Since 2026-10-08 every talk starts in question mode, and the
 agent makes a **change request** when the message asks for a change.
+Since 2026-10-27 the talk is one session with no modes: the first message
+holds the full context, and the agent reads, answers and changes the card
+in the same turn, with a **status line** for each step. A message has no
+length limit, and the agent can submit and repair as often as it needs
+inside the 10 requests of the message. On an unresolved card the talk
+starts with a **resolve turn** (owner, 2026-10-26: "Yes please").
+
+**Status line.** One dim line under the label "agent" for each step of the
+agent in a **card conversation**, for example "Reading Labor Form.pdf, page
+1" or "Running a cross-tab of Region by Urban_Rural" (2026-10-27). It names
+columns, documents and pages only, never a value. When the agent writes its
+own short line before its tool calls, that line shows in place of the lines
+of code. A status line goes to no file.
+
+**Resolve turn.** The first turn of a **card conversation** on an
+unresolved card (2026-10-27). It starts at `s`, with no typed message. The
+first message holds `resolve`, the issues that the card shows, in place of
+the message of the person. The agent settles each issue and submits a
+proposal that runs, or says in one line why no source measures the
+concept. The turn has no person, so no part of its proposal can be a
+**person-directed part**.
+
+**Person-directed part.** A part of a proposal that a message of the
+person directed: a mapping row, a route, a binding, a question record or
+the whole construction (2026-10-27). The agent marks it with an evidence
+item of kind `person_instruction`, with the reference "message n", and code
+writes the reference as "card talk of <date>, message n", or "note of
+<date>" for the note of a fill. Code checks the structure only: a session
+with no person (a fill with no note, a **resolve turn**) cannot mark a
+part, and n must be a message of the talk. Code reads no word of the
+message. A binding is directed when the question record that it binds is
+directed. CHANGED (2026-10-27, the card agent marks): the checks skip such
+a part, and only a value of the wrong type for the do-file stops it. The
+card shows "set by you" in LOGIC for it, with no flag and no count.
+CHANGED (2026-10-27, do-file notes): the do-file gets no line for such a
+part. The term "Reviewer note" is gone with the line "Coded by the
+reviewer". Owner, 2026-10-27: "Not say or log that it was done by me."
+
+**Do-file note.** A caveat that the person asks for in the **card
+conversation**, in any words, for the block of one variable in the do-file
+(2026-10-27). The agent writes it with the person's meaning and close to
+the person's words, with the tool `set_do_file_notes`. The talk saves the
+notes of the variable in `do-file-notes.json` of the variable folder, and
+it confirms each change in one line. The card shows each note in NOTES as
+"do-file note: <note>". The export writes each one as the comment line
+"* Note: <note>": after the open tag of an approved block, and after the
+placeholder line of a variable that is set to missing, skipped or has no
+approval. The line folds at 80 columns, the text is made safe for Stata,
+and no text is cut. A note names no person. The file is outside the
+attempts, so a new attempt and a reopened card keep the notes. A saved
+block never changes: the export pins the notes file, so a note that
+changes after an export fails the replay. A limitation of a proposal (a
+**judgment call**) gets the same "Note:" line in the block, before the
+code, with no words "Applied at your request.". Owner, 2026-10-27: "Let's
+say we have a missing variable. I want to add it a caveat in the do file
+as a note." CHANGED (2026-10-27, do-file notes, check round 1): a decision
+(an approval, a skip, a decision to set to missing) keeps the notes that
+the card showed, in the key `do_file_notes` of its record, and the export
+writes the notes of the decision. The notes file gives the notes only to a
+variable with no decision. So a note that changes after a decision reaches
+the block only with a new decision. The end of input on a reopened card
+gives back the notes of the decision of before. report.md lists a variable
+whose notes file differs from its decision.
+
+**Best-source rule.** The rule of the fill and of the **card
+conversation** for a variable whose only source differs from the GLD
+definition (2026-10-27): code the variable from that source, and write the
+difference as a limitation, which the card shows as a flag. A variable
+stays missing only when no source in the data or the documents measures
+the concept. Each contract holds the rule as the requirement `best_source`
+with the heading User decision, and a User decision of the contract comes
+first. Owner, 2026-10-26: "Let's just have a flag saying that includes
+bonuses in the proposal rather than having no proposal at all."
+
+**Judgment call.** A choice of an agent that departs from a GLD rule or a
+line of the knowledge page (2026-10-27). The agent writes it as one
+limitation: its choice, the rule that it departs from and the reason. The
+card shows it as a flag.
 
 **Look-up request.** Until 2026-10-08, a message of a **card
 conversation** that held a look-up word (look up, search, questionnaire,
@@ -2232,7 +2467,8 @@ evidence, so it cannot change the proposal. Since 2026-10-08 every talk
 starts in question mode, and code reads no word of the message to pick the
 mode (owner: "please no word triggers..."). Before, code picked the mode
 from the words of the message (a change verb such as set or use opened
-change mode).
+change mode). Since 2026-10-27 question mode is gone, with
+`prompts/card-question.md`: the **card conversation** is one session.
 
 **Change mode.** The full form of a **card conversation**, for a message
 that asks to change the proposal, for example "set code 9 to missing" or
@@ -2241,14 +2477,17 @@ request** of the agent in **question mode**. The first message holds the full co
 fill, as before: the payload, the output schemas, the contracts, the
 evidence, the card facts and the message, and the earlier messages of a
 **question mode** session when one came first. A change session stays in
-change mode until the talk ends.
+change mode until the talk ends. Since 2026-10-27 every talk has this full
+context from its first message, because the **card conversation** is one
+session with no modes.
 
 **Change request.** The call `request_change` of the agent in **question
 mode**: the message asks to change the proposal, and the session cannot
 (2026-10-07). The screen shows one dim line, "The message asks for a change:
 the agent now works with the full card.", and the same message goes into a
 **change mode** session at once (CHANGED 2026-10-08: no typed yes and no
-token estimate; owner: "just send it!!!").
+token estimate; owner: "just send it!!!"). Since 2026-10-27 the change
+request is gone: the one session of the talk changes the card itself.
 
 **Waiting card.** The **unresolved card** of a variable whose **parent**
 has no approved result, for example "waits for lstatus". Since 2026-10-20,
@@ -2262,7 +2501,10 @@ until it has an approved result.", and the card does not change. When every
 parent is approved now, the talk is the normal talk. On a waiting card of a
 variable that code makes (a version, `hsize`, or `industrycat10` and
 `occup` after their approved detailed variable), `s` shows one line and
-makes no request. Owner, 2026-10-20, issue 4: "Yes do this".
+makes no request. Owner, 2026-10-20, issue 4: "Yes do this". Since
+2026-10-27 the talk on a waiting card can change the card: the first
+message keeps the wait, the submit runs, and the check of the parent
+decides. The plain line of a change request is gone.
 
 **Billable key.** The mark "(billable)" after `[s] spawn agent` on a card.
 Since 2026-10-20 it shows only when `s` can make a model call: a **card
@@ -2367,14 +2609,34 @@ columns of its **parents**. On a rerun, each approved proposal runs again
 for free, and its result revision must equal the one of approval.json. A
 different revision gives an **unresolved card** ("the approved result
 changed"), and the variables that need it wait. The code is
-`approved_columns.py`.
+`approved_columns.py`. Since 2026-10-26 the **whole run** builds a later
+payload before the cards of the earlier agents, so the payload lists an
+open earlier variable as a **deferred dependency**. The card
+still reads the approved column of the moment it shows.
+
+**Set to missing.** The decision of the key [m] on a card: the person
+decides that the variable is missing in this survey. The attempt keeps the
+record `missing.json` with the reason "set to missing by the reviewer", the
+row count and the identity of a result where every row is blank. The
+decision is final, as an approval is: the counts, the resume and the card
+log treat it as decided. The review question at the end of the run can
+replace it with a new decision, as it can replace an approval. The run keeps the blank column as an **approved
+column**, so a later card that reads the variable runs with it. The
+do-file writes the variable as missing, in the placeholder form of a
+variable with no approval. Added on 2026-10-26 (owner: "a s k c and m for
+missing"). CHANGED (2026-10-27, do-file notes): the placeholder line says
+"* Export placeholder: set to missing." and names no person. The saved
+reason keeps its words, so the decision files of before still export. The
+**do-file notes** of the variable follow the placeholder line.
 
 **Stale approval.** An approval whose result used an earlier result of a
 **parent**. result.json records the revision of each **approved column**
 that the result used (`approved_inputs`). When a later run has another
 approval of that parent, the approval is stale. The **summary line**
 counts it as "(N stale)" after the approved count, and the run does not
-reopen it.
+reopen it. Since 2026-10-27 the export keeps a stale approval when its
+replay gives the approved result, and report.md lists it under "Stale
+approvals" with the inputs that changed.
 
 **Fixed template line.** A line of the GLD template block after the slot of
 a variable, for example `replace empstat = . if lstatus != 1`. The Python
@@ -2510,18 +2772,22 @@ forms, as the owner chose them ("Ten parts"):
 - column: the value of one number column (`source_id`, `unit`, `if_blank`).
   The unit holds no bracket.
 - number: a fixed number, at most 1e15 in size.
-- add: the sum of 2 to 8 terms, from left to right.
+- add: the sum of 2 or more terms, from left to right.
 - subtract: the first term minus the second term.
-- multiply: the product of 2 to 8 terms, from left to right.
+- multiply: the product of 2 or more terms, from left to right.
 - divide: the first term divided by the second term. A division by 0 gives
   a blank.
-- minimum: the smallest of 2 to 8 terms. A blank term gives a blank.
-- maximum: the largest of 2 to 8 terms. A blank term gives a blank.
+- minimum: the smallest of 2 or more terms. A blank term gives a blank.
+- maximum: the largest of 2 or more terms. A blank term gives a blank.
 - round: the term rounded to the nearest multiple of `to` (above 0, at
   most 1e15); a half rounds up, as Stata's `round(x, to)` does.
 - floor: the term rounded down to a whole number.
 
-A formula has at most 6 levels and 24 nodes. Code refuses a formula with
+A formula has no cap on its terms or levels. Code refuses a formula whose
+Stata line passes the limits that Stata itself sets: a cost of 2,400 for one
+expression, 300 distinct numbers in one expression and 250 arguments of one
+function (tests on Stata 19.0 MP, 2026-10-27). The transport limits a
+proposal to 100 JSON levels. Code also refuses a formula with
 no column or no operator, a column that is not a `raw_answer` source, one
 column with two units or two blank rules, the number 0 as a term of
 multiply, and the number 0 as a divisor. Code computes left to right, one
@@ -2667,6 +2933,30 @@ first, under "stored series, computed by code (no tokens)", with one table
 for each source and year, the source line, a flag for a year that is not
 the survey year, and one line for each series with no value.
 
+**Count table.** The first table of the **stored comparison** of `lstatus`,
+`educat7` and `empstat` (2026-10-25, owner: "So can we pull the counts
+instead of the percent"). It shows people, not percents. The total comes
+first, then one row for each category. Each row has ours, the ILOSTAT value,
+the gap in people and the gap in percent of the ILOSTAT value. Ours is the
+weighted count of the card's result with the approved weight and the
+approved age. The ILOSTAT value is the published count in thousands, times
+1,000, rounded to whole people. `lstatus` uses the employed, the unemployed,
+the labor force and the working-age population (aged 15+). `educat7` uses
+the ISCED-11 levels (aged 25+). `empstat` uses the ICSE-93 statuses of the
+employed (aged 15+). The shares below the table come from the same counts. A
+row of fewer than 30 people shows "-" for ours and its gaps. People with a
+blank result get their own row ("no lstatus"), and that row is not in the
+total of ours. The WDI tables stay percents. When the whole numbers of a
+large country do not fit 99 columns, the table shows the counts in thousands
+of people, or in millions, and one line says so.
+
+**Same total.** The test that ours and ILOSTAT count the same people
+(2026-10-25). Ours total and the ILOSTAT total differ by at most 0.1% of the
+ILOSTAT total. Then the survey and the weights are the same, and a gap in a
+row of the **count table** is a difference of definition or coding. With a
+different total, the weights or the survey round differ, and the card says to
+compare the shares, not the counts. A count gap above 1% then gives no flag.
+
 **Token question.** The question about the tokens of a comparison
 (2026-10-04, owner: "we need to ask that first, say, the information
 requested ins not part of the stored series, do you want to use tokens to
@@ -2684,9 +2974,10 @@ without it. The estimate is the size of the session that calls the tool,
 so a change session names its own size. Before 2026-10-08, the words of the
 message brought the question before the message was sent: a message that
 the **stored comparison** covered (each of its words on a fixed list) got
-one line ("No tokens are needed.") and sent nothing. That word check
-(`stored_compare.covers`) stays only in the direct call
-`benchmark_compare.compare_card`, which no `[s]` path reaches.
+one line ("No tokens are needed.") and sent nothing. Since 2026-10-27 that
+word check (`stored_compare.covers` and `gate`) is gone, with the direct
+call `benchmark_compare.compare_card` and its prompt `card-compare.md`. No
+`[s]` path reached them.
 
 **Earlier year.** Another year of the same survey of the same country, with
 its own GLD folder, for example GEO 2022 when today's survey is GEO 2024
@@ -2739,6 +3030,69 @@ call after that, and it does not count against the 3 lookups.
 **Year flag.** The flag of a comparison row whose published value is not of
 the survey year, for example "2023, 1 year before the survey" (2026-10-03).
 The year comes from the year fallback.
+
+**Draft result.** The result of a variable right after its fill, before any
+card (2026-10-28, owner: "Yes, good Lets try to do everything"). Code runs
+the accepted proposal again with the drafts of its parents, or with their
+approved columns when they have an approval. It makes no request and writes
+no file, and the run keeps the drafts in memory only. A draft gives the
+count and the share of each code, the share with no value in the universe
+of the variable, the mean of a number and the stored ILOSTAT rows. A code
+with fewer than 30 people gets no count and no share. The shares use the
+draft weight, or no weight with a mark. The second look reads the drafts.
+The card computes its own numbers again with your approvals, so a card can
+differ from its draft. The code is `draft_results.py`.
+
+**User lens.** One short request after each fill that checks the answers of
+the fill as an economist who uses the data and knows the country
+(2026-10-28, owner: "an agent who uses common sense and practical
+information about the country, and does a check of the fill agents
+responses"). It reads the **draft results** of every variable of the agent,
+the GLD labels, the ILOSTAT rows with their year and the observed codes that
+the fill sent to missing. It reads no document. It flags each result of the
+fill that no user of the data would believe, with one line of reason. It has
+at most 2 requests: one answer and one repair of a bad answer. It is not a
+list of rules for some variables. The code is `second_look.Lens`.
+
+**Second look.** One session after a fill that works again as a fill agent
+on all the variables of that fill that the **user lens** or code flagged
+(2026-10-28, owner: "Yes, good Lets try to do everything"). Code flags a
+variable with no proposal, a variable with no value for anyone in its
+universe, and an lstatus or empstat result whose ILOSTAT gap is above the
+**year limit**. For each variable the second look submits a new proposal,
+or it keeps the proposal of the fill with a reason. For an ILOSTAT gap it
+reads the **total check** first, then it tries to recreate the ILOSTAT
+figure from the data, then it sorts the cause: a valid inclusion changes the
+proposal, and an assumption or a definition of ILOSTAT keeps the coding with
+a flag and a do-file note. The figure that the data can recreate, as a share
+with its way in one line, goes in the optional field `recreated` of the
+submit or the keep, and the card shows it on the line "recreated"
+(2026-10-28). The second look refuses a submit after a keep of the same
+variable. It has the fill limit of its agent and the stop
+after 3 requests with no progress. It uses no WDI figure, approves nothing
+and sets no mark of the person. The card shows its lines first in NOTES, and
+the card log has one event for each flagged variable. The code is
+`second_look.py`.
+
+**Year limit.** The limit of a gap between ours and an ILOSTAT rate
+(2026-10-28, owner: "Ok so all defaults"). It is 0.3 points at the survey
+year, plus 1.0 point for each year between the ILOSTAT row and the survey
+year, up to 5 years. A row 1 year away has the limit 1.3. A count gap above
+1% counts only at the survey year, with the **same total**. The limit flag
+of the lstatus and empstat cards and the trigger of the second look use the
+same rule.
+
+**Total check.** The first step for a large ILOSTAT gap (2026-10-28, owner:
+"given teh conditions that the counts are the same for all over 15 with the
+15+ population reported by ILO"). Code compares our weighted count of the
+people aged 15 and older with the ILOSTAT population aged 15 and older of
+the same year (`POP_XWAP_SEX_AGE_NB_A`). The count uses age and weight only,
+also when the universe of the variable starts at a lower age. The totals are
+equal within 0.1%, as for the **same total**. Different totals point to the
+weights or the age universe, not to the coding. When another count of the
+drafts differs from our count by 1 to 29 people, the check shows only
+"equal" or "different", because the gap of the two counts gives the weight
+of those people.
 
 **Code-built result.** A result whose proposal code writes, with no model
 call, in a normal attempt folder with the origin `code_built` and a one-line
@@ -3085,13 +3439,17 @@ another copy. A default copy name holds the name of the original
 ("X - Copy.pdf", "X copy.pdf", "X (1).pdf", "Copy of X.pdf"), so the
 original stays the kept file, and a new copy leaves the saved work
 current. With two or more files, a separate question comes after the yes
-of the page and before any paid step: "Type yes to use all <n> files; any
-other answer stops the run." Another answer stops the run with "The
-run stopped before any paid step." and names the Doc/Questionnaires
-folders, so the person can move a file out. The question comes on every
-run. Added in build B4a (owner, 2026-10-01: "please confirm they will be
-used? PLease ensure no duplicate questionnaire to avoid token waste", and
-"separate prompt").
+of the page and before any paid step: "Type yes to use all <n> files, or
+leave out <file name> to set one aside; any other answer stops the run."
+The answer `leave out <file name>` moves that file, and each copy of it,
+into the Archive of its own Doc/Questionnaires folder, and the question
+shows again for the files that stay. Another answer stops the run with
+"The run stopped before any paid step." and names the Doc/Questionnaires
+folders. A yes is saved in `Work/harmonization/questionnaires_confirmed.json`
+with the path and the sha256 of each file, so the question comes again only
+when a file is new, gone or changed (2026-10-27). Added in build B4a (owner,
+2026-10-01: "please confirm they will be used? PLease ensure no duplicate
+questionnaire to avoid token waste", and "separate prompt").
 
 **Column index.** One line per column of the assembled dataset: the
 name, the variable label, the storage type, the count of distinct values
@@ -3120,8 +3478,10 @@ column.
 conversation fills the variables of the section batch. The parts of the
 output schemas that are the same for every variable go once, with the
 rule to rebuild each schema. One submit call is one variable, and each
-variable has its own repair budget and its own attempt folder
-(`variables/<variable>/attempts/<id>`). The session has at most 10
+variable has its own attempt folder (`variables/<variable>/attempts/<id>`).
+One progress rule takes the place of the repair budget of each variable
+(since 2026-10-27): a try with no fewer errors counts as no progress. The
+session has at most 10
 requests (build B4b; it was 4) and stops after 3 requests with no progress.
 Since 2026-10-08 the fill of JOB, with its 11 model variables, has at most
 20 requests (owner: "20 for JOB only"). A variable with no
@@ -3701,13 +4061,31 @@ and manifest. Later repair drafts get separate numbered iterations. It is
 a draft while active variables still need a decision or a valid
 construction. Explicit skips and variables outside the run's scope receive
 missing values. The template may remove columns that are entirely missing.
+CHANGED (2026-10-27, check audit): the candidate has the standard GLD file
+name, the name of the _A_GLD folder with `_ALL.do`. When the folder names
+do not give it, the candidate has a **fallback name** and a flag.
+
+**Fallback name.** The file name of an **export candidate** whose folder
+names give no standard GLD file name. It is the level_2_harm local, or else
+the survey folder name, with only letters, digits, "_" and "-", and then
+`_ALL.do`. Stata checks the candidate for free, but it stays in Work, and
+no paid repair starts for it. Added (2026-10-27, check audit).
 
 **Export verification.** Local Stata runs of the compact assembly and
 candidate, with output redirected into Work. Code compares their datasets
 with the confirmed assembly and approved Python results, aligned by the
 unique assembly key. Only a complete candidate that passes can be copied
 to Programs. Labels and deliberately missing variables are checked too.
-The exact destination is never overwritten.
+The exact destination is never overwritten. CHANGED (2026-10-27, check
+audit): a label that differs is a **label flag**, and the candidate still
+passes. Only a candidate with the standard GLD file name goes to Programs.
+
+**Label difference.** One line of the export report for a label of the final
+dataset that differs from its expected label. The expected label is the
+label of the GLD template, or the label of the source column of a
+preserved alias. Two examples: "age: the variable label differs from the GLD template." and
+"lstatus: the value labels differ from the GLD template in 3 codes." It
+holds no label text. Added (2026-10-27, check audit).
 
 **Export repair.** An agent uses the existing World Bank connection to
 inspect a failing generated code block and propose mechanical corrections.
@@ -3715,6 +4093,10 @@ Each accepted correction is saved before Stata runs again. The session
 has at most 10 requests and 3 repair drafts, and stops after 3 requests
 without progress. It cannot revise approvals. Full logs stay local; the
 agent receives code, approved construction details and value-free errors.
+CHANGED (2026-10-27, check audit): a gap in the **request log** of the
+repair is a flag, in `log_flags` of `repair-summary.json`. A candidate that
+passes Stata still goes to Programs. A log that cannot be saved still stops
+the repair.
 
 ## The fidelity run
 
@@ -3913,10 +4295,15 @@ survey with no log entry reads "never run". Built by
 `survey_board.py`, by the chat's survey_board tool, or through a
 run request rooted at a contributor folder.
 
-**The gate.** `harmonization-prep` refuses to run until the logs say
-the data check and the document check both ended clean. When a recorded
-state is not clean, the **courtesy check** runs both checks again first.
-`--force` overrides it, on the person's responsibility.
+**The gate.** The **readiness rule** at the start of
+`harmonization-prep`. It stops prep only when `Data/Stata` holds no .dta
+or data-check found two copies of one dataset. Every other open item is a
+**readiness flag**, and prep goes on (since 2026-10-27; before, prep
+refused to run until the logs said that both checks ended clean). When a
+recorded state is not clean, the **courtesy check** runs both checks
+again first. When the data-check record is missing or cannot answer the
+rule, it runs data-check alone first. `--force` overrides the two stops,
+on the person's responsibility.
 
 ## What a label is
 
@@ -4309,6 +4696,26 @@ variable (a `replace` after the block, or a loop over a local list).
 `context` (a sort, group or merge key) or `helper` (it reaches the block
 through a helper that an earlier line makes).
 
+**Main source.** A **raw input** that reaches the value of the GLD
+variable: it is in the value, or in a test that decides the value (2026-10-26).
+When the reader cannot tell, an input is a main source.
+
+**Helper input.** A **raw input** that is not a **main source**: the block
+reads it only in a universe (a test that leaves the variable missing, such
+as an age limit), in the test of a line that copies a column, or as a sort
+or group key. The test of the scope of a block that this system compiled
+(`gld_scope1`) is a universe too. A test that leaves the variable missing,
+or the test of a copy, is a universe only when no later line writes a value
+that is not missing into the variable. A later line such as `replace
+lstatus = 3 if lstatus == .` fills the missing rows, so the test decides
+the value, and its columns are main sources. A change of a helper input
+gives no review (2026-10-26).
+
+**Shared input change.** A changed **raw input** that some GLD variables
+read only as a **helper input**. The harmonize-compare page names it once,
+in the block "shared input changed", with the variable whose **main
+source** it is and the variables that use it as a helper (2026-10-26).
+
 **Converter name.** The name `_v1`, `_v2` and so on that Stata's
 `import spss` gives to a name longer than 32 characters. The bridge maps it
 back to the source name by position.
@@ -4397,6 +4804,33 @@ variable goes to its agent.
 card says "reused from GEO 2023 V03, lines ..." and has the keys [a], [s],
 [k] and [c].
 
+**Code approval.** The approval that code saves for a **reused card** in
+the card pass of the whole run, with no card on the screen. A card gets it
+when its fidelity gate passed, its REUSE block has no flag, no new-source
+finding names its variable, its checker status is pass, and its stored
+benchmark rows have no year flag and no gap over 10 points. The attempt
+holds the normal `approval.json` and the record `code-approval.json`, which
+names the reference survey and the gate. The do-file, the resume and the
+counts treat it as an approval. One green line at the end of the run counts
+the code approvals, and the review question opens such a card again. A
+decision of the person replaces it. Added on 2026-10-27 (owner, 2026-10-26:
+"approved in the end"). CHANGED (2026-10-27, the card agent marks): the
+card log records it as the event `code_approval` of the actor code, with
+the reference survey, the gate counts and the hash of the plan entry. It
+was an `approved` event of the person.
+
+**Run page.** The page that harmonize-compare shows after the paid
+comparison: the plan page of the whole run of the new survey with the
+reuse block, and the question "Do you want to begin harmonization of
+<survey>?". A yes starts the whole run in the same process. Added on
+2026-10-27.
+
+**New-source route.** The route of a variable that a new opportunity or a
+better source of the **reuse assessment** names: the variable goes to Fill
+with the new column among its assessed sources, and its plan entry holds
+`new_source: true`. It never gets a **reused card**. When prep did not
+assemble the column, Find looks for the source. Added on 2026-10-27.
+
 **Out-of-date plan.** A **reuse plan** with no **reuse assessment** (the
 free plan of `--local`) whose raw files of the new year or whose reference
 do-file changed after harmonize-compare wrote it. The run then builds no
@@ -4417,7 +4851,16 @@ name.
 **New source variable.** A raw variable of the new year with no partner in
 the reference year (match code NN). The page lists it with its label in
 **source group** 4, and the agents read it in the find. Code never pairs it
-with a GLD variable.
+with a GLD variable. Since 2026-10-26 the label is a **free label** when one
+exists. After the **reuse assessment**, the page also gives the outcome of
+the agent, the GLD variables that the column may code and a flag for a new
+opportunity. A variable that a new opportunity names goes to Find and Fill.
+
+**Free label.** A label of a new source column that needs no model call:
+the variable label of the data, a label of the label review of prep
+(`Work/harmonization-prep/labels/reviewed-labels.json`), or the label of a
+codebook of the raw master (a DDI file, a workbook or a CSV file). The
+first of these that has a label gives it.
 
 ## Industry and occupation codes
 

@@ -156,10 +156,16 @@ class TheTransportTests(unittest.TestCase):
         self.assertEqual(["empstat"], proposal["dependencies"])
         self.assertEqual({"empstat": PIN}, proposal["dependency_revisions"])
         # Without an approval that proposal is still refused for repair.
+        # CHANGED (2026-10-27, check audit): one message now names every
+        # fault, so the refusal also names the dependency with no approved
+        # result at /dependencies. The assertion was the one location
+        # /dependency_revisions.
         with self.assertRaises(transport.ProposalRepairRequired) as caught:
             self.session(approved=()).submit(
                 self.envelope(empstat_scope(bands.band_proposal())))
-        self.assertEqual(("/dependency_revisions",), caught.exception.locations)
+        self.assertEqual(("/dependency_revisions", "/dependencies"),
+                         caught.exception.locations)
+        self.assertIn(transport._UNAPPROVED_DEPENDENCY, str(caught.exception))
 
     def test_a_listed_empstat_without_an_approval_is_accepted(self):
         # A skipped empstat: the proposal is accepted with no repair, and the
@@ -168,13 +174,18 @@ class TheTransportTests(unittest.TestCase):
             self.envelope(listed(bands.band_proposal())))
         self.assertEqual([], proposal["dependencies"])
 
-    def test_another_unused_dependency_is_refused(self):
+    # CHANGED (2026-10-27, check audit): code writes the list of
+    # dependencies from the proposal, so an unused name goes with no
+    # refusal. The test was test_another_unused_dependency_is_refused, and it
+    # asserted the refusal UNUSED + ": lstatus.". Owner, 2026-10-26: "Stop
+    # being so anal."
+    def test_another_unused_dependency_is_dropped(self):
         proposal = bands.band_proposal()
         proposal["dependencies"] = ["empstat", "lstatus"]
-        with self.assertRaises(transport.ProposalRepairRequired) as caught:
-            self.session(approved=("empstat", "lstatus")).submit(
-                self.envelope(proposal))
-        self.assertIn(UNUSED + ": lstatus.", str(caught.exception))
+        accepted, _ = self.session(approved=("empstat", "lstatus")).submit(
+            self.envelope(proposal))
+        self.assertEqual(([], {}), (accepted["dependencies"],
+                                    accepted["dependency_revisions"]))
 
 
 class TheExecutorTests(unittest.TestCase):
@@ -211,8 +222,12 @@ class ThePromptTests(unittest.TestCase):
 
     def test_the_prompt_says_what_to_do_with_empstat(self):
         text = " ".join(section_session.FILL_PROMPT.read_text(encoding="utf-8").split())
-        self.assertIn("Code reads the approved empstat itself, so leave empstat out "
-                      "of `dependencies`. List it only when a condition of the "
+        # CHANGED (2026-10-27, check audit): the runtime writes the list of
+        # dependencies now, so the prompt says so. The assertion was "so
+        # leave empstat out of `dependencies`. List it only when a condition
+        # of the proposal uses it."
+        self.assertIn("Code reads the approved empstat itself, and the runtime lists "
+                      "empstat in `dependencies` only when a condition of the "
                       "proposal uses it.", text)
 
 
@@ -423,7 +438,12 @@ class TheLimitTests(unittest.TestCase):
 
     def test_each_agent_counts_what_it_still_needs(self):
         read = session_limits.MAX_READ_REQUESTS
-        fill = session_limits.MAX_FILL_REQUESTS
+        # CHANGED (2026-10-28, second look): each fill that the run can still
+        # make also counts the user lens (2) and one second look with the
+        # fill limit (session_limits.after_fill_requests), so ``fill`` is
+        # the fill and what comes after it. It was MAX_FILL_REQUESTS alone.
+        # Each assertion below keeps its form.
+        fill = session_limits.MAX_FILL_REQUESTS + session_limits.after_fill_requests("GEO")
         ls = next(agent for agent in catalog.AGENTS if agent.code == "LS")
         geo = next(agent for agent in catalog.AGENTS if agent.code == "GEO")
         everything = {ls.code: ls.variables, geo.code: geo.variables}
@@ -488,8 +508,24 @@ class ThePageTests(rebuild.PausedRunCase):
         # 20, so GEO counts 10 (its fill), EDU, IND, OCC and WAGE count 30,
         # LS counts 50 and JOB counts 40: 10 + 4 * 30 + 50 + 40 = 220. It
         # was 150. Owner, 2026-10-20: "20* and tier 1 200".
-        self.assertIn("at most 220 requests for harmonization sessions in this run", self.stripped(lines))
+        # CHANGED (2026-10-26, cards at the end): the first run made the
+        # finds and the fills of all 9 agents before its first card, and
+        # every open card holds its saved fill, so the resumed run makes no
+        # request (resume_scan.filled). The assertion was "at most 220
+        # requests", the finds and the fills of the agents that never ran.
+        # The other direction keeps the maximum: with no saved WAGE payload,
+        # WAGE counts its find (20) and its fill (10). Owner, 2026-10-26:
+        # "all the variable cards would just happen in the end".
+        self.assertIn(plan_page.NO_REQUEST_LEFT, self.stripped(lines))
         self.assertNotIn("requests in all", "\n".join(lines))
+        (self.work / "payloads" / "current-WAGE.json").unlink()
+        code, lines, _held = self.front_door()
+        self.assertEqual(0, code, "\n".join(lines))
+        # CHANGED (2026-10-28, second look): WAGE also counts the user lens (2)
+        # and one second look (10) after its fill: 20 + 10 + 2 + 10 = 42. It
+        # asserted "at most 30".
+        self.assertIn("at most 42 requests for harmonization sessions in this run",
+                      self.stripped(lines))
 
     def test_every_variable_decided_makes_no_request(self):
         ask, lines, _held = self.answers(*rf.card_answers())
@@ -517,7 +553,10 @@ class ThePageTests(rebuild.PausedRunCase):
         # CHANGED (2026-10-20, find limit): 9 x (20 + 10) + 20 + 10 = 300,
         # with a find limit of 20 for each find and the LS read. It was 200.
         # Owner, 2026-10-20: "20* and tier 1 200".
-        self.assertIn("at most 300 requests for harmonization sessions in this run", self.stripped(lines))
+        # CHANGED (2026-10-28, second look): 300 + 9 x 2 + (8 x 10 + 20) =
+        # 418, with the user lens and the second look after each fill. It was
+        # 300. Owner, 2026-10-28: "Yes, good Lets try to do everything".
+        self.assertIn("at most 418 requests for harmonization sessions in this run", self.stripped(lines))
 
 
 # ---------------------------------------------------------------------------

@@ -29,6 +29,12 @@ survey. The lstatus-only default goes." The plan page shows the run page
   revision). Three consecutive no-progress responses stop any session. [a] and [k] move to the next card, end-of-input pauses the review,
   and [s] on a model card opens a conversation with its agent (B4b item 13).
   One summary line ends the run.
+  CHANGED (2026-10-26, cards at the end): the 9 agents run their finds and
+  fills one after the other with no stop, and all cards come after the last
+  agent, in agent order. A later agent uses the proposals of the earlier
+  agents where it used their approvals. Each card executes and checks with
+  the approvals of the cards before it. Owner, 2026-10-26: "all the
+  proposals, all the variable cards would just happen in the end".
   ``--plan-only`` previews this scope, confirms the dataset on yes, and
   stops before building a payload or starting a model. Without an assembled
   dataset on the page, the command prints NO_DATASET, saves nothing and
@@ -47,7 +53,9 @@ survey. The lstatus-only default goes." The plan page shows the run page
   After the planning agent ran, it says the harmonization run did not start
   and any completed planning work was kept. Both cases exit 0.
 * On Windows, Ctrl-C is reserved for the terminal's copy shortcut and does
-  not stop the command. Ctrl-Break is the deliberate stop shortcut. On other
+  not stop the command. Ctrl-Break is the deliberate stop shortcut. When
+  Windows refuses the reservation, one flag line says that Ctrl-C can stop
+  the run, and the command starts (CHANGED 2026-10-27, check audit). On other
   systems, Ctrl-C at the initial prompt says "Nothing ran." and exits 130
   with no traceback. After yes, an interruption says that any completed work
   was kept.
@@ -60,7 +68,10 @@ comes before any paid step (run_start.py). With two or more files in
 Doc/Questionnaires, the run names the count and the pages and asks for a
 typed yes. Any other answer and the end of input stop the run with "The
 run stopped before any paid step." and exit 0. Owner, 2026-10-01: "please
-confirm they will be used?" and "separate prompt".
+confirm they will be used?" and "separate prompt". CHANGED (2026-10-27,
+check audit): the run keeps the yes for the same files, so the question
+comes again only when the files change, and the answer "leave out <file
+name>" moves one file into the Archive of its folder.
 
 CHANGED (2026-10-01, B4a items 1 to 3): the page of the whole run lists the
 saved work that the run reuses for free and asks "Continue where you left
@@ -97,8 +108,9 @@ again? (billable)' at the start, so a failed find can be retried without
 CHANGED (2026-09-30, GEO section run): ``--section GEO`` runs one section
 after the same plan page and the same yes: the GEO payload, one find
 session, the trim, one fill session, then one card per GEO variable in
-catalog order (section_run.py). ``--section`` cannot be combined with
-``--plan-only``.
+catalog order (section_run.py). CHANGED (2026-10-27, check audit):
+``--section`` with ``--plan-only`` shows the page of the section with the
+plan-only prompt.
 
 CHANGED (2026-09-30, B1 run loop): ``--section <code>`` runs one agent of
 the agent table (SUR, DEM, GEO, EDU, LS, JOB, IND, OCC or WAGE), for tests
@@ -171,6 +183,19 @@ once. The plan page names a paid map with its most calls, and the yes of the
 page covers it, so no other question comes. ``--plan-only`` shows the same
 line and runs nothing. main() gives the step (run's ``doc_map``); a direct
 call of run() with no step has no map step.
+
+CHANGED (2026-10-27, from the comparison to the run): harmonize-compare
+ends on the run page of the target (begin_from_compare). Owner, 2026-10-26:
+"running harmonized compare should give me like options to progress to
+create a harmonization code for the target survey". The page of the whole
+run shows the reuse block of plan_page and asks BEGIN_PROMPT. A yes starts
+the whole run in the same process, other text opens the planning agent and
+the page shows again, and Enter or the end of input prints NOT_STARTED (exit
+0). The sign-in question comes after the yes only when the comparison did
+not ask it, so the person answers it at most once. A survey with a saved
+run shows the resume page of today. The retry of a failed find asks no
+question now (run_start.confirm_retry): the yes of the page covers it, as
+the owner decided on 2026-10-26.
 """
 from __future__ import annotations
 
@@ -217,6 +242,12 @@ INTERRUPTED_AFTER_PLANNING = (
 NOTHING_RAN = "Nothing ran."
 WINDOWS_HINT = ('If Windows asks "Terminate batch job (Y/N)?", type y. '
                 "The run has already stopped.")
+# CHANGED (2026-10-27, check audit): the one flag line when Windows does not
+# reserve Ctrl-C for copying. The command starts. Before, it ended with
+# "harmonization did not start." Owner, 2026-10-26: "Stop being so anal",
+# and his rule "checks flag, never block".
+CTRL_C_FLAG = ("Windows could not reserve Ctrl-C for copying, so Ctrl-C can "
+               "stop this run.")
 
 # The line of a yes when the page shows no assembled dataset.
 NO_DATASET = ("There is no assembled dataset to confirm, so nothing was "
@@ -232,6 +263,17 @@ DATASET_RECORD_MADE = ("The record of the assembled dataset was missing. The "
                        "run made it again ({size}).")
 DATASET_MOVED = ("The record of the assembled dataset named another place. "
                  "The run uses {path} ({size}).")
+
+# Added (2026-10-27, from the comparison to the run): the question of the
+# run page at the end of the paid harmonize-compare (begin_from_compare),
+# and the line of Enter or the end of input. Owner, 2026-10-26: "running
+# harmonized compare should give me like options to progress to create a
+# harmonization code for the target survey".
+BEGIN_PROMPT = ("Do you want to begin harmonization of {survey}? Type yes to "
+                "start. Any other text opens the planning agent. Press Enter "
+                "to stop: ")
+NOT_STARTED = ('Harmonization did not start. To start it later, run '
+               'harmonization "{target}".')
 
 # The sign-in values of --sign-in (Codes/readiness/gateway_sign_in.CHOICES).
 # Written here, so the parser needs no import of the gateway modules.
@@ -286,8 +328,11 @@ def reserve_windows_ctrl_c_for_copying(
 
     Ctrl-Break is bound to Python's ordinary interrupt handler so the existing
     save-and-stop path still runs. If Windows refuses the Ctrl-C policy, the
-    command fails before starting rather than falsely claiming to be
-    copy-safe.
+    function raises OSError, so it never claims to be copy-safe.
+
+    CHANGED (2026-10-27, check audit): main() catches that OSError, shows one
+    flag line (CTRL_C_FLAG) and starts the command. Before, the command did
+    not start. Owner, 2026-10-26: "Stop being so anal".
 
     Return ``True`` when the Windows policy was installed and ``False`` on
     other systems. The injectable arguments keep the Windows-only calls
@@ -311,10 +356,7 @@ def reserve_windows_ctrl_c_for_copying(
     signal_writer = signal.signal if set_signal_handler is None \
         else set_signal_handler
     if not setter(None, True):
-        raise OSError(
-            "Windows could not reserve Ctrl-C for copying; harmonization "
-            "did not start."
-        )
+        raise OSError("Windows could not reserve Ctrl-C for copying.")
 
     break_signal = getattr(signal, "SIGBREAK", None) \
         if sigbreak is None else sigbreak
@@ -622,7 +664,11 @@ def continue_with_run(
 
     CHANGED (2026-10-01, B4a item 6): the start check asks the
     questionnaire question first. A stop there returns 0 and starts no
-    paid step. Owner, 2026-10-01: "separate prompt"."""
+    paid step. Owner, 2026-10-01: "separate prompt".
+
+    CHANGED (2026-10-26, cards at the end): survey_run.run runs the finds
+    and fills of the 9 agents first, then all cards. The code here does not
+    change."""
     import run_start  # noqa: PLC0415
     import schema_catalog  # noqa: PLC0415
     import survey_run  # noqa: PLC0415
@@ -639,11 +685,38 @@ def continue_with_run(
     # saved work for free.
     status = survey_run.run(survey, screen=screen, confirmation=confirmation,
                             start=start)
+    # CHANGED (2026-10-27, check audit): the answer stop to the resume
+    # question during the run stops the command. It gives the exit code 0,
+    # as a stop at the start check, and starts no do-file step. Before the
+    # question, this place stopped the run with exit 1. Owner, 2026-10-26:
+    # "Stop being so anal".
+    if status == survey_run.STOPPED:
+        return 0
     if status == 0:
         return finish_export(survey, screen)
     return status
 
 
+def _leaving_out_unreadable(function: Callable) -> Callable:
+    """Run ``function`` with the switch of the harmonization run on
+    (payload_builder.leaving_out_unreadable): an unreadable questionnaire
+    PDF stays out of the manifest, and the run goes on.
+
+    Added (2026-10-27, check audit). The import waits for the call, so the
+    command loads payload_builder only when it runs, after main() reserved
+    Ctrl-C on Windows. Prep keeps the error for the same PDF, because its
+    label fill needs it. Owner, 2026-10-26: "Stop being so anal"."""
+    @functools.wraps(function)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        import payload_builder  # noqa: PLC0415
+
+        with payload_builder.leaving_out_unreadable():
+            return function(*args, **kwargs)
+
+    return wrapper
+
+
+@_leaving_out_unreadable
 def export_command(survey: Path, screen: plan_page.Screen, *,
                    stata_exe: str | None = None) -> int:
     """Finalize saved approvals, with bounded repair when Stata checks fail."""
@@ -721,6 +794,28 @@ def _after_yes(after_confirmation: Callable, survey: Path,
         _DOC_MAP = held
 
 
+def begin_from_compare(survey: Path | str, screen: plan_page.Screen) -> int:
+    """The run page at the end of the paid harmonize-compare.
+
+    Added (2026-10-27, from the comparison to the run). The page of the
+    whole run with the reuse block (plan_page.PlanPage.reuse_block), on the
+    screen of the comparison, and the question BEGIN_PROMPT. A yes saves
+    the assembled dataset, asks the sign-in once when this process has no
+    answer yet (agent_sign_in), and starts the whole run in the same
+    process (continue_with_run). Other text opens the planning agent, and
+    then the page shows again. Enter or the end of input prints NOT_STARTED,
+    and the exit code is 0. A survey with a saved run shows the resume page
+    of today and its prompt. Owner, 2026-10-26: "running harmonized compare
+    should give me like options to progress to create a harmonization code
+    for the target survey"."""
+    import doc_map_step  # noqa: PLC0415
+
+    return run(survey, screen=screen, after_confirmation=continue_with_run,
+               proposal_only=True, whole_run=True, doc_map=doc_map_step.Step(),
+               begin=True)
+
+
+@_leaving_out_unreadable
 def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
         ask: Callable | None = None, say: Callable | None = None,
         plain: bool = False, stream: Any = None,
@@ -733,7 +828,9 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
         confirmation_only: bool = False,
         section: str | None = None,
         whole_run: bool = False,
-        doc_map: Any = None) -> int:
+        doc_map: Any = None,
+        screen: plan_page.Screen | None = None,
+        begin: bool = False) -> int:
     """Show the plan page of one survey and ask the owner's prompt.
 
     ``ask`` reads one typed line (``input`` by default). ``say`` takes
@@ -752,9 +849,18 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
     map step of the command (doc_map_step.Step), or None. The page names
     the maps that the run makes, and the stage after the yes makes them
     before the first find.
+
+    CHANGED (2026-10-27, from the comparison to the run): ``screen`` is a
+    screen to use in place of a new one (the screen of harmonize-compare).
+    ``begin`` makes the page the run page of begin_from_compare: when the
+    page shows no saved run, the prompt is BEGIN_PROMPT, and Enter or the
+    end of input stops with NOT_STARTED (exit 0). After a yes, the sign-in
+    question comes once when this process has no answer (agent_sign_in),
+    because main() did not ask it.
     """
-    screen = plan_page.Screen(say=say, ask=ask, stream=stream, plain=plain,
-                              clock=clock)
+    if screen is None:
+        screen = plan_page.Screen(say=say, ask=ask, stream=stream, plain=plain,
+                                  clock=clock)
     survey_argument = str(survey_dir)
     confirmation_started = False
     planning_agent_started = False
@@ -792,7 +898,26 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
             )
             page.show()
             screen.blank()
-            answer = ask_until_answer(screen, page.prompt())
+            # CHANGED (2026-10-27, from the comparison to the run): the run
+            # page after harmonize-compare asks BEGIN_PROMPT, and Enter or
+            # the end of input stops. A page that shows a saved run keeps
+            # the resume prompt of before.
+            if begin and page.scan is None:
+                typed = screen.ask(BEGIN_PROMPT.format(survey=survey.name),
+                                   color=plan_page.theme.QUESTION_COLOR)
+                if typed is None or not typed.strip():
+                    if typed is None:
+                        screen.end_prompt_line()
+                    screen.asking = False
+                    # The line wraps at words, and the path stays whole.
+                    for piece in plan_page._wrapped(
+                            NOT_STARTED.format(target=survey_argument),
+                            plan_page.LINE_LIMIT - 2):
+                        screen.dim(piece)
+                    return 0
+                answer = typed.strip()
+            else:
+                answer = ask_until_answer(screen, page.prompt())
             if answer is None:
                 if planning_agent_started:
                     planning_only(screen, cut=True)
@@ -811,6 +936,11 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
                     screen.line(
                         "The assembled dataset confirmation could not be retained."
                     )
+                    return 1
+                # CHANGED (2026-10-27, from the comparison to the run): the
+                # run page asks the sign-in after its yes, once, when the
+                # comparison did not ask it.
+                if begin and not agent_sign_in(screen):
                     return 1
                 return int(_after_yes(after_confirmation, survey, screen,
                                       confirmation, doc_map))
@@ -847,11 +977,15 @@ def main(argv: list[str] | None = None) -> None:
     # Install this before argument parsing so Ctrl-C cannot stop any part of
     # the Windows command. Ctrl-Break and closing the terminal remain escape
     # routes for a genuinely stuck run.
+    # CHANGED (2026-10-27, check audit): a refusal of Windows gives one flag
+    # line after the parse (CTRL_C_FLAG), and the command starts. Before, it
+    # printed "harmonization did not start." and ended with exit code 1.
+    # Owner, 2026-10-26: "Stop being so anal".
     try:
         reserve_windows_ctrl_c_for_copying()
-    except OSError as error:
-        print(f"harmonization: {error}", file=sys.stderr)
-        raise SystemExit(1) from None
+        ctrl_c_refused = False
+    except OSError:
+        ctrl_c_refused = True
 
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("survey_dir", type=Path,
@@ -906,6 +1040,8 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.tier == 1:
         args.section = "TIER1"
+    if ctrl_c_refused:
+        plan_page.Screen(plain=args.plain).mark("flag", CTRL_C_FLAG, whole=True)
 
     if args.stata_exe and not args.export_do:
         parser.error("--stata-exe requires --export-do")
@@ -925,8 +1061,11 @@ def main(argv: list[str] | None = None) -> None:
             "uses the repository's pinned GLD contracts and output schemas"
         )
 
-    if args.section and args.plan_only:
-        parser.error("--section cannot be combined with --plan-only")
+    # CHANGED (2026-10-27, check audit): --section and --plan-only go
+    # together. The page of the section shows with the plan-only prompt, and
+    # a yes confirms the dataset and stops. Before, the pair was refused, so
+    # the person could not preview one agent before its paid run. Owner,
+    # 2026-10-26: "Stop being so anal."
 
     global _SIGN_IN_FLAG
     _SIGN_IN_FLAG = args.sign_in

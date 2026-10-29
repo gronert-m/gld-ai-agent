@@ -30,6 +30,22 @@ import template_adapter
 from test_automatic_run import AutomaticRunCase
 
 
+def no_standard_name():
+    """A patch of template_locals.lines in the export: level_2_harm and
+    path_output are empty, as for a survey with no _A_GLD folder and no
+    master folder name. The other lines stay, so Stata reads the real data
+    folder. Added (2026-10-27, check audit)."""
+    real = export_do.template_locals.lines
+
+    def lines(stata_dir, save_dir):
+        setup, prep, work = real(stata_dir, save_dir)
+        blank = [re.sub(r'^(local\s+(?:level_2_harm|path_output)\s+)".*"$', r'\1""', line)
+                 for line in setup]
+        return blank, prep, work
+
+    return mock.patch.object(export_do.template_locals, "lines", side_effect=lines)
+
+
 class ExportTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -84,7 +100,10 @@ class ExportTests(unittest.TestCase):
         self.assertIn('9: Final steps', text)
         self.assertNotRegex(text, r'\*</_\w+_>}')
         self.assertIn(export_do.output_setup(self.result.output_dirs), text)
-        self.assertIn('Preserve raw value labels', text)
+        # CHANGED (2026-10-28, readable export): the comment of the label
+        # step reads like a comment of a GLD harmonizer. The test looked for
+        # the words "Preserve raw value labels".
+        self.assertIn(export_do.RAW_LABELS_COMMENT + "\n", text)
 
     def test_new_export_does_not_overwrite_prior_candidate(self):
         before = self.result.path.read_bytes()
@@ -195,6 +214,153 @@ class ExportTests(unittest.TestCase):
         self.assertNotIn('lstatus', result.included)
         self.assertEqual('draft', result.status)
 
+    def stale_pair(self):
+        """A record of a proposal and an earlier included variable: the
+        approval of the record gets an invented old pin of that variable."""
+        records = [r for r in self.result.records if r.proposal is not None]
+        parent = self.result.included[0]
+        record = next(r for r in records if r.variable != parent)
+        real = proposal_review.approved_inputs
+
+        def pinned(attempt):
+            found = dict(real(attempt))
+            if Path(attempt) == record.attempt:
+                found[parent] = "f" * 64
+            return found
+        return record.variable, parent, pinned
+
+    def test_a_stale_approval_goes_in_the_do_file_and_the_report_names_it(self):
+        # Added (2026-10-27, check audit): the export kept a stale approval
+        # out on its pin test, and the do-file stayed a draft. Now the result
+        # test decides, and report.md lists the stale approval.
+        variable, parent, pinned = self.stale_pair()
+        with mock.patch.object(export_do.proposal_review, "approved_inputs",
+                               side_effect=pinned):
+            exported = export_do.export_survey(self.fixture.survey)
+            self.assertIn(variable, export_do.replay_export(exported))
+        self.assertIn(variable, exported.included, exported.pending)
+        self.assertNotIn(variable, exported.pending)
+        self.assertEqual({variable: (parent,)}, dict(exported.stale))
+        report = exported.report_path.read_text()
+        self.assertIn("## " + export_do.STALE_HEAD, report)
+        self.assertIn(f"- {variable}: the approval used an earlier result of {parent}. "
+                      "The replay gives the approved result", report)
+        manifest = json.loads(exported.manifest_path.read_text())
+        self.assertEqual({variable: [parent]}, manifest["stale"])
+        # An export with no stale approval has no such key or section.
+        self.assertNotIn("stale", json.loads(self.result.manifest_path.read_text()))
+        self.assertNotIn(export_do.STALE_HEAD, self.result.report_path.read_text())
+
+    def test_a_stale_approval_with_another_result_stays_out(self):
+        # Added (2026-10-27, check audit): the result test stays. A replay
+        # that gives another result keeps the block out of the do-file.
+        variable, _parent, pinned = self.stale_pair()
+        real = export_do._replay_record
+
+        def other(survey, record, store, columns):
+            values, revision = real(survey, record, store, columns)
+            return values, ("0" * 64 if record.variable == variable else revision)
+
+        with mock.patch.object(export_do.proposal_review, "approved_inputs",
+                               side_effect=pinned), \
+                mock.patch.object(export_do, "_replay_record", side_effect=other):
+            exported = export_do.export_survey(self.fixture.survey)
+        self.assertNotIn(variable, exported.included)
+        self.assertIn("The approved result changed on replay.", exported.pending[variable])
+        self.assertEqual("draft", exported.status)
+        self.assertNotIn(variable, exported.stale)
+
+    def test_an_approval_of_today_renders_again_to_its_saved_bytes(self):
+        # Added (2026-10-28, readable export): the fixture approved its cards
+        # with the code of today, so the new render of each approved proposal
+        # is its saved block, byte for byte. This proves that the export
+        # renders with the inputs of the approval. Each block keeps the saved
+        # form, and export.json records it with the sha256 of its block in
+        # the do-file.
+        manifest = json.loads(self.result.manifest_path.read_text())
+        text = self.result.path.read_text()
+        records = {record.variable: record for record in self.result.records}
+        self.assertIn("lstatus", records)
+        for item in manifest["records"]:
+            with self.subTest(variable=item["variable"]):
+                record = records[item["variable"]]
+                reason = (export_do.AUTOMATIC_REASON if record.proposal is None
+                          else export_do.SAME_REASON)
+                self.assertEqual(("saved", reason), (item["form"], item["form_reason"]))
+                self.assertEqual(export_do._block_sha256(text, item["variable"]),
+                                 item["dofile_block_sha256"])
+                self.assertIsNotNone(item["dofile_block_sha256"])
+        self.assertEqual((), self.result.form_flags)
+        # The other direction: a render with no labor-age rule gives another
+        # lstatus block, because the saved block ends with the line of the
+        # rule. So the export takes the plain form, and the test sees it.
+        self.assertIn("replace lstatus = . if missing(age)", records["lstatus"].block)
+        real = export_do.template_adapter.render_proposal
+
+        def no_rule(*args, **kwargs):
+            return real(*args, **{**kwargs, "labor_age_rule": False})
+
+        with mock.patch.object(export_do.template_adapter, "render_proposal",
+                               side_effect=no_rule):
+            exported = export_do.export_survey(self.fixture.survey)
+        changed = {record.variable: record for record in exported.records}["lstatus"]
+        self.assertEqual(export_do.FORM_PLAIN, changed.form)
+        self.assertNotIn("replace lstatus = . if missing(age)", changed.plain_block)
+
+    def test_the_draft_in_work_has_the_gld_file_name(self):
+        # Added (2026-10-27, check audit): the loop of the do-file notes
+        # replaced the file name with the last template block, so the draft
+        # in Work had the name "laborincome". The standard name has no flag.
+        name = "TST_2024_LFS_V01_M_V01_A_GLD_ALL.do"
+        self.assertEqual(name, self.result.path.name)
+        self.assertEqual(name, self.result.programs_path.name)
+        self.assertEqual("", self.result.name_flag)
+        manifest = json.loads(self.result.manifest_path.read_text())
+        self.assertEqual(name, manifest["candidate"])
+        self.assertNotIn("name_flag", manifest)
+        self.assertRegex(self.result.path.read_text(),
+                         rf"<_Program name_>\s+{re.escape(name)} </_Program name_>")
+        self.assertNotIn("## " + export_do.NAME_HEAD, self.result.report_path.read_text())
+
+    def test_folder_names_with_no_standard_name_give_a_draft_with_a_flag(self):
+        # Added (2026-10-27, check audit): the export stopped with no draft.
+        # Now the draft goes in Work under a fallback name, with the flag,
+        # and publication refuses it.
+        import export_verify
+        with no_standard_name():
+            exported = export_do.export_survey(self.fixture.survey)
+        fallback = "TST_2024_LFS_ALL.do"
+        self.assertEqual(fallback, exported.path.name)
+        self.assertEqual(self.fixture.work / "full-test-run",
+                         exported.path.parent.parent.parent)
+        self.assertEqual(export_do.NAME_FLAG.format(name=fallback), exported.name_flag)
+        self.assertIsNone(exported.programs_path)
+        self.assertEqual((), exported.output_dirs)
+        self.assertEqual(self.result.status, exported.status)
+        self.assertEqual(self.result.included, exported.included)
+        text = exported.path.read_text()
+        self.assertNotIn(export_do.OUTPUT_SETUP_BEGIN, text)
+        self.assertEqual(1, text.count(export_do.FINAL_SAVE_MARKER))
+        manifest = json.loads(exported.manifest_path.read_text())
+        self.assertEqual(exported.name_flag, manifest["name_flag"])
+        self.assertIsNone(manifest["programs_path"])
+        self.assertEqual(fallback, manifest["candidate"])
+        report = exported.report_path.read_text()
+        self.assertIn(f"## {export_do.NAME_HEAD}\n\n- {exported.name_flag}", report)
+        self.assertEqual(set(exported.included), set(export_do.replay_export(exported)))
+        with self.assertRaisesRegex(export_verify.ExportVerificationError,
+                                    re.escape(export_verify.NAME_REFUSAL)):
+            export_verify.publish_export(exported)
+
+    def test_a_survey_with_no_data_stata_folder_still_stops(self):
+        # Added (2026-10-27, check audit): the stop for a missing Data/Stata
+        # folder stays, and it writes no draft.
+        before = sorted((self.fixture.work / "full-test-run").glob("*/*"))
+        with mock.patch.object(export_do.survey_paths, "find_stata_dir", return_value=None):
+            with self.assertRaisesRegex(export_do.ExportError, "no raw Data/Stata folder"):
+                export_do.export_survey(self.fixture.survey)
+        self.assertEqual(before, sorted((self.fixture.work / "full-test-run").glob("*/*")))
+
     def test_preserved_aliases_survive_final_keep_and_order(self):
         template = template_adapter.Template.from_path()
         record = next(r for r in self.result.records if r.variable == 'age')
@@ -238,7 +404,10 @@ class ExportTests(unittest.TestCase):
             'checker':code_cards._pointer(folder / code_cards.CHECKER)})
         exported = export_do.export_survey(self.fixture.survey)
         self.assertIn('educat5', exported.included, exported.pending)
-        self.assertIn('Education-age correction awaits approved age and ed_mod_age.',
+        # CHANGED (2026-10-28, readable export): the words of the comment.
+        # They were "Education-age correction awaits approved age and
+        # ed_mod_age."
+        self.assertIn('* Education-age correction waits for the approved age and ed_mod_age\n',
                       exported.path.read_text())
         self.assertIn('educat5', export_do.replay_export(exported))
         block = folder / code_cards.BLOCK
@@ -246,6 +415,47 @@ class ExportTests(unittest.TestCase):
         block.write_text(block.read_text() + '\n* changed\n')
         refused = export_do.export_survey(self.fixture.survey)
         self.assertNotIn('educat5', refused.included)
+
+
+class OutputNameTests(unittest.TestCase):
+    """The file name of the do-file from the folder names (Added 2026-10-27,
+    check audit). The folders are invented and need not exist."""
+
+    def name(self, survey, stata, prep):
+        setup, _, _ = export_do.template_locals.lines(Path(stata), Path(prep) / "assembly")
+        return export_do.output_name(export_do.setup_locals(setup), Path(survey))
+
+    def test_the_standard_folders_give_the_standard_name_with_no_flag(self):
+        root = "/tmp/TST_2024_LFS"
+        self.assertEqual(("TST_2024_LFS_V01_M_V01_A_GLD_ALL.do", ""), self.name(
+            root, f"{root}/TST_2024_LFS_V01_M/Data/Stata",
+            f"{root}/TST_2024_LFS_V01_M_V01_A_GLD/Work/harmonization-prep"))
+        # A survey with no _A_GLD folder yet gets the first version.
+        self.assertEqual(("TST_2024_LFS_V01_M_V01_A_GLD_ALL.do", ""), self.name(
+            root, f"{root}/TST_2024_LFS_V01_M/Data/Stata",
+            f"{root}/Work/harmonization-prep"))
+
+    def test_no_harmonized_and_no_master_folder_give_a_fallback_with_a_flag(self):
+        root = "/tmp/TST_2024_LFS"
+        name, flag = self.name(root, f"{root}/Data/Stata", f"{root}/Work/harmonization-prep")
+        self.assertEqual("TST_2024_LFS_ALL.do", name)
+        self.assertEqual(export_do.NAME_FLAG.format(name=name), flag)
+        self.assertIn("do not give the standard GLD file name", flag)
+
+    def test_a_harmonized_folder_name_with_a_space_gives_a_safe_fallback(self):
+        root = "/tmp/TST_2024_LFS"
+        name, flag = self.name(root, f"{root}/TST_2024_LFS_V01_M/Data/Stata",
+                               f"{root}/TST_2024_LFS_V01_M_V02 copy_A_GLD/Work/harmonization-prep")
+        self.assertEqual("TST_2024_LFS_V01_M_V02_copy_A_GLD_ALL.do", name)
+        self.assertEqual(export_do.NAME_FLAG.format(name=name), flag)
+        self.assertRegex(name, r"\A[A-Za-z0-9_-]+\.do\Z")
+
+    def test_no_out_file_and_no_survey_name_still_give_a_name(self):
+        self.assertEqual("survey_ALL.do", export_do.output_name({}, Path("/tmp/$$$"))[0])
+        self.assertEqual(("X_ALL.do", ""), export_do.output_name(
+            {"out_file": "X_ALL.dta", "path_output": "/out"}, Path("/tmp/s")))
+        # A standard out_file with no path_output is a fallback too.
+        self.assertTrue(export_do.output_name({"out_file": "X_ALL.dta"}, Path("/tmp/s"))[1])
 
 
 class ComposeTests(unittest.TestCase):
@@ -268,13 +478,47 @@ class ComposeTests(unittest.TestCase):
         record = export_do.ExportRecord('urban', Path('/tmp/attempt'), None, 'GEO',
                     proposal, {}, '*<_urban_>\ngen urban = age\n*</_urban_>', 'r')
         text = export_do._compose(template, (record,), pending, ('age',), [], 'use raw, clear', {})
-        block = text[text.index('tempvar gld_export_hold_'):text.index('*</_urban_>')]
-        self.assertIn("clonevar age = `gld_export_raw_0'", block)
+        # CHANGED (2026-10-28, readable export): the helpers are the plain
+        # columns _raw_age and _hold_age, with one comment above the restore.
+        # They were the tempvars gld_export_raw_0 and gld_export_hold_0.
+        # Owner, 2026-10-26: "that's really annoying to have all the temp var
+        # in there".
+        block = text[text.index('* urban uses the raw age'):text.index('*</_urban_>')]
+        self.assertIn("clonevar _hold_age = age\ndrop age\nclonevar age = _raw_age\n", block)
         self.assertIn('gen urban = age', block)
-        self.assertIn("rename `gld_export_hold_0' age", text)
+        self.assertIn("*</_urban_>\ndrop age\nrename _hold_age age", text)
+        self.assertIn("clonevar _raw_age = age\n", text)
+        self.assertIn("* Drop the raw copies\ndrop _raw_age\n" + export_do.FINAL_KEEP_MARKER,
+                      text)
+        self.assertNotIn("tempvar", text)
+        self.assertNotIn("gld_export_raw", text)
+        self.assertNotIn("gld_export_hold", text)
         dependency = replace(record, inputs=('age',))
         text = export_do._compose(template, (dependency,), pending, ('age',), [], 'use raw, clear', {})
-        self.assertNotIn('tempvar gld_export_hold_', text)
+        self.assertNotIn('_hold_age', text)
+        self.assertNotIn('uses the raw age', text)
+
+    def test_a_helper_name_that_a_column_holds_gets_a_number(self):
+        # Added (2026-10-28, readable export): the raw copy and the hold take
+        # a number when a column of the data has the name, as the plain
+        # writer names _hh_row2. The columns are invented.
+        template = template_adapter.Template.from_path()
+        pending = dict.fromkeys(template.blocks, 'skipped')
+        proposal = {'sources': [{'id': 'age', 'kind': 'raw_answer'}],
+                    'preserve_and_compare': {'preserved_names': []}}
+        record = export_do.ExportRecord('urban', Path('/tmp/attempt'), None, 'GEO',
+                    proposal, {}, '*<_urban_>\ngen urban = age\n*</_urban_>', 'r')
+        columns = ('age', '_raw_age', '_hold_age')
+        text = export_do._compose(template, (record,), pending, columns, [],
+                                  'use raw, clear', {})
+        self.assertIn("clonevar _raw_age2 = age\n", text)
+        self.assertIn("clonevar _hold_age2 = age\ndrop age\nclonevar age = _raw_age2\n",
+                      text)
+        self.assertIn("rename _hold_age2 age", text)
+        self.assertNotIn("clonevar _raw_age = age", text)
+        raw, holds = export_do._restores(template, (record,), columns, {})
+        self.assertEqual({'age': '_raw_age2'}, raw)
+        self.assertEqual({'urban': {'age': '_hold_age2'}}, holds)
 
     def test_alias_collisions_fail_before_writing(self):
         template = template_adapter.Template.from_path()

@@ -188,16 +188,86 @@ class TestTheVerbCopies(PromoteDocCase):
 
 
 class TestTheVerbRefuses(PromoteDocCase):
-    def test_a_non_proceed_state_refuses_before_any_question(self):
+    # CHANGED (2026-10-27, check audit): the two tests were
+    # test_a_non_proceed_state_refuses_before_any_question and
+    # test_no_recorded_run_refuses_before_any_question. A doc check that is
+    # not PROCEED is a flag in the panel now, and the copy happens after the
+    # yes. A no still copies nothing. The owner: "checks flag, never block".
+    def panel_and_answer(self, answer: str) -> tuple[str, list[str]]:
+        from unittest import mock
+
+        panels: list[list[str]] = []
+        with mock.patch.object(survey_tools_mod.ui, "confirm_panel",
+                               lambda _action, lines: panels.append(lines)):
+            out = self.tools().promote_doc(confirm=lambda _: answer)
+        return out, panels[0]
+
+    def test_a_non_proceed_state_is_a_flag_and_a_no_copies_nothing(self):
         self.record_doc_state("REVIEW")
-        out = self.tools().promote_doc(confirm=self.never_asked)
-        self.assertIn("ended REVIEW, not PROCEED", out)
+        out, lines = self.panel_and_answer("no")
+        self.assertIn("The doc check's last recorded run ended REVIEW, not "
+                      "PROCEED. The copy takes the Doc as it is now.", lines)
+        self.assertEqual("Are you sure you want to proceed?", lines[-1])
+        self.assertIn("nothing was copied", out)
         self.assertEqual([], [p for p in self.gld.rglob("*")])
 
-    def test_no_recorded_run_refuses_before_any_question(self):
-        out = self.tools().promote_doc(confirm=self.never_asked)
-        self.assertIn("never recorded", out)
+    def test_a_non_proceed_state_copies_after_the_yes(self):
+        self.record_doc_state("REVIEW")
+        out, _ = self.panel_and_answer("yes")
+        self.assertIn(f"copied 2 file(s) into {GLD}/Doc", out)
+        self.assertEqual(hash_tree(self.doc), hash_tree(self.gld / "Doc"))
+
+    def test_no_recorded_run_is_a_flag_too(self):
+        out, lines = self.panel_and_answer("no")
+        self.assertIn("The doc check has no recorded run, so it never said "
+                      "PROCEED. The copy takes the Doc as it is now.", lines)
         self.assertEqual([], [p for p in self.gld.rglob("*")])
+
+    def test_a_proceed_state_has_no_flag(self):
+        self.record_doc_state("PROCEED")
+        _, lines = self.panel_and_answer("no")
+        self.assertFalse(any("not PROCEED" in line for line in lines))
+        self.assertNotIn("Are you sure you want to proceed?", lines)
+
+    def panel_and_prompt(self) -> tuple[list[str], list[str]]:
+        """The panel lines and the prompts of one promote_doc, answered no."""
+        from unittest import mock
+
+        panels: list[list[str]] = []
+        prompts: list[str] = []
+
+        def confirm(prompt: str) -> str:
+            prompts.append(prompt)
+            return "no"
+
+        with mock.patch.object(survey_tools_mod.ui, "confirm_panel",
+                               lambda _action, lines: panels.append(lines)):
+            self.tools().promote_doc(confirm=confirm)
+        return panels[0], prompts
+
+    # Added 2026-10-28 (panel words): the panel says "settled" only when
+    # the last doc check ended PROCEED. Before, it said "The doc check is
+    # settled." above the flag that the doc check ended REVIEW.
+    def test_the_panel_says_settled_only_after_proceed(self):
+        # No record first: each later record is the newest run.
+        for state in (None, "REVIEW", "BLOCKED"):
+            with self.subTest(state=state):
+                if state is not None:
+                    self.record_doc_state(state)
+                lines, prompts = self.panel_and_prompt()
+                text = "\n".join(lines)
+                self.assertNotIn("settled", text)
+                self.assertTrue(lines[0].startswith(f"Copy Doc into {GLD}/Doc?"),
+                                lines[0])
+                self.assertIn("The copy takes the Doc as it is now.", text)
+                self.assertEqual(["  Type yes to copy the Doc: "], prompts)
+
+    def test_a_proceed_state_keeps_the_settled_words(self):
+        self.record_doc_state("PROCEED")
+        lines, prompts = self.panel_and_prompt()
+        self.assertTrue(lines[0].startswith(
+            f"The doc check is settled. Copy Doc into {GLD}/Doc?"), lines[0])
+        self.assertEqual(["  Type yes to copy the settled Doc: "], prompts)
 
     def test_the_master_rooted_chat_refuses_with_the_plain_sentence(self):
         # The doc-check agent is rooted at the _M folder, and the
@@ -226,11 +296,15 @@ class TestTheChatWiring(PromoteDocCase):
         _, dispatch = rc.build_tools(self.meta, None,
                                      survey_root=self.container,
                                      doc_dir=self.doc)
-        # Dispatch reaches the verb; the state gate answers, which
-        # proves the routing without a keyboard.
+        # Dispatch reaches the verb, and an answer before the question
+        # proves the routing without a keyboard. CHANGED (2026-10-27, check
+        # audit): the state gate answered here ("ended REVIEW, not
+        # PROCEED"). The state is a flag in the panel now, so the missing
+        # harmonized folder gives the answer before any question.
         self.record_doc_state("REVIEW")
+        shutil.rmtree(self.gld)
         out = dispatch("promote_doc", {})
-        self.assertIn("ended REVIEW, not PROCEED", out)
+        self.assertIn("no harmonized folder was found", out)
 
     def test_the_verb_is_not_a_proposed_action(self):
         # promote_doc is the step AFTER the doc check is settled, so it

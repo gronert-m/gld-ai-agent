@@ -32,6 +32,15 @@ not in the output bec its too long but if i pull it up i should be able to
 see the hhid." The file stays in the attempt folder. The run puts no value
 of it in a payload, a prompt, a request or a screen line; the card shows its
 name and its row count only.
+
+CHANGED (2026-10-26, set to missing and screen layout). Owner, 2026-10-26:
+"a s k c and m for missing" and "I want the outputs in the screen to have
+some white space ... use bullet points or whatever". Every card that shows
+[k] shows [m] after it. [m] saves missing.json (save_missing): the reason,
+the row count and the identity of a result where every row is blank. It is
+final like an approval. NOTES gives one bullet for each note
+(notes_lines), and LOGIC gives each route its own lines with the result
+first and one bullet for each "or" alternative (_question_lines).
 """
 from __future__ import annotations
 
@@ -72,12 +81,32 @@ RESULT_RECORD = "result.json"
 # conversation in task.json, and the NOTES line of its message.
 CONVERSATION_AGENT = "card-conversation"
 SET_BY_YOU = "set by you in the conversation: "
+# CHANGED (2026-10-27, do-file notes): the NOTES tag of a do-file note of
+# the person (do_file_note_lines).
+DO_FILE_TAG = "do-file note"
+# CHANGED (2026-10-27, do-file notes): the key of the do-file notes in a
+# decision record (approval.json, skip.json, missing.json). The decision
+# keeps the notes that the card showed, and the export writes those notes
+# (decision_notes). A decision with no note has no such key, so its record
+# keeps the bytes of before.
+DECISION_NOTES = "do_file_notes"
 CHECKER_RECORD = "checker.json"
 LOCAL_FAILURE_RECORD = "local-failure.json"
 APPROVAL_RECORD = "approval.json"
 RETRY_RECORD = "retry.json"
 SKIP_RECORD = "skip.json"
-DECISION_RECORDS = (APPROVAL_RECORD, RETRY_RECORD, SKIP_RECORD)
+# CHANGED (2026-10-26, set to missing): the record of the key [m]. The
+# person decides that the variable is missing in this survey. The decision
+# is final like an approval, and the do-file writes the variable as missing.
+# Owner, 2026-10-26: "Please add the set to missing option for every card…
+# a s k c and m for missing… is what i mean".
+MISSING_RECORD = "missing.json"
+# CHANGED (2026-10-27, do-file notes): the saved reason keeps these words, so
+# the decision files of before, the card log and the export summary keep
+# working. The do-file placeholder names no person: it says "set to
+# missing" (export_do.MISSING_WORDS).
+MISSING_REASON = "set to missing by the reviewer"
+DECISION_RECORDS = (APPROVAL_RECORD, RETRY_RECORD, SKIP_RECORD, MISSING_RECORD)
 LINE_LIMIT = 99
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 _ERROR_TYPE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}\Z")
@@ -1846,13 +1875,16 @@ def _read_decision(root: Path) -> tuple[str, Path, dict[str, Any]] | None:
     for name, path in found:
         record = _read_json(path)
         decision = {APPROVAL_RECORD: "approve", RETRY_RECORD: "retry",
-                    SKIP_RECORD: "skip"}[name]
+                    SKIP_RECORD: "skip", MISSING_RECORD: "missing"}[name]
         if (record.get("schema_version") != "1.0"
                 or record.get("variable") != variable
                 or record.get("decision") != decision
                 or not isinstance(record.get("decided_at_utc"), str)
                 or not record["decided_at_utc"]):
             raise ProposalReviewError(f"{name} has the wrong decision")
+        # CHANGED (2026-10-27, do-file notes): the do-file notes that the
+        # decision keeps, when it has notes (DECISION_NOTES).
+        notes = _pinned_notes(name, record)
         _verify_pointer(root, record.get("proposal"), "proposal.json")
         if failure is not None:
             if decision == "approve":
@@ -1868,6 +1900,10 @@ def _read_decision(root: Path) -> tuple[str, Path, dict[str, Any]] | None:
             }
             if decision == "retry":
                 expected_keys.update({"instructions", "automatic_feedback"})
+            if decision == "missing":
+                expected_keys.update(_MISSING_KEYS)
+            if notes is not None:
+                expected_keys.add(DECISION_NOTES)
             if set(record) != expected_keys:
                 raise ProposalReviewError(
                     f"{name} is not a stage-aware local failure decision"
@@ -1881,6 +1917,7 @@ def _read_decision(root: Path) -> tuple[str, Path, dict[str, Any]] | None:
                 root,
                 review_acknowledged=record.get("review_acknowledged") is True,
                 decided_at_utc=record["decided_at_utc"],
+                do_file_notes=notes,
             )
             if record != expected:
                 raise ProposalReviewError(
@@ -1888,8 +1925,10 @@ def _read_decision(root: Path) -> tuple[str, Path, dict[str, Any]] | None:
                 )
         elif decision == "retry":
             instructions = record.get("instructions")
-            if (not isinstance(instructions, str) or not instructions.strip()
-                    or len(instructions) > 4000):
+            # CHANGED (2026-10-27, the card agent marks): no length cap on
+            # the note. Owner, 2026-10-26: "Don't add a check on what I'm
+            # saying." It refused a note of more than 4,000 characters.
+            if not isinstance(instructions, str) or not instructions.strip():
                 raise ProposalReviewError("retry.json has invalid agent instructions")
             if failure is not None \
                     and record.get("automatic_feedback") != failure["safe_explanation"]:
@@ -1898,9 +1937,14 @@ def _read_decision(root: Path) -> tuple[str, Path, dict[str, Any]] | None:
                 )
             if failure is not None:
                 _failure_retry_feedback(failure, instructions)
+        elif decision == "missing":
+            _check_missing_record(root, record)
         parsed[decision] = (path, record)
 
+    # CHANGED (2026-10-26, set to missing): a missing.json is final, as an
+    # approval is. A skip before it stays as its audit record.
     decision = "approve" if "approve" in parsed else \
+        "missing" if "missing" in parsed else \
         "retry" if "retry" in parsed else "skip"
     path, record = parsed[decision]
     return decision, path, record
@@ -2265,6 +2309,43 @@ def _validate_checked(root: Path, checked: proposal_runtime.CheckedProposal) -> 
             f"The checked execution has no {variable} result column")
 
 
+# Added (2026-10-28, resume gap): the refusal of a saved block that cannot be
+# read, and the first line of the block of a proposal that the Stata template
+# cannot write (proposal_runtime.prepare_submission writes it).
+SAVED_BLOCK_UNREADABLE = ("The saved Stata block of this attempt (rendered-block.do) "
+                          "cannot be read, so the attempt cannot go on.")
+_NO_TEMPLATE_BLOCK = re.compile(
+    r"\* The Stata template cannot write this proposal: (?P<reason>.+)\.\n?")
+
+
+def _saved_block(root: Path, path: Path) -> bytes | None:
+    """The bytes of the saved rendered block of an attempt that stopped
+    before checker.json, or None when the attempt has no saved block or is
+    complete (Added 2026-10-28, resume gap). A block that cannot be read,
+    that is not UTF-8 text or that is empty raises SAVED_BLOCK_UNREADABLE."""
+    if not path.exists() or _artifact_path(root, CHECKER_RECORD).exists():
+        return None
+    try:
+        content = path.read_bytes()
+        text = content.decode("utf-8")
+    except (OSError, UnicodeError):
+        raise ProposalReviewError(SAVED_BLOCK_UNREADABLE) from None
+    if not text.strip():
+        raise ProposalReviewError(SAVED_BLOCK_UNREADABLE)
+    return content
+
+
+def _saved_render_note(content: bytes) -> str | None:
+    """The render note of a saved block: the reason of a block that the
+    Stata template could not write, else None (Added 2026-10-28, resume
+    gap)."""
+    match = _NO_TEMPLATE_BLOCK.fullmatch(content.decode("utf-8"))
+    if match is None:
+        return None
+    return (f"The Stata template cannot write this proposal ({match['reason']}). "
+            "The numbers come from the Python executor.")
+
+
 def persist_checked_attempt(
     attempt_root: Path | str,
     checked: proposal_runtime.CheckedProposal,
@@ -2277,6 +2358,11 @@ def persist_checked_attempt(
     The function is restart-safe: after a partial write, passing the same checked
     result again verifies the completed files and creates only the missing next
     file.  A different result must use a new attempt directory.
+
+    CHANGED (2026-10-28, resume gap): before checker.json exists, a saved
+    rendered-block.do stays, also when the new render gives other bytes, and
+    the function writes the missing files. A saved block that cannot be read
+    raises SAVED_BLOCK_UNREADABLE.
 
     CHANGED (2026-09-30, B1 run loop): ``approved_inputs`` gives the result
     revision of each approved GLD column that the executor took (the declared
@@ -2348,7 +2434,20 @@ def persist_checked_attempt(
         # CHANGED (2026-10-08, the arithmetic operation).
         _check_arithmetic(diagnostics, summary, checked.prepared.proposal)
     rendered_path = _artifact_path(root, RENDERED_BLOCK)
-    _write_immutable(rendered_path, checked.prepared.rendered_block.encode("utf-8"))
+    rendered = checked.prepared.rendered_block.encode("utf-8")
+    render_note = getattr(checked.prepared, "render_note", None)
+    # CHANGED (2026-10-28, resume gap): an attempt that stopped after
+    # rendered-block.do and before checker.json goes on with the saved block.
+    # A new render can give other bytes, for example after a change of the
+    # Stata writer, and the immutable write refused them. The executor does
+    # not read the block, so the result and the checks do not change. The
+    # render note then comes from the saved block. A complete attempt keeps
+    # the refusal of different bytes.
+    saved = _saved_block(root, rendered_path)
+    if saved is not None and saved != rendered:
+        render_note = _saved_render_note(saved)
+    else:
+        _write_immutable(rendered_path, rendered)
     # CHANGED (2026-10-03, household list): the file goes before result.json,
     # so a result with head counts always has its file. Owner, 2026-10-03:
     # "if i pull it up i should be able to see the hhid." With no change and
@@ -2375,7 +2474,6 @@ def persist_checked_attempt(
         result[_HOUSEHOLD_LIST_POINTER] = _pointer(household_path)
     # CHANGED (2026-09-29, check cleanup): the reason when the Stata
     # template cannot write the proposal. The card shows it as one note.
-    render_note = getattr(checked.prepared, "render_note", None)
     if isinstance(render_note, str) and render_note:
         result["render_note"] = render_note
     if pins:
@@ -2563,25 +2661,105 @@ def _key_row(screen: plan_page.Screen, *, approvable: bool,
     CHANGED (2026-10-20, the waiting cards): "(billable)" follows [s] only
     when [s] can make a model call (``billable``). The run decides it for
     every card (section_run, spawn_billable). Owner, 2026-10-20, issue 4
-    option B: "Yes do this"."""
+    option B: "Yes do this".
+
+    CHANGED (2026-10-26, set to missing): [m] follows [k] on every card that
+    shows [k]. Owner, 2026-10-26: "Please add the set to missing option for
+    every card… a s k c and m for missing… is what i mean"."""
     keys = [("a", "approve")] if approvable else []
     if spawn:
         keys.append(("s", "spawn agent" + (" " + screen.c("y", "(billable)")
                                            if billable else "")))
     keys.append(("k", "skip"))
+    keys.append(("m", "set to missing"))
     if code:
         keys.append(("c", "show the harmonization code"))
-    return "   ".join(screen.c("b", f"[{key}]") + " " + words
-                      for key, words in keys)
+    return key_lines(screen, [screen.c("b", f"[{key}]") + " " + words
+                              for key, words in keys])
+
+
+_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def visible(text: str) -> int:
+    """The width of a text on the screen, without its color codes."""
+    return len(_ESCAPE.sub("", str(text)))
+
+
+def key_lines(screen: plan_page.Screen, parts: Sequence[str]) -> str:
+    """The keys of a card joined with three spaces. A row that is wider than
+    the screen breaks between two keys, and the next line starts under the
+    first key (Added 2026-10-26, set to missing: the fifth key made the row
+    wider than 99 columns). The text holds a line end, and the next line
+    has the indent of the first."""
+    pad = 2 if screen.styled else 0
+    room = LINE_LIMIT - pad
+    lines: list[str] = []
+    for part in parts:
+        if lines and visible(lines[-1]) + 3 + visible(part) <= room:
+            lines[-1] += "   " + part
+        else:
+            lines.append(part)
+    return ("\n" + " " * pad).join(lines)
 
 
 def _key_prompt(screen: plan_page.Screen, variable: str = VARIABLE) -> str:
     return f"{variable} {screen.marks.get('live') or '>'} "
 
 
-def _cut(value: Any, width: int) -> str:
-    text = _terminal_text(value).strip()
-    return text if len(text) <= width else text[:max(width - 3, 1)] + "..."
+# CHANGED (2026-10-27, card no cuts): _cut is gone. It ended a long text
+# with "..." in a column of a card. _cell and _cell_row wrap the text inside
+# its column. The screen rule S6: "Never cut text with "...". Wrap at the
+# width that the screen already uses." Owner, 2026-10-08: "we don't like
+# trunctation.... dont put ...".
+def _cell(value: Any, width: int, hang: int = 0) -> list[str]:
+    """The lines of one table cell, each at most ``width`` columns.
+
+    The words fold inside the column. A word that is wider than the column
+    folds after an underscore, else at the column end (_CellWrapper), so no
+    letter is lost. A text that fits gives one line. The wrapped lines
+    start ``hang`` columns into the column (_key_hang)."""
+    hang = hang if 0 < hang <= int(width) // 2 else 0
+    return _CellWrapper(width=max(int(width), 1), subsequent_indent=" " * hang).wrap(
+        _terminal_text(value).strip()) or [""]
+
+
+def _key_hang(text: str) -> int:
+    """The column of the first letter of the label in a cell that starts
+    with a code, as in '3 Technicians and associate professionals' or
+    '1 "no education"', so a wrapped line starts under the label and the
+    code stands alone (the screen rule S3)."""
+    head, space, rest = str(text).partition(" ")
+    if not space or not head or not rest:
+        return 0
+    return len(head) + 1 + (1 if rest.startswith('"') else 0)
+
+
+def _number_hang(text: str) -> int:
+    """_key_hang for a NUMBERS label that starts with a number, as in
+    "3 Technicians and associate professionals"; 0 for a label such as
+    "Other values (not a GLD code)"."""
+    return _key_hang(text) if re.match(r"-?[0-9]+(\.[0-9]+)? ", str(text)) else 0
+
+
+def _cell_row(cells: Sequence[tuple[Sequence[str], int | None]]) -> list[str]:
+    """One table row of cells that wrap. Each cell is (lines, width): line k
+    of the row holds line k of each cell, padded to the width of its
+    column. A width of None is the last column, with no padding. A cell
+    with fewer lines leaves its column blank, so a wrapped line starts
+    under the first letter of its column (the screen rule S3). A row whose
+    cells fit gives the one line of before."""
+    height = max(len(lines) for lines, _width in cells)
+    rows = []
+    for index in range(height):
+        parts = []
+        for lines, width in cells:
+            text = lines[index] if index < len(lines) else ""
+            parts.append(text if width is None
+                         else text + " " * max(width - visible(text), 0))
+        line = "".join(parts)
+        rows.append(line if index == 0 else line.rstrip())
+    return rows
 
 
 def _count(value: Any) -> int:
@@ -2599,6 +2777,9 @@ FIRST_BLOCK = "WHAT"
 # The width of the thin rule before every other block. With the styled
 # indent of 2 it ends at column 68, where the end rule of the card ends.
 BLOCK_RULE_WIDTH = 66
+# The widest text of a block line: the screen width less the label column
+# and the styled indent (Added 2026-10-26, screen layout).
+BLOCK_TEXT_WIDTH = LINE_LIMIT - CARD_LABEL - 2
 
 
 def _block(screen: plan_page.Screen, label: str, lines: Sequence[str]) -> None:
@@ -2616,12 +2797,32 @@ def _block(screen: plan_page.Screen, label: str, lines: Sequence[str]) -> None:
     blank line before every block but WHAT (decision B4b-D14). Owner,
     2026-10-01: "maybe no need lines between rows, just line between WHAT
     SOURCE, etc... UNIVERSE LOGIC just to separate them? I think white space
-    is enough to separate the rows". The blank lines inside a block stay."""
+    is enough to separate the rows". The blank lines inside a block stay.
+
+    CHANGED (2026-10-26, screen layout): one blank line comes before the
+    thin rule, so two blocks have white space between them. Owner,
+    2026-10-26: "I want the outputs in the screen to have some white
+    space"."""
     if label == FIRST_BLOCK:
         screen.blank()
     else:
+        screen.blank()
         screen.line(screen.c("dim", screen.marks["hline"] * BLOCK_RULE_WIDTH))
-    for index, text in enumerate(lines or ["none"]):
+    # CHANGED (2026-10-26, screen layout): a line with no color that is wider
+    # than the block wraps at its words, and the next line starts under its
+    # first letter (the screen rules S3 and S6). The WHAT line of a variable
+    # with many codes was one line of 200 columns.
+    shown: list[str] = []
+    for text in lines or ["none"]:
+        if "\x1b" in text or len(text) <= BLOCK_TEXT_WIDTH:
+            shown.append(text)
+            continue
+        indent = len(text) - len(text.lstrip(" "))
+        shown += textwrap.wrap(text.strip(), BLOCK_TEXT_WIDTH - indent,
+                               initial_indent=" " * indent,
+                               subsequent_indent=" " * indent,
+                               break_on_hyphens=False) or [text]
+    for index, text in enumerate(shown):
         head = label if index == 0 else ""
         screen.line(screen.c("c", f"{head:<{CARD_LABEL}}") + text)
 
@@ -2650,7 +2851,7 @@ def _place_ranges(numbers: Sequence[int]) -> str:
 
 def card_title(variables: Sequence[str]) -> str:
     """The title of one card: "<template name> (<agent>) <k>/<n> ·
-    <variables>", cut to TITLE_WIDTH.
+    <variables>", on one line. The box wraps a long title (title_lines).
 
     The template name is the section of the do-file template that holds the
     agent (schema_catalog.TEMPLATE_SECTIONS). k is the place of the variable
@@ -2662,12 +2863,16 @@ def card_title(variables: Sequence[str]) -> str:
 
     Added (2026-10-02, card titles). Owner, 2026-10-02: "it should jsut be
     Survey (SUR -- whatever SUR (say 1/10) whatever space dot space WAVE is
-    in the do file template"."""
+    in the do file template".
+
+    CHANGED (2026-10-27, card no cuts): the title is whole. It was cut with
+    "..." at TITLE_WIDTH, for example "Survey & ID (SUR) 1-6/14 ·
+    harmonization, countrycode, year..."."""
     names = [_terminal_text(name).strip() for name in variables]
     places = [schema_catalog.card_place(name) for name in names]
     codes = {place[0] for place in places if place is not None}
     if not names or None in places or len(codes) != 1:
-        return _cut(", ".join(names), TITLE_WIDTH)
+        return ", ".join(names)
     code = codes.pop()
     section = schema_catalog.TEMPLATE_SECTIONS.get(code)
     head = f"{section} ({code})" if section else code
@@ -2675,7 +2880,23 @@ def card_title(variables: Sequence[str]) -> str:
     if None not in numbers:
         head += f" {_place_ranges(numbers)}/{places[0][2]}"
         names = [name for _number, name in sorted(zip(numbers, names))]
-    return _cut(f"{head} · {', '.join(names)}", TITLE_WIDTH)
+    return f"{head} · {', '.join(names)}"
+
+
+def title_lines(title: str) -> list[str]:
+    """The lines of a card title in its box, each at most TITLE_WIDTH
+    columns.
+
+    Added (2026-10-27, card no cuts). A long title wraps at its words, and
+    the next line starts under the first name after " · ", so the names
+    keep one column (the screen rules S3 and S6). A title that fits gives
+    one line."""
+    head, mark, _names = title.partition(" · ")
+    indent = len(head) + len(mark) if mark else 0
+    if indent > TITLE_WIDTH - 20:
+        indent = 0
+    return _CellWrapper(width=TITLE_WIDTH, subsequent_indent=" " * indent,
+                        break_on_hyphens=False).wrap(title) or [""]
 
 
 def card_box(screen: plan_page.Screen, survey: Any,
@@ -2691,7 +2912,8 @@ def card_box(screen: plan_page.Screen, survey: Any,
         screen.box(SURVEY_BOX.format(survey=_terminal_text(survey).strip()
                                      or "survey"))
         screen.survey_shown = True
-    screen.box(card_title(variables))
+    # CHANGED (2026-10-27, card no cuts): a long title wraps inside the box.
+    screen.box("\n".join(title_lines(card_title(variables))))
 
 
 def _fold(text: str, width: int = LINE_LIMIT - CARD_LABEL - 4) -> list[str]:
@@ -2710,6 +2932,130 @@ def _note(text: str, width: int = LINE_LIMIT - CARD_LABEL - 4) -> list[str]:
     The owner's rule of 2026-10-08 is no cut on the screens: "we don't like
     trunctation"."""
     return _fold(text, width)
+
+
+# CHANGED (2026-10-26, screen layout): the NOTES block of the approved
+# mockup. Each note is one bullet. The tag word (needed, limit, basis and
+# the other tags) is blue, the rest of the note has the normal color, a
+# wrapped line starts under the text of the note, and one blank line
+# separates two notes. The plain screen has the same layout with no color.
+# Owner, 2026-10-26: "use bullet points or whatever ... and add white space".
+class FlagNote(str):
+    """One whole note of the NOTES block that carries the flag mark."""
+
+
+class DimNote(str):
+    """One whole note of the NOTES block that shows dim (Added 2026-10-28,
+    second look): the line of a second look that stopped."""
+
+
+# The tags of a note: the words before ": " at the start of a note. A tag of
+# up to SHORT_TAG characters takes the column of TAG_COLUMN characters, so
+# the text of every such note starts in one column, as in the mockup
+# ("needed  ", "limit   "). A longer tag is followed by two spaces.
+# CHANGED (2026-10-28, second look): the tags of the points of a second look
+# (found, cause, change, before, after and total), as in the mockups of the
+# design. Owner, 2026-10-28: "Yes, good Lets try to do everything".
+NOTE_TAGS = ("needed", "limit", "basis", "version basis", "Stata", "routes",
+             "rename", "head rule", "Own-use production",
+             SET_BY_YOU.rstrip(": "), DO_FILE_TAG,
+             "found", "cause", "change", "before", "after", "total",
+             "recreated")
+SHORT_TAG = 6
+TAG_COLUMN = 8
+LONG_TAG = 20
+NOTE_WIDTH = LINE_LIMIT - CARD_LABEL - 4
+# The tags of the points of the REUSE block, and the column of their text.
+REUSE_TAGS = ("recommendation", "reference", "why", "source", "change",
+              "new source", "run")
+REUSE_COLUMN = 16
+
+
+def note_parts(text: str, tags: Sequence[str] = NOTE_TAGS) -> tuple[str | None, str]:
+    """(the tag, the rest) of one note, or (None, the note) for a note with
+    no tag."""
+    clean = _terminal_text(text).strip()
+    for tag in tags:
+        if clean.startswith(tag + ": "):
+            return tag, clean[len(tag) + 2:].strip()
+    return None, clean
+
+
+def bullet_lines(screen: plan_page.Screen, head: str, text: str, *,
+                 shown: int | None = None, width: int = NOTE_WIDTH,
+                 hang: int | None = None) -> list[str]:
+    """One bullet: the bullet glyph, ``head`` (already painted, ``shown``
+    columns wide on the screen), then ``text`` wrapped at its words. A
+    wrapped line starts under the first letter of the text, or ``hang``
+    columns after the bullet glyph when it is given. No word is cut."""
+    # CHANGED (2026-10-27, screen layout): the bullet is blue and the sub
+    # dash is dim, as on the compare page (BULLET_COLOR and SUB_COLOR in
+    # harmonize_compare.py), so the two screens look the same.
+    start = len(screen.marks["bullet"]) + 1
+    mark = screen.c("c", screen.marks["bullet"])
+    lead = start + (len(head) if shown is None else shown)
+    pieces = textwrap.wrap(_terminal_text(text), max(20, width - lead),
+                           break_on_hyphens=False) or [""]
+    if hang is not None and len(pieces) > 1:
+        rest = textwrap.wrap(" ".join(pieces[1:]), max(20, width - start - hang),
+                             break_on_hyphens=False)
+        return [mark + " " + head + pieces[0],
+                *(" " * (start + hang) + piece for piece in rest)]
+    return [mark + " " + head + pieces[0],
+            *(" " * lead + piece for piece in pieces[1:])]
+
+
+def notes_lines(screen: plan_page.Screen, notes: Sequence[str], *,
+                tags: Sequence[str] = NOTE_TAGS, column: int | None = None,
+                spaced: bool = True) -> list[str]:
+    """The lines of the NOTES block: one bullet for each note, with one
+    blank line between two notes (Added 2026-10-26, screen layout).
+
+    A FlagNote has the yellow flag mark before its text. Another note with a
+    tag has its tag in blue. A note with no tag has its text alone.
+    ``tags``, ``column`` and ``spaced`` serve another block of points (the
+    REUSE block): its tags, one column for the text of every tag, and a
+    blank line only before a note of two or more lines (the screen rule
+    S1)."""
+    lines: list[str] = []
+    last = 0
+    for note in notes:
+        text = _terminal_text(note).strip()
+        if not text:
+            continue
+        start = len(lines)
+        if isinstance(note, FlagNote):
+            mark = screen.marks["flag"]
+            held = bullet_lines(screen, screen.c("y", mark) + " ", text,
+                                shown=len(mark) + 1, width=BLOCK_TEXT_WIDTH)
+        elif isinstance(note, DimNote):
+            # CHANGED (2026-10-28, second look): a dim note is laid out as a
+            # note with no tag, and the bullet and the text show dim.
+            lead = len(screen.marks["bullet"]) + 1
+            pieces = textwrap.wrap(text, max(20, BLOCK_TEXT_WIDTH - lead),
+                                   break_on_hyphens=False) or [""]
+            held = [screen.c("dim", screen.marks["bullet"] + " " + pieces[0]),
+                    *(" " * lead + screen.c("dim", piece) for piece in pieces[1:])]
+        else:
+            tag, rest = note_parts(text, tags)
+            if tag is None:
+                held = bullet_lines(screen, "", text, shown=0, width=BLOCK_TEXT_WIDTH)
+            elif len(tag) > LONG_TAG:
+                # A tag of several words keeps its colon, and a wrapped line
+                # starts under its first letter, so the text keeps the width.
+                held = bullet_lines(screen, screen.c("c", tag) + ": ", rest,
+                                    shown=len(tag) + 2, width=BLOCK_TEXT_WIDTH, hang=0)
+            else:
+                width = column if column is not None and len(tag) + 2 <= column \
+                    else TAG_COLUMN if len(tag) <= SHORT_TAG else len(tag) + 2
+                held = bullet_lines(screen, screen.c("c", tag)
+                                    + " " * (width - len(tag)), rest, shown=width,
+                                    width=BLOCK_TEXT_WIDTH)
+        if start and (spaced or len(held) > 1 or last > 1):
+            lines.append("")
+        lines += held
+        last = len(held)
+    return lines
 
 
 def _shared_payload(root: Path) -> tuple[dict[str, Any], Path] | None:
@@ -3256,31 +3602,43 @@ def _logic_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
     if strategy in {"verified_gld_variable_retained", "direct_copy"}:
         source = _terminal_text(construction.get("source_id") or "unknown")
         conversion = _words(construction.get("conversion") or "identity")
-        return [f"copy {source} to lstatus ({conversion})"]
+        line = [f"copy {source} to lstatus ({conversion})"]
+        # CHANGED (2026-10-27, the card agent marks): "set by you" on a copy
+        # that the person directed.
+        if schema_catalog.directed(schema_catalog.person_parts(dict(proposal)),
+                                   "/construction"):
+            return _set_by_you(screen, line)
+        return line
     codes, columns = _stata_codes(proposal)
-    widths = _DATA_WIDTHS
     title = chain_title(proposal)
-    lines = (_question_lines(screen, construction, proposal, heading=title,
-                             widths=(_CHAIN_WIDTHS if title == "questionnaire"
-                                     else _DATA_CHAIN_WIDTHS)) + [""]
+    lines = (_question_lines(screen, construction, proposal, heading=title)
              if construction.get("routes") else [])
     steps = chain_step_lines(screen, proposal, result) \
         if construction.get("routes") else []
     if steps:
-        lines += steps + [""]
-    rows: list[tuple[str, Sequence[str]]] = []
+        lines += [""] + steps
     used: list[tuple[str, Any]] = []
 
+    # CHANGED (2026-10-26, screen layout): the data part has the layout of
+    # the questionnaire part: the GLD value first, in bold, the words of the
+    # agent under it, and one bullet for each "|" alternative. It was a
+    # table with the columns data, interpretation and GLD map.
     def gld(value: Any) -> str:
-        return f"{VARIABLE} == {'.' if value is None else _scalar_text(value)}"
+        return f"{VARIABLE} = {'.' if value is None else _scalar_text(value)}"
 
+    lines += ([""] if lines else []) + ["data"]
+    # CHANGED (2026-10-27, the card agent marks): a row or a route that the
+    # person directed ends with the dim words "set by you".
+    parts = schema_catalog.person_parts(dict(proposal))
     for number, item in enumerate(construction.get("mapping") or [], start=1):
         if isinstance(item, Mapping):
             test = {"input": {"source_id": construction.get("source_id")},
                     "operator": "in", "value": list(item.get("source_codes") or [])}
-            rows.append((str(number), (_stata_text(test, codes, columns, used)[0],
-                                       _LABELS.get(item.get("target"), ""),
-                                       gld(item.get("target")))))
+            lines += _data_route(screen, str(number), gld(item.get("target")),
+                                 _data_alternatives(test, codes, columns, used),
+                                 _LABELS.get(item.get("target"), ""),
+                                 directed=schema_catalog.directed(
+                                     parts, f"/construction/mapping/{number - 1}"))
     for number, route in enumerate(construction.get("routes") or [], start=1):
         if not isinstance(route, Mapping):
             continue
@@ -3296,14 +3654,15 @@ def _logic_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
         labels = _substitution_labels(route, proposal)
         explanation = _terminal_text(route.get("explanation")).strip()
         meaning = [explanation] if explanation else []
-        rows.append((str(number), (
-            _stata_text(route.get("when"), codes, columns, used)[0],
-            " ".join([*(label + "." for label in labels), *meaning]),
-            gld(assignment.get("value")))))
+        lines += _data_route(screen, str(number), gld(assignment.get("value")),
+                             _data_alternatives(route.get("when"), codes, columns, used),
+                             " ".join([*(label + "." for label in labels), *meaning]),
+                             directed=schema_catalog.directed(
+                                 parts, f"/construction/routes/{number - 1}"))
     fallback = ("No route fits" if construction.get("routes")
                 else "No mapping fits")
-    rows.append(("", ("otherwise", fallback, gld(None))))
-    lines += _table(("data", "interpretation", "GLD map"), rows, widths)
+    lines += ["", _route_head(screen, "otherwise", gld(None))]
+    lines += _wrap_at(fallback, ROUTE_TEXT, " " * ROUTE_TEXT)
     return lines + ([""] + _codes_lines(screen, proposal, used, root)
                     if used else [])
 
@@ -3551,16 +3910,25 @@ def _question_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
     its ``otherwise`` words, one space around the arrow (``gap``) and its
     ``widths``, as the mockup that the owner approved shows ("ok that looks
     good"). The lstatus card does not change.
-    """
+
+    CHANGED (2026-10-26, screen layout): the LOGIC layout of the approved
+    mockup. One blank line separates two routes. The result comes first, in
+    bold, on the line of the route number, and the column of the conclusion
+    is gone, so a long condition has the whole width. Each "or" alternative
+    is its own bullet, and a follow-up question reads "then" in place of the
+    arrow. Two or more answers of the last question of a bullet are sub
+    bullets, one for each answer code (a label can hold the word "or"). A
+    wrapped line starts under the text of its bullet. The first mention of a
+    question keeps its whole wording, with no "..." (the screen rule S6).
+    ``gap``, ``widths`` and ``spaced`` stay for the callers and change
+    nothing now. Owner, 2026-10-26: "I want the outputs in the screen to have
+    some white space ... use bullet points or whatever"."""
     listed = [item for item in proposal.get("questions") or []
               if isinstance(item, Mapping)]
     questions = {item.get("id"): item for item in listed}
     place = {item.get("id"): (item.get("page") if isinstance(item.get("page"), int)
                               else 10 ** 6, index)
              for index, item in enumerate(listed)}
-    arrow = gap + ("→" if screen.glyph_set == "unicode" else "->") + gap
-    rows: list[tuple[str, Sequence[str]]] = []
-    unstated = f"{screen.marks['flag']} not stated"
     seen: set[Any] = set()
 
     def name(key: Any) -> str:
@@ -3572,38 +3940,7 @@ def _question_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
         if key in seen or not text:
             return number
         seen.add(key)
-        return f'{number} "{textwrap.shorten(text, 40, placeholder="...")}"'
-
-    def first(tree: tuple) -> tuple[int, int]:
-        """The questionnaire place of the first question in a part."""
-        if tree[0] == "step":
-            return place.get(tree[1][0], (-1, -1))
-        return min((first(part) for part in tree[1]), default=(-1, -1))
-
-    def written(tree: tuple, nested: bool = False) -> str:
-        kind, parts = tree
-        if kind == "step":
-            return f"{name(parts[0])} {parts[1]}"
-        if kind == "all":
-            text = arrow.join(written(part, True)
-                              for part in sorted(parts, key=first))
-        elif all(part[0] == "step" for part in parts) \
-                and len({part[1][0] for part in parts}) == 1:
-            # One question with several answers: "G1 = Yes or No".
-            answers = [part[1][1] for part in parts]
-            tail = [words[2:] if words.startswith("= ")
-                    and answers[0].startswith("= ") else words
-                    for words in answers[1:]]
-            text = f"{name(parts[0][1][0])} " + " or ".join([answers[0], *tail])
-        else:
-            text = " or ".join(written(part, True) for part in parts)
-        return f"({text})" if nested and len(parts) > 1 else text
-
-    def chain(condition: Any) -> str | None:
-        tree = _chain_tree(condition, questions)
-        if tree is None:
-            return None
-        return written(tree) or "everyone in the universe"
+        return f'{number} "{text}"'
 
     def conclusion(value: Any) -> str:
         if value is None:
@@ -3612,29 +3949,229 @@ def _question_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
             and not isinstance(value, bool) else None
         return f"{words.lower()} ({value})" if words else f"value {_scalar_text(value)}"
 
+    lines = [heading]
     for number, route in enumerate(construction.get("routes") or [], start=1):
         if not isinstance(route, Mapping):
             continue
         assignment = route.get("assign")
         assignment = assignment if isinstance(assignment, Mapping) else {}
-        text = chain(route.get("questionnaire_when", route.get("when")))
-        rows.append((str(number), (unstated if text is None else text,
-                                   conclusion(assignment.get("value"))
-                                   if conclude is None
-                                   else conclude(route, assignment.get("value")))))
-    rows.append(("", ("otherwise", otherwise)))
-    # A rule that cannot be written in questionnaire terms gets the yellow
-    # flag. The color codes do not change the width of the line.
-    return [line.replace(unstated, _flagged(screen, "flag", "not stated"), 1)
-            for line in _table((heading, "conclusion"), rows, widths,
-                               spaced=spaced)]
+        result = (conclusion(assignment.get("value")) if conclude is None
+                  else conclude(route, assignment.get("value")))
+        lines += ["", _route_head(screen, str(number), result)]
+        tree = _answer_tree(route.get("questionnaire_when", route.get("when")), questions)
+        lines += _route_bullets(screen, tree, name, place)
+    lines += ["", _route_head(screen, "otherwise", otherwise)]
+    return lines
+
+
+# CHANGED (2026-10-26, screen layout): the parts of the LOGIC layout. The
+# columns of a route, counted from the text column of the block: the route
+# number at 0, the result at ROUTE_TEXT, a bullet at ROUTE_BULLET, the text
+# of a bullet at ROUTE_BULLET + 2, a sub bullet at ROUTE_SUB and its text at
+# ROUTE_SUB + 2. The word "otherwise" takes the place of a number.
+ROUTE_TEXT = 4
+ROUTE_BULLET = 6
+ROUTE_SUB = 10
+LOGIC_WIDTH = LINE_LIMIT - CARD_LABEL - 4
+
+
+def _route_head(screen: plan_page.Screen, number: str, result: str) -> str:
+    """The first line of a route: the number, then the result in bold."""
+    head = f"{number:<{ROUTE_TEXT}}" if len(number) < ROUTE_TEXT else number + "   "
+    return head + screen.c("b", _terminal_text(result).strip())
+
+
+def _wrap_at(text: str, indent: int, first: str = "", *,
+             width: int = LOGIC_WIDTH) -> list[str]:
+    """``first`` and ``text`` on lines of at most ``width`` columns; the next
+    lines start at ``indent``. A word is never cut."""
+    lead = len(_ESCAPE.sub("", first))
+    pieces = textwrap.wrap(_terminal_text(text), max(20, width - lead),
+                           break_on_hyphens=False, break_long_words=False) or [""]
+    return [first + pieces[0], *(" " * indent + piece for piece in pieces[1:])]
+
+
+def _answers(condition: Any, questions: Mapping) -> tuple[Any, str, list[str]] | None:
+    """One comparison in questionnaire terms: the question id (or the GLD
+    variable), the words of the operator, and the answer labels, one for
+    each answer code. None when the part cannot be written in questionnaire
+    terms. The labels come from the code list, so a label that holds the
+    word "or" stays one answer."""
+    if not isinstance(condition, Mapping):
+        return None
+    if "not" in condition:
+        inner = condition["not"]
+        if not isinstance(inner, Mapping) or inner.get("operator") not in _FLIPPED:
+            return None
+        return _answers({**inner, "operator": _FLIPPED[inner["operator"]]}, questions)
+    operator = str(condition.get("operator"))
+    reference = condition.get("input")
+    reference = reference if isinstance(reference, Mapping) else {}
+    value = condition.get("value")
+    variable = reference.get("gld_variable")
+    if isinstance(variable, str) and "right" not in condition:
+        found = _answer_step(condition, questions)
+        return None if found is None else (variable, found[1], [])
+    question = questions.get(reference.get("question_id"))
+    if question is None or "right" in condition \
+            or operator not in {"eq", "ne", "in", "not_in"}:
+        return None
+    if value is None:
+        return question.get("id"), "is blank" if operator == "eq" else "is answered", []
+    labels = [_option_label(question, item) or _scalar_text(item)
+              for item in (value if isinstance(value, list) else [value])]
+    return question.get("id"), "=" if operator in {"eq", "in"} else "is not", labels
+
+
+def _answer_tree(condition: Any, questions: Mapping) -> tuple | None:
+    """The questionnaire logic as a tree, as _chain_tree gives it, with the
+    answer labels of each comparison: ("all", parts), ("any", parts) or
+    ("step", (question id, operator words, labels))."""
+    if isinstance(condition, Mapping) and condition.get("always") is True:
+        return ("all", [])
+    for kind in ("all", "any"):
+        children = condition.get(kind) if isinstance(condition, Mapping) else None
+        if not isinstance(children, list):
+            continue
+        parts: list[tuple] = []
+        for child in children:
+            held = _answer_tree(child, questions)
+            if held is None or (kind == "any" and held == ("all", [])):
+                return None
+            parts += held[1] if held[0] == kind else [held]
+        if kind == "any" and not parts:
+            return None
+        return parts[0] if len(parts) == 1 else (kind, parts)
+    piece = _answers(condition, questions)
+    return None if piece is None else ("step", piece)
+
+
+def _route_bullets(screen: plan_page.Screen, tree: tuple | None,
+                   name: Callable[[Any], str], place: Mapping) -> list[str]:
+    """The bullets of one route: one for each "or" alternative, the second
+    and later with "or". The parts of an alternative follow in questionnaire
+    order with ", then ". Two or more answers of the last part are sub
+    bullets."""
+    # CHANGED (2026-10-27, screen layout): the bullet is blue and the sub
+    # dash is dim, as on the compare page (BULLET_COLOR and SUB_COLOR in
+    # harmonize_compare.py), so the two screens look the same.
+    bullet, sub = screen.marks["bullet"], screen.marks["sub"]
+    head = " " * ROUTE_BULLET + screen.c("c", bullet) + " "
+    text_at = ROUTE_BULLET + len(bullet) + 1
+    if tree is None:
+        return [head + _flagged(screen, "flag", "not stated")]
+    if tree == ("all", []):
+        return [head + "everyone in the universe"]
+
+    def first(part: tuple) -> tuple[int, int]:
+        if part[0] == "step":
+            return place.get(part[1][0], (-1, -1))
+        return min((first(item) for item in part[1]), default=(-1, -1))
+
+    def inline(part: tuple, nested: bool = False) -> str:
+        kind, parts = part
+        if kind == "step":
+            key, words, labels = parts
+            if not labels:
+                return f"{name(key)} {words}"
+            return f"{name(key)} {words} " + " or ".join(labels)
+        if kind == "all":
+            text = ", then ".join(inline(item, True)
+                                  for item in sorted(parts, key=first))
+        elif all(item[0] == "step" for item in parts) \
+                and len({item[1][0] for item in parts}) == 1 \
+                and len({item[1][1] for item in parts}) == 1 and parts[0][1][2]:
+            # One question with several answers: "Q1 = Yes or No".
+            key, words, _labels = parts[0][1]
+            text = f"{name(key)} {words} " + " or ".join(
+                label for item in parts for label in item[1][2])
+        else:
+            text = " or ".join(inline(item, True) for item in parts)
+        return f"({text})" if nested and len(parts) > 1 else text
+
+    if tree[0] == "any" and all(part[0] == "step" for part in tree[1]) \
+            and len({part[1][0] for part in tree[1]}) == 1 \
+            and len({part[1][1] for part in tree[1]}) == 1:
+        # One question with several answers: one step with every label.
+        key, words, _labels = tree[1][0][1]
+        tree = ("step", (key, words, [label for part in tree[1] for label in part[1][2]]))
+    alternatives = tree[1] if tree[0] == "any" else [tree]
+    lines: list[str] = []
+    for index, alternative in enumerate(alternatives):
+        parts = sorted(alternative[1], key=first) if alternative[0] == "all" \
+            else [alternative]
+        last = parts[-1]
+        labels = last[1][2] if last[0] == "step" else []
+        pieces = [inline(part, True) for part in parts[:-1]]
+        if len(labels) > 1:
+            key, words = last[1][0], last[1][1]
+            pieces.append(f"{name(key)} {'is one of' if words == '=' else 'is none of'}:")
+        else:
+            pieces.append(inline(last, len(parts) > 1))
+        text = ("or " if index else "") + ", then ".join(pieces)
+        lines += _wrap_at(text, text_at, head)
+        if len(labels) > 1:
+            sub_head = " " * ROUTE_SUB + screen.c("dim", sub) + " "
+            for label in labels:
+                lines += _wrap_at(label, ROUTE_SUB + len(sub) + 1, sub_head)
+    return lines
+
+
+def _data_alternatives(condition: Any, codes: Mapping, columns: Mapping,
+                       used: list) -> list[str]:
+    """The data condition of one route, one text for each "|" alternative at
+    the top of the condition. Outer parentheses of a whole alternative go."""
+    children = condition.get("any") if isinstance(condition, Mapping) else None
+    parts = children if isinstance(children, list) and children else [condition]
+    texts = []
+    for part in parts:
+        text = _stata_text(part, codes, columns, used)[0]
+        if text.startswith("(") and text.endswith(")") and _balanced(text[1:-1]):
+            text = text[1:-1]
+        texts.append(text)
+    return texts
+
+
+def _balanced(text: str) -> bool:
+    """True when the parentheses of the text close in order."""
+    depth = 0
+    for character in text:
+        depth += {"(": 1, ")": -1}.get(character, 0)
+        if depth < 0:
+            return False
+    return depth == 0
+
+
+def _data_route(screen: plan_page.Screen, number: str, target: str,
+                alternatives: Sequence[str], meaning: str = "", *,
+                directed: bool = False) -> list[str]:
+    """One route of the data part: the GLD value first, in bold, the words
+    of the agent under it, then one bullet for each "|" alternative.
+
+    CHANGED (2026-10-27, the card agent marks): ``directed`` adds the dim
+    words "set by you" after the GLD value of a route or a mapping row that
+    the person directed (_set_by_you)."""
+    bullet = screen.marks["bullet"]
+    head = " " * ROUTE_BULLET + screen.c("c", bullet) + " "
+    text_at = ROUTE_BULLET + len(bullet) + 1
+    first = [_route_head(screen, number, target)]
+    lines = ["", *(_set_by_you(screen, first, LOGIC_WIDTH) if directed else first)]
+    if meaning:
+        lines += _wrap_at(meaning, ROUTE_TEXT, " " * ROUTE_TEXT)
+    for index, text in enumerate(alternatives):
+        lines += _wrap_at(("or " if index else "") + text, text_at, head)
+    return lines
 
 
 def _map_row(screen: plan_page.Screen, name: str, key: str, label: str | None,
              answer: str, *, differ: bool = False) -> list[str]:
-    """One MAP row; the answer wraps inside its column."""
-    code = _cut(key, 9)
-    stored = (f'{code} "{_cut(label, 16 - len(code))}"' if label
+    """One MAP row; the answer wraps inside its column.
+
+    CHANGED (2026-10-27, card no cuts): the source variable and the stored
+    code with its label wrap inside their columns too (_cell). They were
+    cut with "..." at 17 and 16 columns."""
+    code = _terminal_text(key).strip()
+    stored = (f'{code} "{_terminal_text(label).strip()}"' if label
               else f"{code}  no label")
     room = LINE_LIMIT - 2 - CARD_LABEL - 49
     pieces = textwrap.wrap(_terminal_text(answer), room) or [""]
@@ -3644,8 +4181,8 @@ def _map_row(screen: plan_page.Screen, name: str, key: str, label: str | None,
             pieces[-1] += "   " + flag
         else:
             pieces.append(flag)
-    return [f"{name:<29}{stored:<20}{pieces[0]}",
-            *(" " * 49 + piece for piece in pieces[1:])]
+    return _cell_row([(_cell(name, 28), 29), (_cell(stored, 19, _key_hang(stored)), 20),
+                      (pieces, None)])
 
 
 def _map_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
@@ -3678,7 +4215,9 @@ def _map_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                                 or binding.get("question_id") or "").strip()
 
         def name(column: Any) -> str:
-            return _cut(column, 17) + (f" ({_cut(number, 8)})" if number else "")
+            # CHANGED (2026-10-27, card no cuts): whole; _map_row wraps it.
+            column = _terminal_text(column).strip()
+            return column + (f" ({number})" if number else "")
 
         mapped: dict[str, set[str]] = {}
         for link in binding["code_map"]:
@@ -3748,18 +4287,23 @@ def _number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     # names its input as the scope line of every card does ("column Age >=
     # 15", "approved age >= 15"), and the labor-age rule follows the people
     # asked. They were the UNIVERSE block.
+    # CHANGED (2026-10-27, the card agent marks): the values outside the
+    # codes that a directed part made get their own row with no flag, and
+    # the flag line counts only the other values (directed_other_rows).
+    directed = directed_other_rows(proposal, summary, checker)
+    other = _count(summary["unexpected_rows"]) - directed
     lines = _universe_numbers(
         screen, proposal, total=summary["total_rows"], diagnostics=diagnostics,
-        categories=categories, other=_count(summary["unexpected_rows"]),
+        categories=categories, other=other, directed=directed,
         missing=missing, blank_label=blank_label,
         between=_arithmetic_number_lines(screen, proposal, diagnostics),
         head=_labor_age_lines(screen, proposal,
                               gate if isinstance(gate, Mapping) else {}),
         universe=_scope_words(proposal))
-    if summary["unexpected_rows"]:
+    if other:
         lines.append(_flagged(screen, unexpected_mark(checker),
                               f"Unexpected labor-status values: "
-                              f"{_rows(summary['unexpected_rows'])}"))
+                              f"{_rows(other)}"))
     # CHANGED (2026-09-29, card): the owner asked, "I want to see that route
     # result and people table". The route table replaces the line of the
     # route rows.
@@ -3863,6 +4407,11 @@ def _flag_fold(screen: plan_page.Screen, text: str) -> list[str]:
 _UNIVERSE_WIDTH = 26
 _UNIVERSE_WIDEST = 46
 _OTHER_VALUES = "Other values (not a GLD code)"
+# CHANGED (2026-10-27, the card agent marks): the row of the values outside
+# the GLD codes that a part directed by the person made (directed_other_rows).
+# The row has no flag, and no flag line counts these rows. Owner,
+# 2026-10-26: "Don't add a check on what I'm saying."
+_DIRECTED_VALUES = "Other values (set by you)"
 _NOT_ASKED = "not asked (outside the universe)"
 _ANSWERED_WORDS = "of which answered anyway"
 # CHANGED (2026-10-03, household list): the label of the header line of a
@@ -3983,6 +4532,7 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
                       universe: str | None = None,
                       pending: bool = False,
                       group_answers: bool = True,
+                      directed: int = 0,
                       ) -> list[str]:
     """The universe block: the fact lines of the universe and the people
     asked, the rows inside the universe, the ``between`` lines, then the
@@ -4021,7 +4571,18 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
     ``group_answers`` False (the card of an automatic variable, which
     copies the diagnostics of its parent) the part of the group does not
     show.
+
+    CHANGED (2026-10-27, the card agent marks): ``directed`` counts the
+    values outside the GLD codes that a part directed by the person made
+    (directed_other_rows). They get the row _DIRECTED_VALUES after the row
+    of ``other``, with no flag, and ``other`` holds only the other values
+    outside the codes. A table with the "before" column has no count of
+    the directed rows before the head rule, so it keeps one row for all of
+    them, as before. Owner, 2026-10-26: "Don't add a check on what I'm
+    saying."
     """
+    if before is not None and directed:
+        other, directed = other + directed, 0
     held = diagnostics.get(_TEMPLATE_UNIVERSE) if group_answers else None
     rule = held.get("rule") if isinstance(held, Mapping) else None
     group_code = rule[2] if isinstance(rule, list) and len(rule) == 3 else None
@@ -4043,6 +4604,8 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
         rows.append((_OTHER_VALUES, _count(other)))
         if earlier is not None:
             earlier.append(_count(before[1]))
+    if directed:
+        rows.append((_DIRECTED_VALUES, _count(directed)))
     rows.append((blank_label, blank))
     if earlier is not None:
         earlier.append(max(earlier_blank, 0))
@@ -4080,14 +4643,18 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
     if earlier is not None and len(earlier) == len(rows):
         lines.append(f"{_HEAD_TABLE:<{width}}{'before':>10}{'after':>10}"
                      f"{'share':>8}")
+        # CHANGED (2026-10-27, card no cuts): a long label wraps inside its
+        # column (_cell), and the counts stay on its first line. It was cut
+        # with "..." at the column width. The label of a code wraps under
+        # its first letter after the code (_number_hang).
         for (label, count), was in zip(rows, earlier):
-            lines.append(f"{_cut(label, width - 1):<{width}}{was:>10,}"
-                         f"{count:>10,}  {_share(count, asked):>5.1f}%")
+            lines += _cell_row([(_cell(label, width - 1, _number_hang(label)), width), (
+                [f"{was:>10,}{count:>10,}  {_share(count, asked):>5.1f}%"], None)])
     else:
         for label, count in rows:
             # A label keeps at least one space before its count column.
-            lines.append(f"{_cut(label, width - 1):<{width}}{count:>10,}  "
-                         f"{_share(count, asked):>5.1f}%")
+            lines += _cell_row([(_cell(label, width - 1, _number_hang(label)), width), (
+                [f"{count:>10,}  {_share(count, asked):>5.1f}%"], None)])
     lines += list(between)
     answered = diagnostics.get(_ANSWERED_ANYWAY)
     # CHANGED (2026-10-02, card cuts): on a card whose universe is everyone,
@@ -4634,15 +5201,25 @@ def _note_lines(proposal: Mapping[str, Any],
     CHANGED (2026-10-17, the label checks flag): in the flag of the recode
     label rule (needed_evidence source_labels.FLAG_EVIDENCE), the file name
     of each cited document (``files``, by id) takes the place of its id, so
-    the line reads "page 12 of codebook.pdf". The line is never cut."""
+    the line reads "page 12 of codebook.pdf". The line is never cut.
+
+    CHANGED (2026-10-26, screen layout): one whole text for each note, with
+    no fold. notes_lines lays the notes out as bullets."""
     lines: list[str] = []
     # CHANGED (2026-10-02, build D head rule): the head rule in one line.
     if proposal.get("variable") == "relationharm" \
             and isinstance(proposal.get("construction"), Mapping):
-        lines += _note(HEAD_RULE_NOTE)
+        lines.append(HEAD_RULE_NOTE)
     for item in proposal.get("limitations") or []:
         if isinstance(item, Mapping):
             issue = _terminal_text(item.get("issue")).strip()
+            # CHANGED (2026-10-27, check audit): a flag of the fill (the
+            # route flags and the flag of a proposal that cites no question,
+            # proposal_transport._record_fill_flags) is one note with the
+            # flag mark. These were refusals of the fill.
+            if issue and item.get("needed_evidence") == schema_catalog.FILL_FLAG_EVIDENCE:
+                lines.append(FlagNote(issue))
+                continue
             if issue and files \
                     and item.get("needed_evidence") == source_labels.FLAG_EVIDENCE:
                 for document, name in files.items():
@@ -4650,7 +5227,7 @@ def _note_lines(proposal: Mapping[str, Any],
                         issue = re.sub(rf"(?<![\w-]){re.escape(document)}(?![\w-])",
                                        lambda _found, name=name: name, issue)
             if issue:
-                lines += _note("limit: " + issue)
+                lines.append("limit: " + issue)
     # CHANGED (2026-09-29, check cleanup): no compare line. NUMBERS shows
     # the comparison with the provided variables.
     domain = proposal.get("domain")
@@ -4658,7 +5235,7 @@ def _note_lines(proposal: Mapping[str, Any],
     if isinstance(own_use, Mapping):
         treatment = _terminal_text(own_use.get("treatment")).strip()
         if treatment:
-            lines += _note("Own-use production: " + treatment)
+            lines.append("Own-use production: " + treatment)
     return lines
 
 
@@ -4728,15 +5305,19 @@ def _label_source_row(key: str, found: "source_labels.LabelSource",
     questionnaire or codebook". A printed question of a PDF keeps the B1
     form, for example 1 "widowed" (D2). Another source names the short
     document name and the sheet or the page, for example
-    1 "no education" (DataLayout-Records1, sheet Records1-5)."""
+    1 "no education" (DataLayout-Records1, sheet Records1-5).
+
+    CHANGED (2026-10-27, card no cuts): the cell is whole, and the table
+    wraps it inside its column. Each part was cut with "..."."""
+    key = _terminal_text(key).strip()
+    label = _terminal_text(found.label).strip()
     if _printed_source(found, files):
-        return (f'{_cut(key, 12)} "{_cut(found.label, 30)}"'
-                f" ({_cut(found.printed_id, 8)})")
+        return f'{key} "{label}" ({_terminal_text(found.printed_id).strip()})'
     name = files.get(found.document_id) or found.document_id
-    short = _cut(Path(name).stem if name else "document", 18)
-    where = (f", sheet {_cut(found.sheet, 14)}" if found.sheet
+    short = _terminal_text(Path(name).stem if name else "document").strip()
+    where = (f", sheet {_terminal_text(found.sheet).strip()}" if found.sheet
              else f", p. {found.page}" if found.page is not None else "")
-    return f'{_cut(key, 12)} "{_cut(found.label, 24)}" ({short}{where})'
+    return f'{key} "{label}" ({short}{where})'
 
 
 def _label_source_lines(proposal: Mapping[str, Any],
@@ -4769,13 +5350,16 @@ def _label_source_lines(proposal: Mapping[str, Any],
                 entry = held.setdefault((column, found.question_id), (found, set()))
                 entry[1].add(key)
     lines: list[str] = []
+    # CHANGED (2026-10-27, card no cuts): the names are whole; the block
+    # wraps a long line under its first letter (_block). Each name was cut
+    # with "...".
     for (column, _question), (found, keys) in held.items():
         name = files.get(found.document_id) or found.document_id
-        where = (f"sheet {_cut(found.sheet, 14)}" if found.sheet
+        where = (f"sheet {_terminal_text(found.sheet).strip()}" if found.sheet
                  else f"page {found.page}" if found.page is not None else "")
-        lines.append(f"labels of {_cut(column, 17)}: "
-                     f"{_cut(found.printed_id or found.question_id, 12)} on "
-                     f"{_cut(name, 30)}" + (f", {where}" if where else "")
+        lines.append(f"labels of {_terminal_text(column).strip()}: "
+                     f"{_terminal_text(found.printed_id or found.question_id).strip()} on "
+                     f"{_terminal_text(name).strip()}" + (f", {where}" if where else "")
                      + f" ({_codes(len(keys))})")
     return lines
 
@@ -5255,8 +5839,10 @@ def _classification_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         if unmatched:
             lines.append(_flagged(screen, "fail", f"codes not in the {revision} list:"))
             for item in unmatched[:UNMATCHED_SHOWN]:
-                lines.append(f"  {_cut(_terminal_text(item.get('code')), 12):<14}"
-                             f"{_people(_count(item.get('rows')), proposal)}")
+                # CHANGED (2026-10-27, card no cuts): a long code wraps
+                # inside its column. It was cut with "..." at 12.
+                lines += _cell_row([([""], 2), (_cell(item.get("code"), 12), 14),
+                                    ([_people(_count(item.get("rows")), proposal)], None)])
             more = _count(matches.get("unmatched_codes")) - min(len(unmatched),
                                                                 UNMATCHED_SHOWN)
             if more > 0:
@@ -5343,6 +5929,50 @@ def _construction_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     construction = proposal.get("construction")
     if not isinstance(construction, Mapping):
         return lines + ["no construction (the proposal is unresolved)"]
+    # CHANGED (2026-10-27, the card agent marks): the construction line of a
+    # construction that the person directed ends with the dim words "set by
+    # you" (_set_by_you), with no flag color and no count.
+    if schema_catalog.directed(schema_catalog.person_parts(dict(proposal)),
+                               "/construction"):
+        head = len(lines)
+        found = _construction_body(screen, proposal, root, list(lines), construction,
+                                   variable, result=result, checker=checker)
+        body = found[head:]
+        return lines + _set_by_you(screen, body[:1]) + body[1:]
+    return _construction_body(screen, proposal, root, lines, construction,
+                              variable, result=result, checker=checker)
+
+
+# CHANGED (2026-10-27, the card agent marks): the dim words of a LOGIC row, a
+# route or a construction line that the person directed. They are no flag:
+# no flag color and no count. Owner, 2026-10-26: "Don't add a check on what
+# I'm saying."
+DIRECTED_WORDS = "set by you"
+
+
+def _set_by_you(screen: plan_page.Screen | None, lines: Sequence[str],
+                width: int = LINE_LIMIT - CARD_LABEL - 2) -> list[str]:
+    """The lines with the dim words DIRECTED_WORDS at the end of the last line,
+    two spaces after it, or on a new line under its text when the line is
+    too long. No text is cut."""
+    words = screen.c("dim", DIRECTED_WORDS) if screen is not None else DIRECTED_WORDS
+    lines = list(lines)
+    if not lines:
+        return [words]
+    last = lines[-1]
+    if visible(last) + 2 + len(DIRECTED_WORDS) <= width:
+        return [*lines[:-1], last + "  " + words]
+    plain = _ESCAPE.sub("", last)
+    return [*lines, " " * (len(plain) - len(plain.lstrip())) + words]
+
+
+def _construction_body(screen: plan_page.Screen, proposal: Mapping[str, Any],
+                       root: Path, lines: list[str],
+                       construction: Mapping[str, Any], variable: str, *,
+                       result: Mapping[str, Any] | None = None,
+                       checker: Mapping[str, Any] | None = None) -> list[str]:
+    """The construction lines of _construction_lines after the scope lines
+    (Added 2026-10-27, the card agent marks: the body of before, moved)."""
     strategy = construction.get("strategy")
     source = construction.get("source_id")
     shown = _terminal_text(source or "unknown")
@@ -5396,7 +6026,8 @@ def _construction_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         words = _STRATEGIES.get(strategy) or _words(strategy) or "unknown"
         return lines + [f"{words} (the local runtime does not run it)"]
     return lines + [f"recode {shown} to {variable}",
-                    *_recode_rows(proposal, root, variable, construction),
+                    *_recode_rows(proposal, root, variable, construction,
+                                  screen=screen),
                     *_fill_logic_lines(proposal)]
 
 
@@ -5428,7 +6059,8 @@ def _observed_codes(root: Path, source: str) -> dict[str, int | None] | None:
 
 
 def _recode_rows(proposal: Mapping[str, Any], root: Path, variable: str,
-                 construction: Mapping[str, Any]) -> list[str]:
+                 construction: Mapping[str, Any], *,
+                 screen: plan_page.Screen | None = None) -> list[str]:
     """The rows of the recode table of LOGIC.
 
     CHANGED (2026-10-02, every category in LOGIC): the table lists every
@@ -5448,7 +6080,16 @@ def _recode_rows(proposal: Mapping[str, Any], root: Path, variable: str,
     CHANGED (2026-10-01, B3 short fixes, F1): a recode with
     preserve_nonmissing_source keeps a code that the table does not list.
     CHANGED (2026-10-01, B4b item 14): a code with no dataset label shows
-    the label of its code label source and the source."""
+    the label of its code label source and the source.
+    CHANGED (2026-10-27, card no cuts): the stored cell and the GLD value
+    are whole, and each wraps inside its column (_recode_row). They were
+    cut with "...". The stored column is at most as wide as leaves
+    TARGET_ROOM columns for the GLD value.
+    CHANGED (2026-10-27, the card agent marks): each code of a mapping row
+    that the person directed ends with the dim words "set by you"
+    (DIRECTED_WORDS), with no flag color and no count."""
+    parts = schema_catalog.person_parts(dict(proposal))
+    directed_keys: set[str] = set()
     source = construction.get("source_id")
     labels = (_dataset_labels(root) or {}).get(str(source), {})
     kind = _column_kinds(root).get(str(source))
@@ -5466,17 +6107,20 @@ def _recode_rows(proposal: Mapping[str, Any], root: Path, variable: str,
         found = None if label else source_labels.label_source(
             proposal, str(source), key, kind)
         if label:
-            return f'{_cut(key, 12)} "{_cut(label, 30)}"'
+            return f'{_terminal_text(key).strip()} "{_terminal_text(label).strip()}"'
         if found is not None:
             return _label_source_row(key, found, files)
-        return f"{_cut(key, 12)} (no label)"
+        return f"{_terminal_text(key).strip()} (no label)"
 
     pairs: list[tuple[str, str, str]] = []
-    for item in construction.get("mapping") or []:
+    for index, item in enumerate(construction.get("mapping") or []):
         if not isinstance(item, Mapping):
             continue
+        marked = schema_catalog.directed(parts, f"/construction/mapping/{index}")
         for code in item.get("source_codes") or []:
             key = _stored_key(code, kind)
+            if marked:
+                directed_keys.add(key)
             pairs.append((key, stored_cell(key), "missing" if key in declared
                           else _gld_value(variable, item.get("target"))))
     observed = _observed_codes(root, str(source))
@@ -5491,25 +6135,54 @@ def _recode_rows(proposal: Mapping[str, Any], root: Path, variable: str,
     # The stored column is as wide as its longest cell, so the GLD value
     # keeps the rest of the line.
     otherwise = observed is None
-    width = max([len("otherwise") if otherwise else 0,
-                 *(len(stored) for _key, stored, _target in pairs)]) + 2
-    if counted:
-        digits = max(len(f"{observed.get(key, 0):,}") for key, _stored, _target in pairs)
-        room = LINE_LIMIT - CARD_LABEL - 2 - width - digits - 2 - 4
-        rows = [f"  {stored:<{width}}{observed.get(key, 0):>{digits},}  -> {_cut(target, room)}"
-                for key, stored, target in pairs]
-    else:
-        room = LINE_LIMIT - CARD_LABEL - 2 - width - 4
-        rows = [f"  {stored:<{width}}-> {_cut(target, room)}"
-                for _key, stored, target in pairs]
+    digits = max([len(f"{observed.get(key, 0):,}") for key, _stored, _target in pairs]
+                 or [1]) if counted else 0
+    count_width = digits + 2 if counted else 0
+    width = min(max([len("otherwise") if otherwise else 0,
+                     *(len(stored) for _key, stored, _target in pairs)]) + 2,
+                LINE_LIMIT - CARD_LABEL - 2 - count_width - 4 - TARGET_ROOM)
+    room = LINE_LIMIT - CARD_LABEL - 2 - width - count_width - 4
+    rows = [_recode_row(stored, width, target, room,
+                        f"{observed.get(key, 0):>{digits},}" if counted else None,
+                        count_width, screen=screen,
+                        directed=key in directed_keys)
+            for key, stored, target in pairs]
     if len(rows) > LOGIC_ROW_LIMIT:
         place = "in proposal.json" if observed is None \
             else "in proposal.json and the column profile"
         rows = rows[:LOGIC_ROW_LIMIT] + [
-            f"  ({_rows(len(rows) - LOGIC_ROW_LIMIT, 'more')} {place})"]
+            [f"  ({_rows(len(rows) - LOGIC_ROW_LIMIT, 'more')} {place})"]]
     if otherwise:
-        rows.append(f"  {'otherwise':<{width}}-> {fallback}")
-    return rows
+        rows.append([f"  {'otherwise':<{width}}-> {fallback}"])
+    return [line for row in rows for line in row]
+
+
+# The least room of the GLD value of a recode row, in columns (Added
+# 2026-10-27, card no cuts). A longer stored cell wraps in its column.
+TARGET_ROOM = 20
+
+
+def _recode_row(stored: str, width: int, target: str, room: int,
+                count: str | None = None, count_width: int = 0, *,
+                screen: plan_page.Screen | None = None,
+                directed: bool = False) -> list[str]:
+    """One recode row: the stored cell, the count when the table has a
+    count column, "->" and the GLD value. The stored cell and the GLD value
+    wrap inside their columns, and a wrapped line starts under the first
+    letter of its column (Added 2026-10-27, card no cuts). A wrapped
+    stored cell starts under its label, after the code (_key_hang).
+
+    CHANGED (2026-10-27, the card agent marks): ``directed`` adds the dim
+    words "set by you" after the GLD value (_set_by_you)."""
+    cells: list[tuple[Sequence[str], int | None]] = [
+        ([""], 2), (_cell(stored, width - 2, _key_hang(stored)), width)]
+    if count is not None:
+        cells.append(([count], count_width))
+    shown = _cell(target, room)
+    if directed:
+        shown = _set_by_you(screen, shown, room)
+    cells += [(["-> "], 3), (shown, None)]
+    return _cell_row(cells)
 
 
 def _names_text(names: Sequence[str]) -> str:
@@ -5574,11 +6247,12 @@ def _band_rows(proposal: Mapping[str, Any], root: Path) -> list[str]:
             found = None if label else source_labels.label_source(
                 proposal, str(source), key, kind)
             if label:
-                cells.append(f'{_cut(key, 12)} "{_cut(label, 30)}"')
+                cells.append(f'{_terminal_text(key).strip()} '
+                             f'"{_terminal_text(label).strip()}"')
             elif found is not None:
                 cells.append(_label_source_row(key, found, files))
             else:
-                cells.append(f"{_cut(key, 12)} (no label)")
+                cells.append(f"{_terminal_text(key).strip()} (no label)")
         lower, upper = band.get("lower"), band.get("upper")
         bounds = (f"{_number_text(lower)} and over" if upper is None
                   else f"{_number_text(lower)} to {_number_text(upper)}")
@@ -5587,14 +6261,19 @@ def _band_rows(proposal: Mapping[str, Any], root: Path) -> list[str]:
         rows.append((", ".join(cells), bounds, _number_text(value)))
     if not rows:
         return []
-    width = max(len(stored) for stored, _, _ in rows) + 2
     span = max(len(bounds) for _, bounds, _ in rows) + 2
-    lines = [f"  {stored:<{width}}{bounds:<{span}}-> {value}"
+    # CHANGED (2026-10-27, card no cuts): the codes and labels are whole,
+    # and a long cell wraps inside its column, which leaves TARGET_ROOM
+    # columns for the bounds and the value. They were cut with "...".
+    width = min(max(len(stored) for stored, _, _ in rows) + 2,
+                LINE_LIMIT - CARD_LABEL - 2 - 2 - span - TARGET_ROOM)
+    lines = [_cell_row([([""], 2), (_cell(stored, width - 2, _key_hang(stored)), width),
+                        ([bounds], span), ([f"-> {value}"], None)])
              for stored, bounds, value in rows]
     if len(lines) > LOGIC_ROW_LIMIT:
         lines = lines[:LOGIC_ROW_LIMIT] + [
-            f"  ({_rows(len(lines) - LOGIC_ROW_LIMIT, 'more')} in proposal.json)"]
-    return lines
+            [f"  ({_rows(len(lines) - LOGIC_ROW_LIMIT, 'more')} in proposal.json)"]]
+    return [line for row in lines for line in row]
 
 
 def _is_number(value: Any) -> bool:
@@ -5930,16 +6609,21 @@ def _weight_sum_lines(screen: plan_page.Screen, summary: Mapping[str, Any],
         # two decimals, so it does not round to a wrong whole number.
         return f"{value:,.0f}" if abs(value) >= 1000 else f"{value:,.2f}"
 
-    def row(label: str, value: float) -> str:
-        text = f"{_cut(label, _WEIGHT_LABEL - 1):<{_WEIGHT_LABEL}}{number(value):>16}"
-        return text + (f"   ratio {value / population:.2f}" if population else "")
+    # CHANGED (2026-10-27, card no cuts): a long label wraps inside its
+    # column (_cell), and the number stays on its first line. It was cut
+    # with "...".
+    def row(label: str, value: float) -> list[str]:
+        text = f"{number(value):>16}"
+        return _cell_row([(_cell(label, _WEIGHT_LABEL - 1), _WEIGHT_LABEL), (
+            [text + (f"   ratio {value / population:.2f}" if population else "")],
+            None)])
 
-    lines = [row("sum of weights (whole file)", total)]
+    lines = row("sum of weights (whole file)", total)
     if total_population:
         shown = total_year if total_year is not None else year
         label = prefix(total_source) + f"total population {shown}"
-        lines.append(f"{_cut(label, _WEIGHT_LABEL - 1):<{_WEIGHT_LABEL}}"
-                     f"{number(total_population):>16}")
+        lines += _cell_row([(_cell(label, _WEIGHT_LABEL - 1), _WEIGHT_LABEL),
+                            ([f"{number(total_population):>16}"], None)])
         note = population_year_line("population", shown, year, total_source)
         if note is not None:
             lines += _fold(note)
@@ -5948,8 +6632,8 @@ def _weight_sum_lines(screen: plan_page.Screen, summary: Mapping[str, Any],
     if adults:
         shown = adults_year if adults_year is not None else year
         label = prefix(adults_source) + f"population aged 15+ {shown}"
-        lines.append(f"{_cut(label, _WEIGHT_LABEL - 1):<{_WEIGHT_LABEL}}"
-                     f"{number(adults):>16}")
+        lines += _cell_row([(_cell(label, _WEIGHT_LABEL - 1), _WEIGHT_LABEL),
+                            ([f"{number(adults):>16}"], None)])
         note = population_year_line("population aged 15+", shown, year, adults_source)
         if note is not None:
             lines += _fold(note)
@@ -5965,8 +6649,8 @@ def _weight_sum_lines(screen: plan_page.Screen, summary: Mapping[str, Any],
             for item in sums:
                 if isinstance(item, Mapping) and isinstance(item.get("sum"), (int, float)) \
                         and not isinstance(item.get("sum"), bool):
-                    lines.append(row(f"{name} {_code_key(item.get('code'))}",
-                                     float(item["sum"])))
+                    lines += row(f"{name} {_code_key(item.get('code'))}",
+                                 float(item["sum"]))
         else:
             lines.append(f"{_count(periods.get('period_count')):,} periods of {name}; "
                          "too many to list")
@@ -6136,29 +6820,64 @@ def _pair_lines(screen: plan_page.Screen, variable: str,
     if not isinstance(rows, list):
         return [f"{count:,} distinct pairs of {first} and {variable} (exact values)"]
     width = _UNIVERSE_WIDTH + 8
-    title = _cut(f"pairs of {first} and {variable}", width + 1)
-    lines = [f"{title:<{width + 2}}{'rows':>10}"]
+    # CHANGED (2026-10-27, card no cuts): the title and a pair wrap inside
+    # their column, and the count stays on the first line. They were cut
+    # with "...".
+    lines = _cell_row([(_cell(f"pairs of {first} and {variable}", width + 1), width + 2),
+                       ([f"{'rows':>10}"], None)])
     for item in rows[:PAIR_LIMIT]:
         if not isinstance(item, Mapping):
             continue
         lower = _number_text(item.get("lower")) if item.get("lower") is not None else "blank"
         upper = _number_text(item.get("upper")) if item.get("upper") is not None else "blank"
-        pair = _cut(f"{lower} - {upper}", width - 1)
-        lines.append(f"  {pair:<{width}}{_count(item.get('rows')):>10,}")
+        lines += _cell_row([([""], 2), (_cell(f"{lower} - {upper}", width - 1), width),
+                            ([f"{_count(item.get('rows')):>10,}"], None)])
     return lines
 
 
+SIZE_CHECK = "household_size_consistency"
+
+
+def _size_row_flagged(variable: str, checker: Mapping[str, Any] | None) -> bool:
+    """True when the hsize table shows the row "two sizes or no size" and the
+    check household_size_consistency gives review (Added 2026-10-28, one
+    place for each count). The row then has the flag mark, and the card
+    shows no flag line of the check."""
+    if variable != "hsize":
+        return False
+    report = checker.get("report") if isinstance(checker, Mapping) else None
+    finding = next((item for item in (report if isinstance(report, Mapping) else {})
+                    .get("findings") or []
+                    if isinstance(item, Mapping) and item.get("check") == SIZE_CHECK),
+                   None)
+    if not isinstance(finding, Mapping) or finding.get("status") != "review" \
+            or not isinstance(finding.get("metrics"), Mapping):
+        return False
+    metrics = finding["metrics"]
+    sizes = metrics.get("sizes")
+    return _count(metrics.get("affected_households")) > 0 \
+        and isinstance(sizes, Mapping) and isinstance(sizes.get("bands"), list) \
+        and _count(sizes.get("other_households")) > 0
+
+
 def _household_size_lines(variable: str,
-                          checker: Mapping[str, Any] | None) -> list[str]:
+                          checker: Mapping[str, Any] | None,
+                          screen: plan_page.Screen | None = None) -> list[str]:
     """The households by size on the hsize card, with the bands of
     CARD-RULES.md section 4 (1, 2, 3, 4, 5, 6, 7-9, 10+): the households and
     their people in each band, then the households in all. Counts only.
 
     Added (2026-10-04, build D2a). The counts come from the metric ``sizes``
-    of the check household_size_consistency."""
+    of the check household_size_consistency.
+
+    CHANGED (2026-10-28, one place for each count): the row "two sizes or no
+    size" has the flag mark when the check gives review (_size_row_flagged),
+    and the card shows no flag line "two or more sizes in one household".
+    The row counts more than the flag: the households with two sizes, with
+    no size and with a size outside the bands. So the row stays."""
     if variable != "hsize":
         return []
-    metrics = _finding_metrics(checker, "household_size_consistency")
+    metrics = _finding_metrics(checker, SIZE_CHECK)
     sizes = metrics.get("sizes") if isinstance(metrics, Mapping) else None
     if not isinstance(sizes, Mapping) or not isinstance(sizes.get("bands"), list):
         return []
@@ -6167,11 +6886,19 @@ def _household_size_lines(variable: str,
     for item in sizes["bands"]:
         if not isinstance(item, Mapping):
             continue
-        band = _cut(_terminal_text(item.get("band")), width - 3)
-        lines.append(f"  {band:<{width - 2}}{_count(item.get('households')):>12,}"
-                     f"{_count(item.get('people')):>10,}")
+        # CHANGED (2026-10-27, card no cuts): a long band wraps inside its
+        # column. It was cut with "...".
+        lines += _cell_row([([""], 2), (_cell(item.get("band"), width - 3), width - 2),
+                            ([f"{_count(item.get('households')):>12,}"
+                              f"{_count(item.get('people')):>10,}"], None)])
     other = _count(sizes.get("other_households"))
-    if other:
+    if other and screen is not None and _size_row_flagged(variable, checker):
+        # The mark takes the place of the indent of 2, so the counts stay in
+        # their column (the plain mark "flag " takes 3 more columns).
+        lead = len(screen.marks["flag"]) + 1
+        lines.append(_flagged(screen, "flag", f"{'two sizes or no size':<{width - lead}}")
+                     + f"{other:>12,}")
+    elif other:
         lines.append(f"  {'two sizes or no size':<{width - 2}}{other:>12,}")
     lines.append(f"  {'households':<{width - 2}}"
                  f"{_count(sizes.get('households')):>12,}")
@@ -6186,15 +6913,22 @@ def _wage_unit_lines(checker: Mapping[str, Any] | None) -> list[str]:
     units = metrics.get("wage_by_unit") if isinstance(metrics, Mapping) else None
     if not isinstance(units, list) or not units:
         return []
+    # CHANGED (2026-10-27, card no cuts): a long label wraps inside its
+    # column, and a statistic column is as wide as its longest number (at
+    # least 9 columns). The label and the numbers were cut with "...".
+    items = [item for item in units if isinstance(item, Mapping)]
+    numbers = [[_number_text(item.get(name)) for name in _NUMBER_STATS]
+               for item in items]
+    widths = [max([9, *(len(row[index]) + 1 for row in numbers)])
+              for index in range(len(_NUMBER_STATS))]
     lines = [f"{'wage_no_compen by unitwage':<26}{'rows':>8}"
-             + "".join(f"{word:>9}" for word in ("mean", "median", "min", "max", "SD"))]
-    for item in units:
-        if not isinstance(item, Mapping):
-            continue
+             + "".join(f"{word:>{width}}" for word, width in zip(
+                 ("mean", "median", "min", "max", "SD"), widths))]
+    for item, row in zip(items, numbers):
         label = _gld_value("unitwage", item.get("code"))
-        lines.append(f"  {_cut(label, 23):<24}{_count(item.get('rows')):>8,}"
-                     + "".join(f"{_cut(_number_text(item.get(name)), 8):>9}"
-                               for name in _NUMBER_STATS))
+        lines += _cell_row([([""], 2), (_cell(label, 23), 24), (
+            [f"{_count(item.get('rows')):>8,}"
+             + "".join(f"{text:>{width}}" for text, width in zip(row, widths))], None)])
     return lines
 
 
@@ -6272,22 +7006,25 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
         # whose count no band line shows.
         # CHANGED (2026-10-04, build D2a): the band flag "0 or below" of
         # hsize shows the count of household_size_positive.
+        # CHANGED (2026-10-28, one place for each count): the flagged row of
+        # the households by size holds the count of household_size_consistency.
         lines += check_flag_lines(
             screen, proposal, checker,
-            shown=_BAND_CHECKS if summary.get("flags") else ())
+            shown=(*(_BAND_CHECKS if summary.get("flags") else ()),
+                   *((SIZE_CHECK,) if _size_row_flagged(variable, checker) else ())))
         for name, label in _DIAGNOSTIC_FLAGS:
             count = _count(diagnostics.get(name))
             if count:
                 lines.append(_flagged(screen, "flag", f"{label}: {_rows(count)}"))
         # CHANGED (2026-10-04, build D2a): the households by size of hsize.
         return (lines + _pair_lines(screen, variable, checker)
-                + _household_size_lines(variable, checker))
+                + _household_size_lines(variable, checker, screen))
     # CHANGED (2026-09-30, universe rule): the block of CARD-RULES section 1
     # replaces the rows-checked line and the rows, and "not asked" replaces
     # the line of the people outside the scope. "Blank" is a row inside the
     # universe. The household fill lines sit before the line.
     head: list[str] = []
-    other = 0
+    other = directed = 0
     before = None
     if form == "counts" and isinstance(summary.get("values"), list):
         # CHANGED (2026-10-02, short text table): a short text result
@@ -6321,6 +7058,13 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
                       _count(was["unexpected_rows"]),
                       sum(item["rows"] for item in was["distribution"]
                           if item["code"] is None))
+        # CHANGED (2026-10-27, the card agent marks): the values outside the
+        # codes that a directed part made get their own row with no flag,
+        # and the flag line below counts only the other values. A table
+        # with the "before" column keeps one row (_universe_numbers).
+        if before is None:
+            directed = directed_other_rows(proposal, summary, checker)
+            other -= directed
     else:
         categories = [(_terminal_text(item["value"]), item["rows"])
                       for item in summary["distribution"]]
@@ -6331,13 +7075,14 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
         blank_label="Blank", between=(_fill_number_lines(screen, diagnostics)
                                       + _arithmetic_number_lines(
                                           screen, proposal, diagnostics)),
-        head=head, before=before, universe=universe, pending=pending)
+        head=head, before=before, universe=universe, pending=pending,
+        directed=directed)
     lines = _head_number_lines(screen, diagnostics, root=root,
                                result=result) + lines
-    if form == "codes" and summary["unexpected_rows"]:
+    if form == "codes" and other:
         lines.append(_flagged(screen, unexpected_mark(checker),
                               f"Unexpected {variable} values: "
-                              f"{_rows(summary['unexpected_rows'])}"))
+                              f"{_rows(other)}"))
     # CHANGED (2026-10-02, domain flag): the codes form has its line above.
     lines += domain_flag_lines(screen, proposal, checker,
                                skip=("codes_rows",) if form == "codes" else ())
@@ -6420,7 +7165,14 @@ def check_flag_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
 
     CHANGED (2026-10-09, the lstatus group): a review of one of the three
     universe checks gives "2 people outside employment have a value
-    (lstatus is not 1 or is blank)", wrapped at words."""
+    (lstatus is not 1 or is blank)", wrapped at words.
+
+    CHANGED (2026-10-27, check audit): a review of a content check that
+    gave fail before gives its words and count (content_review_text), for
+    example "no head, or more than one head: 3 households". The review of
+    classification_inventory names the columns, and the review of a weight
+    construction that differs from the weight rule names the construction
+    of the rule. The card hid these reviews before."""
     report = checker.get("report") if isinstance(checker, Mapping) else None
     lines: list[str] = []
     for finding in (report if isinstance(report, Mapping) else {}).get(
@@ -6430,7 +7182,13 @@ def check_flag_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         metrics = finding.get("metrics")
         count = _count(metrics.get("affected_rows")) if isinstance(metrics, Mapping) else 0
         check = finding.get("check")
-        if not count or check in shown:
+        if check in shown:
+            continue
+        text = content_review_text(finding, proposal)
+        if text is not None:
+            lines += flag_fold(screen, "flag", text, LINE_LIMIT - CARD_LABEL - 8)
+            continue
+        if not count:
             continue
         if check == "universe":
             lines.append(_flagged(screen, "flag",
@@ -6447,7 +7205,138 @@ def check_flag_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         elif check in _PLAUSIBILITY_WORDS:
             lines.append(_flagged(screen, "flag", f"{_PLAUSIBILITY_WORDS[check]}: "
                                                   f"{_people(count, proposal)}"))
+        elif check == UNMAPPED_STORED:
+            # CHANGED (2026-10-27, the card agent marks): the stored codes
+            # that a code map does not list. The checker message holds the
+            # count, the column and the question id, never a value. The card
+            # did not show it, but the talk got it.
+            lines += flag_fold(screen, "flag",
+                               _terminal_text(finding.get("message")).strip(),
+                               LINE_LIMIT - CARD_LABEL - 8)
     return lines
+
+
+# CHANGED (2026-10-27, check audit): the words of the flag line of each
+# content check that gave fail and refused [a], with the metric of its count.
+# Each check gives review now, and [a] stays open. Owner, 2026-10-17:
+# "checks flag, never block". original_industry_zero gave review since the
+# first round of the audit, but the card did not show it. A line gives the
+# count and names, never a value. {source} is the source column of the
+# finding, and {documented} is the documented value of a survey constant.
+_CONTENT_REVIEW_WORDS = {
+    "geography_code_coverage": (
+        "affected_rows", "a stored code of {source} that the recode does not map"),
+    "blank_part": ("affected_rows", "a code that needs a blank answer"),
+    "labor_age_universe": (
+        "affected_rows", "a labor status below minlaborage or with a blank age"),
+    "employment_priority": (
+        "affected_rows", "confirmed work, but the status is not employed"),
+    "unknown_labor_routes": (
+        "affected_rows", "unemployed or outside the labor force, but a route "
+        "of work or of job search is unknown"),
+    "household_identifiers": ("affected_rows", "a blank household or period id"),
+    "hhid_household": (
+        "affected_rows", "two hhid values in one household, or one hhid in "
+        "two households"),
+    "identifier_blank": ("affected_rows", "a blank identifier"),
+    "pid_unique": ("affected_rows", "a pid that repeats"),
+    "person_key": ("affected_rows", "a person key that is incomplete or repeats"),
+    "metadata_value": ("affected_rows", "differs from the documented value {documented}"),
+    "original_industry_zero": (
+        "affected_rows", "a zero code that the result loses or changes"),
+    "household_heads": ("affected_households", "no head, or more than one head"),
+    "household_size_consistency": (
+        "affected_households", "two or more sizes in one household"),
+}
+INVENTORY_CHECK = "classification_inventory"
+WEIGHT_RULE_CHECK = "weight_rule"
+# CHANGED (2026-10-27, check audit): the review of the key check that uses
+# the row key of the payload, because prep gave no confirmed key.
+PERSON_KEY_BASIS = "person_key_basis"
+PERSON_KEY_BASIS_WORDS = ("prep gave no confirmed key, so the key check uses "
+                          "the row key of the payload: ")
+
+
+def content_review_text(finding: Mapping[str, Any],
+                        proposal: Mapping[str, Any]) -> str | None:
+    """The text of the flag line of one review finding of a content check
+    (_CONTENT_REVIEW_WORDS, classification_inventory and a weight_rule with
+    the metric ``differs``), or None for another finding or a count of 0.
+
+    Added (2026-10-27, check audit). For example "a blank identifier: 2
+    people", "no head, or more than one head: 3 households", "the
+    candidates leave out columns of the find: ind2, ind3" and "the
+    construction differs from the weight rule: wgt is an annual weight:
+    weight is a copy of wgt"."""
+    if not isinstance(finding, Mapping) or finding.get("status") != "review":
+        return None
+    metrics = finding.get("metrics")
+    metrics = metrics if isinstance(metrics, Mapping) else {}
+    check = finding.get("check")
+    if check == INVENTORY_CHECK:
+        names = [_terminal_text(name).strip() for name
+                 in metrics.get("missing_candidates") or [] if isinstance(name, str)]
+        names = [name for name in names if name]
+        return ("the candidates leave out columns of the find: " + ", ".join(names)
+                if names else None)
+    if check == WEIGHT_RULE_CHECK:
+        if metrics.get("differs") is not True:
+            return None
+        message = _terminal_text(finding.get("message")).strip().rstrip(".")
+        return "the construction differs from the weight rule: " + message
+    if check == PERSON_KEY_BASIS:
+        # CHANGED (2026-10-27, check audit): the key check with the row key
+        # of the payload, when prep gave no confirmed key.
+        names = [_terminal_text(name).strip() for name
+                 in metrics.get("key_columns") or [] if isinstance(name, str)]
+        return PERSON_KEY_BASIS_WORDS + ", ".join(name for name in names if name)
+    if check not in _CONTENT_REVIEW_WORDS:
+        return None
+    metric, words = _CONTENT_REVIEW_WORDS[check]
+    count = _count(metrics.get(metric))
+    if not count:
+        return None
+    words = words.format(
+        source=_terminal_text(metrics.get("source") or "the source column").strip(),
+        documented=_scalar_text(metrics.get("documented")))
+    if metric == "affected_households":
+        return f"{words}: {count:,} household{'' if count == 1 else 's'}"
+    return f"{words}: {_people(count, proposal)}"
+
+
+# CHANGED (2026-10-27, the card agent marks): the review findings that the
+# card shows by their check name (check_flag_lines, domain_flag_lines, the
+# NUMBERS, LOGIC and NOTES lines). card_findings gives the talk only the
+# findings that the card shows. A finding with fail or blocked always shows
+# (blocking_lines).
+UNMAPPED_STORED = "unmapped_stored_codes"
+# CHANGED (2026-10-27, check audit): the content checks of
+# _CONTENT_REVIEW_WORDS and classification_inventory, because the card shows
+# their review lines now (content_review_text).
+CARD_REVIEW_CHECKS = frozenset({
+    "universe", "type_domain", "provided_comparison", "eligible_coverage",
+    "labor_route_coverage", "classification_matches", "weight_rule",
+    "paired_interval", "household_size_consistency", "wage_unit_pair",
+    "route_reach", "labor_rule", "scope_printed", "limitations",
+    "unmapped_codes", UNMAPPED_STORED, INVENTORY_CHECK, PERSON_KEY_BASIS,
+    *_CONTENT_REVIEW_WORDS,
+})
+
+
+def card_findings(checker: Mapping[str, Any] | None) -> list[Mapping[str, Any]]:
+    """The findings that the card shows, in the order of the report: each
+    finding with fail or blocked, and each review finding of a check that
+    the card shows (CARD_REVIEW_CHECKS, the plausibility checks and the
+    checks of an lstatus group). A pass finding is no flag, so it is none.
+    Added (2026-10-27, the card agent marks)."""
+    report = checker.get("report") if isinstance(checker, Mapping) else None
+    shown = CARD_REVIEW_CHECKS | set(_PLAUSIBILITY_WORDS) \
+        | set(checker_layer.LSTATUS_GROUP_CODES)
+    return [finding for finding in (report if isinstance(report, Mapping) else {}).get(
+                "findings") or []
+            if isinstance(finding, Mapping) and finding.get("status") != "pass"
+            and (finding.get("status") in BLOCKING_STATUSES
+                 or finding.get("check") in shown)]
 
 
 def domain_flag_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
@@ -6466,6 +7355,30 @@ def domain_flag_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
             lines.append(_flagged(screen, "flag",
                                   f"{shown}: {_people(count, proposal)}"))
     return lines
+
+
+def directed_other_rows(proposal: Mapping[str, Any], summary: Mapping[str, Any],
+                        checker: Mapping[str, Any] | None) -> int:
+    """The rows of a codes summary outside the GLD codes that a part directed
+    by the person made, or 0.
+
+    Added (2026-10-27, the card agent marks): type_domain counts its domain
+    rows only on the rows that no directed part made, and it counts every
+    type fault (checker_layer._type_domain). For a variable with codes, the
+    codes of the contract are the codes of the summary, so the unexpected
+    rows of the summary minus the affected rows of type_domain are the rows
+    that a directed part made. The card shows them in their own row with no
+    flag, and the flag line counts only the other rows. A proposal with no
+    directed part, or a checker record with no type_domain finding, gives 0,
+    so the card shows the rows as before. Owner, 2026-10-26: "Don't add a
+    check on what I'm saying." """
+    if not schema_catalog.person_parts(dict(proposal)):
+        return 0
+    metrics = _finding_metrics(checker, "type_domain")
+    if metrics is None or not _summary_count(metrics.get("affected_rows")):
+        return 0
+    return max(_count(summary.get("unexpected_rows"))
+               - _count(metrics.get("affected_rows")), 0)
 
 
 def unexpected_mark(checker: Mapping[str, Any] | None) -> str:
@@ -6806,6 +7719,11 @@ def chain_step_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         return route_chain._bound_column(proposal, key) or number(key)
 
     room = LINE_LIMIT - CARD_LABEL - 4
+    # CHANGED (2026-10-27, check audit): a step above the answered-anyway
+    # limit was a refusal of the fill. The card flags it now, and a step that
+    # only routes of the person give has the same line with no flag mark.
+    # Owner, 2026-10-26: "Don't add a check on what I'm saying."
+    marked = schema_catalog.person_parts(dict(proposal))
     lines = ["steps of the chain"]
     shown: dict[tuple, list[int]] = {}
     held: dict[tuple, tuple[Mapping[str, Any], Mapping[str, Any] | None]] = {}
@@ -6824,9 +7742,16 @@ def chain_step_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         data_count += 1
         on = ", ".join(str(item) for item in numbers)
         where = f"route{'' if len(numbers) == 1 else 's'} {on}"
+        directed = bool(marked) and all(schema_catalog.directed(
+            marked, f"/construction/routes/{route - 1}") for route in numbers)
         if step.get("no_skip") is True:
             head = (f"{number(step.get('question'))} is asked whatever "
                     f"{number(step.get('given'))} (no skip; from the data; {where})")
+        elif not step.get("asked_if"):
+            # CHANGED (2026-10-27, check audit): a step with no asked_if and
+            # no no_skip was refused. Its count names every answer outside.
+            head = (f"{number(step.get('question'))}: the step names no answer "
+                    f"of {number(step.get('given'))} (from the data; {where})")
         else:
             head = (f"{number(step.get('question'))} is asked if "
                     + _codes_words(column(step.get("given")), step.get("asked_if") or [])
@@ -6853,7 +7778,11 @@ def chain_step_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
             outside = _count(record.get("outside_rows"))
             anyway = _count(record.get("answered_anyway"))
             share = round(100.0 * anyway / outside, 1) if outside else 0.0
-            if record.get("status") == "above":
+            if record.get("status") == "above" and directed:
+                lines += ["  " + piece for piece in _fold(
+                    f"answered anyway: {anyway:,} of the {outside:,} people outside "
+                    f"the condition ({share:.1f}%)", room - 2)]
+            elif record.get("status") == "above":
                 text = (f"{anyway:,} of the {outside:,} people outside the condition "
                         f"answered ({share:.1f}%), above "
                         f"{route_chain.ANSWERED_ANYWAY_LIMIT:g}%")
@@ -6948,20 +7877,24 @@ def route_logic_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     title = chain_title(proposal)
     lines = _question_lines(screen, construction, proposal, wording=False,
                             conclude=conclude, otherwise="no " + noun,
-                            gap=" ", widths=(_ROUTE_CHAIN_WIDTHS
-                                             if title == "questionnaire"
-                                             else _DATA_CHAIN_WIDTHS),
-                            spaced=False, heading=title) + [""]
+                            heading=title)
     steps = chain_step_lines(screen, proposal, result)
     if steps:
-        lines += steps + [""]
+        lines += [""] + steps
     codes, columns = _stata_codes(proposal)
     used: list[tuple[str, Any]] = []
 
+    # CHANGED (2026-10-26, screen layout): the data part has the layout of
+    # the questionnaire part: the GLD value first, in bold, then one bullet
+    # for each "|" alternative of the condition. It was a table with the
+    # column "GLD map" ("educat7 == 7").
     def gld(value: Any) -> str:
-        return f"{variable} == {'.' if value is None else _scalar_text(value)}"
+        return f"{variable} = {'.' if value is None else _scalar_text(value)}"
 
-    rows: list[tuple[str, Sequence[str]]] = []
+    lines += ["", "data"]
+    # CHANGED (2026-10-27, the card agent marks): a route that the person
+    # directed ends with the dim words "set by you".
+    parts = schema_catalog.person_parts(dict(proposal))
     for number, route in enumerate(construction.get("routes") or [], start=1):
         if not isinstance(route, Mapping):
             continue
@@ -6969,11 +7902,11 @@ def route_logic_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         assignment = assignment if isinstance(assignment, Mapping) else {}
         target = gld(assignment.get("value"))
         if isinstance(assignment.get("source_id"), str):
-            target = f"{variable} == {_terminal_text(assignment['source_id']).strip()}"
-        rows.append((str(number), (_stata_text(route.get("when"), codes, columns,
-                                               used)[0], target)))
-    rows.append(("", ("otherwise", gld(None))))
-    lines += _table(("data", "GLD map"), rows, _ROUTE_DATA_WIDTHS, spaced=False)
+            target = f"{variable} = {_terminal_text(assignment['source_id']).strip()}"
+        lines += _data_route(screen, str(number), target, _data_alternatives(
+            route.get("when"), codes, columns, used),
+            directed=schema_catalog.directed(parts, f"/construction/routes/{number - 1}"))
+    lines += ["", _route_head(screen, "otherwise", gld(None))]
     legend = _compact_codes_lines(proposal, used, root)
     return lines + ([""] + legend if legend else [])
 
@@ -7302,18 +8235,23 @@ def route_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     applies = scope.get("applies_if") if isinstance(scope, Mapping) else None
     words = "everyone" if _everyone(proposal) else _condition_text(applies)
     status, group, shown = lstatus_universe(proposal, result)
+    # CHANGED (2026-10-27, the card agent marks): the values outside the
+    # codes that a directed route made get their own row with no flag, and
+    # the flag line counts only the other values (directed_other_rows).
+    directed = directed_other_rows(proposal, summary, checker)
+    other = _count(summary["unexpected_rows"]) - directed
     lines = _universe_numbers(
         screen, shown, total=summary["total_rows"], diagnostics=diagnostics,
-        categories=categories, other=_count(summary["unexpected_rows"]),
+        categories=categories, other=other, directed=directed,
         missing=missing, blank_label=blank_label,
         universe=group if status == "applied" else words)
     lines += _route_table(shown, diagnostics, describe=lambda route, value:
                           _route_result_words(variable, route, value))
     lines += _miss_lines(screen, proposal, diagnostics)
-    if summary["unexpected_rows"]:
+    if other:
         lines.append(_flagged(screen, unexpected_mark(checker),
                               f"Unexpected {variable} values: "
-                              f"{_rows(summary['unexpected_rows'])}"))
+                              f"{_rows(other)}"))
     lines += _reach_lines(screen, proposal, checker)
     lines += domain_flag_lines(screen, proposal, checker, skip=("codes_rows",))
     lines += check_flag_lines(screen, proposal, checker)
@@ -7558,23 +8496,97 @@ def version_notes(screen: plan_page.Screen, pair: VersionPair) -> list[str]:
     """The NOTES lines of the version on the card of its partner: the basis
     and the flag of the version rule, or the reason that code cannot set the
     version. A version result that cannot be approved keeps its own card,
-    and one flagged line says so (Added 2026-10-04, build D2b)."""
-    width = LINE_LIMIT - CARD_LABEL - 8
+    and one flagged line says so (Added 2026-10-04, build D2b).
+
+    CHANGED (2026-10-26, screen layout): one whole note for each point (a
+    FlagNote for a flag). notes_lines folds them."""
     notes: list[str] = []
     if pair.attempt is None:
         reason = _terminal_text(pair.reason or "code cannot set the version").strip()
-        pieces = _fold(f"{reason}; {pair.variable} keeps its own card", width)
-        return [_flagged(screen, "flag", pieces[0]), *("  " + piece for piece in pieces[1:])]
+        return [FlagNote(f"{reason}; {pair.variable} keeps its own card")]
     basis = _terminal_text(pair.basis).strip()
     if basis:
-        notes += _note("version basis: " + basis)
+        notes.append("version basis: " + basis)
     if pair.flag:
-        pieces = _fold(_terminal_text(pair.flag).strip(), width)
-        notes += [_flagged(screen, "flag", pieces[0]), *("  " + piece for piece in pieces[1:])]
+        notes.append(FlagNote(_terminal_text(pair.flag).strip()))
     if not pair.decided_with_partner:
-        pieces = _fold(f"{pair.variable}: approval is unavailable for its result; it "
-                       "keeps its own card", width)
-        notes += [_flagged(screen, "flag", pieces[0]), *("  " + piece for piece in pieces[1:])]
+        notes.append(FlagNote(f"{pair.variable}: approval is unavailable for its "
+                              "result; it keeps its own card"))
+        return notes
+    # CHANGED (2026-10-27, check audit): the review of a version that differs
+    # from its documented value (metadata_value) is one flag. It gave fail,
+    # and the version kept its own card. Owner, 2026-10-17: "checks flag,
+    # never block".
+    try:
+        proposal, _result, checker = _display_records(_attempt_root(pair.attempt))
+    except (ProposalReviewError, OSError, ValueError):
+        return notes
+    report = checker.get("report") if isinstance(checker, Mapping) else None
+    for finding in (report if isinstance(report, Mapping) else {}).get("findings") or []:
+        text = content_review_text(finding, proposal)
+        if text is not None:
+            notes.append(FlagNote(f"{pair.variable}: {text}"))
+    return notes
+
+
+# CHANGED (2026-10-27, check audit): the two cases where the export keeps the
+# do-file a draft after [a], said on the card before [a]. The export holds a
+# block with a render note ("approved proposal has no executable Stata
+# block") and each variable that reads it, and a block with a declared
+# dependency on a later block of the pinned template. Both rules stay,
+# because Stata would not make the approved numbers. Before, the person
+# learned of them only at the export. The words of FORWARD_DRAFT after the
+# colon are the line of the export (export_do).
+STATA_DRAFT_ROUTES = ("Stata cannot write these routes, so the do-file stays a "
+                      "draft until they change. The export also holds each "
+                      "variable that reads lstatus.")
+STATA_DRAFT = ("Stata cannot write this construction, so the do-file stays a "
+               "draft until it changes. The export also holds each variable "
+               "that reads {variable}.")
+FORWARD_DRAFT = ("The export holds {variable}, so the do-file stays a draft: "
+                 "approved input {later} appears after {variable} in the pinned "
+                 "template; revise the proposal or template before verification")
+_TEMPLATE_ORDER: dict[str, int] | None = None
+
+
+def _template_order() -> dict[str, int]:
+    """The place of each block in the pinned GLD template, read once. An
+    empty map when the template does not read."""
+    global _TEMPLATE_ORDER
+    if _TEMPLATE_ORDER is None:
+        try:
+            try:
+                from . import template_adapter  # noqa: PLC0415
+            except ImportError:
+                import template_adapter  # noqa: PLC0415
+            blocks = template_adapter.Template.from_path().blocks
+            _TEMPLATE_ORDER = {name: index for index, name in enumerate(blocks)}
+        except Exception:  # noqa: BLE001 - the card shows no order line
+            _TEMPLATE_ORDER = {}
+    return _TEMPLATE_ORDER
+
+
+def draft_notes(variable: str, proposal: Mapping[str, Any],
+                result: Mapping[str, Any] | None) -> list[FlagNote]:
+    """The NOTES flags of a result that the export keeps out of the
+    do-file: a render note (STATA_DRAFT_ROUTES for lstatus, else
+    STATA_DRAFT), and a declared dependency on a later block of the pinned
+    template (FORWARD_DRAFT, the rule of
+    export_do._defer_reverse_template_dependencies). Added (2026-10-27,
+    check audit). Names only, never a value."""
+    notes: list[FlagNote] = []
+    render_note = result.get("render_note") if isinstance(result, Mapping) else None
+    if isinstance(render_note, str) and render_note.strip():
+        notes.append(FlagNote(STATA_DRAFT_ROUTES if variable == VARIABLE
+                              else STATA_DRAFT.format(variable=variable)))
+    order = _template_order()
+    found = proposal.get("dependencies") if isinstance(proposal, Mapping) else None
+    later = next((name for name in (found if isinstance(found, list) else [])
+                  if isinstance(name, str)
+                  and order.get(name, -1) > order.get(variable, -1)), None) \
+        if order else None
+    if later is not None:
+        notes.append(FlagNote(FORWARD_DRAFT.format(variable=variable, later=later)))
     return notes
 
 
@@ -7641,21 +8653,22 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     _compare_block(screen, root, variable)
     notes = ([route_note_line(proposal)] if routed else []) \
         + _note_lines(proposal, _document_files(root))
+    # CHANGED (2026-10-26, screen layout): each note is one whole text, and a
+    # flag is one FlagNote. notes_lines lays them out as bullets.
     render_note = result.get("render_note")
     if isinstance(render_note, str) and render_note.strip():
-        notes = _note("Stata: " + _terminal_text(render_note).strip()) + notes
+        notes = ["Stata: " + _terminal_text(render_note).strip()] + notes
+    # CHANGED (2026-10-27, check audit): the flags of a result that the
+    # export keeps out of the do-file (draft_notes), before [a].
+    notes = draft_notes(variable, proposal, result) + notes
     basis = _terminal_text(task.get("basis")).strip() \
         if by_code or reused else ""
     if basis:
-        notes = _note("basis: " + basis) + notes
+        notes = ["basis: " + basis] + notes
     # CHANGED (2026-10-07, harmonize-compare, check round 1): a reused card
     # flags each rename of its plan entry in NOTES (design 3.3). Owner,
     # 2026-10-06: "If different name we have to flag it".
-    renamed: list[str] = []
-    for line in reused_renames(task):
-        pieces = _fold(line, LINE_LIMIT - CARD_LABEL - 8)
-        renamed += [_flagged(screen, "flag", pieces[0]),
-                    *("  " + piece for piece in pieces[1:])]
+    renamed: list[str] = [FlagNote(line) for line in reused_renames(task)]
     notes = renamed + notes
     # CHANGED (2026-10-02, direct instruction): the card of a proposal that
     # the [s] conversation revised names the message of the person, cut to
@@ -7665,29 +8678,35 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     asked = (_terminal_text(task.get("human_review_feedback")).strip()
              if task.get("agent") == CONVERSATION_AGENT else "")
     if asked:
-        notes = _note(SET_BY_YOU + asked) + notes
+        notes = [SET_BY_YOU + asked] + notes
     # CHANGED (2026-10-01, B2 new constructions, stage 3): a flag that code
     # wrote, for example a version rule that differs from the declared
     # version ("When the rule differs from the declared version, NOTES flags
     # both", B2 plan, section 4.2).
     # CHANGED (2026-10-20, the derivation fallback): and the flag of the
     # copy of the agent's proposal when code could not derive the variable.
+    # CHANGED (2026-10-27, check audit): and the flag of the free copy of a
+    # changed result (FLAGGED_ORIGINS).
     flag = (_terminal_text(task.get("flag")).strip()
-            if by_code or task.get("origin") == DERIVE_REFUSED else "")
+            if by_code or task.get("origin") in FLAGGED_ORIGINS else "")
     if flag:
-        pieces = _fold(flag, LINE_LIMIT - CARD_LABEL - 8)
-        notes = [_flagged(screen, "flag", pieces[0]),
-                 *("  " + piece for piece in pieces[1:])] + notes
+        notes = [FlagNote(flag)] + notes
     # CHANGED (2026-10-04, build D2b): the basis of the version of the pair.
     if pair is not None:
         notes = notes + version_notes(screen, pair)
+    # CHANGED (2026-10-27, do-file notes): the do-file notes of the variable
+    # come last, so the person sees what the do-file will say before the
+    # decision.
+    notes = notes + do_file_note_lines(root)
     # CHANGED (2026-10-16, resume change): a card that the resume kept for
     # the rebuilt inputs flags the old rules and a changed number.
     notes = carried_notes(screen, root, task) + notes
     # CHANGED (2026-10-01, B4b item 28): the last-request line comes first.
-    notes = _with_last_request(root, notes)
+    # CHANGED (2026-10-28, second look): the lines of a second look come
+    # before it, so NOTES starts with them.
+    notes = _with_second_look(root, _with_last_request(root, notes))
     if notes:
-        _block(screen, "NOTES", notes)
+        _block(screen, "NOTES", notes_lines(screen, notes))
     screen.rule("")
     _verdict(screen, checker)
 
@@ -7753,6 +8772,14 @@ REUSED = "reused"
 # proposal shows the flag of task.json in NOTES; the unresolved card of the
 # same origin gives the reason as its LOGIC line.
 DERIVE_REFUSED = "derive_refused"
+# CHANGED (2026-10-27, check audit): the origin of the free copy of an
+# approved model proposal whose new run gave another result
+# (section_run.changed_copy). Its NOTES flag comes from task.json, and [a]
+# approves the new result. Before, the card was the unresolved card
+# result_changed. Owner, 2026-10-26: "Stop being so anal".
+RESULT_CHANGED_COPY = "result_changed_copy"
+# The origins whose task.json flag shows in NOTES on a card of a proposal.
+FLAGGED_ORIGINS = frozenset({DERIVE_REFUSED, RESULT_CHANGED_COPY})
 
 
 def reused_line(task: Mapping[str, Any]) -> str | None:
@@ -7809,48 +8836,52 @@ def _reuse_assessment_block(screen: plan_page.Screen, root: Path) -> None:
               "find_fill": "Find sources and prepare a new construction",
               "unresolved": "The reuse assessment needs more evidence",
               "unavailable": "No usable source identified"}
+    # CHANGED (2026-10-26, screen layout): each point of the block is one
+    # bullet with its tag word in blue, as in NOTES (notes_lines). A flag is a
+    # FlagNote. Owner, 2026-10-26: "use bullet points or whatever".
     lines = ["recommendation: " + titles.get(assessment.get("route"), "Previous-year assessment")]
-    lines += _fold("reference: " + _terminal_text(record.get("reference")))
-    lines += _fold("why: " + _terminal_text(assessment.get("reason")))
+    lines.append("reference: " + _terminal_text(record.get("reference")))
+    lines.append("why: " + _terminal_text(assessment.get("reason")))
     for alignment in assessment.get("source_alignments", []):
         reference = alignment.get("reference") or {}
         old = _terminal_text(reference.get("variable") or "new source")
         targets = ", ".join(_terminal_text(item.get("variable"))
                             for item in alignment.get("target", [])) or "not identified"
-        lines += _fold(f"source: {old} -> {targets}")
+        lines.append(f"source: {old} -> {targets}")
     for adjustment in assessment.get("adjustments", []):
-        lines += _fold("change: " + _terminal_text(adjustment.get("description")))
+        lines.append("change: " + _terminal_text(adjustment.get("description")))
     # CHANGED (2026-10-22, reuse review fix): the new-source and
     # shared-setup findings that name this variable (compare_plan
     # _findings_of), and the line of what the run did (reuse_cards
     # RUN_LINES).
     for finding in _mappings(assessment.get("new_sources")):
         source = finding.get("source") if isinstance(finding.get("source"), Mapping) else {}
-        lines += _fold(f"new source: {_terminal_text(source.get('variable'))} "
-                       f"({_words(finding.get('disposition'))}): "
-                       + _terminal_text(finding.get("reason")))
+        lines.append(f"new source: {_terminal_text(source.get('variable'))} "
+                     f"({_words(finding.get('disposition'))}): "
+                     + _terminal_text(finding.get("reason")))
     for finding in _mappings(assessment.get("shared_setup")):
-        lines += _fold(f"shared setup ({_words(finding.get('kind'))}): "
-                       + _terminal_text(finding.get("description")))
+        lines.append(f"shared setup ({_words(finding.get('kind'))}): "
+                     + _terminal_text(finding.get("description")))
     if isinstance(record.get("run"), str) and record["run"].strip():
-        lines += _fold("run: " + _terminal_text(record["run"]))
+        lines.append("run: " + _terminal_text(record["run"]))
     # CHANGED (2026-10-22, reuse review fix): a check of evidence flags the
     # decision and does not refuse it; an input that changed after the
     # assessment flags it too. Each flag shows here, folded, never cut.
     flags = assessment.get("flags")
     for flag in flags if isinstance(flags, list) else []:
-        lines += _flag_fold(screen, _terminal_text(flag))
+        lines.append(FlagNote(_terminal_text(flag)))
     # CHANGED (2026-10-22, reuse review fix): a flag when the proposal reads
     # other source columns than the assessed sources that Fill got. The
     # approval is not blocked.
     other = _other_sources(root, record.get("assessed_columns"))
     if other is not None:
         used, named = other
-        lines += _flag_fold(screen, f"The proposal reads {used}, but the assessment "
-                                    f"named {named}. Check the source before you approve.")
+        lines.append(FlagNote(f"The proposal reads {used}, but the assessment "
+                              f"named {named}. Check the source before you approve."))
     if _task_record(root).get("conversation_of"):
-        lines += _fold("This was the starting recommendation. The code and result below include your later revision.")
-    _block(screen, "REUSE", lines)
+        lines.append("This was the starting recommendation. The code and result below include your later revision.")
+    _block(screen, "REUSE", notes_lines(screen, lines, tags=REUSE_TAGS,
+                                        column=REUSE_COLUMN, spaced=False))
 
 
 # CHANGED (2026-10-07, harmonize-compare, check round 1): the renames of a
@@ -7895,17 +8926,17 @@ def carried_notes(screen: plan_page.Screen, root: Path,
     if not isinstance(source, str) or not source:
         return []
     lines: list[str] = []
+    # CHANGED (2026-10-26, screen layout): each flag is one FlagNote, which
+    # notes_lines folds.
     if task.get("old_rules") is True:
-        lines.append(_flagged(screen, "flag", CARRIED_OLD_RULES))
+        lines.append(FlagNote(CARRIED_OLD_RULES))
     try:
         before = _read_decision(_attempt_root(root.parent / source))
         result = _read_result(root)
         identity = before[2].get("identity") if before and before[0] == "approve" else None
         if isinstance(identity, Mapping) and isinstance(result, Mapping) \
                 and identity.get("result_revision") != result.get("result_revision"):
-            pieces = _fold(CARRIED_CHANGED, LINE_LIMIT - CARD_LABEL - 8)
-            lines += [_flagged(screen, "flag", pieces[0]),
-                      *("  " + piece for piece in pieces[1:])]
+            lines.append(FlagNote(CARRIED_CHANGED))
     except (ProposalReviewError, OSError, ValueError):
         pass
     return lines
@@ -8088,16 +9119,24 @@ def _render_unresolved_review(screen: plan_page.Screen, root: Path,
     for item in proposal.get("limitations") or []:
         if not isinstance(item, Mapping):
             continue
+        # CHANGED (2026-10-26, screen layout): one whole note each, laid out
+        # by notes_lines as in the approved mockup.
         needed = _terminal_text(item.get("needed_evidence")).strip()
         if needed:
-            notes += _note("needed: " + needed)
+            notes.append("needed: " + needed)
         issue = _terminal_text(item.get("issue")).strip()
         if issue:
-            notes += _note("limit: " + issue)
+            notes.append("limit: " + issue)
+    # CHANGED (2026-10-27, do-file notes): the do-file notes of the variable
+    # come last. A variable that the person sets to missing keeps them in its
+    # placeholder block.
+    notes = notes + do_file_note_lines(root)
     # CHANGED (2026-10-01, B4b item 28): the last-request line comes first.
-    notes = _with_last_request(root, notes)
+    # CHANGED (2026-10-28, second look): the lines of a second look come
+    # before it, so NOTES starts with them.
+    notes = _with_second_look(root, _with_last_request(root, notes))
     if notes:
-        _block(screen, "NOTES", notes)
+        _block(screen, "NOTES", notes_lines(screen, notes))
     screen.rule("")
     screen.mark("flag", CODES_FLAG if codes_case else UNRESOLVED_FLAG, whole=True)
 
@@ -8114,6 +9153,10 @@ def outcome(attempt_root: Path | str) -> str:
     state = inspect_attempt(root)
     if state.decision == "approve" and state.next_action == "complete":
         return "approved"
+    # CHANGED (2026-10-26, set to missing): a card that the person set to
+    # missing has its own class. It is decided, as an approval is.
+    if state.decision == "missing" and state.next_action == "complete":
+        return "missing"
     if state.decision == "skip":
         if state.failure_stage is not None or _unresolved_proposal(root):
             return "unresolved"
@@ -8181,7 +9224,12 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str,
     if isinstance(render_note, str) and render_note.strip():
         # CHANGED (2026-09-29, check cleanup): the Stata template could not
         # write this proposal. The numbers come from the Python executor.
-        notes = _note("Stata: " + _terminal_text(render_note).strip()) + notes
+        notes = ["Stata: " + _terminal_text(render_note).strip()] + notes
+    # CHANGED (2026-10-27, check audit): the flags of a result that the
+    # export keeps out of the do-file (draft_notes): Stata cannot write
+    # these routes, or a declared input comes later in the template. They
+    # show before [a].
+    notes = draft_notes(variable, proposal, result) + notes
     # CHANGED (2026-10-04, lstatus fix A1, F4): the message of the person
     # that the conversation followed, cut to one line (_render_variable_review
     # has the same line).
@@ -8191,11 +9239,22 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str,
     asked = (_terminal_text(task.get("human_review_feedback")).strip()
              if task.get("agent") == CONVERSATION_AGENT else "")
     if asked:
-        notes = _note(SET_BY_YOU + asked) + notes
+        notes = [SET_BY_YOU + asked] + notes
+    # CHANGED (2026-10-27, check audit): the flag of the free copy of a
+    # changed result (FLAGGED_ORIGINS), as on the card of another variable.
+    flag = (_terminal_text(task.get("flag")).strip()
+            if task.get("origin") in FLAGGED_ORIGINS else "")
+    if flag:
+        notes = [FlagNote(flag)] + notes
+    # CHANGED (2026-10-27, do-file notes): the do-file notes of lstatus come
+    # last, as on every card.
+    notes = notes + do_file_note_lines(root)
     # CHANGED (2026-10-01, B4b item 28): the last-request line comes first.
-    notes = _with_last_request(root, notes)
+    # CHANGED (2026-10-28, second look): the lines of a second look come
+    # before it, so NOTES starts with them.
+    notes = _with_second_look(root, _with_last_request(root, notes))
     if notes:
-        _block(screen, "NOTES", notes)
+        _block(screen, "NOTES", notes_lines(screen, notes))
     screen.rule("")
     # CHANGED (2026-10-01, B4b item 15): the shared verdict, with its check
     # lines and no CHECKER block.
@@ -8301,6 +9360,9 @@ def conversation_facts(attempt_root: Path | str) -> dict[str, Any]:
             result = checker = None
     findings = None
     if checker is not None:
+        # CHANGED (2026-10-27, the card agent marks): only the findings that
+        # the card shows (card_findings). Before, the talk got every
+        # finding that did not pass, also the findings that the card hides.
         findings = [
             {
                 "check": finding.get("check"),
@@ -8308,10 +9370,9 @@ def conversation_facts(attempt_root: Path | str) -> dict[str, Any]:
                 "message": finding.get("message") or finding.get("explanation"),
                 "metrics": finding.get("metrics"),
             }
-            for finding in checker["report"].get("findings") or []
-            if isinstance(finding, Mapping) and finding.get("status") != "pass"
+            for finding in card_findings(checker)
         ]
-    return {
+    facts = {
         "variable": variable,
         "origin": origin,
         "reason": reason,
@@ -8323,17 +9384,92 @@ def conversation_facts(attempt_root: Path | str) -> dict[str, Any]:
         "checker_status": checker["status"] if checker is not None else None,
         "checker_findings": findings,
     }
+    # CHANGED (2026-10-27, the card agent marks): the safe text of a local
+    # failure, which the local-failure card shows. The talk starts its
+    # resolve turn with it (card_conversation.resolve_facts).
+    try:
+        failure = _read_local_failure(root)
+    except (ProposalReviewError, OSError, ValueError):
+        failure = None
+    if isinstance(failure, Mapping) and isinstance(failure.get("safe_explanation"), str):
+        facts["local_failure"] = failure["safe_explanation"]
+    # CHANGED (2026-10-27, do-file notes): the do-file notes of the variable,
+    # when it has notes, so the agent keeps them when it sets the notes. A
+    # file that cannot be read gives none here; the card flags it.
+    try:
+        notes = do_file_notes(root)
+    except ProposalReviewError:
+        notes = []
+    if notes:
+        facts["do_file_notes"] = notes
+    # CHANGED (2026-10-28, second look): the record of the second look of the
+    # card, with the fill's proposal of a changed card, so the talk can give
+    # the fill's version back. A card with no second look has no such fact.
+    looked = second_look_facts(root)
+    if looked is not None:
+        facts["second_look"] = looked
+    return facts
 
 
 # CHANGED (2026-09-29, card): the owner asked for the code "color code like
 # that too". Comments are dim, Stata commands cyan, functions bold, and
 # numbers and strings green. A plain screen prints no color codes.
-_STATA_COMMANDS = frozenset({"gen", "generate", "replace", "label", "la",
-                             "clonevar", "rename", "confirm", "tempvar", "drop",
-                             "capture", "assert"})
+# CHANGED (2026-10-28, code colors): the list holds the other Stata commands
+# of the blocks (egen, bysort, local, quietly, sort and more), and a command
+# after a prefix (capture, quietly, noisily, by and bysort with its colon)
+# or after a closing brace gets the color too. Before, only the first word of
+# a line got the color, so "bysort hhid: gen ..." and "capture confirm ..."
+# had one cyan word or none.
+_STATA_PREFIXES = frozenset({"capture", "cap", "quietly", "qui", "quie", "noisily",
+                             "noi"})
+_STATA_BY = frozenset({"by", "bys", "bysort"})
+_STATA_COMMANDS = frozenset({
+    "gen", "generate", "replace", "label", "la", "lab", "clonevar", "rename",
+    "ren", "confirm", "conf", "tempvar", "tempname", "tempfile", "drop", "keep",
+    "capture", "cap", "assert", "egen", "bysort", "bys", "by", "local", "loc",
+    "global", "quietly", "qui", "quie", "noisily", "noi", "sort", "gsort",
+    "order", "recode", "destring", "tostring", "encode", "decode", "format",
+    "merge", "append", "preserve", "restore", "foreach", "forvalues", "while",
+    "if", "else", "exit", "error", "display", "di", "count", "summarize", "sum",
+    "tabulate", "tab", "isid", "duplicates", "levelsof", "scalar", "matrix",
+    "set", "use", "save", "compress", "describe", "mvdecode", "mvencode",
+    "expand", "collapse", "reshape", "xtile", "inspect", "codebook", "notes",
+    "note", "char", "macro", "return", "program", "end", "putmata", "mata",
+})
 _CODE_TOKEN = re.compile(
     r'(?P<string>"[^"]*")|(?P<word>[A-Za-z_][A-Za-z0-9_]*)(?P<call>\()?'
     r'|(?P<number>(?<![\w.])\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?![\w.]))')
+_CODE_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _command_starts(text: str) -> set[int]:
+    """The columns of the command words of one Stata line: the first word,
+    the word after a prefix (capture, quietly, noisily), the word after the
+    colon of by or bysort, and the first word after a closing brace (Added
+    2026-10-28, code colors)."""
+    starts: set[int] = set()
+    position = len(text) - len(text.lstrip())
+    if text.startswith("}", position):
+        position += 1
+        position += len(text[position:]) - len(text[position:].lstrip())
+    while True:
+        match = _CODE_WORD.match(text, position)
+        if match is None:
+            return starts
+        starts.add(position)
+        word = match.group(0)
+        if word in _STATA_PREFIXES:
+            position = match.end()
+            if text.startswith(":", position):
+                position += 1
+        elif word in _STATA_BY:
+            colon = text.find(":", match.end())
+            if colon < 0:
+                return starts
+            position = colon + 1
+        else:
+            return starts
+        position += len(text[position:]) - len(text[position:].lstrip())
 
 
 def _code_line(screen: plan_page.Screen, line: str) -> str:
@@ -8343,7 +9479,7 @@ def _code_line(screen: plan_page.Screen, line: str) -> str:
         return text
     if text.lstrip().startswith(("*", "//")):
         return screen.c("dim", text)
-    first = len(text) - len(text.lstrip())
+    starts = _command_starts(text)
 
     def paint(match: re.Match) -> str:
         if match.group("string") is not None or match.group("number") is not None:
@@ -8351,7 +9487,7 @@ def _code_line(screen: plan_page.Screen, line: str) -> str:
         word = match.group("word")
         if match.group("call"):
             return screen.c("b", word) + "("
-        if match.start() == first and word in _STATA_COMMANDS:
+        if match.start() in starts and word in _STATA_COMMANDS:
             return screen.c("c", word)
         return match.group(0)
 
@@ -8396,7 +9532,11 @@ def _failure_decision_pointers(
 
 
 def _approval_record(root: Path, *, review_acknowledged: bool,
-                     decided_at_utc: str) -> dict[str, Any]:
+                     decided_at_utc: str,
+                     do_file_notes: Sequence[str] | None = None) -> dict[str, Any]:
+    """CHANGED (2026-10-27, do-file notes): ``do_file_notes`` are the notes
+    that the approval keeps (DECISION_NOTES). With no note, the record has
+    no such key and keeps the bytes of before."""
     proposal, result, checker = _display_records(root)
     status = str(checker["status"])
     prepared = proposal_runtime.PreparedProposal(
@@ -8454,7 +9594,7 @@ def _approval_record(root: Path, *, review_acknowledged: bool,
         **promoted,
     }
     record.update(_decision_pointers(root))
-    return record
+    return _with_notes(record, do_file_notes)
 
 
 def save_approval(
@@ -8463,7 +9603,11 @@ def save_approval(
     review_acknowledged: bool = False,
     decided_at_utc: str | None = None,
 ) -> Path:
-    """Save an approval after verifying all persisted proposal-stage artifacts."""
+    """Save an approval after verifying all persisted proposal-stage artifacts.
+
+    CHANGED (2026-10-27, do-file notes): the approval keeps the do-file
+    notes of the variable (_notes_at_decision), so a note that changes later
+    needs a new decision before it reaches the approved block."""
     root = _attempt_root(attempt_root)
     if _read_local_failure(root) is not None:
         raise ProposalReviewError("A failed local attempt cannot be approved")
@@ -8476,6 +9620,7 @@ def save_approval(
         root,
         review_acknowledged=review_acknowledged,
         decided_at_utc=decided_at_utc or _utc_now(),
+        do_file_notes=_notes_at_decision(root),
     )
     path = _artifact_path(root, APPROVAL_RECORD)
     _write_json_immutable(path, record)
@@ -8493,8 +9638,9 @@ def save_retry(
     instructions = str(instructions).strip()
     if not instructions:
         raise ProposalReviewError("Agent instructions cannot be blank")
-    if len(instructions) > 4000:
-        raise ProposalReviewError("Agent instructions must be 4,000 characters or fewer")
+    # CHANGED (2026-10-27, the card agent marks): no length cap. Owner,
+    # 2026-10-26: "Don't add a check on what I'm saying." It refused a note
+    # of more than 4,000 characters.
     existing = _read_decision(root)
     if existing is not None and existing[0] != "skip":
         if existing[0] == "retry" and existing[2].get("instructions") == instructions:
@@ -8526,16 +9672,15 @@ def save_retry(
 def _failure_retry_feedback(
     failure: Mapping[str, Any], instructions: str
 ) -> str:
-    """Build the bounded feedback sent to the replacement model attempt."""
+    """Build the feedback sent to the replacement model attempt.
+
+    CHANGED (2026-10-27, the card agent marks): no length cap. Owner,
+    2026-10-26: "Don't add a check on what I'm saying." It refused a
+    feedback of more than 4,000 characters."""
     feedback = (
         f"Local validation feedback: {failure['safe_explanation']} "
         f"Human review: {instructions}"
     )
-    if len(feedback) > 4000:
-        raise ProposalReviewError(
-            "Agent instructions plus automatic local feedback must be "
-            "4,000 characters or fewer"
-        )
     return feedback
 
 
@@ -8544,7 +9689,10 @@ def save_skip(
     *,
     decided_at_utc: str | None = None,
 ) -> Path:
-    """Save the person's decision to leave this accepted result unapproved."""
+    """Save the person's decision to leave this accepted result unapproved.
+
+    CHANGED (2026-10-27, do-file notes): the skip keeps the do-file notes
+    of the variable, as an approval does."""
     root = _attempt_root(attempt_root)
     existing = _read_decision(root)
     if existing is not None:
@@ -8557,20 +9705,554 @@ def save_skip(
         context = _decision_pointers(root)
     else:
         context = _failure_decision_pointers(root, failure)
-    record = {
+    record = _with_notes({
         "schema_version": "1.0",
         "decision": "skip",
         "decided_at_utc": decided_at_utc or _utc_now(),
         "variable": _attempt_variable(root),
         **context,
-    }
+    }, _notes_at_decision(root))
     path = _artifact_path(root, SKIP_RECORD)
     _write_json_immutable(path, record)
     return path
 
 
+# CHANGED (2026-10-26, set to missing): the keys of missing.json beside the
+# pointers of a skip, and the words of the screen.
+_MISSING_KEYS = frozenset({"reason", "rows", "identity"})
+MISSING_DONE = "{variable} set to missing"
+MISSING_NO_ROWS = ("The row count of {variable} is unknown, so the card cannot be "
+                   "set to missing.")
+
+
+def _missing_rows(root: Path) -> int:
+    """The row count of the attempt: the total of result.json, else the row
+    count of the shared payload. No value of a person is read."""
+    try:
+        result = _read_result(root)
+    except (ProposalReviewError, OSError, ValueError):
+        result = None
+    summary = result.get("summary") if isinstance(result, Mapping) else None
+    total = summary.get("total_rows") if isinstance(summary, Mapping) else None
+    if isinstance(total, int) and not isinstance(total, bool) and total >= 0:
+        return total
+    shared = _shared_payload(root)
+    scope = shared[0].get("scope") if shared is not None else None
+    count = scope.get("row_count") if isinstance(scope, Mapping) else None
+    if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
+        return count
+    raise ProposalReviewError(MISSING_NO_ROWS.format(variable=_attempt_variable(root)))
+
+
+@lru_cache(maxsize=256)
+def blank_revision(variable: str, rows: int) -> str:
+    """The result revision of a column of ``rows`` blank rows. The run reads
+    it often, so it is computed once for each variable and row count."""
+    try:
+        from . import proposal_executor  # noqa: PLC0415
+    except ImportError:
+        import proposal_executor  # noqa: PLC0415 - it does not import this module
+    return proposal_executor._result_revision([None] * rows, variable)
+
+
+def _missing_identity(root: Path, rows: int) -> dict[str, Any]:
+    """The identity of an all-missing result of ``rows`` rows. It has the
+    keys of an approval identity, so the store of the run takes it as a
+    complete approval."""
+    proposal = _accepted_proposal(root)
+    if proposal is None:
+        raise ProposalReviewError("The attempt has no accepted proposal")
+    variable = _attempt_variable(root)
+    return {
+        "survey_id": proposal.get("survey_id"),
+        "input_revision": copy.deepcopy(proposal.get("input_revision")),
+        "shared_payload_sha256": proposal.get("shared_payload_sha256"),
+        "result_revision": blank_revision(variable, rows),
+        "approval_scope": proposal_runtime.COMPLETE_APPROVAL_SCOPE,
+    }
+
+
+def _check_missing_record(root: Path, record: Mapping[str, Any]) -> None:
+    rows = record.get("rows")
+    if record.get("reason") != MISSING_REASON or not isinstance(rows, int) \
+            or isinstance(rows, bool) or rows < 0 \
+            or record.get("identity") != _missing_identity(root, rows):
+        raise ProposalReviewError("missing.json is not the record of a missing result")
+
+
+def missing_identity(attempt_root: Path | str) -> dict[str, Any] | None:
+    """The identity of the all-missing result of an attempt that the person
+    set to missing, or None for another attempt (Added 2026-10-26, set to
+    missing)."""
+    root = _attempt_root(attempt_root)
+    state = inspect_attempt(root)
+    if state.decision != "missing" or state.next_action != "complete" \
+            or state.decision_path is None:
+        return None
+    return dict(_read_json(state.decision_path)["identity"])
+
+
+def missing_values(attempt_root: Path | str) -> tuple[list[Any], dict[str, Any]] | None:
+    """(the all-missing column, its identity) of an attempt that the person
+    set to missing, or None for another attempt. The column holds no value
+    of a person: every row is blank."""
+    root = _attempt_root(attempt_root)
+    state = inspect_attempt(root)
+    if state.decision != "missing" or state.decision_path is None:
+        return None
+    record = _read_json(state.decision_path)
+    return [None] * int(record["rows"]), dict(record["identity"])
+
+
+def save_missing(
+    attempt_root: Path | str,
+    *,
+    decided_at_utc: str | None = None,
+) -> Path:
+    """Save the person's decision that the variable is missing in this survey.
+
+    Added (2026-10-26, set to missing). The record keeps the pointers of a
+    skip, the reason MISSING_REASON, the row count and the identity of the
+    all-missing result. A card with a skip can get it. A card with an
+    approval or a retry cannot: its new decision goes in a copy (the review
+    at the end of the run). It makes no model call.
+
+    CHANGED (2026-10-27, do-file notes): the decision keeps the do-file
+    notes of the variable, as an approval does."""
+    root = _attempt_root(attempt_root)
+    existing = _read_decision(root)
+    if existing is not None and existing[0] != "skip":
+        if existing[0] == "missing":
+            return existing[1]
+        raise ProposalReviewError("This attempt already has another human decision")
+    failure = _read_local_failure(root)
+    if failure is None:
+        _display_records(root)
+        context = _decision_pointers(root)
+    else:
+        context = _failure_decision_pointers(root, failure)
+    rows = _missing_rows(root)
+    record = _with_notes({
+        "schema_version": "1.0",
+        "decision": "missing",
+        "decided_at_utc": decided_at_utc or _utc_now(),
+        "variable": _attempt_variable(root),
+        **context,
+        "reason": MISSING_REASON,
+        "rows": rows,
+        "identity": _missing_identity(root, rows),
+    }, _notes_at_decision(root))
+    path = _artifact_path(root, MISSING_RECORD)
+    _write_json_immutable(path, record)
+    return path
+
+
+# ---------------------------------------------------------------------------
+# the do-file notes of a variable (2026-10-27, do-file notes)
+# ---------------------------------------------------------------------------
+#
+# Added (2026-10-27, do-file notes). Owner, 2026-10-27: "in the spawn agent, I
+# should be able to say, hey, add this comment on the do file. Not say or log
+# that it was done by me... I just want to put all the caveats in that
+# coding. Let's say we have a missing variable. I want to add it a caveat in
+# the do file as a note." The talk of [s] saves the caveats of the person in
+# one file of the variable (DO_FILE_NOTES, beside current.json). The card
+# shows each caveat in NOTES ("do-file note: <caveat>"). The export writes
+# each one as "* Note: <caveat>" in the block of the variable: an approved
+# block of a model or of code, and the placeholder of a variable that is set
+# to missing, skipped or has no approval. The file holds the safe text of
+# each note (template_adapter.safe_note) and no name of a person.
+#
+# One file for every kind of card is the simplest path: a new attempt, a
+# reopened card and a carried card keep the notes with no copy step, and a
+# variable with no proposal block has them too. A note never changes a saved
+# block, and the candidate shows each note as its own comment line.
+#
+# CHANGED (2026-10-27, do-file notes, check round 1): the decision keeps the
+# notes. An approval, a skip and a decision to set to missing copy the notes
+# that the card showed into their record (DECISION_NOTES), and the export
+# writes the notes of the decision (decision_notes). So a note that changes
+# after a decision reaches the block only with a new decision on a new
+# attempt, and export.json pins the decision record. The notes file of the
+# variable holds the notes for the next decision, and the export writes it
+# only for a variable with no decision. The end of input on a reopened card
+# gives back the notes of the decision of before (section_run keep_before).
+# Before, the export read the notes file, so a note of a reopened card that
+# the person left with no decision went into the old approved block.
+
+DO_FILE_NOTES = "do-file-notes.json"
+DO_FILE_NOTE = DO_FILE_TAG + ": "
+NOTES_UNREADABLE = "The do-file notes of this variable cannot be read."
+NOTES_INVALID = "{name} has invalid do-file notes"
+
+
+def notes_path(attempt_root: Path | str) -> Path | None:
+    """The do-file notes file of the variable of a card attempt, or None for
+    a folder that is no attempt of a variable folder
+    (<harmonization>/variables/<variable>/attempts/<attempt>)."""
+    root = Path(attempt_root)
+    if root.parent.name != "attempts" or not root.parent.parent.name:
+        return None
+    return root.parent.parent / DO_FILE_NOTES
+
+
+def variable_notes_path(harmonization_root: Path | str, variable: str) -> Path:
+    """The do-file notes file of ``variable`` under the harmonization
+    folder of a survey."""
+    return Path(harmonization_root) / "variables" / str(variable) / DO_FILE_NOTES
+
+
+def clean_note(text: Any) -> str:
+    """The note as the do-file writes it: one line, no control character, a
+    space in place of each text that could end or open a Stata comment, and
+    no text cut (template_adapter.safe_note)."""
+    try:
+        from . import template_adapter  # noqa: PLC0415
+    except ImportError:
+        import template_adapter  # noqa: PLC0415
+    return template_adapter.safe_note(text)
+
+
+def read_notes(path: Path | str) -> list[str]:
+    """The do-file notes of one notes file, in order. [] when the file does
+    not exist. A file that is no notes record raises ProposalReviewError."""
+    path = Path(path)
+    if not path.exists():
+        return []
+    if _link_like(path) or not path.is_file():
+        raise ProposalReviewError(NOTES_UNREADABLE)
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError) as error:
+        raise ProposalReviewError(NOTES_UNREADABLE) from error
+    notes = record.get("notes") if isinstance(record, dict) else None
+    if not isinstance(record, dict) or record.get("schema_version") != "1.0" \
+            or not isinstance(notes, list) \
+            or not all(isinstance(note, str) for note in notes):
+        raise ProposalReviewError(NOTES_UNREADABLE)
+    return [text for note in notes if (text := clean_note(note))]
+
+
+def do_file_notes(attempt_root: Path | str) -> list[str]:
+    """The do-file notes of the variable of a card attempt ([] for a folder
+    that is no attempt of a variable folder)."""
+    path = notes_path(attempt_root)
+    return [] if path is None else read_notes(path)
+
+
+def save_do_file_notes(attempt_root: Path | str, notes: Sequence[Any]) -> Path:
+    """Save the whole list of the do-file notes of the variable of a card
+    attempt: the safe text of each note, each once, in order. An empty list
+    keeps a file with no note. It makes no model call."""
+    path = notes_path(attempt_root)
+    if path is None or not path.parent.is_dir():
+        raise ProposalReviewError("This card has no variable folder for do-file notes.")
+    if path.exists() and (_link_like(path) or not path.is_file()):
+        raise ProposalReviewError(NOTES_UNREADABLE)
+    cleaned = list(dict.fromkeys(text for note in notes if (text := clean_note(note))))
+    content = _canonical_json({"schema_version": "1.0", "variable": path.parent.name,
+                               "notes": cleaned})
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        file_retry.replace(temporary, path)
+    finally:
+        file_retry.remove(temporary)
+    return path
+
+
+def _notes_at_decision(root: Path) -> list[str]:
+    """The do-file notes that a decision keeps: the notes of the variable,
+    which the card showed. A notes file that cannot be read gives [] here,
+    so the decision is saved; the card flagged the file, and the export
+    flags the difference (Added 2026-10-27, do-file notes). Each note comes
+    once, as _pinned_notes reads it."""
+    try:
+        return list(dict.fromkeys(do_file_notes(root)))
+    except ProposalReviewError:
+        return []
+
+
+def _with_notes(record: dict[str, Any], notes: Sequence[str] | None) -> dict[str, Any]:
+    """``record`` with the do-file notes of the decision (DECISION_NOTES)
+    when there are notes. With no note it adds nothing, so the record keeps
+    the bytes of before (Added 2026-10-27, do-file notes)."""
+    if notes:
+        record[DECISION_NOTES] = list(notes)
+    return record
+
+
+def _pinned_notes(name: str, record: Mapping[str, Any]) -> list[str] | None:
+    """The do-file notes that one decision record keeps, or None for a
+    record with none (also every record of before 2026-10-27). A value that
+    is no list of safe note texts, each once, raises ProposalReviewError
+    (Added 2026-10-27, do-file notes)."""
+    if DECISION_NOTES not in record:
+        return None
+    notes = record[DECISION_NOTES]
+    if not isinstance(notes, list) or not notes \
+            or not all(isinstance(note, str) and note and clean_note(note) == note
+                       for note in notes) \
+            or len(set(notes)) != len(notes):
+        raise ProposalReviewError(NOTES_INVALID.format(name=name))
+    return list(notes)
+
+
+def decision_notes(attempt_root: Path | str) -> list[str] | None:
+    """The do-file notes that the decision of an attempt keeps: an
+    approval, a decision to set to missing, or a skip. [] for a decision
+    with no note, also a decision of before 2026-10-27. None for an attempt
+    with no such decision. A decision that cannot be read raises
+    ProposalReviewError (Added 2026-10-27, do-file notes)."""
+    found = _read_decision(_attempt_root(attempt_root))
+    if found is None or found[0] == "retry":
+        return None
+    return list(found[2].get(DECISION_NOTES) or [])
+
+
+def notes_stamp(attempt_root: Path | str) -> str | None:
+    """The sha256 of the do-file notes file of the card, or None when it
+    does not exist, so a card can show again after a talk that changed the
+    notes."""
+    path = notes_path(attempt_root)
+    try:
+        return _sha256(path) if path is not None and path.is_file() else None
+    except (OSError, ProposalReviewError):
+        return None
+
+
+def do_file_note_lines(attempt_root: Path | str) -> list[str]:
+    """The NOTES lines of the do-file notes of a card: "do-file note:
+    <caveat>" for each note, or one flag when the file cannot be read."""
+    try:
+        return [DO_FILE_NOTE + note for note in do_file_notes(attempt_root)]
+    except ProposalReviewError:
+        return [FlagNote(NOTES_UNREADABLE)]
+
+
+# ---------------------------------------------------------------------------
+# the lines of a second look (2026-10-28, second look)
+# ---------------------------------------------------------------------------
+#
+# Added (2026-10-28, second look). Owner, 2026-10-28: "Yes, good Lets try to
+# do everything" and "If the gap is driven by valid inclusions, then we need
+# to accommodate those in our harmonization. If they are based on some
+# assumptions or definitions, then we need to flag them." The second look
+# (second_look.py) writes SECOND_LOOK_FILE into the attempt of the card: the
+# new attempt of a changed card, or the fill's attempt of a card that it kept
+# or that it did not finish. NOTES starts with its lines. Each judgment call
+# of the second look is a limitation of its proposal, so the card shows it
+# as a "limit" line and the do-file writes it as a "* Note:" line. These
+# lines are for the card only, and the do-file gets none of them.
+
+SECOND_LOOK_FILE = "second-look.json"
+SECOND_LOOK_CHANGED = "changed"
+SECOND_LOOK_KEPT = "kept"
+SECOND_LOOK_STOPPED = "stopped"
+# CHANGED (2026-10-28, second look follow-up): the lines use short plain
+# words, as a harmonizer writes them. Owner, 2026-10-28: "Avoid ai sounding
+# comments or prose." They were "second look changed this card", "second look
+# kept this card: {reason}", "second look stopped: {stop}. The fill's
+# proposal stays." and "the second look cites no question or data fact for
+# this change".
+SECOND_LOOK_UNCITED = "no question, page or data fact backs this change"
+SECOND_LOOK_CHANGE = "changed on a second look"
+SECOND_LOOK_KEEP = "kept on a second look: {reason}"
+SECOND_LOOK_STOP = "second look did not finish ({stop}). The fill's coding stays."
+# The label of the line of the figure that the data can recreate (Added
+# 2026-10-28, second look follow-up).
+SECOND_LOOK_RECREATED = "recreated"
+# The words of the kind of cause, for the line "cause". A keep for an
+# assumption or a definition takes its words from second_look_definition.
+SECOND_LOOK_CAUSES = {
+    "valid_inclusion": "people that the fill left out, who belong here by the "
+                       "questions and the data",
+    "implied_answer": "the value that the skip of the questionnaire implies",
+    "other_fault": "a mistake in the fill's coding",
+    "assumption_or_definition": "a definition or an assumption of ILOSTAT that our "
+                                "coding does not use",
+    "total_gap": ("our people aged 15 and older differ from the ILOSTAT population, so "
+                  "the weights or the ages may explain the gap"),
+    "true_result": "the numbers are right",
+    "no_fix": "nothing in the documents or the data fixes it",
+}
+# CHANGED (2026-10-28, second look follow-up): a keep for an assumption or a
+# definition gets its own true words. The line said "an assumption or a
+# definition of ILOSTAT, which the second look flagged with a do-file note"
+# for every such keep, also for a keep with no ILOSTAT gap (a flag of the
+# lens) and for a keep whose note code could not add.
+SECOND_LOOK_DEFINITION = {
+    (True, True): "a definition or an assumption of ILOSTAT that our coding does not "
+                  "use. The do-file notes it",
+    (True, False): "a definition or an assumption of ILOSTAT that our coding does not "
+                   "use",
+    (False, True): "a definition or an assumption of the published figures that our "
+                   "coding does not use. The do-file notes it",
+    (False, False): "a definition or an assumption of the published figures that our "
+                    "coding does not use",
+}
+
+
+def second_look_definition(record: Mapping[str, Any]) -> str:
+    """The words of a keep for an assumption or a definition: ILOSTAT when an
+    ILOSTAT gap started the second look, else the published figures, and
+    the do-file note only when code added it (Added 2026-10-28, second look
+    follow-up)."""
+    ilostat = any(isinstance(item, Mapping) and item.get("kind") == "ilostat_gap"
+                  for item in record.get("triggers") or [])
+    noted = isinstance(record.get("note"), str) and bool(record["note"].strip())
+    return SECOND_LOOK_DEFINITION[(ilostat, noted)]
+
+
+# The kinds of a keep that give the flag mark (the others give a plain line).
+_FLAGGED_KEEPS = frozenset({"assumption_or_definition", "total_gap", "no_fix"})
+
+
+def second_look_record(attempt_root: Path | str) -> dict[str, Any] | None:
+    """SECOND_LOOK_FILE of an attempt, or None when it has none or it
+    cannot be read."""
+    try:
+        path = _artifact_path(Path(attempt_root), SECOND_LOOK_FILE)
+        if not path.is_file():
+            return None
+        record = _read_json(path)
+    except (ProposalReviewError, OSError, ValueError):
+        return None
+    return record if record.get("schema_version") == "1.0" else None
+
+
+def _second_look_total(check: Mapping[str, Any]) -> str:
+    """One total check of a second look in plain words (the words of
+    second_look.total_words)."""
+    try:
+        from . import second_look  # noqa: PLC0415
+    except ImportError:
+        import second_look  # noqa: PLC0415
+    return second_look.total_words(check)
+
+
+def second_look_lines(attempt_root: Path | str) -> list[str]:
+    """The NOTES lines of the second look of a card, first in NOTES, or []
+    for a card with no second look.
+
+    A changed card has the flag SECOND_LOOK_CHANGE, with the verdict of an
+    ILOSTAT gap, then found, recreated, cause, change, before and after, the
+    total check of an ILOSTAT gap, and one flag for the changed parts that
+    cite no question or data fact. A kept card has SECOND_LOOK_KEEP with its
+    reason, with the flag mark for an assumption or a definition, a total
+    gap or no fix, then found, recreated, cause and the total check. A
+    second look that did not finish gives one dim line. Each text holds
+    names, codes, labels, shares, counts and fixed words only.
+
+    CHANGED (2026-10-28, second look follow-up): the line "recreated" and
+    the words of a keep for an assumption or a definition
+    (second_look_definition)."""
+    record = second_look_record(attempt_root)
+    if record is None:
+        return []
+    outcome = record.get("outcome")
+    found = [_terminal_text(text).strip() for text in record.get("found") or []
+             if isinstance(text, str) and text.strip()]
+    kind = record.get("cause_kind")
+    ilostat = any(isinstance(item, Mapping) and item.get("kind") == "ilostat_gap"
+                  for item in record.get("triggers") or [])
+    totals = [check for check in record.get("totals") or [] if isinstance(check, Mapping)]
+    notes: list[str] = []
+    if outcome == SECOND_LOOK_STOPPED:
+        stop = _terminal_text(record.get("stop")).strip() or "it did not finish"
+        return [DimNote(SECOND_LOOK_STOP.format(stop=stop))]
+    if outcome == SECOND_LOOK_CHANGED:
+        verdict = _terminal_text(record.get("verdict")).strip()
+        notes.append(FlagNote(SECOND_LOOK_CHANGE + (f": {verdict}" if verdict else "")))
+    elif outcome == SECOND_LOOK_KEPT:
+        reason = _terminal_text(record.get("reason")).strip()
+        verdict = _terminal_text(record.get("verdict")).strip()
+        line = SECOND_LOOK_KEEP.format(reason=reason or "no reason")
+        if verdict:
+            line = f"{line} ({verdict})"
+        notes.append(FlagNote(line) if kind in _FLAGGED_KEEPS else line)
+    else:
+        return []
+    if found:
+        notes.append("found: " + " ".join(found))
+    # CHANGED (2026-10-28, second look follow-up): the figure that the data
+    # can recreate under the ILOSTAT definition, with its way (step 2 of the
+    # owner's procedure), when the second look gave it.
+    recreated = _terminal_text(record.get(SECOND_LOOK_RECREATED)).strip()
+    if recreated:
+        notes.append(f"{SECOND_LOOK_RECREATED}: {recreated}")
+    cause = _terminal_text(record.get("cause")).strip()
+    words = SECOND_LOOK_CAUSES.get(kind) if isinstance(kind, str) else None
+    if kind == "assumption_or_definition":
+        words = second_look_definition(record)
+    if words and cause:
+        notes.append(f"cause: {words}: {cause}")
+    elif words:
+        notes.append(f"cause: {words}")
+    elif cause:
+        notes.append(f"cause: {cause}")
+    if outcome == SECOND_LOOK_CHANGED:
+        change = _terminal_text(record.get("change")).strip()
+        if change:
+            notes.append("change: " + change)
+        before = _terminal_text(record.get("before")).strip()
+        after = _terminal_text(record.get("after")).strip()
+        if before:
+            notes.append("before: " + before)
+        if after:
+            notes.append("after: " + after)
+    if ilostat:
+        for check in record.get("totals_after") or totals:
+            if not isinstance(check, Mapping):
+                continue
+            text = "total: " + _second_look_total(check)
+            notes.append(FlagNote(text) if check.get("status") == "different" else text)
+    uncited = [str(part) for part in record.get("uncited") or [] if isinstance(part, str)]
+    if uncited:
+        notes.append(FlagNote(f"{SECOND_LOOK_UNCITED}: {', '.join(uncited)}"))
+    fault = _terminal_text(record.get("note_fault")).strip()
+    if fault:
+        notes.append(FlagNote(fault))
+    return notes
+
+
+def _with_second_look(root: Path, notes: list[str]) -> list[str]:
+    """The notes with the lines of the second look first (Added 2026-10-28,
+    second look)."""
+    return [*second_look_lines(root), *notes]
+
+
+def second_look_facts(attempt_root: Path | str) -> dict[str, Any] | None:
+    """The fact second_look of the card talk ([s]): the record of the
+    second look with no ILOSTAT table, and the fill's proposal of a changed
+    card, so the talk can give the fill's version back. None for a card
+    with no second look (Added 2026-10-28, second look)."""
+    root = Path(attempt_root)
+    record = second_look_record(root)
+    if record is None:
+        return None
+    facts = {key: value for key, value in record.items() if key != "before_ilostat"}
+    fill = record.get("fill_attempt")
+    if record.get("outcome") in {SECOND_LOOK_CHANGED, SECOND_LOOK_KEPT} \
+            and isinstance(fill, str) and fill != root.name \
+            and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", fill):
+        try:
+            facts["fill_proposal"] = _accepted_proposal(root.parent / fill)
+        except (ProposalReviewError, OSError, ValueError):
+            facts["fill_proposal"] = None
+    return facts
+
+
 def render_failed_review(screen: plan_page.Screen, attempt_root: Path | str) -> None:
-    """Print the safe, value-free facts for one failed local attempt."""
+    """Print the safe, value-free facts for one failed local attempt.
+
+    CHANGED (2026-10-27, do-file notes): a NOTES block with the do-file
+    notes of the variable comes before the failure, when it has notes."""
     root = _attempt_root(attempt_root)
     proposal = _accepted_proposal(root)
     failure = _read_local_failure(root)
@@ -8583,6 +10265,9 @@ def render_failed_review(screen: plan_page.Screen, attempt_root: Path | str) -> 
     # CHANGED (2026-10-02, card titles): the short title of the variable.
     card_box(screen, proposal.get("survey_id") or "survey", [variable])
     _reuse_assessment_block(screen, root)
+    notes = do_file_note_lines(root)
+    if notes:
+        _block(screen, "NOTES", notes_lines(screen, notes))
     screen.rule("local failure")
     screen.mark(
         "fail",
@@ -8601,12 +10286,19 @@ def review_failed_attempt(
     *,
     screen: plan_page.Screen,
     billable: bool = True,
+    converse: Callable[[Path], bool] | None = None,
 ) -> ReviewDecision:
     """Review a local failure and durably request a retry or skip it for now.
 
     CHANGED (2026-10-20, the waiting cards): ``billable`` False shows [s]
     with no "(billable)", because the retry of this card makes no model
-    call (section_run, spawn_billable)."""
+    call (section_run, spawn_billable).
+
+    CHANGED (2026-10-27, the card agent marks): ``converse`` is the card
+    talk that the run gives, or None. With a talk, [s] opens it, and the
+    talk starts the resolve turn at once with the safe failure text as its
+    issue (design section 5.3). A revised proposal returns "revised". With
+    None, [s] keeps the note and the retry of before."""
     root = _attempt_root(attempt_root)
     failure = _read_local_failure(root)
     if failure is None:
@@ -8638,6 +10330,16 @@ def review_failed_attempt(
         # CHANGED (2026-10-15, reply style): the key question and the
         # note question have the question color of theme.py (cyan).
         answer = screen.ask(prompt, color=QUESTION_COLOR)
+        if converse is not None and answer is not None \
+                and answer.strip().casefold() == "s":
+            # CHANGED (2026-10-27, do-file notes): the card shows again after
+            # a talk that changed the do-file notes.
+            notes = notes_stamp(root)
+            if converse(root):
+                return ReviewDecision("revised", None, failed_attempt=True)
+            if notes_stamp(root) != notes:
+                render_failed_review(screen, root)
+            continue
         if answer is not None and answer.strip().casefold() == "s":
             answer = screen.ask(_NOTE_PROMPT, color=QUESTION_COLOR)
             # CHANGED (2026-10-04, lstatus fix A1, F5): a note with no
@@ -8660,6 +10362,17 @@ def review_failed_attempt(
             path = save_skip(root)
             screen.mark("flag", "Local failure skipped for now", whole=True)
             return ReviewDecision("skip", path, failed_attempt=True)
+        # CHANGED (2026-10-26, set to missing): [m] on the local-failure
+        # card, as on every card that shows [k].
+        if key in {"m", "missing", "set to missing"}:
+            try:
+                path = save_missing(root)
+            except ProposalReviewError as error:
+                screen.mark("fail", _terminal_text(error), whole=True)
+                continue
+            screen.mark("done", MISSING_DONE.format(variable=_attempt_variable(root)),
+                        whole=True)
+            return ReviewDecision("missing", path, failed_attempt=True)
         if key == "s":
             instructions = answer.strip()
             try:
@@ -8675,15 +10388,22 @@ def review_failed_attempt(
 
 
 def _decide_pair(screen: plan_page.Screen, pair: VersionPair | None, *,
-                 approve: bool) -> None:
+                 approve: bool, missing: bool = False) -> None:
     """Save the decision of the partner card for the version of the pair.
 
     Added (2026-10-04, build D2b). Owner, 2026-10-04: "1 2 6 7 ... I think
     pretty much they are all important". [a] approves a version result that
     can be approved (pass or review: the [a] is its acknowledgement). [k]
     skips the version attempt. A version that cannot be approved, and a
-    pair with no version attempt, keep their own card."""
+    pair with no version attempt, keep their own card.
+
+    CHANGED (2026-10-26, set to missing): ``missing`` sets the version to
+    missing too, after [m] on the partner card."""
     if pair is None or pair.attempt is None:
+        return
+    if missing:
+        save_missing(pair.attempt)
+        screen.mark("done", MISSING_DONE.format(variable=pair.variable), whole=True)
         return
     if not approve:
         save_skip(pair.attempt)
@@ -8793,7 +10513,11 @@ def review_attempt(
     # the run gives it a conversation, so the person can give a documented
     # age. A documented age wins. Every other card from code keeps no [s],
     # also when a callback is given (decision B2-D14).
-    talks = converse is not None and (not by_code or _from_data(root))
+    # CHANGED (2026-10-27, the card agent marks): every card from code
+    # opens the talk when the run gives one, so the value or the rule of the
+    # person wins over the result of code. A card from code with no talk
+    # keeps CODE_BUILT_NO_SPAWN.
+    talks = converse is not None
 
     keys = _key_row(screen, approvable=status in {"pass", "review"}
                     and not unresolved, code=not unresolved,
@@ -8811,9 +10535,13 @@ def review_attempt(
         if converse is not None and answer is not None \
                 and answer.strip().casefold() == "s":
             stamp = _compare_stamp(root)
+            # CHANGED (2026-10-27, do-file notes): the card shows again after
+            # a talk that changed the do-file notes, so NOTES shows them
+            # before the decision.
+            notes = notes_stamp(root)
             if converse(root):
                 return ReviewDecision("revised", None)
-            if _compare_stamp(root) != stamp:
+            if _compare_stamp(root) != stamp or notes_stamp(root) != notes:
                 render_review(screen, root, pair)
             continue
         if answer is not None and answer.strip().casefold() == "s":
@@ -8881,6 +10609,19 @@ def review_attempt(
             # pair too.
             _decide_pair(screen, pair, approve=False)
             return ReviewDecision("skip", path)
+        # CHANGED (2026-10-26, set to missing): [m] saves missing.json on
+        # every card, an unresolved card and a card from code included. No
+        # model call and no other question. The version of a pair is set to
+        # missing too, as [k] skips it.
+        if folded in {"m", "missing", "set to missing"}:
+            try:
+                path = save_missing(root)
+            except ProposalReviewError as error:
+                screen.mark("fail", _terminal_text(error), whole=True)
+                continue
+            screen.mark("done", MISSING_DONE.format(variable=variable), whole=True)
+            _decide_pair(screen, pair, approve=False, missing=True)
+            return ReviewDecision("missing", path)
         if folded == "s":
             try:
                 path = save_retry(root, answer)

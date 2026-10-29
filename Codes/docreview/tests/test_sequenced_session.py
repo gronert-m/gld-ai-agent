@@ -223,7 +223,33 @@ class SessionCase(unittest.TestCase):
                 and e.get("question") == question]
 
 
-class TestTheFullLadder(SessionCase):
+_REAL_ACTION = contracts_mod.Contracts.blocking_action
+
+
+def _routed_year_action(self, code):
+    """The contract action of the year mismatch before 2026-10-27."""
+    if code == "document_year_mismatch":
+        return "route_to_human_review"
+    return _REAL_ACTION(self, code)
+
+
+class RoutedYearCase(SessionCase):
+    """CHANGED (2026-10-27, check audit): the contract flags a year
+    mismatch now, and the file is filed under the folder year, so the year
+    phase (phase 4) does not come with the default contract. The phase
+    stays in the code for a contract that routes the year to a person. The
+    two ladders run with that action, so they still test every phase. The
+    owner: "checks flag, never block"."""
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(contracts_mod.Contracts, "blocking_action",
+                                  _routed_year_action)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+
+class TestTheFullLadder(RoutedYearCase):
     """One session: convert yes, classify gate yes, archive yes, waive
     with a reason, the freed rename and the new file's rename approved,
     both filed, closing state recorded, recap told."""
@@ -310,7 +336,7 @@ class TestTheFullLadder(SessionCase):
         self.assertIn("empty.pdf", recap.split("Still pending:")[1])
 
 
-class TestTheLadderOfNoes(SessionCase):
+class TestTheLadderOfNoes(RoutedYearCase):
     """The same survey with a no at every gate: each phase stops, each
     decline is logged, nothing changes on disk, and phase 6 never
     re-asks a sentence the session already asked."""

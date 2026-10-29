@@ -52,10 +52,13 @@ ROUTES = {"potential_lf": lf.potential_lf_routes,
           "nlfreason": lf.nlfreason_routes}
 
 
+# CHANGED (2026-10-27, check audit): the line of a route for a "one
+# question" variable is a flag of the card now (item PC-10, owner: "checks
+# flag, never block"). It was the refusal "..., so routes are refused. Use a
+# copy, a recode or a fixed value." The tests keep both directions.
 def refusal(variable: str) -> tuple[str, str]:
-    return ("The find marked " + variable + " as one question, so routes are "
-            "refused. Use a copy, a recode or a fixed value.",
-            "/construction/strategy")
+    return ("The find marked " + variable + " as one question, but the "
+            "proposal uses routes.", "/construction/strategy")
 
 
 class ClassifyFirstTests(unittest.TestCase):
@@ -67,25 +70,25 @@ class ClassifyFirstTests(unittest.TestCase):
             for chain in (None, QUESTIONNAIRE):
                 with self.subTest(variable=variable, chain=chain):
                     self.assertEqual([], route_chain.route_problems(
-                        build(), kind=SEVERAL, chain=chain, columns=None))
+                        build(), kind=SEVERAL, chain=chain))
 
     def test_one_question_refuses_the_routes_of_the_three(self):
         for variable, build in ROUTES.items():
             with self.subTest(variable=variable):
                 self.assertEqual([refusal(variable)], route_chain.route_problems(
-                    build(), kind=ONE, chain=None, columns=None))
+                    build(), kind=ONE, chain=None))
                 # With no classification, the variable is "one question".
                 self.assertEqual([refusal(variable)], route_chain.route_problems(
-                    build(), kind=None, chain=None, columns=None))
+                    build(), kind=None, chain=None))
                 # In the [s] conversation the person's message is the basis.
                 self.assertEqual([], route_chain.route_problems(
-                    build(), kind=ONE, chain=None, columns=None, person_basis=True))
+                    build(), kind=ONE, chain=None, person_basis=True))
 
     def test_one_question_allows_a_recode(self):
         self.assertEqual([], route_chain.route_problems(
-            d2a.underemployment_recode(), kind=ONE, chain=None, columns=None))
+            d2a.underemployment_recode(), kind=ONE, chain=None))
         self.assertEqual([], route_chain.route_problems(
-            d2a.underemployment_recode(), kind=SEVERAL, chain=None, columns=None))
+            d2a.underemployment_recode(), kind=SEVERAL, chain=None))
 
     def test_the_recode_gives_the_hand_codes(self):
         # underemployment from U1 alone: the same codes as the routes of U1.
@@ -117,42 +120,44 @@ class DataChainTests(LaborCase):
                  {"answer": None, "rows": 60, "answered": 1, "percent": 1.7}],
                 record["answers"])
 
+    # CHANGED (2026-10-27, check audit): the route rules take no columns
+    # now (the counts of the data steps are on the card), and their lines
+    # are flags. The pointers and both directions stay.
     def test_the_fill_check_takes_the_data_chain_with_no_questionnaire(self):
-        columns = lf.potential_lf_chain_rows()[0]
         self.assertEqual([], route_chain.route_problems(
-            lf.potential_lf_data_chain(), kind=SEVERAL, chain=NO_RULE,
-            columns=columns))
-        # The other direction: a printed chain is refused when no document
+            lf.potential_lf_data_chain(), kind=SEVERAL, chain=NO_RULE))
+        # The other direction: a printed chain gets a flag when no document
         # prints a skip rule.
         found = route_chain.route_problems(
-            lf.potential_lf_routes(), kind=SEVERAL, chain=NO_RULE, columns=columns)
+            lf.potential_lf_routes(), kind=SEVERAL, chain=NO_RULE)
         self.assertEqual([f"/construction/routes/{index}/chain_source"
                           for index in range(4)], [pointer for _text, pointer in found])
         # nlfreason: the search-reason routes need their data step too.
         self.assertEqual([], route_chain.route_problems(
-            lf.nlfreason_data_chain(), kind=SEVERAL, chain=NO_RULE, columns=None))
+            lf.nlfreason_data_chain(), kind=SEVERAL, chain=NO_RULE))
         found = route_chain.route_problems(
-            lf.nlfreason_routes(), kind=SEVERAL, chain=NO_RULE, columns=None)
+            lf.nlfreason_routes(), kind=SEVERAL, chain=NO_RULE)
         self.assertEqual([f"/construction/routes/{index}/chain_source"
                           for index in range(5, 10)],
                          [pointer for _text, pointer in found])
         # "one question" is checked first, also with a chain from the data.
         self.assertEqual([refusal("potential_lf")], route_chain.route_problems(
-            lf.potential_lf_data_chain(), kind=ONE, chain=NO_RULE, columns=columns))
+            lf.potential_lf_data_chain(), kind=ONE, chain=NO_RULE))
 
-    def test_a_step_above_two_percent_is_refused_unless_no_skip(self):
+    # CHANGED (2026-10-27, check audit): the test asserted the refusal "Data
+    # step 1 of route 1 is refused: ... above 2%" of the fill check. The
+    # audit removed it (item PC-03, owner: "checks flag, never block"): the
+    # fill check gives no line, and the count of the step still says
+    # "above", which the card flags. no_skip still marks the step.
+    def test_a_step_above_two_percent_is_counted_and_not_refused(self):
         columns = lf.potential_lf_chain_rows(outside_answered=2)[0]
-        found = route_chain.route_problems(
-            lf.potential_lf_data_chain(), kind=SEVERAL, chain=NO_RULE, columns=columns)
-        self.assertEqual(4, len(found))
-        self.assertEqual(
-            ("Data step 1 of route 1 is refused: 2 of 60 people outside its "
-             "condition answered P2 (3.3%), above 2%. Mark the step no_skip with "
-             "a reason, or change asked_if.", "/construction/routes/0/data_steps/0"),
-            found[0])
         self.assertEqual([], route_chain.route_problems(
-            lf.potential_lf_data_chain(no_skip=True), kind=SEVERAL, chain=NO_RULE,
-            columns=columns))
+            lf.potential_lf_data_chain(), kind=SEVERAL, chain=NO_RULE))
+        records = route_chain.step_counts(lf.potential_lf_data_chain(), columns)
+        self.assertEqual(["above"] * 4, [item["status"] for item in records])
+        records = route_chain.step_counts(lf.potential_lf_data_chain(no_skip=True),
+                                          columns)
+        self.assertEqual(["no_skip"] * 4, [item["status"] for item in records])
 
     def test_the_data_chain_gives_the_hand_codes(self):
         rows = lf.potential_lf_chain_rows()
@@ -168,8 +173,13 @@ class DataChainTests(LaborCase):
         lines = self.card(root)
         text = "\n".join(lines)
         words = " ".join(text.split())
-        self.assertRegex(text, r"LOGIC         chain inferred from the data "
-                               r"\(no questionnaire\)\s+conclusion")
+        # CHANGED (2026-10-26, screen layout): the LOGIC layout of the
+        # approved mockup. The result (or the GLD value) comes first on the
+        # line of the route number, the condition is a bullet under it, and
+        # "then" takes the place of the arrow. The tables with the columns
+        # "conclusion" and "GLD map" are gone. The words do not change.
+        self.assertRegex(text, r"LOGIC      chain inferred from the data "
+                               r"\(no questionnaire\)\n")
         self.assertIn("P2 is asked if look in (1, 2) (from the data; routes 1, 2, 3, 4)",
                       text)
         self.assertIn("look = 1: 5 of 5 answered (100.0%); look = 2: 5 of 6 answered "
@@ -192,7 +202,12 @@ class DataChainTests(LaborCase):
     def test_a_questionnaire_survey_shows_no_data_chain(self):
         root = self.labor_attempt(lf.potential_lf_routes(), lf.potential_lf_chain_rows())
         text = "\n".join(self.card(root))
-        self.assertRegex(text, r"LOGIC         questionnaire\s+conclusion")
+        # CHANGED (2026-10-26, screen layout): the LOGIC layout of the
+        # approved mockup. The result (or the GLD value) comes first on the
+        # line of the route number, the condition is a bullet under it, and
+        # "then" takes the place of the arrow. The tables with the columns
+        # "conclusion" and "GLD map" are gone. The words do not change.
+        self.assertRegex(text, r"LOGIC      questionnaire\n")
         self.assertNotIn("Check the chain", text)
         self.assertNotIn("from the data", text)
 

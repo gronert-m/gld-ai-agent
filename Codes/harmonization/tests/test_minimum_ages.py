@@ -301,7 +301,10 @@ class DataMinimumCardTests(RouteCase):
         self.assertIn("youngest age with an answer to s1 (S1): 6", text)
         self.assertIn("three youngest ages: 6 (2 people), 7 (1 person), 9 (1 person)",
                       text)
-        self.assertIn("basis: the questionnaire states no minimum age, so code took "
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("basis the questionnaire states no minimum age, so code took "
                       "the youngest approved age with an answer to s1 (S1)", flat)
         self.assertNotIn("differs", text)
         self.assertNotIn("Unresolved", text)
@@ -665,7 +668,10 @@ class FromTheDataRunTests(FromTheDataCase):
                       "an answer to q_work", flat)
         self.assertIn("youngest age with an answer to q_work: 15", card)
         self.assertIn("three youngest ages: 15 (1 person), 48 (1 person)", card)
-        self.assertIn("basis: the questionnaire states no minimum age, so code took "
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("basis the questionnaire states no minimum age, so code took "
                       "the youngest approved age with an answer to q_work", flat)
         self.assertIn("[a] approve   [s] spawn agent (billable)   [k] skip", card)
         self.assertNotIn("Unresolved", card)

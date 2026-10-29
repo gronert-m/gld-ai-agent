@@ -32,6 +32,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
 
 import geo_fixtures as geo  # noqa: E402
 import progress  # noqa: E402
+import proposal_review as review  # noqa: E402
 import proposal_transport  # noqa: E402
 import run_fixtures as rf  # noqa: E402
 import section_run  # noqa: E402
@@ -256,7 +257,13 @@ class TheWholeRunTests(rf.RunCase):
         code, lines, held = self.run_all(script, *self.before("subnatid1"))
         text = "\n".join(lines)
         self.assertEqual(1, code, text)
-        self.assertEqual([], held)
+        # CHANGED (2026-10-26, cards at the end): the GEO fill runs before
+        # the first card, so the stop comes before any card and every answer
+        # stays. The assertion was [] (the cards before subnatid1 took the
+        # answers). Owner, 2026-10-26: "all the variable cards would just
+        # happen in the end".
+        self.assertEqual(self.before("subnatid1"), held)
+        self.assertEqual([], rf.shown_cards(lines))
         self.assertIn(stop_line("GEO", "fill"), lines)
         self.assertNotIn("failed safely", text)
         self.assertNotIn(survey_run.FAILED_MESSAGE, text)
@@ -270,15 +277,20 @@ class TheWholeRunTests(rf.RunCase):
             self.work / json.loads((self.work / "variables" / "urban" / "current.json")
                                    .read_text(encoding="utf-8"))["attempt_ref"]))
         # The rerun repeats the interrupted fill for urban only.
+        # CHANGED (2026-10-26, cards at the end): the rerun shows the cards
+        # from the first one, because the first run showed none, so its
+        # answers hold the cards before subnatid1 too. It had "a", "a". The
+        # LS fill, which the stop left for the rerun, runs after the GEO fill;
+        # the assertion was the fills ["GEO"].
         rerun = rf.RunScript()
-        code, lines, _held = self.run_all(rerun, "a", "a")
+        code, lines, _held = self.run_all(rerun, *self.before("subnatid1"), "a", "a")
         text = "\n".join(lines)
         self.assertEqual(2, code, text)
         first = rerun.sessions[0]
         self.assertEqual(("section_fill_task", "GEO"), (first["kind"], first["section"]))
         self.assertEqual(["urban"], [task["variable"]
                                      for task in first["opening"]["tasks"]["variables"]])
-        self.assertEqual(["GEO"], rerun.sections("section_fill_task"))
+        self.assertEqual(["GEO", "LS"], rerun.sections("section_fill_task"))
         for code_name in ("SUR", "DEM", "GEO"):
             self.assertNotIn(code_name, rerun.sections("section_find_task"))
         # CHANGED (2026-10-02, card titles): the card titles are
@@ -313,11 +325,16 @@ class TheWholeRunTests(rf.RunCase):
         # error, so its variables get the unresolved cards and the run goes on.
         script = rf.RunScript()
         script.find_fail = {"DEM"}
-        code, lines, _held = self.run_all(script, *self.before("age"))
+        # CHANGED (2026-10-27, check audit): the failed find asks the retry
+        # question at once, and Enter ("") skips it. The skip line says that
+        # the variables get unresolved cards, in place of the flag line of
+        # find_failed that the test asserted. Owner, 2026-10-26: "Stop being
+        # so anal". The property stays: no gateway stop, and the run goes on.
+        code, lines, _held = self.run_all(script, "", *self.before("age"))
         text = "\n".join(lines)
         self.assertEqual(2, code, text)
-        self.assertIn("The DEM find gave no valid result. Its variables get "
-                      "unresolved cards.", text)
+        self.assertIn("flag  " + section_run.FIND_AGAIN_LEAD.format(agent="DEM"), lines)
+        self.assertIn(section_run.FIND_AGAIN_SKIPPED, " ".join(text.split()))
         self.assertNotIn("stopped: the gateway", text)
 
     def test_a_server_error_in_the_ls_read_stops_with_no_full_pdfs(self) -> None:
@@ -403,6 +420,73 @@ class TheReceiptRuleTests(unittest.TestCase):
         self.assertEqual(1, code, text)
         self.assertIn("The GEO run stopped safely before review was completed.", text)
         self.assertNotIn("stopped: the gateway", text)
+
+    def test_the_last_group_of_the_section_command_flags_and_goes_on(self) -> None:
+        """Added (2026-10-28, the section run). The section command runs with
+        its prerequisites (harmonize.py). The error of its last group ended
+        the run with the FAIL line and "stopped safely", and its open
+        variables got no card. Now it flags and goes on, as an error of an
+        agent of the whole run does."""
+        def no_attempt(*_args, **_kwargs):
+            raise RuntimeError("an invented local fault")
+
+        lines: list[str] = []
+        code = section_run.run(self.survey, section="GEO", say=lines.append,
+                               ask=lambda prompt: lines.append(prompt),
+                               runner_factory=geo_run.Script().factory,
+                               with_prerequisites=True, fill=no_attempt)
+        text = "\n".join(lines)
+        flat = " ".join(text.split())
+        # (C) The FAIL line, then the dim line of the open variables with no
+        # "next agent", because GEO is the last group. No stop line.
+        self.assertEqual(0, code, text)
+        self.assertIn("FAIL", text)
+        self.assertNotIn("stopped safely", text)
+        self.assertIn(f"The GEO agent stopped. {len(geo_run.GEO)} open variables got an "
+                      "unresolved card, and the run goes on.", flat)
+        self.assertNotIn("next agent", flat)
+        # (W) Each GEO variable has an unresolved card fill_failed, with no
+        # decision yet, and the end line counts it as open.
+        for variable in geo_run.GEO:
+            pointer = json.loads((self.work / "variables" / variable / "current.json")
+                                 .read_text(encoding="utf-8"))
+            attempt = self.work / pointer["attempt_ref"]
+            task = json.loads((attempt / "task.json").read_text(encoding="utf-8"))
+            self.assertEqual("fill_failed", task.get("origin"), task)
+            self.assertEqual("open", review.outcome(attempt))
+        self.assertIn(f"GEO: 0 approved, 0 skipped, 0 unresolved, {len(geo_run.GEO)} open",
+                      flat)
+        # (W) An error inside the fill session, which saved its failed
+        # receipts, gives the line of the kept attempts, and the run goes on.
+        geo_run.SectionRunTests.setUp(self)
+        script = geo_run.Script()
+
+        def fill(opening):
+            raise RuntimeError("an invented local fault")
+
+        script.fill = fill
+        lines = []
+        code = section_run.run(self.survey, section="GEO", say=lines.append,
+                               ask=lambda prompt: None,
+                               runner_factory=script.factory, with_prerequisites=True)
+        flat = " ".join(" ".join(lines).split())
+        self.assertEqual(0, code, flat)
+        self.assertIn("The GEO agent stopped. Its variables keep their cards, and the run "
+                      "goes on.", flat)
+        # (W) A gateway error still stops the command with its own line.
+        geo_run.SectionRunTests.setUp(self)
+        script = geo_run.Script()
+
+        def gateway(opening):
+            raise GatewayError(503)
+
+        script.fill = gateway
+        lines = []
+        code = section_run.run(self.survey, section="GEO", say=lines.append,
+                               ask=lambda prompt: None,
+                               runner_factory=script.factory, with_prerequisites=True)
+        self.assertEqual(1, code, "\n".join(lines))
+        self.assertNotIn("unresolved card, and the run goes on", " ".join(lines))
 
     def test_a_legacy_gateway_receipt_repeats_the_fill(self) -> None:
         code, _lines = self.failing(RuntimeError("an invented local fault"))

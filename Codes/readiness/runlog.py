@@ -378,7 +378,10 @@ def sentence(entry: dict[str, Any]) -> str:
                     f"{get('to')}: {get('why', 'no reason recorded')}.")
         return f"Waived {_name(get('file'))}: {get('why', 'no reason recorded')}."
     if kind == "waiver_void":
-        return (f"The waiver for {_name(get('file'))} is void: "
+        # CHANGED (2026-10-27, check audit): the line said "is void". A
+        # new entry says that the waiver still counts. An old entry keeps
+        # its own why.
+        return (f"The waiver for {_name(get('file'))}: "
                 f"{get('why', 'the file changed')}.")
     if kind == "waiver_revoked":
         # CHANGED (2026-10-15, data waiver): a waiver that moved a data file

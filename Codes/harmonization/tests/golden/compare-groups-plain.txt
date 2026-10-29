@@ -2,12 +2,13 @@
 HARMONIZE-COMPARE - XYZ 2030 (V02 do-file) and XYZ 2031
 
 -- the answer ------------------------------------------------------
-         XYZ 2031 can reuse 29 of the 38 agent variables of XYZ 2030.
-         Code builds 3 cards. The agents write 35: 5 to review, 4 from zero.
+         * XYZ 2031 can reuse 29 of the 38 agent variables of XYZ 2030.
+         * Code builds 3 cards. The agents write 35: 5 to review, 4 from zero.
 
 -- 1. same source name -------------------------------- 23 variables
          23 GLD variables read source variables with the same name and the same
          content in XYZ 2030 and XYZ 2031.
+
          GLD variable      source variable                          next
          wave              Quarter                                  agent
          int_year          Year                                     code card
@@ -36,11 +37,10 @@ HARMONIZE-COMPARE - XYZ 2030 (V02 do-file) and XYZ 2031
 -- 2. same source name, changed content ---------------- 2 variables
          GLD variable      source variable                          next
          firmsize_l        Firm_size                                review
-                           changed: Firm_size: new code 6 with no value label: 5.00% of the
-                           answers.
+                           - changed: new code 6 with no value label: 5.00% of the answers.
+
          firmsize_u        Firm_size                                review
-                           changed: Firm_size: new code 6 with no value label: 5.00% of the
-                           answers.
+                           - changed: new code 6 with no value label: 5.00% of the answers.
 
 -- 3. changed source name ------------------------------ 3 variables
          GLD variable      name in XYZ 2030       name in XYZ 2031       next
@@ -53,19 +53,26 @@ HARMONIZE-COMPARE - XYZ 2030 (V02 do-file) and XYZ 2031
          survey            ✓ no source variable       -                    agent
          ed_mod_age        ✓ no source variable       -                    agent
          minlaborage       ✓ no source variable       -                    agent
+
          icls_v            ✓ no source variable       -                    review
-                           check: its partner lstatus is redo.
+                           - check: its partner lstatus is redo.
+
          unitwage          ✓ no source variable       -                    review
-                           check: its partner wage_no_compen is redo.
+                           - check: its partner wage_no_compen is redo.
+
          school            ✗ left missing             -                    review
+
          New source variables in XYZ 2031:
          New_q             "Has a second job"
-         The agents read it in the find. Code pairs it with no GLD variable.
+
+         Pairing a new column with a GLD variable needs the reuse agent, and
+         --local does not run it. The find still reads every new column.
 
 -- 5. lost source -------------------------------------- 4 variables
          GLD variable      source in XYZ 2030 that XYZ 2031 does not have   next
          lstatus           Seeking                                          redo
-                           kept: Employed
+                           - kept: Employed
+
          contract          Contract (the name now holds a new question)     redo
          potential_lf      Seeking                                          redo
          wage_no_compen    Wage                                             redo
@@ -76,22 +83,28 @@ HARMONIZE-COMPARE - XYZ 2030 (V02 do-file) and XYZ 2031
 
 -- check before you run --------------------------------------------
 flag  Line 8 of the 2030 do-file reads Old_q, and XYZ 2031 has no Old_q.
-      Check the assembly of XYZ 2031.
-flag  XYZ 2031 holds the same questionnaire file as XYZ 2030. It may be an old
-      copy, so the command does not use it as evidence.
-flag  The XYZ 2030 harmonized file is older than its do-file. The code cards
-      still matched 2,000 of 2,000 rows.
+      - Check the assembly of XYZ 2031.
+
+flag  XYZ 2031 holds the same questionnaire file as XYZ 2030.
+      - It may be an old copy, so the command does not use it as evidence.
+
+flag  The XYZ 2030 harmonized file is older than its do-file.
+      - The code cards still matched 2,000 of 2,000 rows.
+
 flag  The fidelity gate refused the code cards of wave, int_month, survey,
       marital, relationcs, relationharm, subnatid1, minlaborage, empstat,
       ocusec, whours, unempldur_l, unempldur_u, nlfreason, underemployment,
-      industry_orig and occup_orig, so their agents write them. The report gives
-      the reasons.
+      industry_orig and occup_orig, so their agents write them.
+      - The report gives the reasons.
+
 flag  2 labels changed their words: Contract, Name_text.
-      1 other source variable is gone and 1 changed, but no 2030 block reads
-      them.
+      - 1 other source variable is gone and 1 changed, but no 2030 block reads
+        them.
+
 flag  Reuse copies the 2030 choices, faults included.
 
 -- the files -------------------------------------------------------
 ok    Wrote plan.json, comparison.json and report.md in
       XYZ_2031_LFS_V01_M_V01_A_GLD/Work/harmonization/reuse
+
       Next: harmonization "<XYZ 2031 folder>" builds the 3 code cards first.

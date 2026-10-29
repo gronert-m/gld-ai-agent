@@ -34,7 +34,9 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
         sys.path.insert(0, str(_folder))
 
 import code_built  # noqa: E402
+import code_cards  # noqa: E402
 import constructions  # noqa: E402
+import plan_page  # noqa: E402
 import proposal_review as review  # noqa: E402
 import run_fixtures as rf  # noqa: E402
 import section_run  # noqa: E402
@@ -148,6 +150,33 @@ class TheKeyPlanTests(unittest.TestCase):
                 self.assertEqual(reason, code_built.key_plan(masters, GEO_COLUMNS,
                                                              NUMERIC))
 
+    def test_the_household_plan_when_only_the_person_part_is_not_clear(self):
+        # Added (2026-10-27, check audit): the plan of hhid alone. The full
+        # plan keeps its reason, so pid still gets the card keys_unclear.
+        # Owner, 2026-10-26: "Stop being so anal".
+        for roles in ({**GEO_ROLES, "MemberNo": "household"},
+                      {**GEO_ROLES, "QuarterNo": "person line"}):
+            with self.subTest(roles=roles):
+                masters = [master(roles=roles)]
+                self.assertIsInstance(code_built.key_plan(masters, GEO_COLUMNS, NUMERIC),
+                                      str)
+                house = code_built.household_plan(masters, GEO_COLUMNS, NUMERIC)
+                self.assertIsInstance(house, code_built.KeyPlan)
+                self.assertFalse(any(part.role == code_built.PERSON_ROLE
+                                     for part in house.parts))
+        house = code_built.household_plan(
+            [master(roles={**GEO_ROLES, "MemberNo": "household"})], GEO_COLUMNS, NUMERIC)
+        self.assertEqual(["DiaryID", "MemberNo", "QuarterNo"], house.household_keys)
+        self.assertEqual(["QuarterNo"], house.period_keys)
+        # The other direction: a clear key and a key with another problem
+        # give no plan of hhid alone.
+        self.assertIsNone(code_built.household_plan([master()], GEO_COLUMNS, NUMERIC))
+        for masters in (None, [master(roles={**GEO_ROLES, "DiaryID": "interview"})],
+                        [master(status="candidates_measured_not_unique")]):
+            with self.subTest(masters=masters):
+                self.assertIsNone(code_built.household_plan(masters, GEO_COLUMNS,
+                                                            NUMERIC))
+
     def test_each_unclear_column_gives_its_reason(self):
         absent = {name: values for name, values in GEO_COLUMNS.items()
                   if name != "QuarterNo"}
@@ -191,35 +220,47 @@ class TheKeyCheckTests(unittest.TestCase):
                                 ctx=self.context(variable) if ctx is None else ctx)
         return {item["check"]: item for item in result["findings"]}
 
-    def test_a_blank_key_fails_identifier_blank(self):
+    # CHANGED (2026-10-27, check audit): the key checks give review with
+    # their counts, and the test asserted "fail" (item CF-10, owner: "checks
+    # flag, never block"). The counts, the pass of good keys and the
+    # other direction do not change.
+    def test_a_blank_key_gives_the_review_of_identifier_blank(self):
         good = self.find("hhid", ["10001-1", "10001-1", "20002-2", "00003-4"])
         self.assertEqual("pass", good["identifier_blank"]["status"])
         bad = self.find("hhid", ["10001-1", "10001-1", "", "00003-4"])
-        self.assertEqual(("fail", 1), (bad["identifier_blank"]["status"],
+        self.assertEqual(("review", 1), (bad["identifier_blank"]["status"],
                                        bad["identifier_blank"]["metrics"]["affected_rows"]))
 
-    def test_a_repeated_pid_fails_pid_unique(self):
+    # CHANGED (2026-10-27, check audit): the key checks give review with
+    # their counts, and the test asserted "fail" (item CF-10, owner: "checks
+    # flag, never block"). The counts, the pass of good keys and the
+    # other direction do not change.
+    def test_a_repeated_pid_gives_the_review_of_pid_unique(self):
         good = self.find("pid", ["a", "b", "c", "d"])
         self.assertEqual("pass", good["pid_unique"]["status"])
         bad = self.find("pid", ["a", "a", "c", "d"])
-        self.assertEqual(("fail", 1), (bad["pid_unique"]["status"],
+        self.assertEqual(("review", 1), (bad["pid_unique"]["status"],
                                        bad["pid_unique"]["metrics"]["affected_rows"]))
         # The other direction: without unique_pid the check does not run
         # (wave and the B1 context).
         self.assertNotIn("pid_unique", self.find("pid", ["a", "a", "c", "d"],
                                                  ctx={"person_keys": ["DiaryID"]}))
 
+    # CHANGED (2026-10-27, check audit): the key checks give review with
+    # their counts, and the test asserted "fail" (item CF-10, owner: "checks
+    # flag, never block"). The counts, the pass of good keys and the
+    # other direction do not change.
     def test_one_household_shares_one_hhid(self):
         good = self.find("hhid", ["10001-1", "10001-1", "20002-2", "00003-4"])
         self.assertEqual("pass", good["hhid_household"]["status"])
         self.assertEqual(3, good["hhid_household"]["metrics"]["households"])
         # Two members of one household with two hhid values.
         split = self.find("hhid", ["10001-1", "10001-9", "20002-2", "00003-4"])
-        self.assertEqual(("fail", 2), (split["hhid_household"]["status"],
+        self.assertEqual(("review", 2), (split["hhid_household"]["status"],
                                        split["hhid_household"]["metrics"]["affected_rows"]))
         # Two households that share one hhid (a collision).
         shared = self.find("hhid", ["10001-1", "10001-1", "10001-1", "00003-4"])
-        self.assertEqual(("fail", 3), (shared["hhid_household"]["status"],
+        self.assertEqual(("review", 3), (shared["hhid_household"]["status"],
                                        shared["hhid_household"]["metrics"]["affected_rows"]))
 
     def test_a_household_in_two_quarters_passes(self):
@@ -231,11 +272,14 @@ class TheKeyCheckTests(unittest.TestCase):
                           columns=columns)
         self.assertEqual("pass", found["hhid_household"]["status"])
         # The other direction: without the period part in household_keys
-        # the same diary fails.
+        # the same diary gets the review with its count. CHANGED (2026-10-27,
+        # check audit): it was "fail" (item CF-10, owner: "checks flag,
+        # never block").
         ctx = {**self.context("hhid"), "household_keys": ["DiaryID"]}
         found = self.find("hhid", ["00005-1", "00005-2", "00005-2", "00006-1"],
                           columns=columns, ctx=ctx)
-        self.assertEqual("fail", found["hhid_household"]["status"])
+        self.assertEqual("review", found["hhid_household"]["status"])
+        self.assertEqual(3, found["hhid_household"]["metrics"]["affected_rows"])
 
     def test_without_the_key_plan_the_new_checks_do_not_run(self):
         found = self.find("hhid", ["a", "", "c", "d"], ctx={})
@@ -323,8 +367,10 @@ class TheKeysCardTests(KeysRunCase):
         self.assertRegex(card, r"people \(distinct pid\) +4  of 4 rows")
         self.assertRegex(card, r"blank hhid +0")
         self.assertIn("pid is unique", card)
-        self.assertIn("[a] approve all   [k] skip   [c] show the harmonization code",
-                      text)
+        # CHANGED (2026-10-26, set to missing): [m] follows [k]. Owner,
+        # 2026-10-26: "a s k c and m for missing".
+        self.assertIn("[a] approve all   [k] skip   [m] set to missing   "
+                      "[c] show the harmonization code", text)
         self.assertNotIn("spawn", card)
         # Added (2026-10-02, card cuts): "computed by code" on a line of its
         # own, with no "proposal: proposed". Owner, 2026-10-02: "Yes to the
@@ -351,6 +397,44 @@ class TheKeysCardTests(KeysRunCase):
                 self.assertEqual("pass", found["hhid_household" if variable == "hhid"
                                                else "pid_unique"])
 
+    def test_a_blank_key_count_shows_in_one_place(self):
+        """Added (2026-10-28, one place for each count). The keys card
+        showed the row "blank hhid" and the flag "hhid: a blank identifier"
+        with the same count. The flag stays, because it carries the count,
+        the unit and the mark. Every count here is invented."""
+        self.findings(master(KEY, ROLES))
+        code, lines = self.sur("a", "k", "a", *AFTER)
+        self.assertEqual(0, code, "\n".join(lines))
+        records = code_cards._group_records([self.attempt("hhid"), self.attempt("pid")])
+
+        def blank(record, count):
+            name, root, proposal, result, checker = copy.deepcopy(record)
+            result["summary"]["missing_rows"] = count
+            for item in checker["report"]["findings"]:
+                if item["check"] == "identifier_blank":
+                    item["status"] = "review" if count else "pass"
+                    item["metrics"]["affected_rows"] = count
+            return name, root, proposal, result, checker
+
+        def card(found):
+            shown: list[str] = []
+            code_cards.render_keys_card(plan_page.Screen(say=shown.append), found)
+            return "\n".join(shown)
+
+        # (C) A blank hhid: the count shows once, in the flag line.
+        text = card([blank(records[0], 2), records[1]])
+        self.assertIn("hhid: a blank identifier: 2 people", " ".join(text.split()))
+        self.assertNotRegex(text, r"blank hhid +\d")
+        self.assertRegex(text, r"blank pid +0")
+        # (W) With no blank hhid, the row of 0 stays and no flag shows.
+        text = card([blank(records[0], 0), records[1]])
+        self.assertRegex(text, r"blank hhid +0")
+        self.assertNotIn("a blank identifier", text)
+        # (C) The same rule for pid.
+        text = card([records[0], blank(records[1], 3)])
+        self.assertIn("pid: a blank identifier: 3 people", " ".join(text.split()))
+        self.assertNotRegex(text, r"blank pid +\d")
+
     def test_an_unclear_key_gives_two_unresolved_cards_and_no_code_attempt(self):
         self.findings(master(KEY, {**ROLES, "hhid": "interview"}))
         code, lines = self.sur("a", "k", "k", "k", *AFTER)
@@ -373,7 +457,30 @@ class TheKeysCardTests(KeysRunCase):
                                      .get("origin") == "code_built" for path in attempts))
         self.assertIn("LOGIC      prep found no household part in the confirmed key",
                       text)
-        self.assertIn("limit: Prep found no household part in the confirmed key.", text)
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and the
+        # tag word stands in its column with no colon (the approved NOTES
+        # mockup). It was "limit: Prep found ...".
+        self.assertIn("* limit   Prep found no household part in the confirmed key.", text)
+
+    def test_an_unclear_person_part_builds_hhid_and_gives_pid_its_card(self):
+        # Added (2026-10-27, check audit): prep found no person-line part, so
+        # code builds hhid from the household parts and only pid gets the
+        # card keys_unclear. Before, both got that card. Owner, 2026-10-26:
+        # "Stop being so anal".
+        self.findings(master(KEY, {**ROLES, "pid": "household"}))
+        code, lines = self.sur("a", "k", "k", "k", *AFTER)
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        hhid = json.loads((self.attempt("hhid") / "task.json").read_text())
+        self.assertEqual("code_built", hhid["origin"])
+        proposal = json.loads((self.attempt("hhid") / "proposal.json").read_text())
+        self.assertEqual(["hhid", "pid", "quarter"],
+                         [part["source_id"] for part in proposal["construction"]["parts"]])
+        pid = json.loads((self.attempt("pid") / "task.json").read_text())
+        self.assertEqual(("keys_unclear",
+                          "prep found no person-line part in the confirmed key"),
+                         (pid["origin"], pid["logic"]))
+        self.assertEqual("unresolved", review.outcome(self.attempt("pid")))
 
     def test_the_keys_of_the_context(self):
         # B2 plan, R5 and B2-D32: hhid, pid, weight and weight_q take the

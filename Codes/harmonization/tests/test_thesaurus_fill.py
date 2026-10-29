@@ -287,9 +287,10 @@ class TheCardConversationTests(modes.ModeCase, ThesaurusFolder):
         fills = [item for item in script.sessions
                  if item.get("kind") == "section_fill_task"]
         self.assertEqual([URBAN_MATCH], self.match(fills[0]["opening"]))
-        question, talk = self.talks(script)
-        self.assertEqual("question", question["opening"]["mode"])
-        self.assertNotIn("thesaurus", json.dumps(question["opening"]))
+        # CHANGED (2026-10-27, the card agent): one session, so one talk.
+        # The test asserted a question session with no slice first. Owner,
+        # 2026-10-26: "Yes please" (one session).
+        talk, = self.talks(script)
         self.assertEqual("urban", talk["opening"]["card"]["variable"])
         self.assertNotIn("mode", talk["opening"])
         self.assertEqual([URBAN_MATCH], self.match(talk["opening"]))
@@ -300,7 +301,14 @@ class TheCardConversationTests(modes.ModeCase, ThesaurusFolder):
                    if (path / thesaurus.USED_FILE).exists()]
         self.assertEqual(2, len(records))
 
-    def test_question_mode_gets_no_slice(self):
+    def test_a_question_gets_the_slice_of_the_one_session(self):
+        # CHANGED (2026-10-27, the card agent): this test was
+        # test_question_mode_gets_no_slice. It asserted that the short
+        # opening of question mode held no thesaurus slice and offered no
+        # submit tool. The talk has one session with the full context now,
+        # so a question gets the slice and the submit tool too, and the
+        # agent that only answers changes nothing. Owner, 2026-10-26: "Yes
+        # please" (one session).
         script = modes.Script()
         script.talk_with = lambda opening, first: []
         script.talk_reply = modes.REPLY
@@ -308,10 +316,12 @@ class TheCardConversationTests(modes.ModeCase, ThesaurusFolder):
                                           modes.QUESTION, "", "a")
         self.assertEqual(0, code, text)
         talk, = self.talks(script)
-        self.assertEqual("question", talk["opening"]["mode"])
-        self.assertNotIn("thesaurus", json.dumps(talk["opening"]))
-        self.assertNotIn("thesaurus", talk["system"])
-        self.assertNotIn(SUBMIT, [tool["name"] for tool in talk["tools"]])
+        self.assertNotIn("mode", talk["opening"])
+        self.assertEqual([URBAN_MATCH], self.match(talk["opening"]))
+        self.assertIn(SUBMIT, [tool["name"] for tool in talk["tools"]])
+        records = [path for path in self.attempts("urban")
+                   if (path / thesaurus.USED_FILE).exists()]
+        self.assertEqual(1, len(records))
 
 
 if __name__ == "__main__":

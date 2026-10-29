@@ -88,6 +88,10 @@ LS = ["minlaborage", "lstatus", "icls_v"]
 
 
 def golden_counts() -> dict:
+    # CHANGED (2026-10-27, check audit): the golden file lost the finding
+    # ["evidence", "review"], and its checker_status is "pass" (it was
+    # "review"), because the checker has no evidence finding now. The card,
+    # the block, the diagnostics and the result revision did not change.
     return json.loads((GOLDEN / "lstatus-parity-counts.json").read_text(
         encoding="utf-8"))
 
@@ -207,7 +211,10 @@ class NoDocumentTests(lf.ParityCase):
         self.assertNotIn("Unresolved: approval is unavailable", card)
         self.assertIn("from the data: every row gets the youngest approved age with "
                       "an answer to q_work", " ".join(card.split()))
-        self.assertIn("limit: no document states a minimum age", card)
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("* limit   no document states a minimum age", card)
         self.assertIn("youngest age with an answer to q_work: 8", card)
         self.assertIn("three youngest ages: 8 (1 person), 12 (1 person), "
                       "35 (1 person)", card)
@@ -417,16 +424,26 @@ class ReadWithNoQuestionTests(lf.ParityCase):
         self.assertEqual(["questionnaire_read_task", "section_find_task",
                           "section_fill_task"], script.kinds())
         ls = next(agent for agent in catalog.AGENTS if agent.code == "LS")
+        # CHANGED (2026-10-28, second look): the fill also counts the user
+        # lens and one second look with the fill limit (after_fill_requests).
+        # The ceilings were the read, the find and the fill only. The
+        # sessions of this run do not change, because its scripted runner
+        # does not answer the second look (second_look.offered).
         ceilings = (session_limits.MAX_READ_REQUESTS
                     + session_limits.MAX_READ_REQUESTS
-                    + session_limits.MAX_FILL_REQUESTS)
+                    + session_limits.MAX_FILL_REQUESTS
+                    + session_limits.after_fill_requests("LS"))
         self.assertEqual(ceilings, session_limits.max_requests([ls]))
         self.assertEqual(ceilings, session_limits.requests_left([ls], {}, ()))
 
     def test_an_agent_with_no_extract_find_counts_one_find(self):
         # The other direction: every other agent makes one find and one fill.
+        # CHANGED (2026-10-28, second look): and the user lens and the second
+        # look after its fill. The sum was the find and the fill only.
         geo = next(agent for agent in catalog.AGENTS if agent.code == "GEO")
         self.assertEqual(session_limits.MAX_READ_REQUESTS
+                         + session_limits.MAX_FILL_REQUESTS
+                         + session_limits.LENS_REQUESTS
                          + session_limits.MAX_FILL_REQUESTS,
                          session_limits.max_requests([geo]))
 
@@ -464,10 +481,26 @@ class SavedWorkTests(lf.ParityCase):
                           "cards are not reused"], run_start.rebuild_lines(scan))
 
     def test_no_yes_keeps_every_file_and_sends_no_request(self):
+        # CHANGED (2026-10-27, check audit): the run asks the resume question
+        # for LS in place of the stop, and the end of input is the answer
+        # stop, so the exit code is 0. It was 1. The property of the test
+        # stays: with no yes, every file is kept and no request runs. Owner,
+        # 2026-10-26: "Stop being so anal".
+        # The question records its answer in the card log and the start log,
+        # as at the start of a run, so the comparison leaves those two logs
+        # out.
+        logs = ("card-log.jsonl", "start_log.jsonl", "start_log.md")
+
+        def saved(files):
+            return {name: data for name, data in files.items()
+                    if Path(name).name not in logs}
+
         before = lf.files_of(self.work)
         code, lines, _held = self.run_ls(None, ())
-        self.assertEqual(1, code, "\n".join(lines))
-        self.assertEqual(before, lf.files_of(self.work))
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assertIn("flag  " + run_start.STOPPED_KEPT, lines)
+        self.assertEqual(saved(before), saved(lf.files_of(self.work)))
+        self.assertEqual(set(saved(before)), set(saved(lf.files_of(self.work))))
 
     def test_a_yes_replays_the_saved_extract_and_fills_the_three_cards(self):
         lab_files = {name: data for name, data in lf.files_of(self.work).items()

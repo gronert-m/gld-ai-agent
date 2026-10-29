@@ -54,6 +54,7 @@ import resume_scan  # noqa: E402
 import run_fixtures as rf  # noqa: E402
 import run_start  # noqa: E402
 import runlog  # noqa: E402
+import schema_catalog  # noqa: E402
 import section_run  # noqa: E402
 import test_payload_builder as payload_fixtures  # noqa: E402
 import test_payload_rebuild as rebuild  # noqa: E402
@@ -383,7 +384,13 @@ class TheYesTests(ResumeCase):
                       "new inputs gave another result.", lines)
         self.assertIn("GEO: 1 decided card kept and checked again for free.", lines)
         # The NOTES of the urban card flag the other numbers.
-        self.assertIn(f"NOTES      flag {proposal_review.CARRIED_CHANGED}", lines)
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        # The note wraps under its first letter, so the words are read with
+        # the line breaks joined.
+        self.assertIn(f"NOTES * flag {proposal_review.CARRIED_CHANGED}",
+                      " ".join(" ".join(lines).split()))
         self.assertEqual("approve", decision_of(self.work, "subnatid1"))
         self.assertIsNone(decision_of(self.work, "urban"))
         self.assertEqual("approve", decision_of(self.work, "age"))
@@ -596,6 +603,12 @@ class TheStopTests(ResumeCase):
         before = rebuild.payload_folders(self.work)
         for answer in ("no", "", "maybe", "yes no", None):
             with self.subTest(answer=answer):
+                # CHANGED (2026-10-27, check audit): the questionnaire
+                # question keeps its yes for the same files, so each answer
+                # starts with no saved yes, and the second "yes" stays the
+                # answer of that question. Owner, 2026-10-26: "Stop being so
+                # anal".
+                run_start.confirmed_path(self.survey).unlink(missing_ok=True)
                 answers = ("yes", "yes") if answer is None else ("yes", "yes", answer)
                 code, lines, held = self.front_door(*answers)
                 self.assertEqual((0, []), (code, held), "\n".join(lines))
@@ -625,10 +638,16 @@ class TheRecordTests(ResumeCase):
         first = entries[0]
         self.assertEqual("start_answer", first["kind"])
         self.assertEqual("no", first["typed"])
-        self.assertEqual(["SUR", "DEM", "GEO"], first["agents"])
+        # CHANGED (2026-10-26, cards at the end): the first run saves the
+        # payloads of all 9 agents before its first card, so the record
+        # names all 9 agents. It named ["SUR", "DEM", "GEO"] (here and in
+        # the change). The decided count does not change. Owner, 2026-10-26:
+        # "all the variable cards would just happen in the end".
+        agents = list(schema_catalog.AGENT_CODES)
+        self.assertEqual(agents, first["agents"])
         self.assertEqual(20, first["decided"])
         self.assertEqual("subnatid1", first["left_off"])
-        self.assertEqual([{"kind": "questionnaires", "agents": ["SUR", "DEM", "GEO"],
+        self.assertEqual([{"kind": "questionnaires", "agents": agents,
                            "files": [{"path": "Doc/Questionnaires/Extra.pdf",
                                       "change": "added"}]}], first["changes"])
         self.assertIn("Resume question (questionnaires): the answer was stop",

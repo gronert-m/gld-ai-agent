@@ -31,8 +31,17 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
 import readiness_chat  # noqa: E402
+import flag_helpers  # noqa: E402
 import survey_tools  # noqa: E402
 from survey_tools import SurveyTools  # noqa: E402
+
+# CHANGED (2026-10-27, check audit build): every temporary folder of this
+# file ends in "-test". A random temporary name can end in "_m", about one
+# name in 1,369, and survey_tools._names_survey_folder takes a folder whose
+# name ends in _m as a master folder. Then the root of a test is "inside"
+# one survey, and a test of a folder of many surveys failed now and then.
+# No assertion changed.
+TMP_SUFFIX = "-test"
 
 RULE = ("An Archive folder sits directly inside the folder of the files it "
         "holds: Data/Original/Archive, Data/Stata/Archive, "
@@ -50,13 +59,19 @@ DEEP = ("Work/data/original/archive", "Work/doc/technical/archive",
 
 
 def tree(root: Path) -> dict[str, bytes | None]:
-    """Every file and folder below ``root``, with the bytes of each file."""
+    """Every file and folder below ``root``, with the bytes of each file.
+
+    CHANGED (2026-10-27, check audit): the run logs of the metadata folder
+    are left out. The tools ask now where they refused, and a no is a
+    decision that the run log keeps."""
     found: dict[str, bytes | None] = {}
     for dirpath, dirnames, filenames in os.walk(root):
         here = Path(dirpath)
         for name in dirnames:
             found[(here / name).relative_to(root).as_posix()] = None
         for name in filenames:
+            if name.endswith(("_log.jsonl", "_log.md")):
+                continue
             path = here / name
             found[path.relative_to(root).as_posix()] = path.read_bytes()
     return found
@@ -92,7 +107,7 @@ class ManyCase(unittest.TestCase):
     """
 
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(suffix=TMP_SUFFIX)
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name).resolve()
         self.many = self.base / "many"
@@ -251,13 +266,20 @@ class TestCreateFolderInTheNamedSurveys(ManyCase):
                              self.masters["GEO_2024_LFS"] / "Doc" / "Technical")
                           if name.casefold() == "archive"])
 
+    # CHANGED (2026-10-27, check audit): the three folders were refused
+    # with no question. They are three flags in the one panel now, and a no
+    # changes nothing. The owner's rule of 2026-10-01: flag a file
+    # operation, and do not restrict it.
     def test_a_new_top_archive_is_refused_in_every_survey(self) -> None:
         before = tree(self.base)
-        out = self.tools.create_folder("Data/Archive", confirm=self.yes,
+        no = lambda prompt: (self.asked.append(prompt), "no")[1]  # noqa: E731
+        out = self.tools.create_folder("Data/Archive", confirm=no,
                                        surveys="all")
-        self.assertEqual(3, out.count(f"{RULE} {NO_TOP} Nothing changed."))
-        self.assertTrue(out.endswith("Nothing changed."), out)
-        self.assertEqual([], self.asked)
+        self.assertEqual(flag_helpers.DECLINED, out)
+        self.assertEqual(3, self.panels[-1].count(
+            f"{RULE} {survey_tools.NEW_TOP_ARCHIVE_FLAG}"))
+        self.assertIn(flag_helpers.SURE, self.panels[-1])
+        self.assertEqual(1, len(self.asked))
         self.assertEqual(before, tree(self.base))
 
     def test_a_no_changes_nothing(self) -> None:
@@ -363,7 +385,7 @@ class TestAFolderOfManySurveysWithAnInsideName(unittest.TestCase):
     NAMES = ("Data", "Work", "Archive", "Doc")
 
     def make(self, name: str) -> tuple[Path, Path, SurveyTools]:
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(suffix=TMP_SUFFIX)
         self.addCleanup(tmp.cleanup)
         base = Path(tmp.name).resolve()
         root = base / name
@@ -470,7 +492,7 @@ class TestCreateFolderInOneSurvey(unittest.TestCase):
     """A chat rooted at a survey folder knows its one survey."""
 
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
+        tmp = tempfile.TemporaryDirectory(suffix=TMP_SUFFIX)
         self.addCleanup(tmp.cleanup)
         base = Path(tmp.name).resolve()
         self.survey = base / "GEO_2024_LFS"
@@ -570,13 +592,16 @@ class TestNoArchiveOutsideTheLayout(ManyCase):
         rel = master.relative_to(self.many).as_posix()
         (master / "Data" / "x.xls").write_bytes(b"an invented book")
         before = tree(self.base)
+        # CHANGED (2026-10-27, check audit): a flag in the panel, and a no
+        # changes nothing.
         with stubbed_converter():
             out = self.tools.convert_document(f"{rel}/Data/x.xls",
-                                              confirm=self.yes)
-        self.assertEqual(
+                                              confirm=flag_helpers.no)
+        self.assertEqual(flag_helpers.DECLINED, out)
+        self.assertIn(flag_helpers.flag_of(
             f"refusing: the original {rel}/Data/x.xls would land in the new "
-            f"folder {rel}/Data/Archive. {RULE} {NO_TOP} Nothing changed.",
-            out)
+            f"folder {rel}/Data/Archive. {RULE} {NO_TOP} Nothing changed."),
+            self.panels[-1])
         self.assertEqual(before, tree(self.base))
 
     def test_the_surveys_of_the_layout_still_work(self) -> None:
@@ -619,10 +644,13 @@ class TestNoArchiveOutsideTheLayout(ManyCase):
             "folder by the GLD layout."), out)
         out = self.tools.create_folder(f"{nested}/Data/Archive",
                                        confirm=self.yes)
-        self.assertEqual(
-            f"refusing: the folder {nested}/Data/Archive puts "
-            "GEO_2023_LFS_V01_M inside a data folder. A master or harmonized "
-            "folder never sits inside Data or Doc. Nothing changed.", out)
+        # CHANGED (2026-10-27, check audit): the nested master was a
+        # refusal, which came before the question back. It is a flag now,
+        # so this path in no survey of the layout gets the question back
+        # too, and nothing changes.
+        self.assertTrue(out.startswith(
+            f"which survey? The folder {nested}/Data/Archive is a new "
+            "archive folder"), out)
         self.assertEqual([], self.asked)
         self.assertEqual(before, tree(self.base))
 

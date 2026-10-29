@@ -418,15 +418,14 @@ class ProposalReviewTests(unittest.TestCase):
         lines = review._logic_lines(screen, self.proposal["construction"],
                                     self.proposal)
         self.assertNotIn("SECRET REASON TEXT", "\n".join(lines))
-        self.assertTrue(all(len(line) <= 75 for line in lines))
-        # The interpretation column of the data table: after the route
-        # number (3) and the data column (27), 30 wide.
-        start = next(index for index, line in enumerate(lines)
-                     if line.split()[:1] == ["data"])
-        column = " ".join(" ".join(line[30:60] for line in lines[start:]).split())
-        self.assertTrue(column.startswith(
-            "interpretation proxy for Q2: q2. provided: emp. One synthetic"),
-            column)
+        # CHANGED (2026-10-26, screen layout): the words of the agent stand
+        # under the GLD value of the route (the LOGIC mockup), and a line has
+        # at most 84 columns. It was the column "interpretation" of the data
+        # table, 30 wide, and a line of 75 columns at most.
+        self.assertTrue(all(len(line) <= review.LOGIC_WIDTH for line in lines))
+        start = lines.index("1   lstatus = 1")
+        self.assertTrue(lines[start + 1].startswith(
+            "    proxy for Q2: q2. provided: emp. One synthetic"), lines[start + 1])
 
     def comparison_checker(self, employed=0):
         metrics = {
@@ -630,18 +629,28 @@ class ProposalReviewTests(unittest.TestCase):
                           state.failure_stage))
 
     def test_failed_attempt_retry_feedback_must_fit_the_model_limit(self):
+        # CHANGED (2026-10-27, the card agent marks): the note and the
+        # feedback of a failed attempt have no length cap. The test asserted
+        # that a note of 4,000 characters plus the automatic feedback was
+        # refused and saved nothing. It now asserts that the note is saved
+        # whole and that the feedback holds it whole. A blank note is still
+        # refused. Owner, 2026-10-26: "Don't add a check on what I'm saying."
         review.persist_failed_attempt(
             self.root,
             stage="execution",
             error=RuntimeError("hidden runtime detail"),
         )
 
-        with self.assertRaisesRegex(
-            review.ProposalReviewError, "plus automatic local feedback"
-        ):
-            review.save_retry(self.root, "x" * 4000)
-
-        self.assertFalse((self.root / review.RETRY_RECORD).exists())
+        path = review.save_retry(self.root, "x" * 4000)
+        record = json.loads(path.read_text())
+        self.assertEqual("x" * 4000, record["instructions"])
+        state = review.inspect_attempt(self.root)
+        decision = review.review_failed_attempt(self.root, screen=self.screen()[0])
+        self.assertEqual("retry", state.decision)
+        self.assertTrue(decision.instructions.endswith("Human review: " + "x" * 4000))
+        self.assertNotIn("hidden runtime detail", decision.instructions)
+        with self.assertRaises(review.ProposalReviewError):
+            review.save_retry(self.root, "   ")
 
     def test_failed_attempt_skip_reopens_the_same_safe_screen(self):
         secret = "SECRET persistence detail"
@@ -689,6 +698,81 @@ class ProposalReviewTests(unittest.TestCase):
             review.persist_checked_attempt(self.root, changed)
         self.assertEqual(checked.prepared.rendered_block,
                          (self.root / review.RENDERED_BLOCK).read_text())
+
+    # Added (2026-10-28, resume gap): a run that stopped between two saved
+    # files of one attempt goes on with the saved block. (C) marks an
+    # assertion that a check catches the fault, (W) an assertion that
+    # correct work gets through. Every block here is invented.
+    SAVED_BLOCK = "*<_lstatus_>\n* an invented block of an earlier render\n*</_lstatus_>\n"
+
+    def changed_render(self, checked, block="*<_lstatus_>\ngen byte lstatus = 1\n*</_lstatus_>\n",
+                       note=None):
+        return replace(checked, prepared=replace(checked.prepared, rendered_block=block,
+                                                 render_note=note))
+
+    def test_a_resume_after_the_block_goes_on_with_the_saved_block(self):
+        (self.root / review.RENDERED_BLOCK).write_text(self.SAVED_BLOCK, encoding="utf-8")
+        self.assertEqual("result", review.next_resume_action(self.root))
+        checked = self.checked()
+        self.assertNotEqual(self.SAVED_BLOCK, checked.prepared.rendered_block)
+        # (W) The new render differs, and the attempt goes on: the saved
+        # block stays, and result.json and checker.json are written.
+        state = review.persist_checked_attempt(self.root, checked)
+        self.assertEqual("review", state.next_action)
+        self.assertEqual(self.SAVED_BLOCK,
+                         (self.root / review.RENDERED_BLOCK).read_text(encoding="utf-8"))
+        result = json.loads((self.root / review.RESULT_RECORD).read_text())
+        self.assertEqual(pointer(self.root / review.RENDERED_BLOCK), result["rendered_block"])
+        self.assertNotIn("render_note", result)
+        self.assertTrue((self.root / review.CHECKER_RECORD).is_file())
+
+    def test_a_resume_between_the_result_and_the_checker_record_goes_on(self):
+        checked = self.checked()
+        review.persist_checked_attempt(self.root, checked)
+        result = (self.root / review.RESULT_RECORD).read_bytes()
+        (self.root / review.CHECKER_RECORD).unlink()
+        self.assertEqual("checker", review.next_resume_action(self.root))
+        # (W) A new render with other bytes writes only the missing
+        # checker.json, and result.json keeps its bytes.
+        state = review.persist_checked_attempt(self.root, self.changed_render(checked))
+        self.assertEqual("review", state.next_action)
+        self.assertEqual(result, (self.root / review.RESULT_RECORD).read_bytes())
+        self.assertEqual(checked.prepared.rendered_block,
+                         (self.root / review.RENDERED_BLOCK).read_text())
+
+    def test_the_render_note_comes_from_the_saved_block(self):
+        saved = "* The Stata template cannot write this proposal: an invented reason.\n"
+        (self.root / review.RENDERED_BLOCK).write_text(saved, encoding="utf-8")
+        review.persist_checked_attempt(self.root, self.checked())
+        result = json.loads((self.root / review.RESULT_RECORD).read_text())
+        # (W) The saved block could not be written, so result.json says so,
+        # although the new render wrote a block.
+        self.assertEqual("The Stata template cannot write this proposal (an invented "
+                         "reason). The numbers come from the Python executor.",
+                         result["render_note"])
+        # (C) A saved block of Stata lines and a new render with a note: the
+        # note of the new render does not describe the saved block.
+        other = self.root.parent / "attempt-2"
+        other.mkdir()
+        for name in ("task.json", "proposal.json", "acceptance.json"):
+            (other / name).write_bytes((self.root / name).read_bytes())
+        (other / review.RENDERED_BLOCK).write_text(self.SAVED_BLOCK, encoding="utf-8")
+        review.persist_checked_attempt(other, self.changed_render(
+            self.checked(), block=saved, note="An invented note of the new render."))
+        self.assertNotIn("render_note",
+                         json.loads((other / review.RESULT_RECORD).read_text()))
+
+    def test_a_saved_block_that_cannot_be_read_stays_a_refusal(self):
+        for content in (b"\xff\xfe not text", b"", b"  \n"):
+            with self.subTest(content=content):
+                (self.root / review.RENDERED_BLOCK).write_bytes(content)
+                # (C) The refusal has a plain reason, and no later file is
+                # written.
+                with self.assertRaises(review.ProposalReviewError) as raised:
+                    review.persist_checked_attempt(self.root, self.checked())
+                self.assertEqual(review.SAVED_BLOCK_UNREADABLE, str(raised.exception))
+                self.assertFalse((self.root / review.RESULT_RECORD).exists())
+                self.assertFalse((self.root / review.CHECKER_RECORD).exists())
 
     def test_resume_helper_reports_each_durable_boundary(self):
         empty = self.root.parent / "empty"
@@ -788,18 +872,24 @@ class ProposalReviewTests(unittest.TestCase):
         # fixture has no saved labels.
         # The route number matches in the two tables, and one blank line
         # separates two rows.
-        self.assertIn("LOGIC         questionnaire" + " " * 32 + "conclusion", text)
-        self.assertIn('1  Q1 "Did you work on your farm for at..." =   '
-                      "employed (1)\n" + " " * 16 + 'Yes  ->  Q2 "Was production',
-                      text)
-        self.assertIn("\n" + " " * 11 + "\n" + " " * 14 + "otherwise" + " " * 36
-                      + "no labor status", text)
-        self.assertIn("   data" + " " * 23 + "interpretation" + " " * 16
-                      + "GLD map", text)
-        self.assertIn("1  q1 == 1 & q2 == 1          One synthetic employment"
-                      "      lstatus == 1", text)
-        self.assertIn("   otherwise                  No route fits"
-                      "                 lstatus == .", text)
+        # CHANGED (2026-10-26, screen layout): the LOGIC layout of the
+        # approved mockup. Each route starts after a blank line with its
+        # number and its result in bold; the condition is a bullet under it,
+        # with "then" in place of the arrow and the whole wording of the
+        # first mention of a question (no "..."). The data part has the same
+        # layout: the GLD value, the words of the agent under it, and the
+        # condition as a bullet. The tables with the columns "conclusion",
+        # "interpretation" and "GLD map" are gone. Owner, 2026-10-26: "use
+        # bullet points or whatever ... and add white space".
+        pad = " " * 11
+        self.assertIn(f"LOGIC      questionnaire\n{pad}\n{pad}1   employed (1)\n"
+                      f'{pad}      * Q1 "Did you work on your farm for at least one '
+                      f'hour?" = Yes, then Q2 "Was\n', text)
+        self.assertIn(f"\n{pad}\n{pad}otherwise   no labor status\n", text)
+        self.assertIn(f"\n{pad}data\n{pad}\n{pad}1   lstatus = 1\n{pad}    One synthetic "
+                      f"employment path requiring work and market orientation.\n"
+                      f"{pad}      * q1 == 1 & q2 == 1\n", text)
+        self.assertIn(f"{pad}otherwise   lstatus = .\n{pad}    No route fits\n", text)
         # CHANGED (2026-09-29, card keys): the legend has one block per
         # source variable: its name, then its codes two spaces in, and one
         # blank line between two variables. This fixture has no saved
@@ -832,7 +922,10 @@ class ProposalReviewTests(unittest.TestCase):
         self.assertIn("The dataset labels could not be read. The full map is in "
                       "proposal.json.", text)
         self.assertIn("Other employment and unemployment paths omitted", text)
-        self.assertIn("Own-use production:", text)
+        # CHANGED (2026-10-26, screen layout): the note is a bullet, and its
+        # tag of two words is followed by two spaces with no colon (the
+        # NOTES mockup). It was "Own-use production:".
+        self.assertIn("* Own-use production  Own-use work alone", text)
         self.assertIn("approval applies to routing logic only", text)
         for internal in ("gen byte lstatus = .", "Proposal:", "Saved:",
                          "Employment is evaluated before unemployment",
@@ -909,8 +1002,10 @@ class ProposalReviewTests(unittest.TestCase):
         retry = json.loads((self.root / "retry.json").read_text())
         self.assertEqual(decision.instructions, retry["instructions"])
         self.assertTrue(any("cannot be approved" in line for line in lines))
-        self.assertIn("[s] spawn agent (billable)   [k] skip   [c] show the "
-                      "harmonization code", lines)
+        # CHANGED (2026-10-26, set to missing): [m] follows [k]. Owner,
+        # 2026-10-26: "a s k c and m for missing".
+        self.assertIn("[s] spawn agent (billable)   [k] skip   [m] set to missing   "
+                      "[c] show the harmonization code", lines)
         self.assertFalse(any("[a]" in line for line in lines))
         self.assertIn("gen byte lstatus = .", lines)
         self.assertEqual(6, sum(line.startswith("lstatus > ") for line in lines))

@@ -372,11 +372,14 @@ class TestBatchStatus(unittest.TestCase):
 
 class TestConfidentButWrongStaysAutoFile(unittest.TestCase):
     def test_trap_keeps_auto_file_even_when_batch_halts(self):
+        # CHANGED (2026-10-27, check audit): cases 7 and 8 halted the batch.
+        # They hold only their own files now (route_to_human_review), so
+        # the batch does not halt. The trap row is auto_file as before.
         c = load_contracts()
         result = run_read_path.run_read_path(
             _support.DOC_DIR, _support.RESPONSES, c, "TEST", "1970-01-01T00:00:00Z",
         )
-        self.assertTrue(result.blocking.halt)  # cases 7 & 8 halt the batch
+        self.assertFalse(result.blocking.halt)
         row = next(r for r in result.rows if r["original_filename"] == "confident_but_wrong.pdf")
         self.assertEqual(row["recommended_action"], "auto_file")
         self.assertEqual(row["blocking_conditions"], [])

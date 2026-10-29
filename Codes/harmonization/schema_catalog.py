@@ -108,23 +108,52 @@ DATA_MINIMUM_AGE = 'age'
 # CHANGED (2026-10-08, the arithmetic operation): the limits of a formula.
 # A number node and the step of round are at most 1e15 in size: every whole
 # number up to 1e15 is exact in a double, and the literal 1e308 is a Stata
-# missing value. The limits of terms, levels and nodes are invented; the
-# seven-day sum needs 8 terms, 8 nodes and 2 levels.
+# missing value.
+# CHANGED (2026-10-27, check audit): the caps of 8 terms in one operator, 6
+# levels and 24 nodes are gone. They were invented, and they refused a
+# formula of the person with 9 terms or 25 nodes. The number bound and the
+# zero rules stay. The transport still limits the depth and the size of the
+# whole proposal. Owner, 2026-10-26: "Stop being so anal."
 ARITHMETIC_NUMBER_BOUND = 1e15
-ARITHMETIC_MAX_TERMS = 8
-ARITHMETIC_MAX_DEPTH = 6
-ARITHMETIC_MAX_NODES = 24
+# CHANGED (2026-10-27, check audit): the bounds that Stata itself sets on
+# the line of one formula take the place of the invented caps. Stata refuses
+# a large expression with r(130) "expression too long", and the Stata form
+# of a minimum or a maximum writes each term two times (the blank test and
+# min() or max()), so a minimum inside a minimum doubles the line at each
+# level. Without a bound, Stata refused the line of a formula with 7 such
+# levels. At about 25 levels, the render filled the memory.
+# The numbers come from tests on Stata 19.0 MP on 2026-10-27 with invented
+# data:
+# - One expression costs at most 2400. A column, a number and the missing
+#   value . cost 2 each. An operator (+ - * / & | >= != ==), the sign !, a
+#   minus sign before a number and floor() cost 1 each. missing() costs 3,
+#   and round(), min(), max() and cond() cost 2 each. A parenthesis and the
+#   length of a name or of a number cost nothing. An add of 800 columns
+#   runs, and an add of 801 columns gets r(130).
+# - One expression holds at most 300 distinct numbers. A minus sign is not
+#   part of the number, and the missing value . counts as one number.
+# - One function takes at most 250 arguments.
+# The if condition of the line has its own budget of the same size. A line
+# inside these bounds is far shorter than the longest command of Stata
+# (645,216 characters in Stata 19.0 MP), so the length needs no test of its
+# own. The transport limits the JSON to 100 levels. A level of a form with a
+# list of terms takes two JSON levels, so fewer than 50 operators are open
+# at one time. That is below the nesting limit of Stata (about 250 open
+# operators), and 100 levels are below the recursion limit of Python.
+STATA_EXPRESSION_COST = 2400
+STATA_EXPRESSION_NUMBERS = 300
+STATA_FUNCTION_ARGUMENTS = 250
 # The blank rule of one formula column: a blank answer counts as 0 (zero),
 # or it gives a blank result (blank). A declared missing code always gives
 # a blank result.
 BLANK_RULES = ('zero', 'blank')
 # The ten node forms of a formula, as the owner chose them ("Ten parts"):
-# the operator forms with a list of terms and their term counts, and the
-# forms with one term.
-FORMULA_LISTS = {'add': (2, ARITHMETIC_MAX_TERMS), 'subtract': (2, 2),
-                 'multiply': (2, ARITHMETIC_MAX_TERMS), 'divide': (2, 2),
-                 'minimum': (2, ARITHMETIC_MAX_TERMS),
-                 'maximum': (2, ARITHMETIC_MAX_TERMS)}
+# the operator forms with a list of terms and their term counts (the least
+# count and the most count, None for no most count), and the forms with one
+# term.
+FORMULA_LISTS = {'add': (2, None), 'subtract': (2, 2),
+                 'multiply': (2, None), 'divide': (2, 2),
+                 'minimum': (2, None), 'maximum': (2, None)}
 FORMULA_FORMS = ('column', 'number', *FORMULA_LISTS, 'round', 'floor')
 
 
@@ -249,9 +278,37 @@ class ProposalReferenceError(ValueError):
     The message is fixed text plus ids in their short safe form (shown_ids).
     """
 
-    def __init__(self, message, locations=()):
+    def __init__(self, message, locations=(), messages=None):
         super().__init__(message)
         self.locations = tuple(locations)
+        # CHANGED (2026-10-27, check audit): the message of each fault, and
+        # their number in ``count``. A repair that fixes one of them leaves
+        # a lower count.
+        self.messages = tuple(messages) if messages else (message,)
+        self.count = len(self.messages)
+
+    @staticmethod
+    def joined(messages):
+        """One message for the fault messages: the message itself for one
+        fault, else "N faults: " and the messages, separated by "; ".
+        Added (2026-10-27, check audit)."""
+        messages = list(messages)
+        if len(messages) == 1:
+            return messages[0]
+        return f'{len(messages)} faults: ' + '; '.join(messages)
+
+    @classmethod
+    def of_faults(cls, faults):
+        """One error for the faults of one proposal, each a pair of a
+        message and its locations, in the order that the checks found them.
+        A fault that comes twice counts once. Added (2026-10-27, check
+        audit)."""
+        unique = list(dict.fromkeys((message, tuple(locations))
+                                    for message, locations in faults))
+        locations = list(dict.fromkeys(location for _message, found in unique
+                                       for location in found))
+        messages = [message for message, _found in unique]
+        return cls(cls.joined(messages), locations, messages)
 
 
 def _json_pointer(path):
@@ -908,6 +965,74 @@ def git_object(rev, path):
     return f'{rev}:{git_path(path)}'
 
 
+# CHANGED (2026-10-27, the card agent): the person's word comes first in
+# every contract. Owner, 2026-10-26: "Override that! I'm already telling you
+# what to do. Don't add a check on what I'm saying. I'm responsible for
+# harmonization, not you." The phrase "User decision record current session
+# overrides" stays, because other tests read it.
+POLICY_PRECEDENCE = (
+    "The instruction of the person on the card, and the person's note in "
+    "human_review_feedback, come first. Requirements marked User decision "
+    "record current session overrides of older guidance. The other "
+    "requirements, the guidance and the cautions guide the agent's own "
+    "proposals. An escalation trigger names a flag for the card. It never "
+    "stops a proposal. The historical construction table is descriptive "
+    "evidence, not permission to weaken GLD definitions.")
+# CHANGED (2026-10-27, the card agent): the best-source rule. Each contract
+# gets it as one more requirement with the heading User decision. Owner,
+# 2026-10-26: "Let's just have a flag saying that includes bonuses in the
+# proposal rather than having no proposal at all." schema-policies.json
+# keeps its bytes. The text is the rule of prompts/section-fill.md.
+BEST_SOURCE_RULE = (
+    "When the only source of a variable differs from the GLD definition, use "
+    "that source. Code the variable from it, and write the difference as a "
+    "limitation: name the GLD rule or the knowledge-page line that the source "
+    "does not meet, and say how the source differs. The card shows the "
+    "limitation as a flag, and the do-file gets it as a note. Leave a variable "
+    "missing only when no source in the data or the documents measures the "
+    "concept. An escalation trigger in the contract guidance is a flag of this "
+    "kind. It never stops a proposal. When a User decision of the contract "
+    "covers the case, the User decision comes first.")
+BEST_SOURCE_REQUIREMENT = {'id': 'best_source', 'statement': BEST_SOURCE_RULE,
+                           'source_heading': 'User decision'}
+# CHANGED (2026-10-27, the card agent): the two generic lines that 40 VAR
+# pages hold in these sections. They told the agent to stop at a mapping
+# with no document. The contract guidance leaves them out; the pages keep
+# them. kb_change skips them when it compares a page with a contract.
+GENERIC_GUIDANCE_LINES = {
+    'Escalation triggers': (
+        'Source categories or units cannot be mapped to the GLD definition '
+        'without an unsupported assumption.',),
+    'Common mistakes': (
+        'Applying an undocumented mapping when the source categories are '
+        'ambiguous.',),
+}
+
+
+def _guidance_text(line):
+    """One guidance line with no bullet mark and one space for each run."""
+    return ' '.join(re.sub(r'^\s*[-*+]\s+', '', str(line or '')).split())
+
+
+def generic_guidance_line(heading, text):
+    """True when ``text`` is a line of GENERIC_GUIDANCE_LINES in the section
+    ``heading``. A bullet mark and the spaces do not count."""
+    return _guidance_text(text) in {
+        _guidance_text(line) for line in GENERIC_GUIDANCE_LINES.get(heading, ())}
+
+
+def contract_guidance(sections):
+    """The guidance of a contract: the page sections with no line of
+    GENERIC_GUIDANCE_LINES. Added (2026-10-27, the card agent)."""
+    kept = {}
+    for heading, text in sections.items():
+        if heading in GENERIC_GUIDANCE_LINES:
+            text = '\n'.join(line for line in str(text).split('\n')
+                             if not generic_guidance_line(heading, line)).strip()
+        kept[heading] = text
+    return kept
+
+
 def load_guidance(variable, sources):
     import yaml
     path = git_path(sources['files'][variable])
@@ -1075,16 +1200,18 @@ def formula_definition():
     formula use brackets."""
     node = ref('formula')
     bound = ARITHMETIC_NUMBER_BOUND
-    terms = {name: arr(node, low, maxItems=high)
+    # CHANGED (2026-10-27, check audit): add, multiply, minimum and maximum
+    # take 2 or more terms. They took 2 to 8.
+    terms = {name: arr(node, low, **({} if high is None else {'maxItems': high}))
              for name, (low, high) in FORMULA_LISTS.items()}
     meaning = {
-        'add': 'add: the sum of 2 to 8 terms, from left to right.',
+        'add': 'add: the sum of 2 or more terms, from left to right.',
         'subtract': 'subtract: the first term minus the second term.',
-        'multiply': 'multiply: the product of 2 to 8 terms, from left to right.',
+        'multiply': 'multiply: the product of 2 or more terms, from left to right.',
         'divide': ('divide: the first term divided by the second term. A division '
                    'by 0 gives a blank.'),
-        'minimum': 'minimum: the smallest of 2 to 8 terms. A blank term gives a blank.',
-        'maximum': 'maximum: the largest of 2 to 8 terms. A blank term gives a blank.',
+        'minimum': 'minimum: the smallest of 2 or more terms. A blank term gives a blank.',
+        'maximum': 'maximum: the largest of 2 or more terms. A blank term gives a blank.',
     }
     forms = [
         obj({'source_id': {**TEXT, 'description': (
@@ -1116,7 +1243,12 @@ def definitions(variable, value):
         input_kinds.insert(1, 'question_id')
     input_ref = {'oneOf': [obj({key: TEXT}) for key in input_kinds]}
     conditions = condition_forms(ref('input'), ref('condition'))
-    evidence_kinds = ['questionnaire','profile','codebook','survey_document','gld_rule','metadata']
+    # CHANGED (2026-10-27, the card agent): person_instruction marks a part
+    # that a message of the person directed. Its reference is "message n".
+    # The transport refuses it in a session with no person
+    # (proposal_transport._person_evidence).
+    evidence_kinds = ['questionnaire','profile','codebook','survey_document','gld_rule','metadata',
+                      PERSON_INSTRUCTION]
     evidence = obj({'id': TEXT, 'kind': {'enum':evidence_kinds},
                     'reference': TEXT, 'page': {'type':['integer','null'],'minimum':1},
                     'quote': {'type':['string','null']}})
@@ -1233,12 +1365,15 @@ def definitions(variable, value):
         # (2026-10-04: "lstatus keeps its schema; its fix waits for the
         # lstatus review." Option B is that fix.)
         result['data_step'] = obj({
+            # CHANGED (2026-10-27, check audit): the two descriptions say why
+            # to bind the question. A step with no matched binding gets a flag
+            # on the card. It was refused.
             'question': {**TEXT, 'description': (
-                'The question id that the step explains. It needs a matched '
-                'binding.')},
+                'The question id that the step explains. Bind it, so that code '
+                'can count the step.')},
             'given': {**TEXT, 'description': (
-                'The question id of the filter before it. It needs a matched '
-                'binding.')},
+                'The question id of the filter before it. Bind it, so that code '
+                'can count the step.')},
             'asked_if': {**arr(SCALAR, 1, uniqueItems=True), 'description': (
                 'The stored codes of the given column after which the question '
                 'is asked. Use skip_pattern to see who answered.')},
@@ -1287,6 +1422,25 @@ def household_fill_shape():
         'Fill from the household after the copy or the recode. Use it when the '
         'variable is coded at the household level and some members have no '
         'value.'))
+
+
+# CHANGED (2026-10-27, the card agent): the evidence kind of a part that the
+# person directed, and the unmapped value that keeps a source code with no
+# mapping row.
+PERSON_INSTRUCTION = 'person_instruction'
+KEEP_UNMAPPED = 'preserve_nonmissing_source'
+
+
+def unmapped_schema(variable):
+    """The schema of ``unmapped`` of a recode (Added 2026-10-27, the card
+    agent). The schema allows KEEP_UNMAPPED for every variable, so the
+    output schemas change once. validate_proposal still refuses it where
+    recode_unmapped_rule gives missing_and_flag. A later build lets a
+    construction that the person directed keep it."""
+    rule = recode_unmapped_rule(variable)
+    if rule == KEEP_UNMAPPED:
+        return {'const': rule}
+    return {'enum': [rule, KEEP_UNMAPPED]}
 
 
 def recode_unmapped_rule(variable):
@@ -1427,7 +1581,8 @@ def strategy_shapes(variable, policy=None):
                                           'conversion':{'enum':direct_copy_conversions}}),
         'recode_or_standardize':shape('recode_or_standardize',{'source_id':TEXT,
             'mapping':arr(obj({'source_codes':arr(SCALAR,1),'target':ref('value'),'evidence_refs':refs(1)}),1),
-            'unmapped':{'const':recode_unmapped_rule(variable)}}),
+            # CHANGED (2026-10-27, the card agent): unmapped_schema.
+            'unmapped':unmapped_schema(variable)}),
         'multi_question_construction':shape('multi_question_construction',{
             'routes':arr(ref('route'),1), 'assignment_policy':{'const':'first_conclusive_route'},
             'otherwise':{'const':'unresolved_missing'}, 'unknown_conditions':{'const':'preserve_unknown'}}),
@@ -1601,9 +1756,9 @@ def operation_shape(name):
         # four variables. Owner, 2026-10-08: "we need to be able to combine
         # months and years ... Then we need to be able to convert this".
         shape = obj({**head, 'formula': {**ref('formula'), 'description': (
-                         'Ten node forms: a column, a number, add (2 to 8 terms), '
-                         'subtract (2 terms), multiply (2 to 8 terms), divide (2 '
-                         'terms), minimum (2 to 8 terms), maximum (2 to 8 terms), '
+                         'Ten node forms: a column, a number, add (2 or more terms), '
+                         'subtract (2 terms), multiply (2 or more terms), divide (2 '
+                         'terms), minimum (2 or more terms), maximum (2 or more terms), '
                          'round (a term and a step to) and floor (a term). Code '
                          'computes left to right.')},
                      **common},
@@ -1683,15 +1838,30 @@ def band_problem(bands):
 # formula. The multiplication by the number 0 gives one value to every
 # person (for example 40 + 0 x h1), and a division by the number 0 gives a
 # blank to every person.
+# CHANGED (2026-10-27, check audit): the problems 'deep' and 'nodes' (the
+# caps of 6 levels and 24 nodes) are gone. The four problems of Stata
+# (STATA_EXPRESSION_COST and the two bounds after it) take their place.
 FORMULA_PROBLEMS = {
     'form': 'A formula node is not one of the ten forms',
-    'deep': f'The formula is deeper than {ARITHMETIC_MAX_DEPTH} levels',
-    'nodes': f'The formula has more than {ARITHMETIC_MAX_NODES} nodes',
     'parts': 'The formula needs a column and an operator',
     'raw': 'A formula column must be a raw_answer source',
     'twice': 'A formula column has two units or two blank rules',
     'zero_term': 'A multiplication has the number 0 as a term',
     'zero_divisor': 'A division has the number 0 as its divisor',
+    'stata_terms': (f'A minimum or a maximum has more than {STATA_FUNCTION_ARGUMENTS} '
+                    'terms, and a Stata function takes no more'),
+    'stata_size': 'The formula is too large for one Stata expression',
+    'stata_numbers': (f'The formula has more than {STATA_EXPRESSION_NUMBERS} distinct '
+                      'numbers, and one Stata expression holds no more'),
+    'stata_guard': ('The formula has too many columns and missing codes for '
+                    'the if condition of one Stata line'),
+}
+# The repair text of a problem of Stata size, after the message.
+FORMULA_HINTS = {
+    FORMULA_PROBLEMS['stata_size']: (
+        'Stata writes each term of a minimum or a maximum two times. So each '
+        'level of a minimum or a maximum in another one doubles the size. Use '
+        'fewer of these levels, or fewer terms'),
 }
 
 
@@ -1756,6 +1926,97 @@ def _zero_number(node):
         and isinstance(node['number'], (int, float)) and node['number'] == 0
 
 
+# The key of the missing value . in a set of the distinct numbers of Stata.
+_STATA_MISSING = '.'
+
+
+def _stata_number_cost(value, numbers):
+    """The Stata cost of one number of the formula, as _stata_number writes
+    it, and its entry in ``numbers``. A minus sign is an operator of its
+    own, so -5 and 5 are one number."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 2
+    number = float(value)
+    numbers.add(abs(number))
+    return 3 if repr(number).startswith('-') else 2
+
+
+def formula_stata_size(formula, sources=None):
+    """The size of the Stata line of a formula, as Stata counts it, with no
+    text built: a dict of 'cost' and 'numbers' (the distinct numbers) of the
+    expression after "=", and 'guard_cost' and 'guard_numbers' of the if
+    condition. The if condition starts with the scope test (s == 1), as
+    template_adapter writes it.
+
+    Added (2026-10-27, check audit). The counts follow the text of
+    constructions._stata_formula and constructions._arithmetic_lines. The
+    comment of STATA_EXPRESSION_COST gives the cost of each part. The walk
+    uses a stack and keeps the cost of each node once. So the time grows
+    with the count of nodes, also for a deep minimum. ValueError for a node
+    outside the ten forms."""
+    cost = {}
+    numbers = set()
+    stack = [(formula, False)]
+    while stack:
+        node, ready = stack.pop()
+        if id(node) in cost:
+            continue
+        kind = formula_kind(node)
+        if kind is None:
+            raise ValueError('A formula node is not one of the ten forms')
+        children = formula_terms(node)
+        if not ready:
+            stack.append((node, True))
+            stack.extend((child, False) for child in children if id(child) not in cost)
+            continue
+        parts = [cost[id(child)] for child in children]
+        if kind == 'column':
+            # cond(!missing(c), c, 0) for the rule zero, c for the rule blank
+            value = 2
+            if node['if_blank'] == 'zero':
+                value = 12
+                numbers.add(0.0)
+        elif kind == 'number':
+            value = _stata_number_cost(node['number'], numbers)
+        elif kind == 'floor':
+            value = parts[0] + 1
+        elif kind == 'round':
+            value = parts[0] + _stata_number_cost(node['to'], numbers) + 2
+        elif kind in ('minimum', 'maximum'):
+            # cond(((p1) >= .) | ((p2) >= .), ., min(p1, p2))
+            value = 2 * sum(parts) + 4 * len(parts) + 5
+            numbers.add(_STATA_MISSING)
+        else:
+            value = sum(parts) + len(parts) - 1
+        cost[id(node)] = value
+    names, rules = [], {}
+    for node in formula_columns(formula):
+        if node['source_id'] not in rules:
+            names.append(node['source_id'])
+            rules[node['source_id']] = node['if_blank']
+    # (s == 1) is the first term
+    guard_cost, guard_numbers, terms = 5, {1.0}, 1
+    for name in names:
+        source = sources.get(name) if isinstance(sources, dict) else None
+        codes = source.get('missing_codes') if isinstance(source, dict) else None
+        for code in codes if isinstance(codes, list) else ():
+            if code is None or isinstance(code, (bool, str)):
+                continue
+            # (c != k)
+            guard_cost += 3 + _stata_number_cost(code, guard_numbers)
+            terms += 1
+        if rules[name] == 'blank':
+            # !missing(c)
+            guard_cost += 6
+            terms += 1
+    # (!missing(c1) | !missing(c2)), then one & between two terms
+    guard_cost += 7 * len(names) - 1
+    terms += 1
+    guard_cost += terms - 1
+    return {'cost': cost[id(formula)], 'numbers': len(numbers),
+            'guard_cost': guard_cost, 'guard_numbers': len(guard_numbers)}
+
+
 def formula_problem(formula, sources):
     """The first problem of a formula as (message, location in the formula,
     ids), or None.
@@ -1766,23 +2027,16 @@ def formula_problem(formula, sources):
     the term counts and the bound of a number, and the walk of
     validate_proposal refuses a column outside sources."""
     found = []
-    deepest = None
-    stack = [(formula, (), 1)]
+    stack = [(formula, ())]
     while stack:
-        node, path, depth = stack.pop()
-        if depth > ARITHMETIC_MAX_DEPTH and deepest is None:
-            deepest = path
+        node, path = stack.pop()
         kind = formula_kind(node)
         if kind is None:
             return FORMULA_PROBLEMS['form'], path, ()
         found.append((node, path, kind))
         children = formula_terms(node)
-        stack.extend((child, path + _term_path(node, kind, index), depth + 1)
+        stack.extend((child, path + _term_path(node, kind, index))
                      for index, child in reversed(list(enumerate(children))))
-    if deepest is not None:
-        return FORMULA_PROBLEMS['deep'], deepest, ()
-    if len(found) > ARITHMETIC_MAX_NODES:
-        return FORMULA_PROBLEMS['nodes'], (), ()
     kinds = {kind for _node, _path, kind in found}
     if 'column' not in kinds or not kinds - {'column', 'number'}:
         return FORMULA_PROBLEMS['parts'], (), ()
@@ -1805,6 +2059,22 @@ def formula_problem(formula, sources):
                     return FORMULA_PROBLEMS['zero_term'], path + ('multiply', index), ()
         if kind == 'divide' and _zero_number(node['divide'][1]):
             return FORMULA_PROBLEMS['zero_divisor'], path + ('divide', 1), ()
+    # CHANGED (2026-10-27, check audit): the bounds of Stata on the line
+    # (STATA_EXPRESSION_COST). Each one is a repairable refusal, as before.
+    # The render (constructions._arithmetic_lines) and the Python half call
+    # this function first, so neither builds the text of a formula that
+    # Stata cannot run.
+    for node, path, kind in found:
+        if kind in ('minimum', 'maximum') and len(node[kind]) > STATA_FUNCTION_ARGUMENTS:
+            return FORMULA_PROBLEMS['stata_terms'], path, ()
+    size = formula_stata_size(formula, sources)
+    if size['cost'] > STATA_EXPRESSION_COST:
+        return FORMULA_PROBLEMS['stata_size'], (), ()
+    if size['numbers'] > STATA_EXPRESSION_NUMBERS:
+        return FORMULA_PROBLEMS['stata_numbers'], (), ()
+    if size['guard_cost'] > STATA_EXPRESSION_COST \
+            or size['guard_numbers'] > STATA_EXPRESSION_NUMBERS:
+        return FORMULA_PROBLEMS['stata_guard'], (), ()
     return None
 
 
@@ -2151,9 +2421,13 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
             'related_variables_semantics':'Semantic and consistency relationships only. They are not executable prerequisites and do not define proposal scheduling.',
             'source_binding_policy':metadata.get('binding'), 'family':policy['family'],
             'literal_constraint_basis':policy.get('literal_constraints'),
-            'policy_precedence':'Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.',
-            'allowed_strategies':policy['strategy_notes'], 'semantic_requirements':policy['requirements'],
-            'guidance':sections,'cautions':policy['cautions'], 'historical_observations':table_row,
+            # CHANGED (2026-10-27, the card agent): POLICY_PRECEDENCE puts the
+            # person first, each contract gets BEST_SOURCE_REQUIREMENT, and
+            # the guidance has no line of GENERIC_GUIDANCE_LINES.
+            'policy_precedence':POLICY_PRECEDENCE,
+            'allowed_strategies':policy['strategy_notes'],
+            'semantic_requirements':[*policy['requirements'], dict(BEST_SOURCE_REQUIREMENT)],
+            'guidance':contract_guidance(sections),'cautions':policy['cautions'], 'historical_observations':table_row,
             'enforcement_note':'Schema assertions bind shape, strategies and literal output domains. x-gld contains semantic obligations for model/human review, not assertions that software proved them. Historical frequencies are not permissions or verified availability.'}}
     if metadata_overrides:
         contract['x-gld']['guidance_metadata_overrides'] = metadata_overrides
@@ -2200,7 +2474,13 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
         'status':{'enum':['proposed','partial','unresolved']},
         'scope':obj({'row_unit':{'enum':['person','person_period','household','survey']},'applies_if':ref('condition'),
                      'reference_period':{'type':['string','null']}}),
-        'dependencies':{**refs(), 'description':"GLD outputs actually referenced by this proposal's conditions or expressions."},
+        # CHANGED (2026-10-27, check audit): dependencies is optional. The
+        # runtime writes the list from the proposal (proposal_transport.
+        # _derive_dependencies), as the fill prompt says, so a submission that
+        # leaves it out is no longer refused.
+        'dependencies':{**refs(), 'description':("GLD outputs actually referenced by this "
+                                                 "proposal's conditions or expressions. The "
+                                                 "runtime fills this field from the proposal.")},
         'dependency_revisions':{
             'type':'object',
             'propertyNames':TEXT,
@@ -2224,7 +2504,8 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
         'preserve_and_compare':preserve_and_compare,
         'limitations':arr(obj({'affected_refs':refs(),'issue':TEXT,'needed_evidence':TEXT}))
     }
-    output=obj(output_properties)
+    output=obj(output_properties,
+               required=[name for name in output_properties if name!='dependencies'])
     guards={k:copy.deepcopy(contract[k]) for k in ('type','required','properties','allOf')}
     output.update({'$schema':DRAFT,'$id':'urn:gld:output:' + variable + ':' + PROPOSAL_SCHEMA_VERSION,
         'title':'GLD '+variable+' agent output',
@@ -2346,16 +2627,19 @@ def shown_ids(ids):
     return text
 
 
-def _refuse(rule, locations, ids=(), then=''):
-    """Raise a reference error that names the ids and the exact locations.
+def _fault(rule, locations, ids=(), then=''):
+    """One reference fault as a pair of a message that names the ids and
+    its exact locations as JSON pointers.
 
     Each location is a path of schema property names and array indexes.
     ``rule`` and ``then`` are fixed text. The ids pass through shown_ids.
-    """
+
+    CHANGED (2026-10-27, check audit): it was _refuse, which raised the
+    fault at once. validate_proposal now records each fault and raises one
+    error for all of them (ProposalReferenceError.of_faults)."""
     named = shown_ids(ids)
-    raise ProposalReferenceError(
-        rule + (': ' + named if named else '') + ('. ' + then if then else ''),
-        [_json_pointer(location) for location in locations])
+    return (rule + (': ' + named if named else '') + ('. ' + then if then else ''),
+            [_json_pointer(location) for location in locations])
 
 
 _DEPENDENCY_RULE = 'Proposal dependencies must be exactly the referenced GLD outputs'
@@ -2365,6 +2649,210 @@ _DEPENDENCY_RULE = 'Proposal dependencies must be exactly the referenced GLD out
 # it in NOTES.
 ZERO_NOT_QUOTED_FLAG = ('Code 0 of {column} is a documented missing code, but '
                         'no cited document quotes it.')
+# CHANGED (2026-10-27, check audit): the needed_evidence of the limitations
+# that the fill flags write (proposal_transport._record_fill_flags): the
+# route flags and the flag of a proposal that cites no question. They were
+# refusals of the fill. The card shows each such limitation as a flag in
+# NOTES (proposal_review._note_lines). Owner, 2026-10-17: "checks flag,
+# never block".
+FILL_FLAG_EVIDENCE = 'A person checks this flag on the card.'
+
+
+# ---------------------------------------------------------------------------
+# the parts that the person directed (2026-10-27, the card agent marks)
+# ---------------------------------------------------------------------------
+#
+# Added (2026-10-27, the card agent marks). Owner, 2026-10-26: "Override
+# that! I'm already telling you what to do. Don't add a check on what I'm
+# saying. I'm responsible for harmonization, not you." The agent marks each
+# part that the person directed with an evidence item of kind
+# person_instruction, and the part cites that item in its evidence_refs. A
+# part is a mapping row, a route, a question record or the whole
+# construction. A binding has no evidence_refs, so a binding is directed
+# when the question record that it binds is directed. These functions read
+# the proposal only, so the transport, the executor, the checker, the
+# renderer, the export and the card all see the same mark. Code reads no
+# word of a message.
+
+# The fixed stand-in of a text pattern for a directed target of the right
+# JSON type, by the start of the variable name (person_masked).
+_PATTERN_STAND_INS = (('industry_orig', 'x'), ('industrycat_isic', 'A'),
+                      ('occup_isco', '00'))
+
+
+def person_marks(proposal):
+    """One (evidence item, part pointers) pair for each person_instruction
+    item that a part cites, in the order of the evidence. An item that no
+    part cites is left out."""
+    if not isinstance(proposal, dict):
+        return []
+    items = [item for item in proposal.get('evidence') or []
+             if isinstance(item, dict) and item.get('kind') == PERSON_INSTRUCTION
+             and isinstance(item.get('id'), str)]
+    if not items:
+        return []
+    cited = {item['id']: [] for item in items}
+
+    def cite(pointer, node):
+        refs = node.get('evidence_refs') if isinstance(node, dict) else None
+        found = []
+        for ref in refs if isinstance(refs, list) else []:
+            if isinstance(ref, str) and ref in cited:
+                if pointer not in cited[ref]:
+                    cited[ref].append(pointer)
+                found.append(ref)
+        return found
+
+    construction = proposal.get('construction')
+    if isinstance(construction, dict):
+        cite('/construction', construction)
+        for key in ('mapping', 'routes'):
+            rows = construction.get(key)
+            for index, row in enumerate(rows if isinstance(rows, list) else []):
+                cite(f'/construction/{key}/{index}', row)
+    question_refs = {}
+    questions = proposal.get('questions')
+    for index, question in enumerate(questions if isinstance(questions, list) else []):
+        refs = cite(f'/questions/{index}', question)
+        if refs and isinstance(question, dict) and isinstance(question.get('id'), str):
+            question_refs.setdefault(question['id'], []).extend(refs)
+    bindings = proposal.get('bindings')
+    for index, binding in enumerate(bindings if isinstance(bindings, list) else []):
+        qid = binding.get('question_id') if isinstance(binding, dict) else None
+        for ref in question_refs.get(qid, []) if isinstance(qid, str) else []:
+            if f'/bindings/{index}' not in cited[ref]:
+                cited[ref].append(f'/bindings/{index}')
+    return [(item, cited[item['id']]) for item in items if cited[item['id']]]
+
+
+def person_parts(proposal):
+    """The JSON pointers of the parts that the person directed, each once,
+    in the order of person_marks. An empty tuple for a proposal with no
+    mark."""
+    parts = []
+    for _item, pointers in person_marks(proposal):
+        parts += [pointer for pointer in pointers if pointer not in parts]
+    return tuple(parts)
+
+
+def directed(parts, pointer):
+    """True when ``pointer`` is one of the directed ``parts`` or lies under
+    one."""
+    return any(pointer == part or pointer.startswith(part + '/') for part in parts or ())
+
+
+def directed_targets(proposal, parts=None):
+    """(pointer, path) of each target that a directed part sets: a mapping
+    row target, a route assign value and a fixed construction value."""
+    parts = person_parts(proposal) if parts is None else parts
+    construction = proposal.get('construction') if isinstance(proposal, dict) else None
+    if not parts or not isinstance(construction, dict):
+        return []
+    found = []
+    if 'value' in construction and directed(parts, '/construction/value'):
+        found.append(('/construction/value', ('construction', 'value')))
+    rows = construction.get('mapping')
+    for index, row in enumerate(rows if isinstance(rows, list) else []):
+        if isinstance(row, dict) and 'target' in row \
+                and directed(parts, f'/construction/mapping/{index}'):
+            found.append((f'/construction/mapping/{index}/target',
+                          ('construction', 'mapping', index, 'target')))
+    routes = construction.get('routes')
+    for index, route in enumerate(routes if isinstance(routes, list) else []):
+        assign = route.get('assign') if isinstance(route, dict) else None
+        if isinstance(assign, dict) and 'value' in assign \
+                and directed(parts, f'/construction/routes/{index}'):
+            found.append((f'/construction/routes/{index}/assign/value',
+                          ('construction', 'routes', index, 'assign', 'value')))
+    return found
+
+
+def _json_family(value):
+    """The JSON type of a value, with integer and number as one family."""
+    if value is None:
+        return 'null'
+    if isinstance(value, bool):
+        return 'boolean'
+    if isinstance(value, (int, float)):
+        return 'number'
+    if isinstance(value, str):
+        return 'string'
+    return 'other'
+
+
+def value_families(value_schema):
+    """The JSON type families that a value schema accepts, or None when it
+    names no type and no code list (every type)."""
+    kinds = value_schema.get('type') if isinstance(value_schema, dict) else None
+    if isinstance(kinds, str):
+        kinds = [kinds]
+    if isinstance(kinds, list):
+        return {'number' if kind == 'integer' else str(kind) for kind in kinds}
+    codes = value_schema.get('enum') if isinstance(value_schema, dict) else None
+    if isinstance(codes, list) and codes:
+        return {_json_family(code) for code in codes}
+    return None
+
+
+def _stand_in(value, value_schema, variable):
+    """The value that the masked copy holds for one directed target: the
+    value itself when the value schema accepts it, else the first code of
+    the code list, the minimum or the maximum of the range, or a fixed
+    example of the text pattern, of the same JSON type. A value of another
+    JSON type keeps its value, so the schema still refuses it."""
+    from jsonschema import Draft7Validator
+    validator = Draft7Validator(value_schema)
+    if validator.is_valid(value):
+        return value
+    family = _json_family(value)
+    candidates = list(value_schema.get('enum') or [])
+    candidates += [value_schema[key] for key in ('minimum', 'maximum')
+                   if _json_family(value_schema.get(key)) == 'number']
+    candidates += [text for name, text in _PATTERN_STAND_INS
+                   if str(variable).startswith(name)]
+    candidates += ['x', 'A', '00', 0, 1]
+    for candidate in candidates:
+        if _json_family(candidate) == family and validator.is_valid(candidate):
+            return candidate
+    return value
+
+
+def person_masked(proposal, schema):
+    """A copy of the proposal for the schema check, in which each directed
+    target of the right JSON type holds a value that the value schema
+    ($defs.value) accepts (_stand_in). The proposal itself when it has no
+    directed target. A target of another JSON type keeps its value, so the
+    schema check still refuses it: that refusal is the type fault."""
+    targets = directed_targets(proposal)
+    value_schema = ((schema or {}).get('$defs') or {}).get('value') \
+        if isinstance(schema, dict) else None
+    if not targets or not isinstance(value_schema, dict):
+        return proposal
+    masked = copy.deepcopy(proposal)
+    for _pointer, path in targets:
+        node = masked
+        for key in path[:-1]:
+            node = node[key]
+        node[path[-1]] = _stand_in(node[path[-1]], value_schema, proposal.get('variable'))
+    return masked
+
+
+def directed_type_faults(proposal, schema):
+    """The pointers of the directed targets whose JSON type the value schema
+    does not accept. These keep the type refusal."""
+    value_schema = ((schema or {}).get('$defs') or {}).get('value') \
+        if isinstance(schema, dict) else None
+    if not isinstance(value_schema, dict):
+        return []
+    families = value_families(value_schema)
+    faults = []
+    for pointer, path in directed_targets(proposal):
+        node = proposal
+        for key in path:
+            node = node[key]
+        if families is not None and _json_family(node) not in families:
+            faults.append(pointer)
+    return faults
 
 
 def validate_proposal(proposal, available_columns=None, output_schema=None):
@@ -2381,8 +2869,40 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
     A fault in the proposal raises ProposalReferenceError with the ids of the
     items at fault and their exact locations. A plain ValueError remains only
     for a fault of the trusted caller input.
+
+    CHANGED (2026-10-27, check audit): the error holds every reference fault
+    of the proposal, with their count in ``count`` (ProposalReferenceError.
+    of_faults). Before, the first fault raised, so a repair that fixed one
+    fault met the next one and showed no progress. A check that needs an
+    item that an earlier fault left out does not run, and a check that
+    stops on such an item ends the walk with the faults that it found.
     """
     from jsonschema import Draft7Validator
+    faults=[]
+    def _refuse(rule, locations, ids=(), then=''):
+        # The local form of _refuse records the fault, and the walk goes on.
+        faults.append(_fault(rule, locations, ids, then))
+    try:
+        result=_validate_references(proposal, available_columns, output_schema,
+                                    _refuse, Draft7Validator)
+    except (KeyError, IndexError, TypeError, AttributeError, StopIteration):
+        # A later check met an item that an earlier fault left out. The
+        # faults of before are the answer. With no fault, the error is a
+        # fault of the trusted caller input, as before.
+        if not faults:
+            raise
+        result=None
+    if faults:
+        raise ProposalReferenceError.of_faults(faults)
+    return result
+
+
+def _validate_references(proposal, available_columns, output_schema, _refuse,
+                         Draft7Validator):
+    """The checks of validate_proposal. ``_refuse`` records one fault, and
+    the checks go on. Added (2026-10-27, check audit): the body of
+    validate_proposal moved here. Each check that the audit removed has its
+    own CHANGED line below."""
     variable=proposal['variable']
     policies=json.loads((ROOT/'schema-policies.json').read_text())
     if variable not in policies:
@@ -2390,7 +2910,32 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
     schema=(copy.deepcopy(output_schema) if output_schema is not None else
             json.loads((ROOT/'output schema'/('output_'+variable+'.json')).read_text()))
     Draft7Validator.check_schema(schema)
-    Draft7Validator(schema).validate(proposal)
+    # CHANGED (2026-10-27, the card agent marks): the schema checks the
+    # masked copy (person_masked), so a target that the person directed may
+    # lie outside the codes, the range or the pattern. A target of the wrong
+    # JSON type keeps the refusal. Every check below reads the real
+    # proposal, and it skips only the parts that the person directed
+    # (person_parts). Owner, 2026-10-26: "Don't add a check on what I'm
+    # saying."
+    parts=person_parts(proposal)
+    whole=directed(parts,'/construction')
+    Draft7Validator(schema).validate(person_masked(proposal,schema) if parts else proposal)
+    # CHANGED (2026-10-27, the card agent): the output schema allows
+    # KEEP_UNMAPPED for every recode (unmapped_schema). The rule of the
+    # variable still decides here, as the schema decided before, and the
+    # refusal is repairable.
+    # CHANGED (2026-10-27, the card agent marks): a construction that the
+    # person directed may keep a code with no mapping row, or leave it
+    # missing.
+    construction=proposal.get('construction')
+    if (isinstance(construction,dict)
+            and construction.get('strategy')=='recode_or_standardize'
+            and 'unmapped' in construction
+            and construction['unmapped']!=recode_unmapped_rule(variable)
+            and not (whole and construction['unmapped'] in (KEEP_UNMAPPED,'missing_and_flag'))):
+        _refuse('The recode keeps a code with no mapping row',[('construction','unmapped')],(),
+                'Set unmapped to '+recode_unmapped_rule(variable)
+                +': a code with no mapping row stays missing')
     # CHANGED (2026-10-20, no quote rule): the flags of a check that does not
     # refuse, for the card. Each item holds a kind, a column, the locations
     # and a plain text.
@@ -2412,7 +2957,9 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
     evidence=unique(proposal['evidence'],path=('evidence',))
     questions=unique(proposal.get('questions',[]),path=('questions',))
     question_index={item['id']:index for index,item in enumerate(proposal.get('questions',[]))}
-    dependency_list=proposal['dependencies']
+    # CHANGED (2026-10-27, check audit): dependencies is optional in the
+    # output schema. A proposal with no list has no dependency.
+    dependency_list=proposal.get('dependencies',[])
     declared_dependencies=set(dependency_list)
     known_dependencies=set().union(*(set(values) for values in catalog_scopes().values()))
     unknown_dependencies=[index for index,name in enumerate(dependency_list)
@@ -2427,9 +2974,8 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
         detail=[]
         if missing:detail.append('missing revisions: '+shown_ids(missing))
         if extra:detail.append('extra revisions: '+shown_ids(extra))
-        raise ProposalReferenceError(
-            'Dependency revisions must match dependencies exactly ('+'; '.join(detail)+')',
-            ('/dependency_revisions',))
+        _refuse('Dependency revisions must match dependencies exactly ('+'; '.join(detail)+')',
+                [('dependency_revisions',)])
     columns = set()
     if available_columns is not None:
         if isinstance(available_columns, (str, bytes)):
@@ -2456,13 +3002,21 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
         unknown=[sid for sid in binding['source_ids'] if sid not in sources]
         if unknown:
             _refuse('Unknown binding source',[at+('source_ids',),('sources',)],unknown)
+        # The code map needs the printed options of a known question.
+        if qid not in questions:
+            continue
         options={_scalar_identity(o['code']) for o in questions[qid]['options']}
+        # CHANGED (2026-10-27, the card agent marks): the code map of a
+        # binding that the person directed may name a code that the
+        # question does not print. A code that the person names needs no
+        # printed option.
+        named=directed(parts,_json_pointer(at))
         for link_index,link in enumerate(binding['code_map']):
             link_at=at+('code_map',link_index)
             if link['source_id'] not in binding['source_ids']:
                 _refuse('Invalid response-code binding of question',[link_at+('source_id',)],
                         [qid],'The code map names a source outside source_ids')
-            if _scalar_identity(link['question_code']) not in options:
+            if not named and _scalar_identity(link['question_code']) not in options:
                 _refuse('Invalid response-code binding of question',
                         [link_at+('question_code',),('questions',question_index[qid],'options')],
                         [qid],'The code map names a code that the question does not print')
@@ -2497,7 +3051,13 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
                     # answer in in and not_in too, as in eq and ne.
                     if node['operator'] in ('eq','ne','in','not_in'):
                         tested=[code for code in tested if code is not None]
-                    if not all(code in allowed for code in tested):
+                    # CHANGED (2026-10-27, the card agent marks): a condition
+                    # of a directed route or question record, and the scope
+                    # of a directed construction, may test a code that the
+                    # question does not print.
+                    named=(directed(parts,_json_pointer(path))
+                           or (whole and path[:1]==('scope',)))
+                    if not named and not all(code in allowed for code in tested):
                         _refuse('Unknown questionnaire response code in a condition on question',
                                 [path+('value',),
                                  ('questions',question_index[operand['question_id']],'options')],
@@ -2509,8 +3069,14 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
                 if key=='source_id' or key in ('band_source_id','exact_source_id','period_id'):
                     if value not in sources:_refuse('Unknown source',[at,('sources',)],[value])
                 elif key.endswith('source_ids'):
+                    # CHANGED (2026-10-27, check audit): the source_ids of a
+                    # binding have their own fault ("Unknown binding
+                    # source") from the loop of the bindings. Before, that
+                    # loop stopped first; now the walk goes on, and the
+                    # fault would come twice.
                     unknown=[sid for sid in value if sid not in sources]
-                    if unknown:_refuse('Unknown source list',[at,('sources',)],unknown)
+                    if unknown and not (path[:1]==('bindings',) and key=='source_ids'):
+                        _refuse('Unknown source list',[at,('sources',)],unknown)
                 elif key=='question_id' and set(node)=={'question_id'}:
                     location=anchor if anchor is not None else path
                     if value not in questions:
@@ -2541,12 +3107,26 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
     # kind and the two repairs. A declared dependency that nothing uses gets
     # its location in dependencies. Every source of kind derived_source counts
     # as a referenced GLD output.
-    undeclared=sorted(referenced_gld_variables-declared_dependencies)
+    # CHANGED (2026-10-27, check audit): this rule names only the
+    # derived_source ids. A gld_variable input that dependencies does not
+    # list has its own fault ("Undeclared GLD dependency") from the walk
+    # above. Before, the walk stopped at that fault, so this rule never named
+    # it; now the walk goes on, and the fault would come twice.
+    derived_ids={source['id'] for source in source_list
+                 if source['kind']=='derived_source'}
+    undeclared=sorted(derived_ids-declared_dependencies)
     # CHANGED (2026-10-01, B4b simulation fix F1): an approved GLD output
     # that the operation reads (operation_reads) counts as used. Before, a
     # band_midpoint proposal that listed empstat was refused, and on the GEO
     # simulation this used the only repair of wage_no_compen. The operation
     # still reads empstat when the proposal leaves it out.
+    # CHANGED (2026-10-27, check audit): the transport now writes the list
+    # from the proposal before this check (proposal_transport.
+    # _derive_dependencies): it adds each used GLD output and drops each
+    # unused name. So a submission of an agent never meets this rule. The
+    # rule stays as the check of the other callers (the executor, the
+    # checker and the template adapter read saved proposals), because an
+    # undeclared GLD output has no pin of its approved result.
     reads=set(operation_reads(proposal))
     unused=[index for index,name in enumerate(dependency_list)
             if name not in referenced_gld_variables and name not in reads]
@@ -2568,8 +3148,7 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
                 'Remove each from dependencies and dependency_revisions']
             locations += [('dependencies',index) for index in unused]
             locations.append(('dependency_revisions',))
-        raise ProposalReferenceError('. '.join(sentences),
-                                     [_json_pointer(location) for location in locations])
+        _refuse('. '.join(sentences),locations)
     construction=proposal['construction']
     # CHANGED (2026-09-30, household fill): each household key is an
     # assembled column of kind raw_answer. A provided_classification key would
@@ -2596,20 +3175,25 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
             _refuse('A route column must be a raw_answer source',
                     [('construction','routes',route_index,'assign','source_id'),
                      ('sources',)],[column])
-        for substitute_index,substitute in enumerate(route.get('substitutes',[])):
-            at=('construction','routes',route_index,'substitutes',substitute_index)
-            unknown=[qid for qid in substitute['questions'] if qid not in questions]
-            if unknown:
-                _refuse('Substitution names an unknown question',[at,('questions',)],unknown)
-            if substitute['kind']=='provided' and not any(
-                    sources[source_id]['kind']=='provided_classification'
-                    for source_id in substitute['source_ids']):
-                _refuse('A provided substitution needs a provided-classification source',
-                        [at,('sources',)])
+        # CHANGED (2026-10-27, check audit): the two refusals of a substitute
+        # are gone: "Substitution names an unknown question" and "A provided
+        # substitution needs a provided-classification source". A
+        # substitute is a label of the card. It never reaches the executor
+        # or the do-file, and the walk above still refuses a source id that
+        # is not in sources. Owner, 2026-10-26: "Stop being so anal."
         # CHANGED (2026-10-04, routes build, addition D): the data steps of a
         # chain from the data. Each step names two questions with a matched
         # binding, so code can count it, and gives asked_if or no_skip. A
         # route with the chain source data has steps; another route has none.
+        # CHANGED (2026-10-27, check audit): the refusals "A data step names
+        # a question with no matched binding" and "A data step needs
+        # asked_if or no_skip" are gone. A data step changes no value,
+        # because the executor and the template never read it. The card
+        # shows the counts of the step with a flag: "no column of a question
+        # is in the data", or the people who answered anyway above the limit
+        # (proposal_review.chain_step_lines). Owner, 2026-10-17: "checks
+        # flag, never block". The binding rule of a data condition (a route
+        # when) stays, because the do-file must run it.
         steps=route.get('data_steps') or []
         data_chain=route.get('chain_source')=='data'
         if data_chain and not steps:
@@ -2624,16 +3208,9 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
             unknown=[qid for qid in named if qid not in questions]
             if unknown:
                 _refuse('A data step names an unknown question',[at,('questions',)],unknown)
-            unbound=[qid for qid in named if qid not in bindings
-                     or bindings[qid]['status']!='matched']
-            if unbound:
-                _refuse('A data step names a question with no matched binding',
-                        [at,('bindings',)],unbound)
             if step['question']==step['given']:
                 _refuse('A data step needs two different questions',[at+('given',)],
                         [step['given']])
-            if step.get('no_skip') is not True and not step.get('asked_if'):
-                _refuse('A data step needs asked_if or no_skip',[at])
     # CHANGED (2026-10-01, B4b item 17, CHECKER K1): the interval block runs
     # only for an imputation with no operation. band_midpoint has the
     # strategy imputation and no intervals, so the block raised KeyError
@@ -2648,12 +3225,16 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
     # CHANGED (2026-10-08, the arithmetic operation): the rules of a formula
     # that the output schema cannot see (FORMULA_PROBLEMS). Each refusal is
     # repairable and points into the formula.
+    # CHANGED (2026-10-27, check audit): a problem of Stata size gets its
+    # repair text (FORMULA_HINTS).
     if construction and construction.get('operation')=='arithmetic':
         found=formula_problem(construction.get('formula'),sources)
         if found is not None:
             message,location,ids=found
-            extra=[('sources',)] if message==FORMULA_PROBLEMS['raw'] else []
-            _refuse(message,[('construction','formula',*location),*extra],ids)
+            extra=[('sources',)] if message in (FORMULA_PROBLEMS['raw'],
+                                                FORMULA_PROBLEMS['stata_guard']) else []
+            _refuse(message,[('construction','formula',*location),*extra],ids,
+                    FORMULA_HINTS.get(message,''))
     if construction and construction['strategy']=='imputation' \
             and 'operation' not in construction:
         intervals=construction['intervals']
@@ -2696,6 +3277,11 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
         if construction['strategy']=='recode_or_standardize':
             from decimal import Decimal, InvalidOperation
             for index,mapping in enumerate(construction['mapping']):
+                # CHANGED (2026-10-27, the card agent marks): a mapping row
+                # that the person directed may give another age, for example
+                # 96 to 99 to 95.
+                if directed(parts,f'/construction/mapping/{index}'):
+                    continue
                 for code in mapping['source_codes']:
                     try:
                         equal = not isinstance(code,bool) and Decimal(str(code)) == Decimal(str(mapping['target']))
@@ -2722,50 +3308,31 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
                     _refuse('Date roles and expression inputs disagree',
                             [('domain','date_evidence',key),
                              ('construction','expression','arguments',index)],[key])
+    selected=None
     if construction and variable.startswith(('industrycat_isic','occup_isco')):
         domain=proposal['domain']
-        if domain['representation']=='numeric' and not {1,2,3,4}<=set(domain['inspection_request']['digit_levels']):
-            _refuse('Request numeric classification matches at each digit level',
-                    [('domain','inspection_request','digit_levels')])
-        # CHANGED (2026-10-04, build D2b): the operation crosswalk has no
-        # target_classification or crosswalk_reference. Its output schema
-        # binds the table, the reference and the target version.
-        if construction['strategy']=='classification_crosswalk' and construction.get('operation') is None:
-            if construction['target_classification']!=domain['target_revision']:
-                _refuse('Crosswalk target and declared revision disagree',
-                        [('construction','target_classification'),('domain','target_revision')])
-            if domain['crosswalk']['availability']!='available' or construction['crosswalk_reference']!=domain['crosswalk']['reference']:
-                _refuse('Crosswalk construction and evidence reference disagree',
-                        [('construction','crosswalk_reference'),('domain','crosswalk')])
+        # CHANGED (2026-10-27, check audit): the agreement refusals of the
+        # descriptive fields are gone: the digit levels 1 to 4 of the
+        # inspection request, the crosswalk target and reference against the
+        # domain, a candidate for each declared source, a selected candidate
+        # that is supported, the construction source and the declared detail
+        # against the selected candidate, and the crosswalk candidate of a
+        # crosswalk construction. These fields never reach the executor or
+        # the do-file, and the checker counts what they describe
+        # (classification_inventory gives review). The unknown and the
+        # duplicate candidate ids stay, because the rule of the most
+        # detailed candidate below reads the selected candidate. Owner,
+        # 2026-10-26: "Stop being so anal."
         selection=domain['source_selection']
         selection_at=('domain','source_selection')
         candidates=unique(selection['candidates'],path=selection_at+('candidates',))
         candidate_at={candidate_id:selection_at+('candidates',index)
                       for index,candidate_id in enumerate(item['id'] for item in selection['candidates'])}
-        assessed={candidate['source_id'] for candidate in candidates.values()}
-        if set(sources) != assessed:
-            _refuse('Classification source selection must assess every declared source',
-                    [selection_at+('candidates',),('sources',)],sorted(set(sources)^assessed))
         selected=candidates.get(selection['selected_candidate_id'])
         if not selected:
             _refuse('Unknown selected classification candidate',
                     [selection_at+('selected_candidate_id',)],[selection['selected_candidate_id']])
-        selected_at=candidate_at[selected['id']]
-        if selected['role']!='coding_candidate' or selected['assessment']!='supported':
-            _refuse('Selected classification candidate is not supported for coding',
-                    [selected_at,selection_at+('selected_candidate_id',)],[selected['id']])
-        if construction['source_id']!=selected['source_id']:
-            _refuse('Construction source and selected classification candidate disagree',
-                    [('construction','source_id'),selected_at+('source_id',)],[selected['id']])
-        if (domain['representation']!=selected['representation'] or
-                domain['accepted_detail_digits']!=selected['target_detail_digits']):
-            _refuse('Selected classification detail and declared output detail disagree',
-                    [('domain','representation'),('domain','accepted_detail_digits'),selected_at],
-                    [selected['id']])
-        if (construction['strategy']=='classification_crosswalk' and
-                selected['transformation']!='documented_crosswalk'):
-            _refuse('Crosswalk construction must select its crosswalk candidate',
-                    [selection_at+('selected_candidate_id',)],[selected['id']])
+    if construction and variable.startswith(('industrycat_isic','occup_isco')) and selected:
         def detail_rank(candidate):
             if candidate['role']!='coding_candidate' or candidate['assessment']!='supported':
                 return -1
@@ -2773,7 +3340,9 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
                 return candidate['target_detail_digits']
             return 1
         best=max(detail_rank(candidate) for candidate in candidates.values())
-        if detail_rank(selected) != best:
+        # CHANGED (2026-10-27, the card agent marks): the person may direct a
+        # less detailed classification, for example 2 digits.
+        if detail_rank(selected) != best and not whole:
             better=[candidate_id for candidate_id,candidate in candidates.items()
                     if detail_rank(candidate)==best]
             _refuse('A more detailed supported classification candidate is available',
@@ -2785,6 +3354,13 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
                    for index,item in enumerate(selection['higher_detail_reviews'])}
         required_levels=(set(range(selected['target_detail_digits']+1,5))
                          if selected['representation']=='numeric' else {2,3,4})
+        # CHANGED (2026-10-27, the card agent marks): the reviews of the more
+        # detailed levels hold the same rule as the refusal above (the most
+        # detailed supported candidate), so a construction that the person
+        # directed skips them too.
+        if whole:
+            reviews={}
+            required_levels=set()
         if set(reviews)!=required_levels:
             _refuse('Classification fallback lacks the required higher-detail reviews',
                     [reviews_at])
@@ -2804,6 +3380,7 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
             if not reviewed or not reviewed<=set(at_level):
                 _refuse('Higher-detail review names an unknown candidate',
                         [review_at[level]+('candidate_ids',)],sorted(reviewed-set(at_level)))
+                continue
             expected=('invalid_after_supported_formats' if
                       review['status']=='invalid_after_supported_formats' else
                       'contradicted_by_documentation')
@@ -2816,86 +3393,58 @@ def validate_proposal(proposal, available_columns=None, output_schema=None):
                         wrong)
     if construction and variable.startswith('industry_orig'):
         domain=proposal['domain']
-        selected_id=domain['selected_source_id']
-        if construction['source_id']!=selected_id:
-            _refuse('Construction source and selected original-industry source disagree',
-                    [('construction','source_id'),('domain','selected_source_id')],
-                    [construction['source_id'],selected_id])
-        if selected_id not in sources:
-            _refuse('Unknown selected original-industry source',
-                    [('domain','selected_source_id'),('sources',)],[selected_id])
-        selected_source=sources[selected_id]
-        selected_index=next(index for index,source in enumerate(source_list)
-                            if source['id']==selected_id)
-        def represents_zero(value):
-            if value is None or isinstance(value,bool):
-                return False
-            from decimal import Decimal, InvalidOperation
-            try:
-                return Decimal(str(value).strip()) == 0
-            except InvalidOperation:
-                return False
-        missing_zero=any(represents_zero(code) for code in selected_source['missing_codes'])
+        # CHANGED (2026-10-27, check audit): the agreement refusals of the
+        # zero treatment are gone: the construction source against the
+        # selected source, an unknown selected source, the treatment against
+        # the missing codes of the source, and the treatment against the
+        # zero rows of the mapping. These fields never reach the executor or
+        # the do-file. The checker counts the zero codes that the result
+        # loses (original_industry_zero gives review with the count). Owner,
+        # 2026-10-26: "Stop being so anal."
+        column=construction.get('source_id') or domain['selected_source_id']
         treatment=domain['zero_handling']['treatment']
-        if missing_zero != (treatment=='documented_missing_code'):
-            _refuse('Zero missing-code treatment and selected source disagree',
-                    [('domain','zero_handling','treatment'),
-                     ('sources',selected_index,'missing_codes')],[selected_id])
         # CHANGED (2026-10-20, no quote rule): a documented missing zero
         # with no quoted document is accepted with a flag, in place of the
         # refusal 'Documented missing zero needs a quoted authoritative
         # source'. The card shows the flag (proposal_transport). Owner,
         # 2026-10-17: "Please stop having so strict checks. Remove the
-        # checks." Owner decision of 2026-10-20: "Yes, don't refuse." The
-        # refusal above, that the treatment and the missing codes agree,
-        # stays.
+        # checks." Owner decision of 2026-10-20: "Yes, don't refuse."
+        # CHANGED (2026-10-27, check audit): the flag names the column of the
+        # construction, because the selected source need not agree with it
+        # now.
         if treatment=='documented_missing_code':
-            cited=[evidence[ref] for ref in domain['zero_handling']['evidence_refs']]
+            cited=[evidence[ref] for ref in domain['zero_handling']['evidence_refs']
+                   if ref in evidence]
             if not any(item['kind'] in {'questionnaire','codebook','survey_document','metadata'}
                        and isinstance(item['quote'],str) and item['quote'].strip()
                        for item in cited):
-                flags.append({'kind':'zero_not_quoted','column':selected_id,
+                flags.append({'kind':'zero_not_quoted','column':column,
                               'locations':[_json_pointer(('domain','zero_handling',
                                                           'evidence_refs'))],
-                              'text':ZERO_NOT_QUOTED_FLAG.format(column=selected_id)})
-        if construction['strategy']=='recode_or_standardize':
-            zero_mappings=[index for index,mapping in enumerate(construction['mapping'])
-                           if any(represents_zero(code) for code in mapping['source_codes'])]
-            if treatment=='preserve_as_observed_code':
-                wrong=[index for index in zero_mappings
-                       if not represents_zero(construction['mapping'][index]['target'])]
-                if wrong:
-                    _refuse('Observed zero must be mapped to a preserved zero code',
-                            [('construction','mapping',index,'target') for index in wrong])
-            elif treatment=='not_observed' and zero_mappings:
-                _refuse('Zero mapping contradicts not-observed declaration',
-                        [('construction','mapping',index,'source_codes') for index in zero_mappings]
-                        + [('domain','zero_handling','treatment')])
+                              'text':ZERO_NOT_QUOTED_FLAG.format(column=column)})
     comparison=proposal['preserve_and_compare']
     # CHANGED (2026-09-29, check cleanup): every source of kind
     # provided_classification counts as provided, also when the proposal does
     # not repeat it in provided_source_ids.
     provided_ids=set(comparison['provided_source_ids'])|{
         sid for sid,s in sources.items() if s['kind']=='provided_classification'}
-    aligned_codes={}
-    for index,alignment in enumerate(comparison.get('code_alignment',[])):
-        at=('preserve_and_compare','code_alignment',index)
-        source_id=alignment['source_id']
-        if source_id not in provided_ids:
-            _refuse('Code alignment names a source outside the provided-source list',
-                    [at+('source_id',)],[source_id])
-        seen=aligned_codes.setdefault(source_id,set())
-        for code in alignment['source_codes']:
-            identity=_scalar_identity(code)
-            if identity in seen:
-                _refuse('Code alignment gives one stored code twice for one source',
-                        [at+('source_codes',)],[source_id])
-            seen.add(identity)
+    # CHANGED (2026-10-27, check audit): the two refusals of the code
+    # alignment are gone: a source outside the provided sources, and one
+    # stored code twice for one source. The alignment feeds only the count
+    # of the comparison with a provided variable (checker_layer.
+    # comparison_maps), which reads the provided sources only. It never
+    # reaches the executor or the do-file. Owner, 2026-10-26: "Stop being so
+    # anal."
     preserved_at=('preserve_and_compare','preserved_names')
     preserved_list=comparison['preserved_names']
     preserved=unique(preserved_list,'source_id',preserved_at)
+    # CHANGED (2026-10-27, the card agent marks): a directed construction
+    # keeps the assembled column with the GLD name under its alias
+    # (proposal_transport adds <name>_src), and that column need not be a
+    # provided source.
     outside=[index for index,item in enumerate(preserved_list)
-             if item['source_id'] not in provided_ids]
+             if item['source_id'] not in provided_ids
+             and not (whole and item['source_id']==variable)]
     if outside:
         _refuse('Alias is outside provided-source list',
                 [preserved_at+(index,'source_id') for index in outside],

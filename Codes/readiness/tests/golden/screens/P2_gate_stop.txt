@@ -2,19 +2,26 @@ GLD PREP - THA_2004_LFS - <date> <time>
   Type back at any question to return to the previous one.
 
 READINESS   REVIEW
-            data            OK
+            data            REVIEW
+                            1 duplicate file group(s) in the data folders
             documents       REVIEW
             recheck         Courtesy check: a recorded state was not clean, so prep ran the checks
-                            again: data-check still OK; the doc check stays REVIEW.
+                            again: data-check OK -> REVIEW; the doc check stays REVIEW.
                             The doc check could not run again: no Doc folder was found. Prep
                             decides on the old doc check record.
 ==================================================================
 NOT READY for harmonization-prep
   Nothing ran.
 
-  1  documents   Settle each open document: file it, fix it, or waive a file directly in Doc that
-                 needs a person.
-  2  documents   Run the doc check again: run_doc_check in the readiness chat, or run
+  1  data        Move the extra copy in each duplicate group to the Archive of its own folder,
+                 Data/Original/Archive or Data/Stata/Archive.
+  2  data        A waiver on a data file in Data/Original or Data/Stata moves the file to the
+                 Archive of its own folder, which no check reads, and the verdict names the file
+                 with your reason.
+  3  data        Rerun data-check (rerun_check in the chat).
+  4  documents   Settle each open document: file it, fix it, or waive a document that needs a
+                 person.
+  5  documents   Run the doc check again: run_doc_check in the readiness chat, or run
                  harmonization-readiness on the survey.
 
   next     harmonization-readiness "THA_2004_LFS"

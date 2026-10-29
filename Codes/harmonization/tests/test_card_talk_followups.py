@@ -80,9 +80,15 @@ GLD years and published figures when it judges them useful. Esc stops this
 message." The other lines and the text-table files did not change. The
 tests of the look-up words now assert that every message offers the
 document tools; each changed test says what it asserted before.
+
+CHANGED (2026-10-28, card bullets): in talk-screen-styled.txt only lines 7
+to 9 changed. The bullet of each list item is "\x1b[36m • " (the cyan of
+the card bullets) in place of "\x1b[1;33m • " (bold yellow). The words and
+every other line, and the other three golden files, did not change.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -193,13 +199,10 @@ class FakeSession:
     control C to stop one message can we use escape?"."""
 
     accepted = stalled = limit_reached = chain_lost = False
-    # CHANGED (2026-10-07, small [s] context): the mode of the session and
-    # its change request, which talk() reads after each reply. The two
-    # messages of the screen are questions, so the mode is question mode,
-    # and the fake asks for no change. The screen does not change. Owner,
-    # 2026-10-06: "yes, we need to fix that [s] code".
-    mode = card_conversation.QUESTION_MODE
-    change_requested = None
+    # CHANGED (2026-10-27, the card agent): the fake has no mode and no
+    # change request, because the talk has one session with no modes. It
+    # had mode = QUESTION_MODE and change_requested = None (2026-10-07). The
+    # screen does not change. Owner, 2026-10-26: "Yes please".
 
     def __init__(self):
         self.messages: list[str] = []
@@ -279,9 +282,39 @@ class TheGoldenScreensTests(unittest.TestCase):
         golden = (GOLDEN / "talk-screen-styled.txt").read_text(encoding="utf-8")
         with newer_rich():
             text = talk_screen("styled")
-        self.assertIn("\x1b[1;33m • \x1b[0m1 Alpha", text)
+        # CHANGED (2026-10-28, card bullets): the bullet is the cyan of the
+        # card screen. It was "\x1b[1;33m • " (bold yellow). A newer rich
+        # still gives the same golden, because the theme sets the bullet.
+        self.assertIn("\x1b[36m • \x1b[0m1 Alpha", text)
+        self.assertNotIn("\x1b[1;33m", text)
         self.assertEqual(golden, text,
                          "talk-screen-styled.txt differs with a newer rich")
+
+    def test_the_list_marks_of_the_reply_box_are_the_card_blue(self):
+        """Added (2026-10-28, card bullets). The bullet and the number of a
+        list item in the reply box are cyan, as the bullets of the card
+        screen, and the words are the words of the chat style. The chats
+        keep their own style (ui.reply_theme): the other direction."""
+        try:
+            from rich.console import Console  # noqa: PLC0415
+        except ImportError:
+            self.skipTest("rich is needed")
+        import io  # noqa: PLC0415
+        import ui  # noqa: PLC0415 - Codes/readiness
+
+        reply = "Two lists:\n\n- Alpha\n- Beta\n\n1. Gamma\n2. Delta"
+        card = "\n".join(card_conversation.panel_lines(reply, 60))
+        self.assertIn("\x1b[36m • \x1b[0mAlpha", card)
+        self.assertIn("\x1b[36m 1 \x1b[0mGamma", card)
+        self.assertNotIn("\x1b[1;33m", card)
+        buffer = io.StringIO()
+        Console(file=buffer, width=60, force_terminal=True,
+                color_system="standard", highlight=False, emoji=False,
+                legacy_windows=False, theme=ui.reply_theme()).print(
+                    ui.reply_panel(reply))
+        chat = buffer.getvalue().rstrip("\n")
+        self.assertIn("\x1b[1;33m • \x1b[0mAlpha", chat)
+        self.assertEqual(ESCAPE.sub("", chat), ESCAPE.sub("", card))
 
 
 # ---------------------------------------------------------------------------
@@ -723,25 +756,28 @@ class TheDirectInstructionTests(GeoTalkCase):
         # request_change (test_section_run.Script). The change session then
         # gives the proposal in one request. Every message offers the
         # document tools, so the test asserts that the agent called none.
+        # CHANGED (2026-10-27, the card agent): one session gives the
+        # proposal in one request. The test asserted two sessions, the first
+        # in question mode. Owner, 2026-10-26: "Yes please" (one session).
         script = CutScript()
         code, lines, text = self.run_geo(script, "yes", "s", SET, "a", "a")
         self.assertEqual(0, code, text)
-        question, talk = self.talks(script)
-        self.assertEqual("question", question["opening"]["mode"])
+        (talk,) = self.talks(script)
+        self.assertNotIn("mode", talk["opening"])
         self.assertEqual(1, talk["requests"])
         self.assertEqual(1, len(talk["offered"]))
         for name in DOCUMENTS:
             self.assertIn(name, talk["offered"][0])
         self.assertEqual(["accepted"], [reply.get("status") for reply in talk["replies"]])
         self.assertIn("submit_variable_proposal", talk["offered"][0])
-        self.assertIn("Revised subnatid1 proposal received", text)
+        self.assertIn(card_conversation.REVISED, text)
         self.assertIn(card_conversation.TALK_HELP, lines)
         # The NOTES of the new card names the message; the first card has
         # no such line.
         first, revised = self.attempts("subnatid1")
         self.assertEqual(1, text.count(review.SET_BY_YOU))
         self.assertIn(review.SET_BY_YOU + SET, text)
-        self.assertLess(text.index("Revised subnatid1 proposal received"),
+        self.assertLess(text.index(card_conversation.REVISED),
                         text.index(review.SET_BY_YOU))
         task = json.loads((revised / "task.json").read_text())
         self.assertEqual(SET, task["human_review_feedback"])
@@ -840,14 +876,19 @@ class TheDirectInstructionTests(GeoTalkCase):
 
         proposal = age_exact()
         self.assertEqual([], proposal["questions"])
-        with self.assertRaises(proposal_transport.ProposalRepairRequired) as caught:
-            session("age", ["raw_value"], proposal, False).submit(
-                {"variable": "age", "proposal": proposal})
-        self.assertIn("/questions", caught.exception.locations)
+        # CHANGED (2026-10-27, check audit): with no person, the rule gave a
+        # refusal at /questions. It gives a flag now (item PC-11, owner:
+        # "checks flag, never block"): the proposal is accepted with one
+        # flag limitation. With the person, it gets no flag.
+        accepted, _validation = session("age", ["raw_value"], proposal, False).submit(
+            {"variable": "age", "proposal": proposal})
+        self.assertEqual([proposal_transport.NO_QUESTION_FLAG],
+                         [item["issue"] for item in accepted["limitations"]])
         accepted, validation = session("age", ["raw_value"], proposal, True).submit(
             {"variable": "age", "proposal": proposal})
         self.assertTrue(validation["schema_valid"])
         self.assertEqual([], accepted["questions"])
+        self.assertEqual([], accepted["limitations"])
         # The binding rule of a cited question does not change.
         routing = json.loads((HERE / "schema_fixtures" / "lstatus-routing.json")
                              .read_text(encoding="utf-8"))
@@ -859,16 +900,23 @@ class TheDirectInstructionTests(GeoTalkCase):
         self.assertIn("/bindings", caught.exception.locations)
         # The conversation slots take the message as the basis; a new draft
         # (a fill) does not.
+        # CHANGED (2026-10-27, the card agent): the slots take the basis
+        # with the typed message (CardConversation._set_message), so the
+        # spy reads it after ask(). It read it after __init__. The resolve
+        # turn of an unresolved card has no typed message, so its slots
+        # have no basis (test_card_agent.py). The assertion is the same.
         script = CutScript()
         seen = {}
-        real = card_conversation.CardConversation.__init__
+        real = card_conversation.CardConversation.ask
 
         def spy(conversation, *args, **kwargs):
-            real(conversation, *args, **kwargs)
-            seen["basis"] = [slot.draft.person_basis
-                             for slot in conversation.slots.values()]
+            try:
+                return real(conversation, *args, **kwargs)
+            finally:
+                seen["basis"] = [slot.draft.person_basis
+                                 for slot in conversation.slots.values()]
 
-        with mock.patch.object(card_conversation.CardConversation, "__init__",
+        with mock.patch.object(card_conversation.CardConversation, "ask",
                                spy):
             self.run_geo(script, "yes", "s", SET, "a", "a")
         self.assertEqual([True], seen["basis"])
@@ -889,8 +937,12 @@ class TheDirectInstructionTests(GeoTalkCase):
         # prompts now say that the tools are there in every message and that
         # the agent reads only when the answer needs a document. The direct
         # instruction keeps "with no search and no read".
-        for path in (card_conversation.TALK_PROMPT,
-                     card_conversation.QUESTION_PROMPT):
+        # CHANGED (2026-10-27, the card agent): card-question.md is gone, so
+        # the loop reads the one prompt of the talk. It read QUESTION_PROMPT
+        # too. Owner, 2026-10-26: "Yes please" (one session).
+        self.assertFalse((card_conversation.HERE / "prompts"
+                          / "card-question.md").exists())
+        for path in (card_conversation.TALK_PROMPT,):
             text = " ".join(path.read_text(encoding="utf-8").split())
             with self.subTest(prompt=path.name):
                 self.assertIn("The search and read tools are there in every "
@@ -913,9 +965,12 @@ def change_mode():
     context). The cut tests with a submission keep one session for their
     messages, as before the two modes; test_card_modes.py tests the mode
     rule. CHANGED (2026-10-08, no word triggers): message_mode is gone, so
-    the helper sets START_MODE, the mode of the first session of a talk."""
-    return mock.patch.object(card_conversation, "START_MODE",
-                             card_conversation.CHANGE_MODE)
+    the helper sets START_MODE, the mode of the first session of a talk.
+
+    CHANGED (2026-10-27, the card agent): the talk has one session with no
+    modes, so the helper patches nothing. The tests that use it keep their
+    assertions. Owner, 2026-10-26: "Yes please"."""
+    return contextlib.nullcontext()
 
 
 class TheStopOneMessageTests(GeoTalkCase):
@@ -956,8 +1011,10 @@ class TheStopOneMessageTests(GeoTalkCase):
         talk = self.talks(script)[0]
         self.assertEqual([[f"{BLOCK} on this one."], [QUESTION]], talk["chains"])
         # Added (2026-10-07, small [s] context): the two messages are
-        # questions, so the cut happens in question mode.
-        self.assertEqual("question", talk["openings"][0]["mode"])
+        # questions, so the cut happens in question mode. CHANGED
+        # (2026-10-27, the card agent): the talk has no mode, so the opening
+        # has no "mode". It asserted the mode "question".
+        self.assertNotIn("mode", talk["openings"][0])
         self.assertEqual(TALK, talk["openings"][-1]["message_type"])
         self.assertEqual(QUESTION, talk["openings"][-1]["person_message"])
         # The cut request has a value-free log row, and the next message
@@ -1010,32 +1067,36 @@ class TheStopOneMessageTests(GeoTalkCase):
         # The submission came back: the next message submitted again, and
         # the runtime accepted it.
         self.assertEqual("accepted", talk["replies"][-1]["status"])
-        self.assertIn("Revised subnatid1 proposal received", text)
+        self.assertIn(card_conversation.REVISED, text)
         self.assertEqual([[QUESTION], [QUESTION, f"{BLOCK} and submit."],
                           [QUESTION, SET]], talk["chains"])
+        # Added (2026-10-27, the card agent): the cut message gave back its
+        # number, so SET is message 2.
+        self.assertEqual(2, talk["openings"][-1]["number"])
 
-    def test_without_the_restore_the_submission_stays_used(self):
-        # The other direction of the test above: with no restore of the
-        # slot, the next submission is refused. This proves that the test
-        # above sees the restore.
+    def test_without_the_restore_the_number_of_the_cut_message_stays_used(self):
+        # The other direction of the test above: with no restore, the
+        # number of the cut message stays used, so SET is message 3. This
+        # proves that the test above sees the restore.
+        # CHANGED (2026-10-27, the card agent): this test was
+        # test_without_the_restore_the_submission_stays_used. It asserted
+        # that the next submission was refused. The talk has no budget of
+        # one submission now (each message starts the slot again), so the
+        # submission is accepted with no restore too, and the test proves
+        # the restore with the message number. Owner, 2026-10-26: "Yes
+        # please" (one session).
         script = self.new_script()
         script.talk_with = submit_on_set
         script.cut_calls = invalid_submission
-        # CHANGED (2026-10-07, small [s] context): every message opens
-        # change mode (change_mode), so the messages share one session, as
-        # before. Without it, the first message opens question mode and the
-        # change opens a second session. This is an input change only; no
-        # assertion changed. Owner, 2026-10-06: "yes, we need to fix that
-        # [s] code".
         with mock.patch.object(card_conversation.CardConversation, "_restore",
                                lambda self, saved: None), change_mode():
             code, lines, text = self.run_geo(
                 script, "yes", "s", QUESTION, f"{BLOCK} and submit.",
-                release(script), SET, "", "a", "a", keys=script.keys)
+                release(script), SET, "a", "a", keys=script.keys)
         self.assertEqual(0, code, text)
         talk = self.talks(script)[0]
-        self.assertEqual("refused", talk["replies"][-1]["status"])
-        self.assertNotIn("Revised subnatid1 proposal received", text)
+        self.assertEqual(3, talk["openings"][-1]["number"])
+        self.assertEqual("accepted", talk["replies"][-1]["status"])
 
     def test_a_late_reply_changes_nothing_after_the_cut(self):
         # The late reply submits the proposal, changes the chain and makes
@@ -1061,7 +1122,7 @@ class TheStopOneMessageTests(GeoTalkCase):
         # The slots are as they were: the next message submits, and the
         # runtime accepts it. The late submission saved no attempt.
         self.assertEqual("accepted", talk["replies"][-1]["status"])
-        self.assertIn("Revised subnatid1 proposal received", text)
+        self.assertIn(card_conversation.REVISED, text)
         self.assertEqual(2, len(self.attempts("subnatid1")))
         # The chain: the next turn has the new message only.
         self.assertEqual([[f"{BLOCK} and stop."], [SET]], talk["chains"])
@@ -1522,7 +1583,7 @@ class TheStopOneMessageTests(GeoTalkCase):
                 keys=script.keys)
         self.assertEqual(0, code, text)
         self.assertEqual("accepted", self.talks(script)[0]["late"]["status"])
-        self.assertIn("Revised subnatid1 proposal received", text)
+        self.assertIn(card_conversation.REVISED, text)
         self.assertEqual(2, len(self.attempts("subnatid1")))
         self.assertEqual(["completed"],
                          [row["status"] for row in self.log_rows()])

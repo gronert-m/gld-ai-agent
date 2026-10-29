@@ -238,7 +238,12 @@ class AgentWork:
     POSIX form. ``approved``, ``skipped`` and ``unresolved`` count the
     decisions of its variables, as the summary line counts them
     (proposal_review.outcome). ``fills`` and ``talks`` count sessions (one fill batch or
-    one card conversation each); ``lstatus`` counts lstatus attempts."""
+    one card conversation each); ``lstatus`` counts lstatus attempts.
+
+    CHANGED (2026-10-28, set to missing): ``missing`` counts the cards that
+    the person set to missing ([m]), and the row says "N set to missing"
+    after the approved cards, as the summary line does. The row of an agent
+    with no such card does not change."""
 
     code: str
     entries: tuple[str, ...] = ()
@@ -249,6 +254,7 @@ class AgentWork:
     fills: int = 0
     lstatus: int = 0
     talks: int = 0
+    missing: int = 0
 
     @property
     def saved(self) -> bool:
@@ -257,6 +263,8 @@ class AgentWork:
     def row(self) -> str:
         """"SUR   14 approved cards, 2 saved finds, 3 saved fills"."""
         parts = [progress.count(self.approved, "approved card")]
+        if self.missing:
+            parts.append(f"{self.missing:,} set to missing")
         if self.skipped:
             parts.append(f"{self.skipped:,} skipped")
         if self.unresolved:
@@ -453,12 +461,15 @@ def _agent_entries(work: Path, code: str) -> list[str]:
 def agent_work(work: Path, code: str) -> AgentWork:
     """What one agent has saved: its entries and its counts."""
     agent = _agent(code)
-    approved = skipped = unresolved = fills = lstatus = talks = 0
+    approved = skipped = unresolved = fills = lstatus = talks = missing = 0
     batches: set[str] = set()
     conversations: set[str] = set()
     for variable in agent.variables:
         kind = _outcome(work, variable)
         approved += kind == "approved"
+        # CHANGED (2026-10-28, set to missing): a card set to missing counts
+        # too. It counted nowhere, so a decided card looked like no card.
+        missing += kind == "missing"
         skipped += kind == "skipped"
         unresolved += kind == "unresolved"
         for attempt_id, task in _attempts(work, variable):
@@ -477,7 +488,8 @@ def agent_work(work: Path, code: str) -> AgentWork:
         finds += _json_files(work / VARIABLES_FOLDER / resume_scan.EXTRACT_VARIABLE
                              / resume_scan.EXTRACT_FOLDER)
     return AgentWork(agent.code, tuple(_agent_entries(work, agent.code)),
-                     approved, skipped, unresolved, finds, fills, lstatus, talks)
+                     approved, skipped, unresolved, finds, fills, lstatus, talks,
+                     missing)
 
 
 def dependents(work: Path, code: str) -> tuple[tuple[str, str], ...]:
@@ -520,6 +532,10 @@ def scan(survey: Path | str, *, section: str | None = None) -> SetAside:
     work = work_folder(survey)
     codes = [section.upper()] if section else list(schema_catalog.AGENT_CODES)
     agents = tuple(agent_work(work, code) for code in codes)
+    # CHANGED (2026-10-28, second look): the maximum holds the user lens and
+    # the second look after each fill (session_limits.max_requests), so the
+    # whole run shows 418 and --section EDU shows 42. Owner, 2026-10-28:
+    # "Yes, good Lets try to do everything".
     if section:
         entries = agents[0].entries
         found = dependents(work, codes[0]) if entries else ()
@@ -775,6 +791,37 @@ def move(plan: SetAside, *, now: Callable[[], datetime] = datetime.now,
     return folder
 
 
+def set_aside_file(work: Path, path: Path, *,
+                   now: Callable[[], datetime] = datetime.now) -> Path:
+    """Move one saved file of the run into a new archive folder, at its own
+    place below that folder, and return the archive folder.
+
+    Added (2026-10-27, check audit) for a saved find or extract that does
+    not pass the check of this run. Before, the run stopped and said to
+    delete the file. Nothing is deleted, and a link at the archive place is
+    refused, as in move(). The file must be below ``work``. An empty archive
+    folder that a failed move made goes again. Owner, 2026-10-26: "Stop
+    being so anal"."""
+    work = Path(work)
+    source = Path(path)
+    try:
+        relative = source.resolve().relative_to(work.resolve())
+    except (OSError, ValueError):
+        raise FreshRunError("The file is not below Work/harmonization.") from None
+    if source.is_symlink() or not source.is_file():
+        raise FreshRunError("The saved file is not a regular file.")
+    folder = _stamp_folder(work, now)
+    target = folder / relative
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        file_retry.rename(source, target)
+    except OSError as error:
+        _prune(target.parent, folder)
+        _prune(folder, work / ARCHIVE_FOLDER)
+        raise FreshRunError(str(error) or type(error).__name__) from None
+    return folder
+
+
 def _have(names: list[str]) -> dict[str, str]:
     return {"names": _names(names), "has": "has" if len(names) == 1 else "have",
             "them": "it" if len(names) == 1 else "them"}
@@ -884,6 +931,7 @@ __all__ = [
     "is_answer",
     "move",
     "preview",
+    "set_aside_file",
     "scan",
     "show",
     "work_folder",

@@ -66,7 +66,9 @@ ESCAPE = "ESCAPE"
 # the opening text again (retry_text, the _rehydrate of the session).
 RETRY = "RETRY"
 CTRL_C = talk_tests.CTRL_C
-CARD_KEYS = "[s] spawn agent (billable)   [k] skip"
+# CHANGED (2026-10-26, set to missing): [m] follows [k]. Owner, 2026-10-26:
+# "a s k c and m for missing".
+CARD_KEYS = "[s] spawn agent (billable)   [k] skip   [m] set to missing"
 NOTE = "Use the region labels of the dataset."
 
 
@@ -1024,8 +1026,11 @@ class TheGeoRunTests(StopRunCase):
         card = card_of(lines, "subnatid1")
         body = "\n".join(card)
         self.assertEqual("stopped by you during the fill", logic(card))
-        self.assertIn("needed: " + section_run._NEEDED["person_stopped"], body)
-        self.assertIn("limit: " + section_run.PERSON_STOP_ISSUE, body)
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("* needed  " + section_run._NEEDED["person_stopped"], body)
+        self.assertIn("* limit   " + section_run.PERSON_STOP_ISSUE, body)
         self.assertIn("flag  " + review.UNRESOLVED_FLAG, card)
         self.assertIn(CARD_KEYS, card)
         self.assertNotIn("[a]", body)

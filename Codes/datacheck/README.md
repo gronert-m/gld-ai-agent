@@ -262,7 +262,10 @@ expected otherwise. The log never stops the check from doing real work.
 ## What it produces
 
 Everything lands in `<_A_GLD>/Work/ai_run/metadata/`, or in the folder given
-with `--metadata-dir`. Nothing is written into the raw `_M` folder.
+with `--metadata-dir`. Nothing is written into the raw `_M` folder. With
+`--metadata-dir`, a survey with no `*_A_GLD` folder is checked too, because
+the check reads only the `_M` folder (2026-10-27). Without it, such a
+survey stops with one line that asks for `--metadata-dir`.
 
 | File | Holds |
 |---|---|

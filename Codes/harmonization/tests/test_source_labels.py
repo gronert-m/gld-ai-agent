@@ -459,19 +459,17 @@ class PersonLabelOverrideTests(unittest.TestCase):
         with self.assertRaises(proposal_transport.ProposalRepairRequired):
             self.submit(proposal)
 
-    def test_clearing_the_only_partial_limitation_allows_a_status_repair(self):
+    # CHANGED (2026-10-27, check audit): code sets the status to proposed.
+    # The test test_clearing_the_only_partial_limitation_allows_a_status_repair
+    # asserted the refusal "now verified" at /status and /limitations and a
+    # repair of the status by the agent. Now the submission is accepted at
+    # once. Owner, 2026-10-26: "Stop being so anal."
+    def test_clearing_the_only_partial_limitation_sets_the_status_proposed(self):
         accepted, _ = self.submit(self.proposal(), person=True)
         verified = with_source(accepted)
         verified["status"] = "partial"
         session = self.session(verified, person=True)
-        with self.assertRaises(proposal_transport.ProposalRepairRequired) as error:
-            session.submit({"variable": "marital", "proposal": verified})
-        self.assertEqual(("/status", "/limitations"), error.exception.locations)
-        self.assertIn("now verified", str(error.exception))
-        revised, validation = session.repair({
-            "variable": "marital", "base_revision": error.exception.base_revision,
-            "patch": [{"op": "replace", "path": "/status", "value": "proposed"}],
-        })
+        revised, validation = session.submit({"variable": "marital", "proposal": verified})
         self.assertEqual("proposed", revised["status"])
         self.assertEqual([], revised["limitations"])
         self.assertNotIn("source_label_override", validation)

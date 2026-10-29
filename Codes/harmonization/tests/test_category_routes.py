@@ -321,17 +321,22 @@ class RouteCardTests(RouteCase):
         self.assertIn("Education (EDU) 2/5 - educat7", lines)
         text = "\n".join(lines)
         self.assertIn("UNIVERSE   column age >= 6", text)
-        self.assertRegex(text, r"LOGIC         questionnaire\s+conclusion")
-        self.assertRegex(text, r"1  E1 = No\s+no education \(1\)")
-        self.assertRegex(text, r"2  E1 = Yes -> E2 = No -> E3 = Primary\s+"
-                               r"primary incomplete \(2\)")
-        self.assertRegex(text, r"7  E1 = Yes -> E3 = Post-secondary\s+"
-                               r"higher, not university \(6\)")
-        self.assertRegex(text, r"otherwise\s+no education level")
-        self.assertRegex(text, r"   data\s+GLD map")
-        self.assertRegex(text, r"1  e1 == 2\s+educat7 == 1")
-        self.assertRegex(text, r"2  e1 == 1 & e2 == 2 & e3 == 1\s+educat7 == 2")
-        self.assertRegex(text, r"otherwise\s+educat7 == \.")
+        # CHANGED (2026-10-26, screen layout): the LOGIC layout of the
+        # approved mockup. The result (or the GLD value) comes first on the
+        # line of the route number, the condition is a bullet under it, and
+        # "then" takes the place of the arrow. The tables with the columns
+        # "conclusion" and "GLD map" are gone. The words do not change.
+        self.assertRegex(text, r"LOGIC      questionnaire\n")
+        self.assertRegex(text, r"1   no education \(1\)\n +\* E1 = No\n")
+        self.assertRegex(text, r"2   primary incomplete \(2\)\n +\* E1 = Yes, then E2 = No, "
+                               r"then E3 = Primary\n")
+        self.assertRegex(text, r"7   higher, not university \(6\)\n +\* E1 = Yes, then "
+                               r"E3 = Post-secondary\n")
+        self.assertRegex(text, r"otherwise   no education level")
+        self.assertRegex(text, r"\n {11}data\n")
+        self.assertRegex(text, r"1   educat7 = 1\n +\* e1 == 2\n")
+        self.assertRegex(text, r"2   educat7 = 2\n +\* e1 == 1 & e2 == 2 & e3 == 1\n")
+        self.assertRegex(text, r"otherwise   educat7 = \.")
         self.assertIn("codes used", text)
         self.assertRegex(text, r"e1   1 = Yes, 2 = No")
         self.assertRegex(text, r"e3   1 = Primary, 2 = Lower secondary, 3 = Upper "
@@ -351,7 +356,9 @@ class RouteCardTests(RouteCase):
         self.assertIn("2 people said Yes to E1 and No to E2 but have no answer to E3",
                       text)
         self.assertIn("1 person has no answer to E1", text)
-        self.assertIn("NOTES      routes: 8 from 3 questions (E1, E2, E3)", text)
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the NOTES mockup).
+        self.assertIn("NOTES      * routes  8 from 3 questions (E1, E2, E3)", text)
         self.assertIn("Ready for your decision", text)
         # No respondent value and no MAP block: every stored label agrees.
         self.assertNotIn("MAP", text)
@@ -393,9 +400,16 @@ class RouteCardTests(RouteCase):
     def test_text_codes_show_in_the_card(self):
         columns = rf.marital_rows(30)
         text = "\n".join(self.card(self.attempt(rf.marital_text_routes(), columns)))
-        self.assertRegex(text, r'2  M1 = Single -> M2 = Yes\s+living together \(3\)')
-        self.assertRegex(text, r'mar == "S" & cohab == "Y"\s+marital == 3')
-        self.assertIn("routes: 5 from 2 questions (M1, M2)", text)
+        # CHANGED (2026-10-26, screen layout): the LOGIC layout of the
+        # approved mockup. The result (or the GLD value) comes first on the
+        # line of the route number, the condition is a bullet under it, and
+        # "then" takes the place of the arrow. The tables with the columns
+        # "conclusion" and "GLD map" are gone. The words do not change.
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the NOTES mockup).
+        self.assertRegex(text, r'2   living together \(3\)\n +\* M1 = Single, then M2 = Yes\n')
+        self.assertRegex(text, r'marital = 3\n +\* mar == "S" & cohab == "Y"\n')
+        self.assertIn("* routes  5 from 2 questions (M1, M2)", text)
 
     def test_a_tampered_route_count_cannot_be_saved(self):
         def tamper(display):
@@ -411,7 +425,10 @@ class RouteCardTests(RouteCase):
         root = self.attempt(mockup_proposal(), mockup_rows())
         block = (root / "rendered-block.do").read_text()
         self.assertIn("gen byte educat7 = .", block)
-        self.assertIn("* Route 1: no education", block)
+        # CHANGED (2026-10-28, readable export): the route comment starts the
+        # label with a capital letter. It read "* Route 1: no education".
+        # Owner, 2026-10-28: "Avoid ai sounding comments or prose."
+        self.assertIn("* Route 1: No education", block)
         # E1 is asked at age 6 and over, so each route tests the age too.
         self.assertIn("replace educat7 = 1 if educat7 == . & !missing(age) & "
                       "age >= 6 & e1 == 2", block)

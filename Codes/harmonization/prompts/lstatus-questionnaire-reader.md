@@ -140,7 +140,8 @@ When the text of a page that you read is blank or broken, read it with
 legible either.
 <!-- end tool -->
 
-Submit the complete extract once. If the runtime returns error locations,
-send the complete corrected extract again with the same tool. The runtime
-allows a second correction only when the first one left fewer errors. End
-after the runtime accepts the extract.
+Submit the complete extract. If the runtime returns error locations, send
+the complete corrected extract again with the same tool. Correct as often as
+you need inside the request limit. A correction is progress only when it
+leaves fewer errors, or errors at other places. Three requests in a row with
+no progress stop the read. End after the runtime accepts the extract.

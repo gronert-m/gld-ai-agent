@@ -90,7 +90,10 @@ class TheFillFlagTests(unittest.TestCase):
         self.assertEqual("label_check", override["basis"])
         self.assertEqual({"Urban_Rural": URBAN_FLAG}, override["flags"])
         # The card shows the flag in NOTES, whole.
-        self.assertIn("limit: " + URBAN_FLAG, joined(lines))
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("limit " + URBAN_FLAG, joined(lines))
         self.assertFalse(any("..." in line for line in lines
                              if "Urban_Rural" in line or "Rural." in line))
         result = read(attempt / "result.json")
@@ -102,7 +105,7 @@ class TheFillFlagTests(unittest.TestCase):
         proposal_before = (attempt / "proposal.json").read_bytes()
         code, resumed = self.case.run_section(None, "a")
         self.assertEqual(0, code, "\n".join(resumed))
-        self.assertIn("limit: " + URBAN_FLAG, joined(resumed))
+        self.assertIn("limit " + URBAN_FLAG, joined(resumed))
         approval = read(attempt / "approval.json")
         self.assertTrue(approval["review_acknowledged"])
         self.assertEqual("review", approval["checker_status"])
@@ -136,7 +139,10 @@ class TheRevisionFlagTests(override_tests.CardLabelOverrideTests):
         flag = ("Applied at your request. Source labels could not be verified "
                 "automatically. " + URBAN_FLAG)
         self.assertEqual([flag], flags(read(attempt / "proposal.json")))
-        self.assertIn("limit: " + flag, joined(lines))
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("limit " + flag, joined(lines))
 
     # The two inherited tests run in test_card_label_override.py.
     test_requested_recode_executes_warns_and_resumes_to_explicit_approval = None
@@ -188,6 +194,26 @@ class TheTransportTests(unittest.TestCase):
         revised, validation = self.submit(label_tests.with_source(accepted))
         self.assertEqual([], flags(revised))
         self.assertNotIn("source_label_override", validation)
+
+    def test_a_partial_revision_with_no_limitation_left_becomes_proposed(self):
+        # Added (2026-10-27, check audit): the revision makes the label flag
+        # go away, and the partial proposal has no other limitation. Code
+        # sets the status to proposed and accepts it. Before, the transport
+        # refused it and asked the agent to set the status.
+        accepted, _ = self.submit(self.proposal())
+        accepted["status"] = "partial"
+        revised, _ = self.submit(label_tests.with_source(copy.deepcopy(accepted)))
+        self.assertEqual("proposed", revised["status"])
+        self.assertEqual([], revised["limitations"])
+        # The other direction: a partial proposal with a limitation of its
+        # own stays partial.
+        accepted["limitations"].append({
+            "affected_refs": ["re_ed"], "issue": "An invented open point.",
+            "needed_evidence": "An invented document."})
+        revised, _ = self.submit(label_tests.with_source(copy.deepcopy(accepted)))
+        self.assertEqual("partial", revised["status"])
+        self.assertEqual(["An invented open point."],
+                         [item["issue"] for item in revised["limitations"]])
 
 
 class TheZeroFlagTests(unittest.TestCase):
@@ -252,13 +278,22 @@ class TheZeroFlagTests(unittest.TestCase):
         revised, _ = self.submit(flagged)
         self.assertEqual([], flags(revised))
 
-    def test_a_treatment_that_disagrees_with_the_missing_codes_is_still_refused(self):
+    # CHANGED (2026-10-27, check audit): the refusal "Zero missing-code
+    # treatment and selected source disagree" is gone. The test
+    # test_a_treatment_that_disagrees_with_the_missing_codes_is_still_refused
+    # asserted it. The checker counts a lost zero with a review instead
+    # (original_industry_zero). Owner, 2026-10-26: "Stop being so anal."
+    def test_a_treatment_that_disagrees_with_the_missing_codes_is_accepted(self):
         proposal = self.proposal()
         proposal["sources"][0]["missing_codes"] = []
-        with self.assertRaises(proposal_transport.ProposalRepairRequired) as error:
+        accepted, _ = self.submit(proposal)
+        self.assertEqual("documented_missing_code",
+                         accepted["domain"]["zero_handling"]["treatment"])
+        self.assertEqual([self.FLAG], flags(accepted))
+        # A schema fault of the same proposal still refuses it.
+        proposal["domain"]["zero_handling"]["treatment"] = "invented_treatment"
+        with self.assertRaises(proposal_transport.ProposalRepairRequired):
             self.submit(proposal)
-        self.assertIn("Zero missing-code treatment and selected source disagree",
-                      str(error.exception))
 
 
 class TheCardLineTests(unittest.TestCase):
@@ -286,7 +321,10 @@ class TheCardLineTests(unittest.TestCase):
             "affected_refs": ["Region"], "issue": text,
             "needed_evidence": source_labels.FLAG_EVIDENCE}]
         card = self.card(self.case.attempt(proposal, name="f-1"))
-        self.assertIn("limit: The labels of codes 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, "
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("limit The labels of codes 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, "
                       "11 and 12 of Region come from page 7 of labor.pdf. Code "
                       "did not find the quote on that page.", joined([card]))
         self.assertNotIn("...", card)

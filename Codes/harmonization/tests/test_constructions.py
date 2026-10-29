@@ -702,16 +702,28 @@ class StataFormTests(unittest.TestCase):
                 self.assertNotIn("Unresolved", block)
 
     def test_a_derived_block_reads_the_detailed_column(self):
-        block = render(derived_proposal(), column_types={}, available_columns=set())
+        # CHANGED (2026-10-28, readable code): the derived operations get
+        # the plain form now. The assertions of the compiled lines read
+        # render_compiled, with the same text. The plain block gets the same
+        # checks on its logical lines, where /// joins a folded line. Before,
+        # the assertions read the render.
+        from test_template_adapter import render_compiled  # noqa: PLC0415
+        compiled = render_compiled(derived_proposal(), column_types={},
+                                   available_columns=set())
+        plain = render(derived_proposal(), column_types={}, available_columns=set())
+        logical = plain.replace(" ///\n\t    ", " ")
         # Under ISIC Rev. 4 the divisions of P (85) and Q (86 to 88) and the
         # letters P and Q give 10.
-        tens = [line for line in block.splitlines() if " = 10 if " in line]
-        self.assertTrue(any('"85", "86", "87", "88"' in line for line in tens))
-        self.assertIn('inlist(industrycat_isic, "P", "Q", "R", "S", "T", "U")', block)
-        self.assertIn("replace industrycat10 = . if lstatus != 1", block)
-        block = render(derived_proposal("occup", "isco_1988"), column_types={},
-                       available_columns=set())
-        self.assertIn('real(substr(occup_isco, 1, 1))', block)
+        for block in (compiled, logical):
+            tens = [line for line in block.splitlines() if " = 10 if " in line]
+            self.assertTrue(any('"85", "86", "87", "88"' in line for line in tens))
+            self.assertIn('inlist(industrycat_isic, "P", "Q", "R", "S", "T", "U")', block)
+            self.assertIn("replace industrycat10 = . if lstatus != 1", block)
+        self.assertIn("inlist(_division, ", logical)
+        for form in (render_compiled, render):
+            block = form(derived_proposal("occup", "isco_1988"), column_types={},
+                         available_columns=set())
+            self.assertIn('real(substr(occup_isco, 1, 1))', block)
 
     def test_a_date_block_on_a_text_column_is_refused(self):
         with self.assertRaisesRegex(adapter.UnsupportedConstruction,
@@ -805,13 +817,30 @@ class CodeBuiltCardTests(unittest.TestCase):
         code, lines = self.case.front_door(self.run_tests.Script(), "yes", "a", None)
         self.assertEqual(2, code)
         # The model card of urban shows [s].
+        # CHANGED (2026-10-26, set to missing): [m] follows [k], and the row
+        # of five keys breaks before [c]. Owner, 2026-10-26: "a s k c and m
+        # for missing".
         self.assertIn("[a] approve   [s] spawn agent (billable)   [k] skip   "
-                      "[c] show the harmonization code", "\n".join(lines))
+                      "[m] set to missing\n[c] show the harmonization code",
+                      "\n".join(lines))
         attempt = self.code_urban()
         task = json.loads((attempt / "task.json").read_text())
         self.assertEqual(("code_built", "from the invented value labels of Urban_Rural"),
                          (task["origin"], task["basis"]))
-        code, lines = self.case.run_section(None, "s", "spawn", "a")
+        # CHANGED (2026-10-27, the card agent marks): [s] on a card that code
+        # computed opens the card talk, so the value or the rule of the
+        # person wins over the result of code. The test asserted that the
+        # code card has no [s], that "s" and "spawn" each print
+        # CODE_BUILT_NO_SPAWN, and the key row "[a] approve   [k] skip ...".
+        # It now asserts the key [s], one talk on the card and no such line.
+        # The other direction, a code card with no talk that keeps the line,
+        # is test_card_agent_marks.TheReviewKeyTests. Owner, 2026-10-26: "I'm
+        # responsible for harmonization, not you."
+        script = self.run_tests.Script()
+        script.talk_with = lambda opening, first: []
+        script.talk_reply = "Code mapped the two codes of Urban_Rural."
+        code, lines = self.case.run_section(script, "s", "Which labels did code use?",
+                                            "", "a")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         # CHANGED (2026-10-02, card cuts): "computed by code" on its own line,
@@ -819,10 +848,16 @@ class CodeBuiltCardTests(unittest.TestCase):
         # options in screen report".
         self.assertRegex(text, r"(?m)^ {11}computed by code$")
         self.assertNotIn("proposal: proposed", text)
-        self.assertIn("basis: from the invented value labels of Urban_Rural", text)
-        self.assertIn("[a] approve   [k] skip   [c] show the harmonization code", text)
-        self.assertNotIn("spawn agent", text)
-        self.assertEqual(2, text.count(review.CODE_BUILT_NO_SPAWN))
+        # CHANGED (2026-10-26, screen layout and set to missing): the note
+        # is a bullet with its tag in its column (the NOTES mockup), and [m]
+        # follows [k]. It was "basis: from ..." and "[k] skip   [c] ...".
+        self.assertIn("* basis   from the invented value labels of Urban_Rural", text)
+        self.assertIn("[a] approve   [s] spawn agent (billable)   [k] skip   "
+                      "[m] set to missing\n[c] show the harmonization code", text)
+        self.assertEqual(0, text.count(review.CODE_BUILT_NO_SPAWN))
+        self.assertEqual(["urban"], [item["opening"]["card"]["variable"]
+                                     for item in self.case.talks(script)])
+        self.assertIn("Code mapped the two codes of Urban_Rural.", text)
         self.assertIn("urban approved", text)
         self.assertEqual("approved", review.outcome(attempt))
         self.assertEqual(attempt, self.case.current("urban"))

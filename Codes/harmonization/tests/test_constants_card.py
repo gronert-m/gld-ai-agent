@@ -37,7 +37,9 @@ import section_run  # noqa: E402
 # After the constants card: the keys_unclear cards of hhid and pid (the
 # fixture writes no unique-id-findings.json) and the six no_source cards.
 AFTER = ("k",) * 8
-KEYS = "[a] approve all   [k] skip   [c] show the harmonization code"
+# CHANGED (2026-10-26, set to missing): [m] follows [k]. Owner, 2026-10-26:
+# "a s k c and m for missing".
+KEYS = "[a] approve all   [k] skip   [m] set to missing   [c] show the harmonization code"
 
 
 class ConstantsCase(rf.RunCase):
@@ -97,8 +99,12 @@ class ConstantsCase(rf.RunCase):
         # CHANGED (2026-10-02, card titles): the card starts at its own title,
         # "Survey & ID (SUR) <places>/14 - <members>", in place of
         # "GLD HARMONIZATION - ARM_2024_LFS - survey constants".
-        start = next(index for index, line in enumerate(lines)
-                     if rf.shown_cards([line]) == [rf.CONSTANTS_CARD])
+        # CHANGED (2026-10-27, card no cuts): the title takes two lines, so
+        # the card starts at the first line of its title (rf.title_starts).
+        first = next(line for line, card in zip(rf.title_starts(lines),
+                                                 rf.shown_cards(lines))
+                     if card == rf.CONSTANTS_CARD)
+        start = lines.index(first)
         end = next(index for index, line in enumerate(lines)
                    if line.startswith("survey constants >"))
         return "\n".join(lines[start:end])
@@ -116,12 +122,17 @@ class TheConstantsCardTests(ConstantsCase):
         # Added (2026-10-02, card titles): the survey box shows once, before
         # the constants card. The card title holds the places 1 to 6 of SUR
         # and the names, cut to the box width with "...".
-        title = "Survey & ID (SUR) 1-6/14 - harmonization, countrycode, year..."
+        # CHANGED (2026-10-27, card no cuts): the title is whole in two
+        # lines; the second starts under the first name. The assertions were
+        # the one line "... year..." of TITLE_WIDTH characters.
+        title = "Survey & ID (SUR) 1-6/14 - harmonization, countrycode, year,"
         self.assertEqual(1, lines.count("GLD HARMONIZATION - ARM_2024_LFS"))
         # The plain box is one line after a blank line.
         self.assertEqual(lines.index("GLD HARMONIZATION - ARM_2024_LFS") + 2,
                          lines.index(title))
-        self.assertEqual(review.TITLE_WIDTH, len(title))
+        self.assertEqual(" " * 27 + "survname, vermast, veralt",
+                         lines[lines.index(title) + 1])
+        self.assertLessEqual(len(title), review.TITLE_WIDTH)
         self.assertFalse(any(line.startswith("GLD HARMONIZATION - ARM_2024_LFS - ")
                              for line in lines))
         card = self.card(lines)
@@ -204,32 +215,35 @@ class TheConstantsCardTests(ConstantsCase):
         # The rerun reuses the code attempts and the find: no request.
         self.assertEqual([], script.sessions)
 
-    def test_a_failed_member_makes_a_unavailable(self):
-        # A wrong trusted value for year makes metadata_value fail for year.
+    # CHANGED (2026-10-27, check audit): the test asserted that a member whose
+    # metadata_value fails makes [a] unavailable ("FAIL year: metadata value"
+    # under the verdict and "A fail result cannot be approved."), and that
+    # every member is skipped. metadata_value gives review now (item CF-11,
+    # owner: "checks flag, never block"), so the card is ready for a
+    # decision, NUMBERS shows one flag line with the documented value and the
+    # count, and [a] approves every member.
+    def test_a_member_that_differs_from_its_document_gets_a_flag(self):
+        # A wrong trusted value for year makes metadata_value review year.
         expected = code_built.expected_constants
 
         def wrong(survey):
             return {**expected(survey), "year": 2023}
 
         with mock.patch.object(code_built, "expected_constants", side_effect=wrong):
-            code, lines, _script = self.sur("a", "k", *AFTER)
+            code, lines, _script = self.sur("a", *AFTER)
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         card = self.card(lines)
-        # CHANGED (2026-10-01, B4b item 15): the test asserted "year fail" (the
-        # member status line) and "year: metadata value" on the card. The
-        # member status line is gone, so the test asserts that it is absent
-        # and that the check line under the verdict starts with "year:
-        # metadata value". Owner, 2026-10-01: "Can we also remove the checker
-        # in the output? we dont need that".
         self.assertNotIn("year fail", card)
-        self.assertTrue(any(line.startswith("FAIL year: metadata value")
-                            for line in card.splitlines()), card)
-        self.assertIn("[k] skip   [c] show the harmonization code", text)
-        self.assertNotIn("[a] approve all", text)
-        self.assertIn("A fail result cannot be approved.", text)
+        self.assertFalse(any(line.startswith("FAIL year: metadata value")
+                             for line in card.splitlines()), card)
+        self.assertIn("year: differs from the documented value 2023: 4 people",
+                      " ".join(card.split()))
+        self.assertIn("Ready for your decision", card)
+        self.assertIn(KEYS, text)
+        self.assertNotIn("A fail result cannot be approved.", text)
         for name in code_built.CONSTANTS:
-            self.assertEqual("skipped", review.outcome(self.attempt(name)))
+            self.assertEqual("approved", review.outcome(self.attempt(name)))
 
 
 class AnInvalidCountryCodeTests(ConstantsCase):

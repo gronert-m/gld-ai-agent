@@ -37,6 +37,16 @@ SOURCE_LABEL_PERSON_NOTE = (
 # The needed_evidence of every limitation that the recode label rule writes.
 # It marks the generated flag, so a later revision replaces it.
 SOURCE_LABEL_OVERRIDE_EVIDENCE = source_labels.FLAG_EVIDENCE
+# CHANGED (2026-10-27, check audit): the needed_evidence of every limitation
+# that the fill flags write (_record_fill_flags): the route flags and the
+# flag of a proposal that cites no question. It marks the generated flag, so
+# a later revision replaces it. Owner, 2026-10-17: "checks flag, never
+# block".
+FILL_FLAG_EVIDENCE = schema_catalog.FILL_FLAG_EVIDENCE
+# The flag of a proposal that cites no question of the questionnaire. It was
+# the refusal QuestionnaireEvidenceError.
+NO_QUESTION_FLAG = ("The proposal cites no question, although the survey has "
+                    "a questionnaire.")
 
 
 class ProposalTransportError(ValueError):
@@ -430,12 +440,16 @@ class ProposalDraftSession:
         # The message then counts as the evidence of the questionnaire
         # rule (B3 F4): a proposal with no question is not refused for
         # that. The binding rule of a cited question does not change.
+        # CHANGED (2026-10-27, check audit): with no person, a proposal that
+        # cites no question gets a flag (NO_QUESTION_FLAG), and with the
+        # person it gets none.
         self.person_basis = False
         # CHANGED (2026-10-04, routes build, additions C and D): the route
         # rules of a fill slot (route_chain.route_problems), or None. The
         # fill session sets it for a variable that may use routes. It runs
-        # after the schema, reference and dependency checks, as a repairable
-        # refusal.
+        # after the schema, reference and dependency checks.
+        # CHANGED (2026-10-27, check audit): it gives flags that become
+        # limitations (_record_fill_flags). It was a repairable refusal.
         self.route_rule: Callable[[Mapping[str, Any], bool], list] | None = None
         # CHANGED (2026-10-05, the subnatid1 rule "code - name"): the code
         # rule of a slot (code_name.apply), or None. The fill sets it for
@@ -551,9 +565,18 @@ def _submit_draft(
     # CHANGED (2026-09-29, check cleanup): code fills the task identity from
     # the trusted payload, so the model no longer copies it.
     _fill_task_identity(candidate, session)
+    # CHANGED (2026-10-27, the card agent): the structure of the marks of
+    # the person. The draft is kept, so the agent can repair a refused mark.
+    refusal = _person_evidence(candidate, session)
+    # CHANGED (2026-10-27, the card agent marks): the alias of the assembled
+    # column with the GLD name, for a construction that the person directed.
+    if refusal is None:
+        _directed_alias(candidate, session)
     # A candidate for this task may be retained even when its schema is
     # invalid. It never leaves the session until fully valid.
     session._set_draft(candidate)
+    if refusal is not None:
+        raise refusal
     validation = _validate_candidate(
         candidate,
         available_columns=session._available_columns,
@@ -569,6 +592,7 @@ def _submit_draft(
     )
     validation = _apply_code_rule(session, validation)
     _record_label_override(session, validation)
+    _record_fill_flags(session, validation)
     session._validation = validation
     return session.accepted()
 
@@ -594,8 +618,15 @@ def _repair_draft(
     # A patch may touch an identity field. The fill puts the trusted value
     # back.
     _fill_task_identity(candidate, session)
+    # CHANGED (2026-10-27, the card agent): a patch may add or change a mark
+    # of the person, so its structure is checked again.
+    refusal = _person_evidence(candidate, session)
+    if refusal is None:
+        _directed_alias(candidate, session)
     _check_encoded_size(candidate, "Proposal", session._max_proposal_bytes)
     session._set_draft(candidate)
+    if refusal is not None:
+        raise refusal
     validation = _validate_candidate(
         candidate,
         available_columns=session._available_columns,
@@ -611,6 +642,7 @@ def _repair_draft(
     )
     validation = _apply_code_rule(session, validation)
     _record_label_override(session, validation)
+    _record_fill_flags(session, validation)
     session._validation = validation
     return session.accepted()
 
@@ -640,8 +672,15 @@ def _record_label_override(session: ProposalDraftSession,
         if item["needed_evidence"] != SOURCE_LABEL_OVERRIDE_EVIDENCE
     ]
     if override:
+        # CHANGED (2026-10-27, the card agent marks): the codes of a mapping
+        # row that the person directed get no flag (source_labels.problems
+        # skips them). In a proposal with such a mark, every other code is a
+        # choice of the agent, so its flag has no SOURCE_LABEL_PERSON_NOTE
+        # and keeps "The agent mapped". A talk proposal with no mark keeps
+        # the note, as before.
         start = (SOURCE_LABEL_PERSON_NOTE
-                 if override.get("basis") == "person_instruction" else "")
+                 if override.get("basis") == "person_instruction"
+                 and not schema_catalog.person_parts(candidate) else "")
         for column, text in override["flags"].items():
             candidate["limitations"].append({
                 "affected_refs": [column],
@@ -650,16 +689,56 @@ def _record_label_override(session: ProposalDraftSession,
             })
     if candidate == session._draft:
         return
+    # CHANGED (2026-10-27, check audit): a revision can make the generated
+    # label flag go away. When the proposal is then partial with no other
+    # limitation, code sets the status to proposed and accepts it. Before,
+    # the transport refused it and asked the agent to set the status, which
+    # spent a repair. Owner, 2026-10-26: "Stop being so anal."
     if candidate.get("status") == "partial" and not candidate["limitations"]:
-        session._draft = candidate
-        raise _CandidateValidationError(
-            "The source-label evidence is now verified. Set status to proposed "
-            "if the proposal is complete, or describe the remaining limitation "
-            "for a partial proposal.",
-            locations=("/status", "/limitations"),
-        )
+        candidate["status"] = "proposed"
     # The fixed warning uses the existing proposal shape and checker. It
     # survives restarts and rebuilt-input carry, and makes the card yellow.
+    schema_catalog.validate_proposal(
+        candidate,
+        available_columns=session._available_columns,
+        output_schema=_schema_allowing_draft_revisions(
+            session._proposal_schema,
+            allow_draft=bool(session._deferred_dependencies),
+        ),
+    )
+    _check_encoded_size(candidate, "Proposal", session._max_proposal_bytes)
+    session._draft = candidate
+
+
+def _record_fill_flags(session: ProposalDraftSession,
+                       validation: Mapping[str, Any]) -> None:
+    """Write each fill flag of the validation as one limitation of the
+    draft, so the card shows it in NOTES and the checker gives review.
+
+    Added (2026-10-27, check audit). The fill flags are the route flags
+    (route_chain.route_problems) and the flag of a proposal that cites no
+    question (NO_QUESTION_FLAG). They were refusals of the fill. Owner,
+    2026-10-17: "checks flag, never block". A limitation that the flags
+    wrote before is found by its needed_evidence (FILL_FLAG_EVIDENCE), so a
+    new revision replaces it, and a flag that no longer holds goes. The other
+    limitations stay. A partial proposal that loses its only limitation this
+    way gets the status proposed, as for the label flag."""
+    if session._draft.get("status") not in {"proposed", "partial"}:
+        return
+    flags = list(dict.fromkeys(
+        text for text in validation.get("fill_flags") or []
+        if isinstance(text, str) and text.strip()))
+    candidate = deepcopy(session._draft)
+    candidate["limitations"] = [
+        item for item in candidate.get("limitations") or []
+        if not (isinstance(item, Mapping)
+                and item.get("needed_evidence") == FILL_FLAG_EVIDENCE)
+    ] + [{"affected_refs": [], "issue": text, "needed_evidence": FILL_FLAG_EVIDENCE}
+         for text in flags]
+    if candidate == session._draft:
+        return
+    if candidate.get("status") == "partial" and not candidate["limitations"]:
+        candidate["status"] = "proposed"
     schema_catalog.validate_proposal(
         candidate,
         available_columns=session._available_columns,
@@ -719,6 +798,12 @@ def _fill_task_identity(proposal: dict[str, Any],
     # CHANGED (2026-10-01, B4b simulation fix F1): an approved output that
     # only the operation reads leaves dependencies before the pins are set.
     _drop_operation_inputs(proposal)
+    # CHANGED (2026-10-27, check audit): code writes the list of
+    # dependencies from the proposal (_derive_dependencies), so the agent
+    # spends no repair on it. A used GLD output with no approved result
+    # keeps the handling of before: the pins below stop, and the dependency
+    # check refuses it.
+    _derive_dependencies(proposal)
     # CHANGED (2026-09-30, B1 run loop): the pins of the declared
     # dependencies come from the trusted approvals of the payload, so the
     # model does not copy them. Spec R5: "The transport fills
@@ -728,6 +813,13 @@ def _fill_task_identity(proposal: dict[str, Any],
     expected = session._expected_dependency_revisions or {}
     deferred = getattr(session, "_deferred_dependencies", frozenset())
     allowed = getattr(session, "_allowed_batch_variables", frozenset())
+    # CHANGED (2026-10-27, check audit): a submission with no
+    # dependency_revisions gets an empty map, which the pins below fill. A
+    # name with no approval then gets the reference refusal of a missing
+    # revision and the repairable dependency error, and no schema error.
+    # Code invents no pin.
+    if "dependency_revisions" not in proposal:
+        proposal["dependency_revisions"] = {}
     dependencies = proposal.get("dependencies")
     if isinstance(dependencies, list) and all(isinstance(name, str)
                                               for name in dependencies):
@@ -744,6 +836,141 @@ def _fill_task_identity(proposal: dict[str, Any],
                 break
         else:
             proposal["dependency_revisions"] = pins
+
+
+# CHANGED (2026-10-27, the card agent): the refusals of a mark of the person
+# (_person_evidence). Each one is repairable.
+PERSON_NO_PERSON = ("Only a message of the person can be cited as "
+                    "person_instruction.")
+PERSON_BAD_REFERENCE = ('The reference of a person_instruction item is '
+                        '"message n", with n from 1 to {count}.')
+PERSON_NO_TEXT = "A person_instruction item has page null and quote null."
+_MESSAGE_REFERENCE = re.compile(r"message\s+([0-9]{1,6})", re.IGNORECASE)
+# CHANGED (2026-10-27, the card agent marks): the type refusal of a target
+# that the person directed (_validate_candidate). It is the only check that
+# stops such a part.
+DIRECTED_TYPE_RULE = ("A value that the person set has the wrong type for "
+                      "{variable}, so the do-file cannot store it. {variable} "
+                      "takes {kinds}. Ask the person how to write the value, "
+                      "and do not choose it yourself.")
+_KIND_WORDS = {"number": "a number", "string": "a text", "boolean": "true or false",
+               "null": "a blank"}
+
+
+def _kind_words(families: Iterable[str] | None) -> str:
+    """"a number", "a text" or "a number or a text" (Added 2026-10-27, the
+    card agent marks)."""
+    words = [_KIND_WORDS.get(name, name) for name in sorted(families or ())]
+    return " or ".join(words) if words else "a value of its contract"
+
+
+def _person_evidence(proposal: dict[str, Any],
+                     session: ProposalDraftSession) -> "_CandidateValidationError | None":
+    """Check the structure of each evidence item of kind person_instruction,
+    and write its reference in the form of code. The refusal, or None.
+
+    Added (2026-10-27, the card agent). Owner, 2026-10-26: "I'm responsible
+    for harmonization, not you." The agent marks a part that the person
+    directed with such an item. Code reads no word of a message. It checks
+    three things:
+
+    - A session with no person (``person_basis`` False, or no
+      ``person_messages``) refuses every such item. A fill, the second look
+      and the resolve turn before the first typed message have no person.
+      So no fill can mark its own parts.
+    - The reference is "message n", with n from 1 to the count of
+      ``person_messages``, or the text that code wrote for that n.
+    - The page and the quote are null, so the proposal holds no text that
+      the person typed.
+
+    ``session.person_messages`` holds one reference text for each message,
+    in order, for example "card talk of 2026-10-27, message 2" or "note of
+    2026-10-27". Code writes that text in place of "message n". The do-file
+    note reads it."""
+    evidence = proposal.get("evidence")
+    if not isinstance(evidence, list):
+        return None
+    texts = [str(text) for text in getattr(session, "person_messages", ()) or ()]
+    person = bool(getattr(session, "person_basis", False)) and bool(texts)
+    problems: list[tuple[str, str]] = []
+    for index, item in enumerate(evidence):
+        if not isinstance(item, dict) \
+                or item.get("kind") != schema_catalog.PERSON_INSTRUCTION:
+            continue
+        if not person:
+            problems.append((PERSON_NO_PERSON, f"/evidence/{index}/kind"))
+            continue
+        if item.get("page") is not None or item.get("quote") is not None:
+            problems.append((PERSON_NO_TEXT, f"/evidence/{index}"))
+            continue
+        reference = item.get("reference")
+        number = None
+        if isinstance(reference, str):
+            found = _MESSAGE_REFERENCE.fullmatch(reference.strip())
+            if found is not None:
+                number = int(found.group(1))
+            elif reference in texts:
+                number = texts.index(reference) + 1
+        if number is None or not 1 <= number <= len(texts):
+            problems.append((PERSON_BAD_REFERENCE.format(count=len(texts)),
+                             f"/evidence/{index}/reference"))
+            continue
+        item["reference"] = texts[number - 1]
+    if not problems:
+        return None
+    rules = list(dict.fromkeys(rule for rule, _pointer in problems))
+    pointers = list(dict.fromkeys(pointer for _rule, pointer in problems))
+    return _CandidateValidationError(
+        " ".join(rules) + " (PersonInstructionError at proposal:"
+        + ",".join(pointers[:MAX_REPORTED_LOCATIONS]) + ")",
+        locations=tuple(pointers[:MAX_REPORTED_LOCATIONS]),
+        error_count=len(problems))
+
+
+def _directed_alias(proposal: dict[str, Any], session: ProposalDraftSession) -> None:
+    """Keep the assembled column with the GLD name under the alias
+    <name>_src, for a construction that the person directed.
+
+    Added (2026-10-27, the card agent marks). The executor and the do-file
+    refuse a construction that replaces an assembled column of its own name
+    with no alias (the input preservation guard). The guard stays. When the
+    person directs the whole construction, code adds the alias, as
+    code_built.keep_assembled does for a card of code. The schema check
+    lets such an alias stay outside the provided sources. A proposal that
+    names the column already, a retained column, and a column whose alias
+    name exists, keep their proposal, so the guard decides as before."""
+    variable = proposal.get("variable")
+    try:
+        columns = set(session._available_columns or ())
+    except TypeError:
+        return
+    construction = proposal.get("construction")
+    compare = proposal.get("preserve_and_compare")
+    if not isinstance(variable, str) or variable not in columns \
+            or not isinstance(construction, dict) \
+            or construction.get("strategy") == "verified_gld_variable_retained" \
+            or not isinstance(compare, dict) \
+            or not isinstance(compare.get("preserved_names"), list) \
+            or not schema_catalog.directed(schema_catalog.person_parts(proposal),
+                                           "/construction"):
+        return
+    preserved = compare["preserved_names"]
+    if any(isinstance(item, Mapping) and item.get("source_id") == variable
+           for item in preserved):
+        return
+    alias = f"{variable}_src"
+    sources = proposal.get("sources")
+    if not isinstance(sources, list):
+        return
+    taken = columns | {item.get("id") for item in sources if isinstance(item, Mapping)} \
+        | {item.get("name") for item in preserved if isinstance(item, Mapping)}
+    if alias in taken:
+        return
+    # The column becomes a raw_answer source, so the alias names a source.
+    if not any(isinstance(item, Mapping) and item.get("id") == variable
+               for item in sources):
+        sources.append({"id": variable, "kind": "raw_answer", "missing_codes": []})
+    preserved.append({"source_id": variable, "name": alias})
 
 
 def _drop_operation_inputs(proposal: dict[str, Any]) -> None:
@@ -772,6 +999,49 @@ def _drop_operation_inputs(proposal: dict[str, Any]) -> None:
     revisions = proposal.get("dependency_revisions")
     if isinstance(revisions, dict):
         for name in dropped:
+            revisions.pop(name, None)
+
+
+def _derive_dependencies(proposal: dict[str, Any]) -> None:
+    """Write ``dependencies`` from the GLD outputs that the proposal uses.
+
+    Added (2026-10-27, check audit). The list holds each GLD output that a
+    condition, an expression or a derived_source names
+    (schema_catalog.named_gld_outputs): first the declared names that the
+    proposal uses, in their order, then each used GLD variable of the
+    catalog that the list left out, in name order. A declared name that
+    nothing uses goes, with its
+    revision. Before, validate_proposal refused both faults, and the agent
+    spent a repair on the list. An approved output that only the operation
+    reads is not named (_drop_operation_inputs). A proposal with no list of
+    names keeps its fields, and the schema check refuses it.
+
+    CHANGED (2026-10-27, check audit): a proposal with no ``dependencies``
+    field gets the list from code, as one with an empty list does. The
+    output schema makes the field optional now, because the fill prompt
+    says that the runtime fills it. Before, a submission that left it out
+    was refused. A proposal with no ``dependency_revisions`` field gets an
+    empty map before the pins (_fill_task_identity)."""
+    if "dependencies" not in proposal:
+        proposal["dependencies"] = []
+    dependencies = proposal.get("dependencies")
+    if not isinstance(dependencies, list) \
+            or not all(isinstance(name, str) for name in dependencies):
+        return
+    used = schema_catalog.named_gld_outputs(proposal)
+    # Code adds only a name of the GLD catalog. A derived_source id that is
+    # no GLD variable is a source of the wrong kind, and the reference check
+    # then names its kind and the repair.
+    known = set().union(*(set(values) for values in
+                          schema_catalog.catalog_scopes().values()))
+    derived = [name for name in dict.fromkeys(dependencies) if name in used]
+    derived += sorted(name for name in used if name not in derived and name in known)
+    if derived == dependencies:
+        return
+    proposal["dependencies"] = derived
+    revisions = proposal.get("dependency_revisions")
+    if isinstance(revisions, dict):
+        for name in [name for name in revisions if name not in derived]:
             revisions.pop(name, None)
 
 
@@ -1246,12 +1516,17 @@ MAX_REPORTED_LOCATIONS = 40
 def _schema_errors(
     proposal: Mapping[str, Any], proposal_schema: Mapping[str, Any]
 ) -> list[Any]:
-    """Every schema error of one proposal, in path order."""
+    """Every schema error of one proposal, in path order.
+
+    CHANGED (2026-10-27, the card agent marks): the check reads the masked
+    copy (schema_catalog.person_masked), so a target that the person
+    directed may lie outside the codes, the range or the pattern."""
     from jsonschema import Draft7Validator
 
     try:
         validator = Draft7Validator(dict(proposal_schema))
-        errors = list(validator.iter_errors(proposal))
+        errors = list(validator.iter_errors(
+            schema_catalog.person_masked(dict(proposal), dict(proposal_schema))))
     except Exception:
         # A broken schema is reported by the authoritative check below.
         return []
@@ -1285,9 +1560,13 @@ def _operation_errors(
     of arithmetic with the $defs of the output schema, and it takes the
     deepest error of the context of each error. The pointer holds trusted
     schema names and array indexes only. Only arithmetic gets the narrowed
-    check, so the repair locations of the other operations do not move."""
+    check, so the repair locations of the other operations do not move.
+
+    CHANGED (2026-10-27, the card agent marks): the check reads the masked
+    copy (schema_catalog.person_masked), as _schema_errors does."""
     from jsonschema import Draft7Validator
 
+    proposal = schema_catalog.person_masked(dict(proposal), dict(proposal_schema))
     construction = proposal.get("construction")
     if not isinstance(construction, Mapping) \
             or construction.get("operation") != "arithmetic":
@@ -1332,6 +1611,20 @@ def _validate_candidate(
         proposal_schema,
         allow_draft=bool(tuple(deferred_dependencies or ())),
     )
+    # CHANGED (2026-10-27, the card agent marks): a target that the person
+    # directed passes the schema check by its masked copy, but a target of
+    # the wrong JSON type keeps the type refusal, because the do-file cannot
+    # store it. The message tells the agent to ask the person how to write
+    # the value. It names the pointers and the type, never the value.
+    faults = schema_catalog.directed_type_faults(dict(proposal), local_schema)
+    if faults:
+        value_schema = (local_schema.get("$defs") or {}).get("value") or {}
+        raise _CandidateValidationError(
+            DIRECTED_TYPE_RULE.format(
+                variable=proposal.get("variable"),
+                kinds=_kind_words(schema_catalog.value_families(value_schema)))
+            + " (ValidationError at proposal:" + ",".join(faults) + ")",
+            locations=tuple(faults), error_count=len(faults))
     # CHANGED (2026-10-08, the arithmetic operation): a broken formula gets
     # the locations of the narrowed check (_operation_errors), in the same
     # message form as the schema check below.
@@ -1362,6 +1655,18 @@ def _validate_candidate(
             locations=locations,
             error_count=len(schema_errors),
         )
+    # CHANGED (2026-09-29, check cleanup): a dependency without an approved
+    # result is a repairable error, not the end of the attempt.
+    # CHANGED (2026-10-27, check audit): the dependency check runs before the
+    # reference checks, so one message holds its fault and every reference
+    # fault (PC-26). The check reads only dependencies and
+    # dependency_revisions, and it gives None for a malformed list.
+    problem = _dependency_problem(
+        proposal,
+        expected_dependency_revisions,
+        allowed_batch_variables=allowed_batch_variables,
+        deferred_dependencies=deferred_dependencies,
+    )
     try:
         result = schema_catalog.validate_proposal(
             proposal, available_columns=available_columns,
@@ -1377,25 +1682,32 @@ def _validate_candidate(
         # can fix it.
         # CHANGED (2026-09-30, fix 4): the rule text also names the ids of
         # the items at fault, in their safe short form.
+        # CHANGED (2026-10-27, check audit): the error count is the number of
+        # reference faults (ProposalReferenceError.count), plus one for a
+        # dependency fault. Before, the count was always 1, so a repair that
+        # fixed one fault of several showed no progress.
         code = _safe_error_code(error)
         rule = _semantic_rule(error)
         locations = _safe_proposal_locations(error, proposal.get("variable"))
+        count = 1
+        if rule:
+            messages = list(getattr(error, "messages", None) or (rule,))
+            if problem is not None:
+                message, pointer = problem
+                messages.append(message)
+                if pointer not in locations:
+                    locations = (*locations, pointer)
+            rule = schema_catalog.ProposalReferenceError.joined(messages)
+            count = len(messages)
         shown = (" at proposal:" + ",".join(locations)) if locations else ""
         raise _CandidateValidationError(
             "The submitted proposal failed its authoritative local schema or "
             "reference checks" + (f": {rule}" if rule else "")
             + f" ({code}{shown})",
             locations=locations,
+            error_count=count,
         )
 
-    # CHANGED (2026-09-29, check cleanup): a dependency without an approved
-    # result is a repairable error, not the end of the attempt.
-    problem = _dependency_problem(
-        proposal,
-        expected_dependency_revisions,
-        allowed_batch_variables=allowed_batch_variables,
-        deferred_dependencies=deferred_dependencies,
-    )
     if problem is not None:
         message, pointer = problem
         raise _CandidateValidationError(
@@ -1420,17 +1732,20 @@ def _validate_candidate(
                 locations=("/dependencies",),
             ) from None
 
+    # CHANGED (2026-10-27, check audit): the fill flags of this validation
+    # (_record_fill_flags). Each one becomes a limitation of the proposal.
+    fill_flags: list[str] = []
     if require_questionnaire_evidence \
             and proposal.get("status") in {"proposed", "partial"}:
         # CHANGED (2026-10-02, direct instruction): the person's message
         # counts as the evidence when it is the basis (person_basis).
+        # CHANGED (2026-10-27, check audit): a proposal that cites no
+        # question gets a flag on the card, and the transport accepts it. It
+        # was the refusal QuestionnaireEvidenceError, which could leave the
+        # card unresolved after a fill with no person. A citation changes no
+        # number. Owner, 2026-10-17: "checks flag, never block".
         if not proposal.get("questions") and not person_basis:
-            pointer = "/questions"
-            raise _CandidateValidationError(
-                "The variable task requires verified questionnaire evidence "
-                f"before a proposal can be accepted (QuestionnaireEvidenceError at proposal:{pointer})",
-                locations=(pointer,),
-            )
+            fill_flags.append(NO_QUESTION_FLAG)
         # CHANGED (2026-09-29, check cleanup): a proposal that uses only
         # provided variables may have no binding at all.
         # CHANGED (2026-09-29, data logic): a question that is missing from
@@ -1457,22 +1772,21 @@ def _validate_candidate(
                 locations=locations,
             )
     # CHANGED (2026-10-04, routes build, additions C and D): the route rules
-    # of the fill (route_chain.route_problems). Routes for a variable that
-    # the find marked "one question" are refused with one line, and so is a
-    # data step above the answered-anyway limit. Owner, 2026-10-04: "it
+    # of the fill (route_chain.route_problems). Owner, 2026-10-04: "it
     # should first classify if this is a multi-varianle of multi-qeuestion
     # resopnse". The message holds names, ids and counts, never a value.
+    # CHANGED (2026-10-27, check audit): each route rule gives a flag of the
+    # card, and the transport accepts the proposal. Routes for a variable
+    # that the find marked "one question" and a chain from the questionnaire
+    # when no document prints a skip rule were refusals. The do-file runs
+    # the routes in both cases. Owner, 2026-10-17: "checks flag, never
+    # block".
     if route_rule is not None:
-        import route_chain  # noqa: PLC0415
-
-        found = route_rule(proposal, person_basis)
-        if found:
-            pointers = list(dict.fromkeys(pointer for _text, pointer in found))
-            raise _CandidateValidationError(
-                route_chain.problem_message(found),
-                locations=tuple(pointers[:MAX_REPORTED_LOCATIONS]),
-                error_count=len(found),
-            )
+        fill_flags += [text for text, _pointer in route_rule(proposal, person_basis)]
+    if fill_flags:
+        # Keep the flags in the acceptance receipt, as the label flags are
+        # kept below. _record_fill_flags writes them into the proposal.
+        result["fill_flags"] = fill_flags
     # CHANGED (2026-10-01, B4b item 14): the recode label rule. A recode that
     # maps an observed stored code with no value label and no checked code
     # label source is refused with a repair, so the agent binds the source

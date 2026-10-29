@@ -279,9 +279,17 @@ class TheEduRunTests(automatic_tests.AutomaticRunCase):
         # Only educat7 may use the routes: educat_orig is not a route
         # variable.
         self.assertEqual(["educat7"], runtime["route_variables"])
-        question, talk = self.openings("card_conversation_task")
-        self.assertEqual("question", question["mode"])
-        self.assertEqual(CHANGE, talk["person_message"])
+        # CHANGED (2026-10-27, the card agent): one session, so one
+        # conversation with no mode. It read a question session first.
+        # Owner, 2026-10-26: "Yes please" (one session).
+        (talk,) = self.openings("card_conversation_task")
+        self.assertNotIn("mode", talk)
+        # The educat7 card of this fixture is a fill_failed card, so the
+        # resolve turn opens the talk, and CHANGE is its second message.
+        self.assertIn("resolve", talk)
+        (record,) = [item for item in self.script.sessions
+                     if item.get("kind") == "card_conversation_task"]
+        self.assertEqual(CHANGE, record["openings"][1]["text"])
         self.assertEqual("educat7", talk["card"]["variable"])
         self.assertEqual([*section_session.EXECUTABLE_STRATEGIES, ROUTES],
                          runtime_of(talk)["executable_strategies"])
@@ -301,8 +309,11 @@ class TheEduRunTests(automatic_tests.AutomaticRunCase):
         self.assertEqual(list(section_session.EXECUTABLE_STRATEGIES),
                          runtime_of(fill)["executable_strategies"])
         self.assertNotIn("route_variables", runtime_of(fill))
-        question, talk = self.openings("card_conversation_task")
-        self.assertEqual("question", question["mode"])
+        # CHANGED (2026-10-27, the card agent): one session, so one
+        # conversation with no mode. It read a question session first.
+        # Owner, 2026-10-26: "Yes please" (one session).
+        (talk,) = self.openings("card_conversation_task")
+        self.assertNotIn("mode", talk)
         self.assertEqual("educat_orig", talk["card"]["variable"])
         self.assertEqual(list(section_session.EXECUTABLE_STRATEGIES),
                          runtime_of(talk)["executable_strategies"])
@@ -341,7 +352,10 @@ class TheLstatusTalkTests(lstatus_tests.LsCase):
         self.assertEqual(0, code, "\n".join(lines))
         talks = [item["opening"] for item in script.sessions
                  if item.get("kind") == "card_conversation_task"]
-        self.assertEqual(4, len(talks))
+        # CHANGED (2026-10-27, the card agent): two conversations, one for
+        # each card. It asserted four (two question sessions). Owner,
+        # 2026-10-26: "Yes please" (one session).
+        self.assertEqual(2, len(talks))
         talks = [opening for opening in talks if "mode" not in opening]
         self.assertEqual(2, len(talks))
         small, route = talks
@@ -464,9 +478,12 @@ class ThePromptTests(unittest.TestCase):
                  "routes only when the find marked it \"several questions\"")
         self.assertIn(first, text)
         self.assertLess(text.index(rule), text.index(first))
+        # CHANGED (2026-10-27, check audit): routes for such a variable get a
+        # flag on the card. The prompt said "The runtime refuses routes for
+        # it." (item PC-10, owner: "checks flag, never block").
         self.assertIn("A variable marked \"one question\", or with no "
                       "classification, keeps the copy, the recode or the fixed "
-                      "value. The runtime refuses routes for it.", text)
+                      "value. Routes for it get a flag on the card.", text)
         self.assertNotIn("—", text)
 
     def test_the_talk_rule_names_the_list(self):

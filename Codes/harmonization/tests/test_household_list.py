@@ -892,7 +892,10 @@ class TheDataBoundaryTests(HeadAttempt):
         # mode, and the scripted agent calls request_change, so the question
         # session and the change session are two conversations. The test
         # asserted one. The value checks below now cover both sessions.
-        self.assertEqual(2, len(run.talks(script)))
+        # CHANGED (2026-10-27, the card agent): one session again, so one
+        # conversation. The value checks are the same. Owner, 2026-10-26:
+        # "Yes please" (one session).
+        self.assertEqual(1, len(run.talks(script)))
         self.assertIn(HHID_SENTINEL[0],
                       (planted / review.HOUSEHOLD_LIST).read_text(encoding="utf-8"))
         self.assert_free("\n".join(lines), "the screen")

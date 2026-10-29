@@ -388,9 +388,15 @@ class ListTests(DocCase):
         paid = mock.Mock(side_effect=AssertionError("paid"))
         with self.assertRaises(qx.SavedFindError) as raised:
             qx.find_or_load(self.root, build, section="GEO", runner_factory=paid)
-        self.assertIn("Delete it to run the find again. It cites a file of "
+        # CHANGED (2026-10-27, check audit): the text no longer says "Delete
+        # it to run the find again.", because the run moves the file into
+        # the archive and asks the retry question (section_run). The error
+        # still names the file and the cause. Owner, 2026-10-26: "Stop being
+        # so anal".
+        self.assertIn(".json. It cites a file of "
                       "Doc/Technical that changed, left the folder, or was left "
                       "out by your answer.", str(raised.exception))
+        self.assertTrue(raised.exception.path.is_file())
         paid.assert_not_called()
 
     def test_the_quote_check_reads_a_cited_technical_page(self):
@@ -483,23 +489,42 @@ class AttachTests(DocCase):
                 self.assertEqual(3, len(opening["documents"]))
                 self.assertIn(SEARCH_TOOL, tools_of(runner))
 
-    def test_a_bad_limit_stops_before_any_request(self):
+    def test_a_bad_limit_gives_a_flag_and_the_default(self):
         # (C) Test 6.
-        build = self.build()
+        # CHANGED (2026-10-27, check audit): a bad value no longer stops the
+        # run. The start check shows one flag line, and the run uses the
+        # default of 25 pages. The test asserted that find_or_load raised
+        # SectionSessionError and that run_start.check returned None with a
+        # fail line. Owner, 2026-10-26: "Stop being so anal", and his rule
+        # "checks flag, never block".
+        self.build()
+        flag = session_limits.ATTACH_FLAG.format(pages=session_limits.ATTACH_MAX_PAGES)
+
+        def start_lines() -> tuple[Any, list[str]]:
+            lines: list[str] = []
+            screen = plan_page.Screen(say=lines.append, ask=lambda _prompt: None)
+            return run_start.check(self.root, screen, None, codes=("GEO",)), lines
+
         for value in ("abc", "-1"):
             with self.subTest(value=value):
                 os.environ[session_limits.ATTACH_ENV] = value
-                paid = mock.Mock(side_effect=AssertionError("paid"))
-                with self.assertRaisesRegex(
-                        section_session.SectionSessionError,
-                        "GLD_ATTACH_MAX_PAGES must be a whole number of 0 or more."):
-                    qx.find_or_load(self.root, build, section="GEO",
-                                    runner_factory=paid)
-                paid.assert_not_called()
-                screen = FakeScreen()
-                self.assertIsNone(run_start.check(self.root, screen, None,
-                                                  codes=("GEO",)))
-                self.assertIn("fail: " + session_limits.ATTACH_ERROR, screen.lines)
+                self.assertEqual(session_limits.ATTACH_MAX_PAGES,
+                                 session_limits.attach_max_pages())
+                self.assertEqual(flag, session_limits.attach_flag())
+                result, lines = start_lines()
+                self.assertIsNotNone(result)
+                self.assertTrue(lines[0].startswith("flag  GLD_ATTACH_MAX_PAGES"))
+                self.assertIn(flag, " ".join(" ".join(line.split()[1:] if number == 0
+                                                      else line.split())
+                                             for number, line in enumerate(lines[:2])))
+                self.assertNotIn("flag  " + run_start.STOPPED, lines)
+        # The other direction: a good value gives no flag.
+        for value in ("12", "0", ""):
+            with self.subTest(value=value):
+                os.environ[session_limits.ATTACH_ENV] = value
+                self.assertIsNone(session_limits.attach_flag())
+                _result, lines = start_lines()
+                self.assertFalse(any("GLD_ATTACH_MAX_PAGES" in line for line in lines))
 
     def test_a_large_pdf_and_a_technical_pdf_are_never_attached(self):
         # (C) Test 6: a 182-page PDF is listed with its page map.
@@ -874,23 +899,43 @@ class SeenTests(DocCase):
         find["questions"][1]["page"] = page
         return long_id, find
 
-    def test_a_cited_page_must_be_read(self):
+    def find_with_dims(self, build, requests):
+        """The find, its runners and its dim lines."""
+        runners: list = []
+        dims: list[str] = []
+        find = qx.find_or_load(self.root, build, section="GEO",
+                               runner_factory=factory(runners, requests),
+                               say=lambda text: None, dim=dims.append)
+        return find, runners, dims
+
+    # CHANGED (2026-10-27, check audit): the test asserted that a find whose
+    # questions cite a page that the find did not read gets the repair "Read
+    # each page marked 'page not read'", and that the find is accepted after
+    # the read. One bad item no longer refuses the whole find (item FD-01,
+    # owner: "checks flag, never block"): the check drops the two questions
+    # and the question ids that named them, one dim line counts them, and
+    # the rest is accepted at once. The other direction: after the read, the
+    # questions stay.
+    def test_a_question_on_a_page_that_the_find_did_not_read_is_dropped(self):
         # (C) and (W) Test 13.
         build = self.build()
         documents = self.documents(build)
         long_id, find = self.long_find(documents)
-        _result, runners = self.run_find(build, [
-            [(qx.FIND_TOOL, find)],
+        result, runners, dims = self.find_with_dims(build, [[(qx.FIND_TOOL, find)]])
+        self.assertEqual([[{"status": "accepted"}]], runners[0].replies)
+        self.assertEqual([], result["questions"])
+        self.assertEqual([[], []], [entry["question_ids"]
+                                    for entry in result["shortlist"].values()])
+        self.assertEqual(["The GEO find gave 4 items that the check cannot use, so "
+                          "the check drops them: 2 questions, 1 question id of "
+                          "subnatid1 and 1 question id of urban."], dims)
+        for path in self.work.glob("sections/GEO/find/*.json"):
+            path.unlink()
+        result, runners = self.run_find(build, [
             [(PAGES_TOOL, {"document_id": long_id, "pages": [5]})],
             [(qx.FIND_TOOL, find)]])
-        replies = runners[0].replies
-        self.assertEqual("repair_required", replies[0][0]["status"])
-        self.assertEqual(["/questions/0/page (page not read)",
-                          "/questions/1/page (page not read)"],
-                         replies[0][0]["locations"])
-        self.assertIn("Read each page marked 'page not read'",
-                      replies[0][0]["detail"])
-        self.assertEqual("accepted", replies[2][0]["status"])
+        self.assertEqual(find, result)
+        self.assertEqual("accepted", runners[0].replies[1][0]["status"])
 
     def test_a_logged_question_does_not_count_as_a_read(self):
         # (C) Test 13: a logged id on the page, with no read.
@@ -905,9 +950,12 @@ class SeenTests(DocCase):
             "page": 5, "sheet": None, "kind": "question", "source": "find:LAB",
             "payload_revision": "a" * 64, "grounding": "verified",
             "item": geo.question("Q10", 5)}])
-        runners = self.failed_find(build, [[(qx.FIND_TOOL, find)]])
-        self.assertIn("/questions/0/page (page not read)",
-                      runners[0].replies[0][0]["locations"])
+        # CHANGED (2026-10-27, check audit): the find failed with "page not
+        # read". The check drops the question now (item FD-01), so the
+        # logged id still does not count as a read: the question is gone.
+        result, _runners, dims = self.find_with_dims(build, [[(qx.FIND_TOOL, find)]])
+        self.assertNotIn("Q10", [item["id"] for item in result["questions"]])
+        self.assertEqual(1, len(dims))
 
     def test_a_page_of_an_attached_pdf_needs_no_read(self):
         # (W) Test 13: Short.pdf and Long.pdf total 32 pages; with a limit
@@ -944,11 +992,15 @@ class SeenTests(DocCase):
         unseen = copy.deepcopy(seen)
         unseen["layout_variables"][0]["name"] = "set"
         unseen["layout_variables"][0]["label"] = "Invented settlement code"
-        runners = self.failed_find(build, [
+        # CHANGED (2026-10-27, check audit): the find failed with "row not
+        # read". The check drops the layout entry now (item FD-01, owner:
+        # "checks flag, never block"), and the rest is accepted.
+        result, _runners, dims = self.find_with_dims(build, [
             [(FILE_TOOL, {"document_id": book_id, "search": "reg"})],
             [(qx.FIND_TOOL, unseen)]])
-        self.assertEqual(["/layout_variables/0/name (row not read)"],
-                         runners[0].replies[1][0]["locations"])
+        self.assertEqual([], result["layout_variables"])
+        self.assertEqual(["The GEO find gave 1 item that the check cannot use, so "
+                          "the check drops it: 1 layout entry."], dims)
 
 
 class LastRequestTests(DocCase):

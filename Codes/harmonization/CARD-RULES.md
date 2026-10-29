@@ -301,7 +301,12 @@ count. Before the approval, the card says that it is not weighted yet.
   filter and for blank, the people who answered anyway, and the reason;
   then each printed step with its page; then the flag "Check the chain
   before you approve". The data table and the GLD map stay as in the
-  mockup.
+  mockup. CHANGED (2026-10-27, check audit): a step above 2% of answered
+  anyway has a flag line, and a step with no column has the flag "no column
+  of a question is in the data". The fill refused both before. A step whose
+  routes the person directed shows the count as "answered anyway: ..." with
+  no flag mark. A step with no asked_if reads "E3: the step names no answer
+  of E1 (from the data; route 2)".
 - potential_lf, underemployment and nlfreason (build D2a): LOGIC ends with
   the rule line of the owner's rule, then the template lines of the
   universe, on the route card and on a recode card. potential_lf: "rule: 1
@@ -761,6 +766,25 @@ unless the rule names a card.
    - A review finding gives no line. The approved default: the review
      lines do not move to NOTES. The flags inside LOGIC and NUMBERS stay,
      because they come from the checker metrics.
+   - CHANGED (2026-10-27, check audit): a content check that gave fail
+     gives review with its count now, so [a] stays open, and NUMBERS shows
+     one flag line for it, for example "a blank identifier: 2 people", "no
+     head, or more than one head: 3 households", "differs from the
+     documented value 2023: 4 people" or "the construction differs from the
+     weight rule: wgt is an annual weight: weight is a copy of wgt". The
+     review of classification_inventory names the columns that the
+     candidates leave out, and original_industry_zero gives its count. A
+     group card puts the member name first in NUMBERS, and the pair card of
+     a version puts its line in NOTES. Owner, 2026-10-17: "checks flag,
+     never block".
+   - CHANGED (2026-10-27, check audit): a flag of the fill is one note with
+     the flag mark in NOTES: "The find marked <variable> as one question,
+     but the proposal uses routes.", the flag of a route whose chain comes
+     from the questionnaire when the documents print no skip rule, "Route
+     N: no document prints the filter of E2, and the route has no data step
+     for it." and "The proposal cites no question, although the survey has
+     a questionnaire." These were refusals of the fill. A route or a
+     construction that the person directed gets no such flag.
 2. The block labels (WHAT, SOURCE, LOGIC, MAP, NUMBERS, NOTES, and
    COMPARE when a card has comparison rows) are blue in the styled screen:
    the same color as the title box and the verdict rule (ANSI 36, which
@@ -809,7 +833,8 @@ unless the rule names a card.
    that convesatoin agent can also revise the proposal".
    - A model card is the variable card and the unresolved card of a model
      proposal, or of the reasons no_source, find_failed, fill_failed,
-     fill_stopped, cannot_run and result_changed. The lstatus card is a
+     fill_stopped, cannot_run and result_changed, and the free copy of a
+     changed result (result_changed_copy, 2026-10-27). The lstatus card is a
      model card too, and so is its free copy with the labor-age rule
      (labor_age_rule). CHANGED (2026-10-04, lstatus fix A1): before, the
      lstatus card kept the note. Owner, 2026-10-04: "the spawn agent still
@@ -905,7 +930,66 @@ unless the rule names a card.
    - An empty line ends the conversation, and the key row of the same card
      comes back. A line with no printable character (an Escape and Enter)
      ends it too (2026-10-04, lstatus fix A1); before, it went to the agent
-     as a paid message. A message holds at most 4,000 characters.
+     as a paid message. CHANGED (2026-10-27, the card agent): a message has
+     no length limit. It held at most 4,000 characters. Owner, 2026-10-26:
+     "Don't add a check on what I'm saying."
+   - CHANGED (2026-10-27, the card agent): the talk is one session with no
+     modes. The agent reads, answers and changes the card in the same turn,
+     and one dim status line under the label "agent" names each step. After
+     an accepted change the talk shows the words of the agent, then
+     "Applying the change...", and the card comes back. On an unresolved
+     card `s` starts at once with no typed message. A part that the person
+     directed carries an evidence item of kind `person_instruction`.
+     Owner, 2026-10-26: "Yes please".
+   - CHANGED (2026-10-27, the card agent marks): LOGIC shows the dim words
+     "set by you" at the end of each mapping row, route and construction
+     line that the person directed. The words are no flag: they have no
+     flag color and no count. No check refuses or flags such a part; only a
+     value of the wrong type for the do-file stops it. The content checks
+     leave out the rows of such a part. A content check that counts a blank
+     row as a fault (the household heads, a blank identifier, the eligible
+     coverage) keeps the result of the same values with no mark, so a mark
+     never makes a check result worse. In NUMBERS, the values outside the
+     GLD codes that a directed part made have their own row, "Other values
+     (set by you)", with no flag, so the table still adds up to the people
+     asked. The row "Other values (not a GLD code)" and the line
+     "Unexpected <variable> values" count only the other values outside
+     the codes. A table with the "before" column of the head rule keeps
+     one row for all of them. Owner, 2026-10-26: "Don't add a check on
+     what I'm saying."
+   - CHANGED (2026-10-27, do-file notes): the do-file gets no line "Coded
+     by the reviewer" for a directed part, and no line of the do-file
+     names the person. The placeholder of a variable that the person set
+     to missing says "set to missing". The "Note:" line of a label flag
+     has no words "Applied at your request."; the card keeps them. Owner,
+     2026-10-27: "Not say or log that it was done by me."
+   - CHANGED (2026-10-27, do-file notes): in the talk the person can ask in
+     any words to add, change or remove a comment, a caveat or a note in
+     the do-file. The agent sets the **do-file notes** of the variable with
+     `set_do_file_notes`, in the person's meaning and close to the person's
+     words. The talk confirms each change in one green line, "The do-file
+     gets this note: <note>" or "The do-file no longer gets this note:
+     <note>". The card shows again with each note in NOTES as "do-file
+     note: <note>", after the other notes, so the person sees what the
+     do-file will say before the decision. This works on every card with
+     a talk: a model card, a card that code computed, an unresolved card,
+     a local-failure card and a reopened card. The resolve turn cannot set
+     a note, because no person has typed yet. The group cards of the survey
+     constants and the keys, and the automatic cards, have no talk, so they
+     get no note. Owner, 2026-10-27: "Let's say we have a missing
+     variable. I want to add it a caveat in the do file as a note."
+   - CHANGED (2026-10-27, do-file notes): the decision keeps the do-file
+     notes that the card shows (`a`, `k` and `m`), and the do-file gets the
+     notes of the decision. A note that changes after a decision needs a
+     new decision on the card. The end of input on a reopened card keeps
+     the decision of before with its notes, and one dim line says "<variable>
+     keeps the do-file notes of its earlier decision. Decide on the card to
+     change them." when the talk changed them.
+   - CHANGED (2026-10-27, the card agent marks): `s` opens the talk on a
+     card that code computed (also a version and the count of hsize), and
+     on the local-failure card, where the agent starts at once with the
+     failure text as its issue. A broad variable that code derives from an
+     approved detailed variable keeps no talk, because code builds it again.
    - A message that asks about an **earlier year** (a year in reach, or a
      word of do-file, do file, dofile, earlier year, previous year, earlier
      GLD, previous GLD) offers the read-only tool `earlier_harmonization`.
@@ -957,7 +1041,25 @@ unless the rule names a card.
      one list names each such card with the decision, the run mode and the
      date, and asks "Type a number to reopen a card, or press Enter to go
      on." A reopened card shows with its normal keys, and its new decision
-     replaces the old one. No line of the list is cut.
+     replaces the old one. No line of the list is cut. CHANGED (2026-10-27,
+     check audit): a reopen is never refused. A card that changed since
+     the list showed opens as it is now. A saved card that does not pass
+     the check of this run opens as an unresolved card result_changed with
+     the reason and [s]. Owner, 2026-10-26: "Stop being so anal".
+   - CHANGED (2026-10-27, check audit). An approved result whose new run
+     gives another result gets a free copy of the same proposal (origin
+     result_changed_copy; a proposal that code built keeps code_built).
+     NOTES shows the flag that starts "A new run of the approved
+     <variable> proposal gave another result", and [a] approves the new
+     result with no model call. [s] opens the conversation, as on the model card.
+   - CHANGED (2026-10-27, check audit). A card says before [a] when the
+     export keeps the do-file a draft. NOTES shows a flag when Stata cannot
+     write the construction ("Stata cannot write these routes, so the
+     do-file stays a draft until they change" on the lstatus card), and
+     when a declared input comes later in the pinned GLD template ("The
+     export holds <variable>, so the do-file stays a draft: approved input
+     <later> appears after <variable> in the pinned template; revise the
+     proposal or template before verification"). [a] stays open.
    - CHANGED (2026-10-20, the waiting cards). The key [s] says
      "(billable)" only when [s] can make a model call: a conversation, or
      a note that leads to a fill. The note of a card that code rules

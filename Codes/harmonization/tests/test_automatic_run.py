@@ -180,8 +180,11 @@ class TheAutomaticCardsInTheRunTests(AutomaticRunCase):
             self.survey, state, ["educat5", "educat4", "industrycat4", "occup_skill"])
         # educat5 approved, educat4 skipped; industrycat4 and occup_skill are
         # open, because the IND and OCC agents did not run.
-        self.assertEqual({"approved": 1, "skipped": 1, "unresolved": 0, "open": 2},
-                         counts)
+        # CHANGED (2026-10-26, set to missing): the counts hold the class
+        # "missing" too, the cards that the person set to missing (none
+        # here). Owner, 2026-10-26: "a s k c and m for missing".
+        self.assertEqual({"approved": 1, "missing": 0, "skipped": 1, "unresolved": 0,
+                          "open": 2}, counts)
         self.assertEqual(["educat5", "educat4", "industrycat4", "occup_skill"],
                          section_run.automatic_names(survey_run.agent_variables()))
         # CHANGED (2026-10-04, build D2a): 55, the 51 agent variables and the

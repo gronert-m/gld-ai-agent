@@ -42,7 +42,7 @@ from test_hsize_count import count_proposal  # noqa: E402
 from test_minimum_ages import from_data  # noqa: E402
 from test_pad_full import full_proposal  # noqa: E402
 from test_run_stata_parity import run_stata  # noqa: E402
-from test_template_adapter import render  # noqa: E402
+from test_template_adapter import both_forms, form_texts, render  # noqa: E402
 from test_weight_rule import period_proposal  # noqa: E402
 from test_arithmetic import ARITHMETIC_CASES  # noqa: E402
 
@@ -306,34 +306,42 @@ def chained_text() -> tuple[list[str], list, list]:
     return text, first, second
 
 
+# CHANGED (2026-10-28, readable code): each Stata test runs the plain form of
+# the blocks and then the compiled form (_plain_lines patched to None), when
+# the two texts differ (both_forms, form_texts). An operation has two forms
+# since the second step of the plain form, so both forms run.
+
+
 @unittest.skipUnless(os.environ.get("GLD_STATA_EXE"), "GLD_STATA_EXE is not configured")
 class ConstructionStataParityTests(unittest.TestCase):
     def test_python_and_stata_give_the_same_rows(self):
-        text, counted = case_text()
+        _text, counted = case_text()
         # The data holds codes and dates that the operations cannot format.
         self.assertGreaterEqual(counted, 10)
         operations = {case[1]()["construction"]["operation"] for case in CASES}
         self.assertEqual(set(executor.schema_catalog.OPERATIONS), operations)
+        text = both_forms(lambda: case_text()[0])
         text.append(f'display "{PASSED}"')
         output = run_stata("\n".join(text) + "\n")
         self.assertIn(f"\n{PASSED}\n", output, output[-6000:])
 
     def test_a_python_row_that_differs_fails_in_stata(self):
         for case in CASES:
-            with self.subTest(case=case[0]):
-                text, _counted = case_text([case], wrong=True)
-                text.append(f'display "{PASSED}"')
-                output = run_stata("\n".join(text) + "\n")
-                self.assertNotIn(f"\n{PASSED}\n", output)
-                self.assertIn("assertion is false", output)
+            for form, text in form_texts(lambda: case_text([case], wrong=True)[0]):
+                with self.subTest(case=case[0], form=form):
+                    text.append(f'display "{PASSED}"')
+                    output = run_stata("\n".join(text) + "\n")
+                    self.assertNotIn(f"\n{PASSED}\n", output)
+                    self.assertIn("assertion is false", output)
 
     def test_the_derived_block_reads_the_detailed_block_of_the_same_do_file(self):
-        text, first, second = chained_text()
+        _text, first, second = chained_text()
         self.assertEqual(["0100", "4500", "8500", None, None, "4100"], first)
         # Under ISIC Rev. 4: 01 is A (1), 45 is G (6), 85 is P (10); the
         # fraction is blank, the fixed line clears the person who is not
         # employed, and 41 is F (5).
         self.assertEqual([1, 6, 10, None, None, 5], second)
+        text = both_forms(lambda: chained_text()[0])
         text.append(f'display "{PASSED}"')
         output = run_stata("\n".join(text) + "\n")
         self.assertIn(f"\n{PASSED}\n", output, output[-6000:])

@@ -43,7 +43,7 @@ from test_household_head import (  # noqa: E402
     EXPECTED, people_columns, relationharm_recode,
 )
 from test_run_stata_parity import run_stata  # noqa: E402
-from test_template_adapter import render  # noqa: E402
+from test_template_adapter import both_forms, form_texts, render  # noqa: E402
 
 NAN = float("nan")
 PASSED = "HEAD_PARITY_PASSED"
@@ -216,21 +216,28 @@ MISSING_DATA = {"rel": [3.0, 3.0, 3.0, 1.0, 1.0],
 
 @unittest.skipUnless(os.environ.get("GLD_STATA_EXE"), "GLD_STATA_EXE is not configured")
 class HeadStataParityTests(unittest.TestCase):
+    # CHANGED (2026-10-28, readable code): the cases run the plain form of
+    # the blocks and then the compiled form (_plain_lines patched to None)
+    # when the two texts differ. The head rule has two forms since the
+    # second step of the plain form, so both forms run.
+
     def test_python_and_stata_give_the_same_heads(self):
-        text, rows = all_cases()
+        _text, rows = all_cases()
         self.assertEqual(EXPECTED, rows["the invented households"])
         self.assertEqual([5, 1, 3, 1, 3, 2, 1], rows["number keys"])
         self.assertEqual([None, 1, 3.0, 1.0, 2.0], rows["a scope"])
+        text = both_forms(lambda: all_cases()[0])
         text.append(f'display "{PASSED}"')
         output = run_stata("\n".join(text) + "\n")
         self.assertIn(f"\n{PASSED}\n", output, output[-6000:])
 
     def test_stata_refuses_the_rows_without_the_head_rule(self):
-        text, _rows = all_cases(wrong=True)
-        text.append(f'display "{PASSED}"')
-        output = run_stata("\n".join(text) + "\n")
-        self.assertNotIn(f"\n{PASSED}\n", output)
-        self.assertIn("assertion is false", output)
+        for form, text in form_texts(lambda: all_cases(wrong=True)[0]):
+            with self.subTest(form=form):
+                text.append(f'display "{PASSED}"')
+                output = run_stata("\n".join(text) + "\n")
+                self.assertNotIn(f"\n{PASSED}\n", output)
+                self.assertIn("assertion is false", output)
 
     def test_two_spouses_and_the_pid_ties_give_the_same_heads(self):
         # Added (2026-10-03, build D test gaps): Python gives the hand-written

@@ -127,7 +127,7 @@
       "source_heading": "Construction notes",
       "reason": "The source template explicitly assigns harmonization = \"GLD\". This literal domain concerns this GLD harmonization contract."
     },
-    "policy_precedence": "Requirements marked User decision record current session overrides of older guidance. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
+    "policy_precedence": "The instruction of the person on the card, and the person's note in human_review_feedback, come first. Requirements marked User decision record current session overrides of older guidance. The other requirements, the guidance and the cautions guide the agent's own proposals. An escalation trigger names a flag for the card. It never stops a proposal. The historical construction table is descriptive evidence, not permission to weaken GLD definitions.",
     "allowed_strategies": {
       "verified_gld_variable_retained": "Retain the verified GLD harmonization marker.",
       "fixed_value_or_metadata": "Use the GLD marker prescribed in the template."
@@ -137,14 +137,19 @@
         "id": "gld_marker",
         "statement": "Set the harmonization kind to GLD for a GLD harmonized file.",
         "source_heading": "Construction notes"
+      },
+      {
+        "id": "best_source",
+        "statement": "When the only source of a variable differs from the GLD definition, use that source. Code the variable from it, and write the difference as a limitation: name the GLD rule or the knowledge-page line that the source does not meet, and say how the source differs. The card shows the limitation as a flag, and the do-file gets it as a note. Leave a variable missing only when no source in the data or the documents measures the concept. An escalation trigger in the contract guidance is a flag of this kind. It never stops a proposal. When a User decision of the contract covers the case, the User decision comes first.",
+        "source_heading": "User decision"
       }
     ],
     "guidance": {
       "Definition": "`harmonization` is the GLD variable for kind of harmonization.",
       "Construction notes": "Map the corresponding source-survey information to the GLD definition. Preserve the documented universe and do not infer values from unrelated variables.",
       "Consistency checks": "- Populated values must be stored as strings and must preserve meaningful leading zeros.\n- The variable's population and missingness must follow the questionnaire universe and skip pattern.",
-      "Escalation triggers": "- Source categories or units cannot be mapped to the GLD definition without an unsupported assumption.\n- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
-      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Mixing primary and secondary jobs or seven-day and 12-month reference periods.\n- Applying an undocumented mapping when the source categories are ambiguous."
+      "Escalation triggers": "- The questionnaire, data, and documentation imply contradictory universes or reference periods.",
+      "Common mistakes": "- Treating source placeholder codes as valid harmonized values.\n- Filling observations outside the applicable questionnaire universe.\n- Mixing primary and secondary jobs or seven-day and 12-month reference periods."
     },
     "cautions": [],
     "historical_observations": {

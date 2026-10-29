@@ -74,17 +74,19 @@ def change_then(turns):
     """The talk turns of a test of the change session: the agent of
     question mode calls request_change, and ``turns(opening, first)`` gives
     the calls of the change session (Added 2026-10-08, no word triggers:
-    every talk starts in question mode)."""
-    def talk(opening, first):
-        if first.get("mode") == "question":
-            return [CHANGE_REQUEST]
-        return turns(opening, first)
-    return talk
+    every talk starts in question mode).
+
+    CHANGED (2026-10-27, the card agent): the talk has one session with no
+    modes, so the helper loses the step of request_change and gives the
+    calls of ``turns`` for every turn. The tests that use it keep their
+    assertions. Owner, 2026-10-26: "Yes please"."""
+    return turns
 
 
 def change_talks(script):
     """The card conversations in change mode: their opening has no mode
-    (Added 2026-10-08, no word triggers)."""
+    (Added 2026-10-08, no word triggers). CHANGED (2026-10-27, the card
+    agent): no opening has a mode now, so this is every conversation."""
     return [item for item in script.sessions
             if item.get("kind") == "card_conversation_task"
             and "mode" not in (item.get("opening") or {})]
@@ -164,8 +166,9 @@ class Script:
         # mode calls request_change, and the agent of change mode submits.
         # Before, the words of the note opened change mode at once. Owner,
         # 2026-10-08: "please no word triggers...".
-        if first.get("mode") == "question":
-            return [CHANGE_REQUEST]
+        # CHANGED (2026-10-27, the card agent): the talk has one session
+        # with no modes, so the scripted agent submits at once. The step of
+        # request_change is gone. Owner, 2026-10-26: "Yes please".
         variable = first["card"]["variable"]
         return [("submit_variable_proposal",
                  {"variable": variable, "proposal": self.proposals[variable]()})]
@@ -457,16 +460,17 @@ class SectionRunTests(unittest.TestCase):
         # starts in question mode, the agent calls request_change, and the
         # change session follows: two conversations. The assertions on the
         # change session are as before.
+        # CHANGED (2026-10-27, the card agent): one session again, so one
+        # conversation with the full opening. The test asserted two, the
+        # first in question mode. Owner, 2026-10-26: "Yes please".
         script = Script()
         code, lines = self.front_door(script, "yes", "s", NOTE, "a", "a")
         self.assertEqual(0, code, "\n".join(lines))
         first = self.payload_attempts("subnatid1")[0]
         self.assertEqual(1, len(self.fills(script)))
         talks = self.talks(script)
-        self.assertEqual(2, len(talks))
-        self.assertEqual("question", talks[0]["opening"]["mode"])
-        self.assertEqual(NOTE, talks[0]["opening"]["person_message"])
-        talks = talks[1:]
+        self.assertEqual(1, len(talks))
+        self.assertNotIn("mode", talks[0]["opening"])
         small = talks[0]["opening"]
         self.assertEqual(NOTE, small["person_message"])
         self.assertNotIn("human_review_feedback", small)
@@ -482,7 +486,7 @@ class SectionRunTests(unittest.TestCase):
         self.assertEqual(first.name, task["conversation_of"])
         self.assertNotIn("revision_of", task)
         self.assertFalse((first / proposal_review.RETRY_RECORD).exists())
-        self.assertIn("Revised subnatid1 proposal received", "\n".join(lines))
+        self.assertIn(section_run.card_conversation.REVISED, "\n".join(lines))
         self.assertIn("subnatid1 approved", "\n".join(lines))
 
     def test_s_on_a_no_source_card_runs_with_an_empty_slice(self):
@@ -495,14 +499,23 @@ class SectionRunTests(unittest.TestCase):
         # CHANGED (2026-10-08, no word triggers): the change session is the
         # second conversation now; the first is the question session whose
         # agent calls request_change. It read self.talks(script)[0].
+        # CHANGED (2026-10-27, the card agent): the no_source card is an
+        # unresolved card, so [s] starts the resolve turn at once, with no
+        # typed message: one conversation, whose opening holds ``resolve``
+        # with the reason of the card. The scripted agent submits the urban
+        # recode, and [k] skips the revised card. The test typed NOTE and
+        # read the second conversation. The checks of the slice are as
+        # before. Owner, 2026-10-26: "Yes please" (on an unresolved card [s]
+        # resolves it).
         script = Script()
         script.no_source = {"urban"}
-        code, lines = self.front_door(script, "yes", "a", "s", NOTE,
-                                      "k")
+        code, lines = self.front_door(script, "yes", "a", "s", "k")
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual(1, len(self.fills(script)))
-        self.assertEqual(2, len(self.talks(script)))
+        self.assertEqual(1, len(self.talks(script)))
         small = change_talks(script)[0]["opening"]
+        self.assertNotIn("person_message", small)
+        self.assertIn(geo.NO_SOURCE_REASON, small["resolve"]["issues"])
         self.assertEqual(["urban"],
                          [task["variable"] for task in small["tasks"]["variables"]])
         self.assertEqual([], small["evidence"]["columns"])
@@ -554,11 +567,15 @@ class SectionRunTests(unittest.TestCase):
         script = Script()
         script.find_calls = lambda opening: [("submit_section_find", {
             "questions": [], "shortlist": {}})]
-        code, lines = self.front_door(script, "yes", "k", "k")
+        # CHANGED (2026-10-27, check audit): the failed find asks the retry
+        # question at once, and Enter ("") skips it. The answers were "yes",
+        # "k", "k". Owner, 2026-10-26: "Stop being so anal".
+        code, lines = self.front_door(script, "yes", "", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertIn("The GEO find gave no valid result. Its variables get "
                       "unresolved cards.", text)
+        self.assertIn(section_run.FIND_AGAIN_PROMPT.format(agent="GEO"), lines)
         self.assertEqual([], self.fills(script))
         for variable in GEO:
             task = json.loads((self.current(variable) / "task.json").read_text())
@@ -588,23 +605,27 @@ class SectionRunTests(unittest.TestCase):
             return [("submit_section_find", {"questions": [], "shortlist": {}})]
 
         script.find_calls = find
-        code, lines = self.front_door(script, "yes", "s", NOTE, "a", "k")
+        # CHANGED (2026-10-27, the card agent): the find_failed card is an
+        # unresolved card, so [s] starts the resolve turn at once, with no
+        # typed message, and the scripted agent submits. The test typed NOTE
+        # and asserted two conversations, the second with NOTE as
+        # person_message. One conversation now holds ``resolve`` and no
+        # person_message. The other checks are as before. Owner, 2026-10-26:
+        # "Yes please" (on an unresolved card [s] resolves it).
+        # CHANGED (2026-10-27, check audit): Enter ("") skips the retry
+        # question of the failed find first, so one find runs. Owner,
+        # 2026-10-26: "Stop being so anal".
+        code, lines = self.front_door(script, "yes", "", "s", "a", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(1, len(finds))
         self.assertEqual(1, text.count(section_run.NO_SAVED_FIND.format(
             agent="GEO")))
         self.assertEqual([], self.fills(script))
-        # CHANGED (2026-10-08, no word triggers): a question session whose
-        # agent calls request_change comes first, so there are two
-        # conversations; the test asserted one. The checks of the change
-        # session are as before.
         talks = self.talks(script)
-        self.assertEqual(2, len(talks))
-        self.assertEqual("find_failed", talks[0]["opening"]["card"]["origin"])
-        talks = change_talks(script)
         self.assertEqual(1, len(talks))
-        self.assertEqual(NOTE, talks[0]["opening"]["person_message"])
+        self.assertNotIn("person_message", talks[0]["opening"])
+        self.assertTrue(talks[0]["opening"]["resolve"]["issues"])
         self.assertEqual("find_failed", talks[0]["opening"]["card"]["origin"])
         self.assertEqual([], talks[0]["opening"]["evidence"]["questions"])
         self.assertIn("subnatid1 approved", text)
@@ -622,18 +643,32 @@ class SectionRunTests(unittest.TestCase):
         # attempt. Owner, 2026-10-03: "when i spawned an agent, it just
         # started readin g the questionnaire files and started doing the
         # find again? Thats wrong".
+        # CHANGED (2026-10-27, the card agent): [s] on the unresolved card
+        # starts the resolve turn at once. Its scripted agent sends no
+        # proposal here, so the talk prints RESOLVE_KEPT, and the empty line
+        # ends the talk. The card stays. The test asserted no conversation
+        # request ("section_find_task" only); the resolve turn is one
+        # request now. Owner, 2026-10-26: "Yes please" (on an unresolved
+        # card [s] resolves it).
         script = Script()
         script.find_calls = lambda opening: [("submit_section_find", {
             "questions": [], "shortlist": {}})]
-        code, lines = self.front_door(script, "yes", "s", "", "k", "k")
+        script.talk_with = lambda opening, first: []
+        script.talk_reply = "No source in the data measures the region."
+        # CHANGED (2026-10-27, check audit): Enter ("") skips the retry
+        # question of the failed find first. Owner, 2026-10-26: "Stop being
+        # so anal".
+        code, lines = self.front_door(script, "yes", "", "s", "", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(1, text.count("The GEO find gave no valid result."
                                        " Its variables get unresolved cards."))
         self.assertEqual(1, text.count(section_run.NO_SAVED_FIND.format(
             agent="GEO")))
+        self.assertIn(section_run.card_conversation.RESOLVE_KEPT, text)
         kinds = [item.get("kind") for item in script.sessions]
-        self.assertEqual(["section_find_task"], kinds)
+        self.assertEqual(["section_find_task", "card_conversation_task"], kinds)
+        self.assertEqual(1, script.sessions[1]["requests"])
         attempts = sorted((self.work / "variables" / "subnatid1" / "attempts")
                           .iterdir())
         self.assertEqual(1, len(attempts))
@@ -824,17 +859,20 @@ class SectionRunTests(unittest.TestCase):
         # request of the change session. The test asserted three sessions,
         # 3 requests and "3 requests, 9,750 tokens"; it asserts four
         # sessions, 4 requests and "4 requests, 13,000 tokens" (4 x 3,250).
+        # CHANGED (2026-10-27, the card agent): one session again, so three
+        # sessions, 3 requests and "3 requests, 9,750 tokens", the numbers
+        # before the two modes. Owner, 2026-10-26: "Yes please".
         script = Script(tokens=(3000, 250))
         code, lines = self.front_door(script, "yes", "s", NOTE, "a", "a")
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual(["section_find_task", "section_fill_task",
-                          "card_conversation_task", "card_conversation_task"],
+                          "card_conversation_task"],
                          [item.get("kind") for item in script.sessions])
-        self.assertEqual(4, sum(item["requests"] for item in script.sessions))
+        self.assertEqual(3, sum(item["requests"] for item in script.sessions))
         # CHANGED (2026-09-30, B1 run loop): the end line counts unresolved
         # apart. Spec R6: "The counts keep unresolved apart from skipped."
-        self.assertIn("GEO: 2 approved, 0 skipped, 0 unresolved, 0 open, 4 requests, "
-                      "13,000 tokens", "\n".join(lines))
+        self.assertIn("GEO: 2 approved, 0 skipped, 0 unresolved, 0 open, 3 requests, "
+                      "9,750 tokens", "\n".join(lines))
 
     # -- the screen, the files and the entry --------------------------------
 
@@ -952,13 +990,43 @@ class SectionRunTests(unittest.TestCase):
                       entry.call_args.kwargs["after_confirmation"])
         self.assertTrue(entry.call_args.kwargs["whole_run"])
 
-    def test_section_and_plan_only_are_refused(self):
-        with mock.patch.object(harmonize, "run", return_value=0) as entry, \
-                mock.patch("sys.stderr"):
+    # CHANGED (2026-10-27, check audit): the pair was refused with exit 2
+    # (test_section_and_plan_only_are_refused). The command now passes both
+    # to the page, and no run stage follows the yes. Owner, 2026-10-26:
+    # "Stop being so anal."
+    def test_section_and_plan_only_go_together(self):
+        with mock.patch.object(harmonize, "run", return_value=0) as entry:
             with self.assertRaises(SystemExit) as stopped:
                 harmonize.main(["/survey", "--section", "GEO", "--plan-only"])
-        self.assertEqual(2, stopped.exception.code)
-        entry.assert_not_called()
+        self.assertEqual(0, stopped.exception.code)
+        self.assertEqual("GEO", entry.call_args.kwargs["section"])
+        self.assertTrue(entry.call_args.kwargs["confirmation_only"])
+        self.assertIsNone(entry.call_args.kwargs["after_confirmation"])
+        self.assertFalse(entry.call_args.kwargs["whole_run"])
+
+    def test_the_section_page_of_plan_only_confirms_and_stops(self):
+        ask, lines = self.answers("yes")
+        with mock.patch.object(section_session.readiness_chat, "build_runner",
+                               side_effect=refuse):
+            code = harmonize.run(
+                self.survey, gld_schema=plan_page.DEFAULT_SCHEMA, ask=ask,
+                say=lines.append, after_confirmation=None, proposal_only=True,
+                confirmation_only=True, section="GEO")
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertIn(plan_page.PLAN_ONLY_LINE, text)
+        self.assertIn("find the GEO sources", text)
+        self.assertIn(plan_page.PLAN_ONLY_PROMPT.format(name=self.survey.name)
+                      + "yes", lines)
+        # The yes saves the dataset and builds no payload.
+        self.assertTrue((self.work / "plan.json").is_file())
+        self.assertFalse((self.work / "payloads").exists())
+        # A page of one section with no --plan-only keeps its own prompt.
+        tasks = plan_page.PlanTasks(self.survey, plan_page.DEFAULT_SCHEMA)
+        page = plan_page.PlanPage(plan_page.Screen(say=[].append), tasks,
+                                  self.survey.name, proposal_only=True,
+                                  section="GEO")
+        self.assertIn("Type yes to build the GEO payload", page.prompt())
 
     def test_section_variables_of_geo(self):
         self.assertEqual(GEO, schema_catalog.section_variables("GEO"))

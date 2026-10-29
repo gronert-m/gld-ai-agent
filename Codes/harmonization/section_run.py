@@ -58,7 +58,9 @@ CHANGED (2026-10-01, B4a items 1 to 3): stopping and resuming. Owner (the
 investigation fixes 1 to 3, approved with "yes approve"). With the start
 check of the command (run_start.StartCheck), a saved payload that no longer
 loads is rebuilt only for an agent that the person named in the rebuild
-question; another one stops the run with its cause (decision D8). A direct
+question; another one stops the run with its cause (decision D8).
+CHANGED (2026-10-27, check audit): another one gets the resume question at
+that point (ask_midrun), and only the answer stop stops the run. A direct
 call with no start check keeps the old silent rebuild. A rerun shows
 "replaying, free" while it loads the saved payload and replays each
 approved card. A gateway error (HTTP 429, 500, 502, 503 or 504, a
@@ -175,6 +177,53 @@ line, so the card does not change. A "waits for" card of a variable that
 code makes gives one line with no request. The key [s] says "(billable)"
 only when [s] can make a model call (spawn_billable). Before, [s] kept the
 note on every "waits for" card but the lstatus card.
+
+CHANGED (2026-10-26, cards at the end). Owner, 2026-10-26: "It's not one
+find for all variables. It's just that you have still the 9 agents, like
+the 9 separate find and fill sessions ... And then all the proposals, all
+the variable cards would just happen in the end." The whole run calls
+run_agent two times for each agent (survey_run.py). The phase FILLS runs
+steps 1 to 4 and keeps the payload for the second call. The phase CARDS
+runs step 5. A later payload lists the open variables of the earlier
+agents (deferred_dependencies), so a fill can name such a parent with the
+pin DRAFT, as fill 2 of tier 1 does. Each card
+executes and checks with the approved columns of the moment it shows.
+A --section run and a tier 1 run keep one call (phase None).
+
+CHANGED (2026-10-26, set to missing and the end of the run). Owner,
+2026-10-26: "a s k c and m for missing", "all skipped will be reviewed
+again in the end" and "Can't I go back to it?". A card that the person set
+to missing ([m], proposal_review.save_missing) is decided: its all-missing
+column goes in the store of the run (adopt_missing), as an approved column
+does, so a later card that reads it runs with blank values. The card pass
+of each agent gives a CardReview for each card (state.reviews).
+end_review uses them after the last card of the whole run: the skipped
+cards again (skipped_review), the BENCHMARKS table (benchmark_table) and
+the question of a review (review_question). A new decision replaces the
+old one in a copy of the attempt (reopen), and the later cards that read
+the variable run again (recalculate). The end of input at such a card
+names the attempt of before again, so its decision stays.
+
+CHANGED (2026-10-27, from the comparison to the run). Owner, 2026-10-26:
+the reused variables are "approved in the end", with "an option to just
+inspect". In the card pass of the whole run, a reused card that passes
+every check of reuse_cards.code_reason gets its approval from code at its
+place in the pass (code_approves), so a later card that reads it runs with
+its column. No card shows. The attempt holds the record of reuse_cards
+(code-approval.json) beside the normal approval.json. Every other reused
+card shows as a normal card. end_review starts with one green count line
+(code_line), and the question of a review opens a code-approved card with
+all its keys; the new decision replaces the code approval. When a parent
+changes, a code-approved card runs again by the rule of recheck: the same
+numbers keep the approval (with its record), and other numbers show the
+card for the person. A --section run and a tier 1 run show every card.
+
+CHANGED (2026-10-28, the section run): a --section run and a tier 1 run end
+with section_end: the count line names a code approval of an earlier whole
+run, and the question of a review opens it by its name. The error of the
+last group of a --section run gives unresolved cards (agent_failed), and the
+run goes on to section_end, as an error of an agent of the whole run goes on
+to end_review.
 """
 from __future__ import annotations
 
@@ -188,6 +237,8 @@ import json
 from pathlib import Path
 import re
 import sys
+import textwrap
+import types
 from typing import Any, Callable, Mapping, Sequence
 import uuid
 
@@ -207,6 +258,7 @@ import code_cards  # noqa: E402
 import constructions  # noqa: E402
 import data_checks  # noqa: E402
 import document_access  # noqa: E402
+import draft_results  # noqa: E402
 import escape_keys  # noqa: E402
 import payload_builder  # noqa: E402
 import plan_choices  # noqa: E402
@@ -226,7 +278,9 @@ import reuse_cards  # noqa: E402
 import route_chain  # noqa: E402
 import run_common  # noqa: E402
 import schema_catalog  # noqa: E402
+import second_look  # noqa: E402
 import section_session  # noqa: E402
+import session_limits  # noqa: E402
 import stored_compare  # noqa: E402
 import template_adapter  # noqa: E402
 
@@ -236,6 +290,12 @@ REVIEW_PENDING = 2
 # Spec R3: "`--section <code>` runs one agent, for tests and reruns."
 SECTIONS = schema_catalog.AGENT_CODES
 AGENT = "section-run"
+# CHANGED (2026-10-26, cards at the end): the two phases of run_agent in the
+# whole run, and the result of the phase FILLS. Owner, 2026-10-26: "all the
+# variable cards would just happen in the end".
+FILLS = "fills"
+CARDS = "cards"
+FILLED = "filled"
 # The limitation text of an unresolved proposal from code, by its origin.
 # CHANGED (2026-09-30, B1 run loop): spec R6 adds four reasons: the find
 # failed, the parent is not approved, the construction cannot run yet, and
@@ -294,7 +354,7 @@ _KEY_PLAN_VARIABLES = ("hhid", "pid", "weight", "weight_q", "hsize")
 # CHANGED (2026-10-01, B4a item 5): fill_stopped counts as fill_failed did,
 # because a stopped fill now writes fill_stopped in place of fill_failed.
 _DERIVE_FROM = (None, "no_source", "fill_failed", "fill_stopped", "find_failed",
-                "result_changed")
+                "result_changed", "result_changed_copy")
 # CHANGED (2026-10-01, B4b item 13): the origins of a card on which [s] opens
 # a conversation with the agent (decision B4b-D8): a model card (None) and
 # the unresolved cards of the reasons no_source, find_failed, fill_failed,
@@ -327,14 +387,31 @@ DERIVE_REFUSED = proposal_review.DERIVE_REFUSED
 DERIVE_FLAG = ("Code could not derive {variable} from {detail}: {reason}. This "
                "card shows the agent's proposal.")
 DERIVE_LOGIC = "code could not derive {variable} from {detail}: {reason}"
+# CHANGED (2026-10-27, check audit): the origin of the free copy of an
+# approved model proposal whose new run gave another result (adopt,
+# changed_copy), and its NOTES flag. [a] approves the new result with no
+# model call. Owner, 2026-10-26: "Stop being so anal".
+RESULT_CHANGED_COPY = proposal_review.RESULT_CHANGED_COPY
+# The task.json mark of such a copy. A copy of a code proposal of a group
+# card (the keys, the constants) gets its own card, so NOTES shows the flag
+# and [s] opens the talk.
+CHANGED_RESULT = "changed_result"
+RESULT_CHANGED_FLAG = ("A new run of the approved {variable} proposal gave "
+                       "another result, for example after a parent changed. "
+                       "This card shows the new result for your decision.")
 _TALK_FROM = (None, "no_source", "find_failed", "fill_failed", "fill_stopped",
               "cannot_run", "result_changed", "labor_age_rule",
               reuse_cards.REUSED, EDUCATION_AGE_COPY, GROUP_RULE_COPY,
-              DERIVE_REFUSED)
+              DERIVE_REFUSED, RESULT_CHANGED_COPY)
 # CHANGED (2026-10-07, harmonize-compare, part B): the origins whose
 # proposal meets the parent check (decision D3) like a model proposal.
 _PARENT_CHECKED = (None, "labor_age_rule", reuse_cards.REUSED, EDUCATION_AGE_COPY,
-                   GROUP_RULE_COPY, DERIVE_REFUSED)
+                   GROUP_RULE_COPY, DERIVE_REFUSED, RESULT_CHANGED_COPY)
+# CHANGED (2026-10-26, cards at the end): the origins of a card of the fill
+# pass with no proposal, which the card of the whole run checks for a parent
+# of an earlier agent with no approval (the_card).
+_NO_PROPOSAL = ("no_source", "find_failed", "fill_failed", "fill_stopped",
+                proposal_review.PERSON_STOPPED)
 # CHANGED (2026-10-08, the data-minimum candidates): the origins of a
 # minimum-age attempt that the data-minimum step reads (minimum_step): a model
 # proposal (None) and the no-source card of code, whose proposal names no
@@ -374,6 +451,16 @@ NO_SAVED_FIND = ("No saved find for {agent}: the agent works from the card "
 # the run could not write. The record is for the card only.
 RECORD_NOT_SAVED = ("{variable}: the run could not save the reuse record of the "
                     "card. The run goes on, and the next run saves it.")
+# Added (2026-10-27, from the comparison to the run): the dim line of a code
+# approval whose record the run could not copy to the kept card, and the
+# green count line of the code approvals at the end of the whole run
+# (code_line). Owner, 2026-10-26: the reused variables are "approved in the
+# end", with "an option to just inspect".
+CODE_RECORD_NOT_SAVED = ("{variable}: the run could not copy the record of the "
+                         "code approval. The approval stays.")
+CODE_APPROVED_LINE = ("Code approved {count} reused variable{s} from the reuse "
+                      "plan of {reference}. Type a name at the last question "
+                      "to open one.")
 # CHANGED (2026-10-04, find variables): the dim line of a variable that goes
 # to the model when the find of its agent does not cover it. That happens
 # when prep or the folder names change after the find was saved, with the
@@ -414,10 +501,20 @@ EARLIER_ONE = "1 card was kept from an earlier run:"
 EARLIER_MANY = "{count} cards were kept from earlier runs:"
 EARLIER_QUESTION = "Type a number to reopen a card, or press Enter to go on: "
 EARLIER_NUMBER = "Type a number from 1 to {count}, or press Enter to go on."
-EARLIER_GONE = ("{variable} has another card now, so this decision cannot be "
-                "reopened here.")
-EARLIER_FAILED = ("{variable} cannot be reopened: its saved card does not pass "
-                  "the check of this run.")
+# CHANGED (2026-10-27, check audit): the reopen is never refused. A card that
+# changed opens as it is now, and a saved card that does not pass the check
+# of this run opens as an unresolved card result_changed with [s]. The texts
+# said "so this decision cannot be reopened here" and "{variable} cannot be
+# reopened: its saved card does not pass the check of this run." Owner,
+# 2026-10-26: "Stop being so anal".
+EARLIER_GONE = "{variable} has another card now. The card shows as it is now."
+EARLIER_FAILED = ("The saved {variable} card does not pass the check of this "
+                  "run, so it opens as an unresolved card. [s] can give it a "
+                  "new proposal.")
+EARLIER_FAILED_REASON = ("The saved {variable} card does not pass the check of "
+                         "this run.")
+EARLIER_NO_CARD = ("{variable} has no card that the run can write now. The "
+                   "decision of before stays.")
 EARLIER_WAITED = "skipped while it waited for {names}"
 EARLIER_APPROVED_NOW = "{names} {verb} approved now"
 # The task.json field of the copy of a reopened card: the attempt that held
@@ -452,6 +549,34 @@ class EarlierCard:
                 names=approved_columns.names_text(self.waited),
                 verb="is" if len(self.waited) == 1 else "are")
         return line
+
+
+@dataclass
+class CardReview:
+    """The review of one card at the end of the whole run (Added
+    2026-10-26, the end of the run).
+
+    The card pass of each agent gives one for each variable of its cards
+    and for each automatic variable after its parent, in run order.
+    ``outcome`` is the class of the counts, ``reason`` the short reason of
+    a skipped card, ``has_card`` tells whether the variable has a card or a
+    decision, ``again`` shows the card again with its keys, ``reads`` tells
+    whether the card reads one of the names, and ``recheck`` runs the card
+    again after a parent changed. ``earlier`` is True for a card that an
+    earlier run decided (earlier_review lists it)."""
+
+    variable: str
+    outcome: Callable[[], str]
+    reason: Callable[[], str]
+    has_card: Callable[[], bool]
+    again: Callable[[], str]
+    reads: Callable[[set], bool]
+    recheck: Callable[[], str]
+    identity: Callable[[], Any]
+    group: tuple[str, ...] = ()
+    again_group: Callable[[], tuple[str, tuple[str, ...]]] | None = None
+    attempt: Callable[[], Path | None] | None = None
+    earlier: bool = False
 
 
 def earlier_review(screen: plan_page.Screen, state: "RunState") -> str:
@@ -493,6 +618,392 @@ def earlier_review(screen: plan_page.Screen, state: "RunState") -> str:
         state.earlier.remove(entry)
         if entry.reopen() == "paused":
             return "paused"
+    return "done"
+
+
+# CHANGED (2026-10-26, the end of the run): the words of the review after
+# the last card. Owner, 2026-10-26: "So it should separate those that were
+# skipped. It should only show skipped.", "all skipped will be reviewed
+# again in the end", "Then it should ask would you like to review other
+# variables approved or set to missing? Understand?" and "if I approve the
+# harmonization, then I realize I made a mistake. Can't I go back to it?".
+SKIPPED_ONE = "1 card was {skipped}. It shows again now, with all its keys:"
+SKIPPED_MANY = ("{count} cards were {skipped}. They show again now, in run order, "
+                "with all their keys:")
+# CHANGED (2026-10-28, the review question): the question is two lines, the
+# head and the prompt, each folded at the line limit (ask_folded). It was one
+# prompt of 119 columns that did not wrap.
+REVIEW_HEAD = "Would you like to review other variables, approved or set to missing?"
+REVIEW_QUESTION = "Type a name, or press Enter to make the do-file: "
+# Added (2026-10-28, the section run): the prompt of a --section run and a
+# tier 1 run (section_end), which make no do-file after the question.
+REVIEW_SECTION = "Type a name, or press Enter to end the run: "
+REVIEW_NAMES = "Type one of these names: "
+NO_CARD = "{variable} has no card in this run."
+KEPT_SAME = "{variable} keeps its approval: its numbers did not change."
+# Added (2026-10-27, do-file notes): the dim line of keep_before when the
+# talk of the card changed the do-file notes and the person decided
+# nothing. The decision of before keeps its notes.
+NOTES_KEPT = ("{variable} keeps the do-file notes of its earlier decision. Decide "
+              "on the card to change them.")
+BENCHMARK_INPUTS = ("The approved {names} {verb} missing, so the column ours has no "
+                    "value.")
+BENCHMARK_HEAD = ("variable", "measure", "ours", "published", "source", "gap")
+_VERDICT_WORDS = {"pass": "ready for your decision", "review": "ready for your decision",
+                  "fail": "approval is unavailable for this result",
+                  "blocked": "approval is unavailable for this result"}
+
+
+def verdict_words(status: Any) -> str:
+    """The short reason of a skipped card: the words of its verdict."""
+    return _VERDICT_WORDS.get(str(status), "no checked result")
+
+
+def _point_current(survey: Path, payload: Any, variable: str, attempt: Path) -> None:
+    """Name ``attempt`` in current.json of the variable again (Added
+    2026-10-26, the end of the run). The attempt is one that the pointer
+    named before, under the same payload."""
+    root = run_common._harmonization_root(survey)
+    task = run_common._read_json(attempt / "task.json", "attempt task")
+    section_session._atomic_json(root / "variables" / variable / "current.json", {
+        "schema_version": "1.0",
+        "variable": variable,
+        "attempt_id": attempt.name,
+        "attempt_ref": attempt.relative_to(root).as_posix(),
+        "payload_revision": payload.revision,
+        "task": {
+            "ref": (attempt / "task.json").relative_to(root).as_posix(),
+            "sha256": section_session._sha256(attempt / "task.json"),
+        },
+        "started_at_utc": task.get("started_at_utc")
+        or datetime.now(timezone.utc).isoformat(),
+    }, root=root)
+
+
+def _hanging(screen: plan_page.Screen, head: str, words: Sequence[str], *,
+             color: str = "dim") -> None:
+    """One line of ``head`` and words joined with ", ". A wrapped line starts
+    under the first word. No word is cut."""
+    pad = 2 if screen.styled else 0
+    room = max(20, survey_width() - pad - len(head))
+    pieces = textwrap.wrap(", ".join(words) + ".", room, break_on_hyphens=False,
+                           break_long_words=False) or [""]
+    screen.line(screen.c(color, head + pieces[0]))
+    for piece in pieces[1:]:
+        screen.line(screen.c(color, " " * len(head) + piece))
+
+
+def survey_width() -> int:
+    """The widest line of the screens of the run, in columns."""
+    return proposal_review.LINE_LIMIT
+
+
+def ask_folded(screen: plan_page.Screen, head: str, prompt: str) -> str | None:
+    """One question in the question color: ``head`` on its own lines, then
+    ``prompt``, which the person answers on its line. Each part folds at the
+    line limit of the card screen (survey_width), and no word is cut. A
+    prompt that folds asks on its last piece. The answer of screen.ask, or
+    None at the end of input.
+
+    Added (2026-10-28, the review question). The question of a review was one
+    prompt of 119 columns."""
+    color = plan_page.theme.QUESTION_COLOR
+    width = survey_width()
+
+    def fold(text: str) -> list[str]:
+        return textwrap.wrap(text, width, break_long_words=False,
+                             break_on_hyphens=False) or [text]
+
+    lines = (fold(head) if head.strip() else []) + fold(prompt.rstrip())
+    for piece in lines[:-1]:
+        screen.emit(screen.c(color, piece))
+    tail = prompt[len(prompt.rstrip()):]
+    return screen.ask(lines[-1] + tail, color=color)
+
+
+def _bullet_rows(screen: plan_page.Screen,
+                 rows: Sequence[tuple[str, str]]) -> None:
+    """One bullet for each (name, words) row: the name in bold, the words
+    in the normal color, the words of every row in one column. A wrapped
+    line starts under the words of its row."""
+    pad = 2 if screen.styled else 0
+    width = max(len(name) for name, _words in rows) + 2
+    lead = len(screen.marks["bullet"]) + 1
+    room = max(20, survey_width() - pad - lead - width)
+    for name, words in rows:
+        pieces = textwrap.wrap(words, room, break_on_hyphens=False) or [""]
+        # CHANGED (2026-10-27, screen layout): the bullet is blue, as on
+        # the cards and the compare page.
+        screen.line(screen.c("c", screen.marks["bullet"]) + " "
+                    + screen.c("b", f"{name:<{width}}")
+                    + pieces[0])
+        for piece in pieces[1:]:
+            screen.line(" " * (lead + width) + piece)
+
+
+def recalculate(state: RunState, name: str, before: Any) -> str:
+    """Run again the later cards that read ``name`` after its new decision,
+    in run order, as the card pass does. A card whose new result is the
+    same keeps its decision and changes nothing after it. "end" at the end
+    of input, else "done"."""
+    reviews = state.reviews
+    if name not in reviews or reviews[name].identity() == before:
+        return "done"
+    changed = {name}
+    order = list(reviews)
+    for other in order[order.index(name) + 1:]:
+        review = reviews[other]
+        try:
+            if not review.reads(changed):
+                continue
+        except (run_common.RunError, proposal_review.ProposalReviewError,
+                OSError, ValueError):
+            continue
+        prior = review.identity()
+        result = review.recheck()
+        if result in {"end", "paused"}:
+            return "end"
+        if result != "kept" or review.identity() != prior:
+            changed.add(other)
+    return "done"
+
+
+def skipped_review(screen: plan_page.Screen, state: RunState) -> str:
+    """The first part of the end of the run: the skipped cards of this run.
+
+    One header line with the count, one bullet for each skipped variable
+    with its short reason, then each skipped card again, in run order, with
+    all its keys. A card that the person skips again stays skipped. A new
+    decision runs the later cards that read the variable again
+    (recalculate). A card that an earlier run decided is on the list of
+    earlier_review instead. With no skipped card nothing prints. "end" at
+    the end of input: every skip that is left stays."""
+    entries = [item for item in state.reviews.values()
+               if not item.earlier and item.outcome() == "skipped"]
+    if not entries:
+        return "done"
+    screen.blank()
+    skipped = screen.c("y", "skipped")
+    screen.line(SKIPPED_ONE.format(skipped=skipped) if len(entries) == 1
+                else SKIPPED_MANY.format(count=len(entries), skipped=skipped))
+    _bullet_rows(screen, [(item.variable, item.reason()) for item in entries])
+    groups: set[tuple[str, ...]] = set()
+    shown: set[str] = set()
+    for item in entries:
+        if item.variable in shown or item.outcome() != "skipped":
+            continue
+        if item.group and item.again_group is not None and item.group not in groups:
+            groups.add(item.group)
+            members = [state.reviews[name] for name in item.group if name in state.reviews]
+            before = {member.variable: member.identity() for member in members}
+            result, names = item.again_group()
+            shown |= set(names)
+            if result == "end":
+                return "end"
+            for member in members:
+                if member.variable in names and recalculate(
+                        state, member.variable, before[member.variable]) == "end":
+                    return "end"
+            # A member that code did not build shows its own card below.
+            if item.variable in shown:
+                continue
+        before = item.identity()
+        if item.again() == "end":
+            return "end"
+        if recalculate(state, item.variable, before) == "end":
+            return "end"
+    return "done"
+
+
+def benchmark_table(screen: plan_page.Screen, state: RunState) -> None:
+    """The second part of the end of the run: one BENCHMARKS table of the
+    approved variables that have a stored published figure.
+
+    The rows come from the stored comparison of each card (stored_compare,
+    the part "stored" of comparison.json), which code computed with no
+    lookup and no network call. One row for each measure with a published
+    figure. A gap of more than benchmark_tools.GAP_FLAG_POINTS is yellow.
+    When the approved weight or the approved age is missing, one line says
+    so. With no stored figure nothing prints."""
+    rows: list[tuple[str, ...]] = []
+    for name, item in state.reviews.items():
+        if item.outcome() != "approved":
+            continue
+        attempt = item.attempt() if item.attempt is not None else None
+        record = benchmark_tools.read_record(attempt) if attempt is not None else None
+        stored = record.get(stored_compare.STORED) if isinstance(record, Mapping) else None
+        if not isinstance(stored, Mapping) or stored.get("variable") != name:
+            continue
+        for group in stored.get("groups") or []:
+            if not isinstance(group, Mapping):
+                continue
+            for row in group.get("rows") or []:
+                if not isinstance(row, Mapping) \
+                        or not isinstance(row.get("published"), (int, float)) \
+                        or isinstance(row.get("published"), bool):
+                    continue
+                rows.append((name, proposal_review._terminal_text(row.get("label")).strip(),
+                             stored_compare._cell(row.get("ours")),
+                             stored_compare._cell(row.get("published")),
+                             f"{group.get('source')} {group.get('year')}",
+                             stored_compare._cell(row.get("gap"))))
+    if not rows:
+        return
+    widths = [max(len(BENCHMARK_HEAD[index]), *(len(row[index]) for row in rows)) + 2
+              for index in range(len(BENCHMARK_HEAD))]
+
+    def line(cells: Sequence[str], *, head: bool = False) -> str:
+        parts = []
+        for index, (cell, width) in enumerate(zip(cells, widths)):
+            text = f"{cell:>{width - 2}}  " if index in (2, 3, 5) else f"{cell:<{width}}"
+            if head:
+                text = screen.c("dim", text)
+            elif index == 0:
+                text = screen.c("b", text)
+            elif index == 5:
+                try:
+                    flagged = abs(float(cell)) > benchmark_tools.GAP_FLAG_POINTS
+                except ValueError:
+                    flagged = False
+                text = screen.c("y", text) if flagged else text
+            parts.append(text)
+        return "".join(parts).rstrip()
+
+    lines = [line(BENCHMARK_HEAD, head=True), *(line(row) for row in rows)]
+    missing = [name for name in benchmark_tools.SHARE_INPUTS
+               if not any(value is not None for value in state.approved.column(name) or [])]
+    if missing:
+        text = BENCHMARK_INPUTS.format(names=approved_columns.names_text(missing),
+                                       verb="is" if len(missing) == 1 else "are")
+        lines += [""] + [screen.c("y", screen.marks["flag"]) + " " + piece if number == 0
+                         else "  " + piece for number, piece in enumerate(
+                             textwrap.wrap(text, proposal_review.LINE_LIMIT
+                                           - proposal_review.CARD_LABEL - 6))]
+    # The block starts with one blank line and the thin rule (_block).
+    proposal_review._block(screen, "BENCHMARKS", lines)
+
+
+def review_question(screen: plan_page.Screen, state: RunState, *,
+                    prompt: str = REVIEW_QUESTION) -> str:
+    """The third part of the end of the run: the question of a review.
+
+    A name opens the card of that variable with its keys. The new decision
+    replaces the old one, and the later cards that read the variable run
+    again (recalculate). Then the question comes again. An unknown name
+    gives one line with the names that can be reviewed. Enter, an empty
+    line and the end of input go on to the do-file step. "end" after the
+    end of input at a card, else "done".
+
+    CHANGED (2026-10-28, the section run): ``prompt`` is the line that the
+    person answers, REVIEW_SECTION in a --section run."""
+    while True:
+        names = [name for name, item in state.reviews.items() if item.has_card()]
+        if not names:
+            return "done"
+        screen.blank()
+        answer = ask_folded(screen, REVIEW_HEAD, prompt)
+        if answer is None:
+            screen.end_prompt_line()
+            return "done"
+        typed = proposal_review._terminal_text(answer).strip()
+        if not typed:
+            return "done"
+        match = next((name for name in names if name.casefold() == typed.casefold()),
+                     None)
+        if match is None:
+            _hanging(screen, REVIEW_NAMES, names)
+            continue
+        item = state.reviews[match]
+        before = item.identity()
+        if item.again() == "end":
+            return "end"
+        if recalculate(state, match, before) == "end":
+            return "end"
+
+
+def code_line(screen: plan_page.Screen, state: RunState) -> int:
+    """The one count line of the code approvals of the reused cards, in
+    green, before the skipped cards (Added 2026-10-27, from the comparison
+    to the run). It counts the current approvals with a record of
+    reuse_cards.code_approval, and it names their reference surveys. With
+    none, nothing prints. A wrapped line starts under the first letter of
+    the text.
+
+    CHANGED (2026-10-28, the section run): it returns the count, 0 with no
+    line, so section_end asks the question of a review only after the
+    line."""
+    names: list[str] = []
+    references: list[str] = []
+    for name, item in state.reviews.items():
+        try:
+            attempt = item.attempt() if item.attempt is not None else None
+            record = reuse_cards.code_approval(attempt)
+        except (run_common.RunError, proposal_review.ProposalReviewError,
+                OSError, ValueError):
+            record = None
+        if record is None:
+            continue
+        names.append(name)
+        reference = proposal_review._terminal_text(record.get("reference") or "").strip()
+        if reference and reference not in references:
+            references.append(reference)
+    if not names:
+        return 0
+    count = len(names)
+    text = CODE_APPROVED_LINE.format(
+        count=count, s="s" if count != 1 else "",
+        reference=approved_columns.names_text(references) or "the reference survey")
+    glyph = screen.marks["done"]
+    pad = 2 if screen.styled else 0
+    lead = len(glyph) + 1 if screen.styled else 6
+    pieces = textwrap.wrap(text, max(20, survey_width() - pad - lead),
+                           break_long_words=False, break_on_hyphens=False) or [""]
+    screen.blank()
+    screen.mark("done", pieces[0], whole=True)
+    for piece in pieces[1:]:
+        screen.line(screen.c("g", " " * lead + piece))
+    return count
+
+
+def end_review(screen: plan_page.Screen, state: RunState) -> str:
+    """The end of the whole run, after the last card (Added 2026-10-26,
+    the end of the run): the skipped cards, the list of the cards of an
+    earlier run (earlier_review), the BENCHMARKS table and the question of
+    a review. "paused" when a card of earlier_review waits for a decision,
+    else "done". The end of input at a card keeps the decision of before,
+    and the run goes on to the do-file step.
+
+    CHANGED (2026-10-27, from the comparison to the run): one green count
+    line of the code approvals comes first (code_line)."""
+    code_line(screen, state)
+    ended = skipped_review(screen, state) == "end"
+    if earlier_review(screen, state) == "paused":
+        return "paused"
+    benchmark_table(screen, state)
+    if not ended:
+        review_question(screen, state)
+    return "done"
+
+
+def section_end(screen: plan_page.Screen, state: RunState) -> str:
+    """The end of a --section run and of a tier 1 run, after the last card:
+    the green count line of the code approvals (code_line), the list of the
+    cards of an earlier run (earlier_review), then the question of a review
+    when the count line showed, so a code-approved card opens by its name.
+    "paused" when a card of earlier_review waits for a decision, else
+    "done".
+
+    Added (2026-10-28, the section run). card_pass leaves a code approval
+    of an earlier whole run off the list of earlier_review, because the
+    count line names it. These runs called earlier_review only, so the
+    person could not see or open such a card. The prompt is REVIEW_SECTION,
+    because no do-file step follows these runs. A run with no code approval
+    ends as before."""
+    shown = code_line(screen, state)
+    if earlier_review(screen, state) == "paused":
+        return "paused"
+    if shown:
+        review_question(screen, state, prompt=REVIEW_SECTION)
     return "done"
 
 
@@ -568,6 +1079,15 @@ _LEGACY_GATEWAY_ERRORS = frozenset({"InternalServerError", "RateLimitError",
                                     "APIConnectionError", "APITimeoutError"})
 # CHANGED (2026-10-01, B4a item 3): the stop of decision D8.
 REBUILD_MIDRUN = resume_scan.REBUILD_MIDRUN
+# CHANGED (2026-10-27, check audit): in place of the stop, the resume
+# question for that agent. The flag line names the agent and the cause.
+# The answer stop (run_start.STOP) still stops the run.
+MIDRUN_FLAG = ("The saved {code} payload stopped loading during the run: "
+               "{cause}.")
+MIDRUN_STOP = "stop"
+# Added (2026-10-28, the resume question): the dim line of a later stale agent
+# when the person typed yes for an earlier one in the same run.
+MIDRUN_COVERED = "Your yes above keeps the saved {code} work too. It is free."
 # CHANGED (2026-10-20, saved profile): the words of the payload step. The
 # line names the dataset and its size, its clock ticks (the payload step is
 # the first step of the line), and the last line gives the time of the
@@ -579,6 +1099,35 @@ PAYLOAD_ANY_DATASET = "the assembled dataset"
 READING_DATASET = "reading {dataset}"
 PAYLOAD_READY = "payload ready in {clock}"
 PAYLOAD_SAVED = "payload ready in {clock}, from the saved profile of {name}"
+# CHANGED (2026-10-27, check audit): the flag line of a questionnaire PDF
+# that the payload leaves out, before the first find of the run.
+UNREADABLE_PDF = ("{name} cannot be read as a PDF, so no find and no fill gets "
+                  "it. Replace the file to use it.")
+UNREADABLE_KEY = "unreadable questionnaires"
+# CHANGED (2026-10-27, check audit): the lines of a saved find or extract
+# that went to the archive, and of the retry question at once after a failed
+# find. The question asks before a paid step, so it stays a typed yes.
+SET_ASIDE = ("The saved {agent} {what} does not pass the check of this run, so "
+             "it moved to {folder}. Nothing was deleted.")
+SET_ASIDE_FAILED = ("The saved {agent} {what} does not pass the check of this "
+                    "run, and it could not move to the archive. The run goes on "
+                    "without it.")
+FIND_AGAIN_LEAD = "The {agent} find gave no valid result, and it can run again now."
+FIND_AGAIN_SAVED = ("The {agent} find has no valid saved result now, and it can run "
+                    "again now.")
+FIND_AGAIN_PROMPT = "Type yes to run the {agent} find again now (Enter skips): "
+FIND_AGAIN_SKIPPED = "The next run runs this find again, with no question."
+
+
+def flag_line(screen: Any, text: str, *, kind: str = "flag") -> None:
+    """One flag line folded under its first letter (Screen.mark_wrapped).
+    A screen of a test with only mark() gets the whole text on one line.
+    Added (2026-10-27, check audit)."""
+    folded = getattr(screen, "mark_wrapped", None)
+    if callable(folded):
+        folded(kind, text, whole=kind == "flag")
+    else:
+        screen.mark(kind, text, whole=kind == "flag")
 
 
 def size_text(size: int) -> str:
@@ -610,7 +1159,22 @@ class SectionRunError(run_common.RunError):
 
 class RebuildNotConfirmed(SectionRunError):
     """A saved payload stopped loading after the start check, and the
-    person did not agree to rebuild it (B4a item 3, decision D8)."""
+    person did not agree to rebuild it (B4a item 3, decision D8).
+
+    CHANGED (2026-10-27, check audit): ``asked`` is True when the resume
+    question asked the person (ask_midrun), so the question printed the
+    stop line. The run then ends with exit code 0."""
+
+    def __init__(self, message: str, *, asked: bool = False) -> None:
+        super().__init__(message)
+        self.asked = asked
+
+
+def stop_lines(screen: plan_page.Screen, error: RebuildNotConfirmed) -> None:
+    """The stop line of RebuildNotConfirmed when no question printed one
+    (Added 2026-10-27, check audit)."""
+    if not getattr(error, "asked", False):
+        flag_line(screen, " ".join(str(error).split()))
 
 
 def _failed_receipt(failure: Mapping[str, Any] | None) -> bool:
@@ -676,6 +1240,70 @@ class RunState:
         # earlier run decided and that showed no card in this run, in card
         # order (EarlierCard). earlier_review shows them at the end.
         self.earlier: list[EarlierCard] = []
+        # CHANGED (2026-10-26, cards at the end): the variables of the
+        # earlier agents that have no decision and do not wait for a parent
+        # after their fill (the phase FILLS of run_agent). A later payload
+        # lists them as deferred dependencies, and the pre-pass of a later
+        # agent counts them as open, so their dependents go to the fill.
+        self.open_earlier: set[str] = set()
+        # The payload, the held records (with no column loader) and the
+        # attempt names of the Escape stops of each agent, from its phase
+        # FILLS to its phase CARDS.
+        self.filled: dict[str, tuple[Any, dict[str, Any], set[str]]] = {}
+        # CHANGED (2026-10-26, the end of the run): the review of each card
+        # of the run, in run order (CardReview). end_review reads them.
+        self.reviews: dict[str, CardReview] = {}
+        # CHANGED (2026-10-27, check audit): the flags that the run says
+        # once: the questionnaire PDFs that no agent gets, the saved finds
+        # that went to the archive, and the agents whose find asked the
+        # retry question in this run.
+        self.said_once: set[str] = set()
+        self.retried: set[str] = set()
+        # CHANGED (2026-10-28, second look): the draft results of the run
+        # (draft_results.DraftStore), in memory only, next to the approved
+        # columns. The step after each fill of a fill group puts the draft
+        # of each variable of the agent here, so a later agent reads the
+        # drafts of its parents. Owner, 2026-10-28: "Yes, good Lets try to
+        # do everything".
+        self.drafts = draft_results.DraftStore(self.approved)
+        # CHANGED (2026-10-28, second look): the state of the user lens and
+        # the second looks of the run (second_look.RunLooks): the stop after
+        # 3 sessions in a row with no answer or after a gateway error.
+        self.looks = second_look.RunLooks()
+        # CHANGED (2026-10-28, the resume question): True after a yes to the
+        # resume question during the run (ask_midrun). The yes then keeps the
+        # saved work of every later stale agent of the run, with no new
+        # question.
+        self.midrun_yes = False
+
+
+def draft_step(survey: Path, payload: Any, section: str, *, state: RunState,
+               variables: Sequence[str], names: Sequence[str],
+               noted: Sequence[str], column_loader: Callable[[], Mapping[str, Any]],
+               screen: Any) -> bool:
+    """Compute the draft results of one agent right after one fill (Added
+    2026-10-28, second look). It returns True when the drafts are there.
+
+    The step makes no model request and writes no file
+    (draft_results.compute_agent). It never stops the run: a fault gives
+    one dim line, the agent keeps no draft, and the run goes on. A
+    Ctrl-C still goes up to the caller. ``names`` are the variables of the
+    fill, whose triggers code computes, and ``noted`` the variables with a
+    note of the person."""
+    drafts = getattr(state, "drafts", None)
+    if drafts is None:
+        drafts = state.drafts = draft_results.DraftStore(state.approved)
+    drafts.bind(state.approved)
+    try:
+        draft_results.compute_agent(
+            survey, payload, section=section, variables=variables, drafts=drafts,
+            column_loader=column_loader, names=names, noted=noted,
+            context=benchmark_tools.context_of(survey))
+    except Exception:  # noqa: BLE001 - the draft step never stops a run
+        drafts.drop(variables)
+        screen.dim(draft_results.FAULT_LINE.format(agent=section))
+        return False
+    return True
 
 
 def gateway_stop_text(state: RunState, error: BaseException) -> str | None:
@@ -726,9 +1354,24 @@ def _load_or_build_payload(
     approved_dependencies: Mapping[str, Mapping[str, Any]] | None = None,
     rebuild: Any = None,
     on_read: Callable[[], None] | None = None,
+    deferred_dependencies: Sequence[str] = (),
+    ask_resume: Callable[[str], str] | None = None,
 ) -> payload_builder.PayloadBuild:
     """The current payload of the agent, or a new build when it is stale
     or its tasks differ from the payload variables of the agent.
+
+    CHANGED (2026-10-27, check audit): ``ask_resume`` asks the resume
+    question for an agent outside ``rebuild`` whose saved payload stops
+    loading during the run. It gets the cause and returns the answer of
+    run_start (yes, fresh or stop). yes and fresh build the payload, and
+    the caller keeps the saved work after yes. stop raises
+    RebuildNotConfirmed. With no ``ask_resume``, the stop of decision D8
+    stays. Before, the run always stopped here. Owner, 2026-10-26: "Stop
+    being so anal".
+
+    CHANGED (2026-10-26, cards at the end): ``deferred_dependencies`` names
+    the open variables of the earlier agents. Only a new build gets them,
+    so a current payload keeps its bytes.
 
     CHANGED (2026-10-20, saved profile): ``on_read`` goes to the build. It
     is called just before a full read of the dataset.
@@ -769,13 +1412,21 @@ def _load_or_build_payload(
         problem = error
     if rebuild is not None and section not in rebuild \
             and resume_scan.pointer_exists(survey, section):
-        raise RebuildNotConfirmed(REBUILD_MIDRUN.format(
-            code=section, cause=resume_scan.cause_text(
-                getattr(problem, "cause", None), getattr(problem, "detail", None))))
+        cause = resume_scan.cause_text(
+            getattr(problem, "cause", None), getattr(problem, "detail", None))
+        if ask_resume is None:
+            raise RebuildNotConfirmed(REBUILD_MIDRUN.format(code=section,
+                                                            cause=cause))
+        if ask_resume(cause) == MIDRUN_STOP:
+            raise RebuildNotConfirmed(REBUILD_MIDRUN.format(code=section,
+                                                            cause=cause),
+                                      asked=True)
     return payload_builder.build_and_persist_payload(
         survey, section=section, assigned_variables=variables,
         approved_dependencies=dict(approved_dependencies or {}),
-        confirmation=confirmation, on_read=on_read)
+        confirmation=confirmation, on_read=on_read,
+        **({"deferred_dependencies": tuple(deferred_dependencies)}
+           if deferred_dependencies else {}))
 
 
 def _verified_records(payload: payload_builder.PayloadBuild, section: str):
@@ -942,8 +1593,13 @@ def _copied_attempt(
         "labor-status proposal" if variable == "lstatus" else f"{variable} proposal")
     if proposal.get("variable") != variable:
         raise SectionRunError(f"The saved proposal is not a {variable} proposal.")
-    inputs = run_common._validation_inputs(payload, proposal, shared, task,
-                                           variable=variable)
+    # CHANGED (2026-10-26, cards at the end): the copy validates with the
+    # trusted names of the payload whose proposals may hold the pin DRAFT
+    # (run_common._batch_dependency_context), as _carried_attempt does.
+    # Before, the copy of such a proposal failed its validation.
+    inputs = run_common._validation_inputs(
+        payload, proposal, shared, task, variable=variable,
+        **run_common._batch_dependency_context(shared))
     validated, _validation = proposal_runtime.validate_submission(
         {"variable": variable, "proposal": proposal}, **inputs)
     root = run_common._harmonization_root(survey)
@@ -977,6 +1633,13 @@ def _copied_attempt(
     }, root=root)
     section_session._atomic_json(copy_root / "proposal.json", validated, root=root)
     reuse_cards.copy_assessment(attempt, copy_root)
+    # CHANGED (2026-10-28, second look): the free copy keeps the record of a
+    # second look of the same proposal, so its card keeps the NOTES lines and
+    # the column "before".
+    looked = proposal_review.second_look_record(attempt)
+    if looked is not None:
+        section_session._atomic_json(copy_root / proposal_review.SECOND_LOOK_FILE,
+                                     looked, root=root)
     section_session._atomic_json(attempts.parent / "current.json", {
         "schema_version": "1.0",
         "variable": variable,
@@ -1099,6 +1762,18 @@ def _carried_attempt(
         restamped = copy.deepcopy(dict(saved))
         restamped["input_revision"] = copy.deepcopy(payload.input_revision)
         restamped["shared_payload_sha256"] = task["shared_payload"]["sha256"]
+        # CHANGED (2026-10-26, cards at the end): a DRAFT pin of a parent that
+        # the rebuilt payload approves gets the pin of that approval, so a
+        # kept card of the whole run passes the check of the rebuilt inputs.
+        # A DRAFT pin of a name that the rebuilt payload still defers stays.
+        # Before, every such kept card got the card result_changed.
+        pins = restamped.get("dependency_revisions")
+        approvals = shared.get("approved_dependencies")
+        if isinstance(pins, dict) and isinstance(approvals, Mapping):
+            for name, pin in list(pins.items()):
+                if pin == proposal_transport.DRAFT_DEPENDENCY_REVISION \
+                        and isinstance(approvals.get(name), Mapping):
+                    pins[name] = approvals[name].get("result_revision")
         inputs = run_common._validation_inputs(
             payload, restamped, shared, task, variable=variable,
             **run_common._batch_dependency_context(shared))
@@ -1352,7 +2027,13 @@ def _data_minimum_origin(attempt: Path) -> str | None:
         and isinstance(found, str) and found else None
 
 
-def _key_context(survey: Path, payload: payload_builder.PayloadBuild) -> dict[str, Any]:
+# CHANGED (2026-10-27, check audit): the basis of the person keys of the key
+# checks when prep gives no confirmed key (_key_context).
+ROW_KEY_BASIS = "payload_row_key"
+
+
+def _key_context(survey: Path, payload: payload_builder.PayloadBuild,
+                 row_key: Sequence[str] | None = None) -> dict[str, Any]:
     """The person keys and the period keys of the assembled dataset, for
     the key checks of wave. Names only.
 
@@ -1375,9 +2056,7 @@ def _key_context(survey: Path, payload: payload_builder.PayloadBuild) -> dict[st
     # code_built.findings_masters, which the B2 key plan also reads (B2 plan,
     # R5). The rule here does not change: the first master record.
     masters = code_built.findings_masters(survey)
-    if not masters:
-        return {}
-    record = masters[0]
+    record = masters[0] if masters else {}
     key = record.get("candidate_key")
     keys: list[str] | None = None
     if record.get("status") == "unique_primary_key_found" \
@@ -1386,7 +2065,20 @@ def _key_context(survey: Path, payload: payload_builder.PayloadBuild) -> dict[st
                     for name in key):
         keys = list(key)
     if keys is None:
-        return {}
+        # CHANGED (2026-10-27, check audit): with no confirmed key of prep,
+        # the key checks use the row key of the payload, which is unique
+        # and complete, and the check gives one review line that says so
+        # (specialized_checks, person_key_basis). Before, the check had no
+        # key, its blocked line refused [a] on the wave card, and the person
+        # could not approve wave. Owner, 2026-10-26: "Stop being so anal".
+        rows = [str(name) for name in row_key or ()
+                if isinstance(name, str) and name in payload.available_columns]
+        if not rows or len(rows) != len(list(row_key or ())):
+            return {}
+        return {"person_keys": rows,
+                "period_keys": payload_builder.period_key_columns(masters, rows)
+                if masters else [],
+                "person_keys_basis": ROW_KEY_BASIS}
     period = payload_builder.period_key_columns(masters, keys)
     return {"person_keys": keys, "period_keys": period}
 
@@ -1416,8 +2108,9 @@ def _b2_context(survey: Path, variable: str, before: Mapping[str, Any],
     if variable in code_built.CONSTANTS:
         found["metadata_expected"] = code_built.expected_constants(survey)
     if variable in _KEY_PLAN_VARIABLES:
-        plan = code_built.key_plan(code_built.findings_masters(survey), before,
-                                   run_common._column_types(shared))
+        masters = code_built.findings_masters(survey)
+        types = run_common._column_types(shared)
+        plan = code_built.key_plan(masters, before, types)
         if isinstance(plan, code_built.KeyPlan):
             found["period_keys"] = plan.period_keys
             if variable in code_built.KEYS:
@@ -1425,6 +2118,16 @@ def _b2_context(survey: Path, variable: str, before: Mapping[str, Any],
                 found["household_keys"] = plan.household_keys
                 if variable == "pid":
                     found["unique_pid"] = True
+        else:
+            # CHANGED (2026-10-27, check audit): when only the person-line
+            # part is not clear, the plan of hhid (code_built.household_plan)
+            # gives the period keys, and hhid gets the household keys, so
+            # its checks run. pid keeps the keys of before.
+            house = code_built.household_plan(masters, before, types)
+            if house is not None:
+                found["period_keys"] = house.period_keys
+                if variable == "hhid":
+                    found["household_keys"] = house.household_keys
     if variable in schema_catalog.WEIGHT_VARIABLES and isinstance(proposal, Mapping):
         construction = proposal.get("construction")
         source = construction.get("source_id") if isinstance(construction, Mapping) else None
@@ -1601,7 +2304,7 @@ def _runtime_inputs(
                 survey, shared, proposal, saved),
             "approved_columns": sorted(str(name) for name in approved_names),
             "column_formats": run_common._column_formats(shared),
-            **_key_context(survey, payload),
+            **_key_context(survey, payload, row_key=scope["row_key"]),
             **_b2_context(survey, variable, before, shared, proposal=proposal),
             **_classification_context(variable, proposal, saved, attempt),
         },
@@ -2018,7 +2721,11 @@ def _cannot_run(
         known = schema_catalog.OPERATIONS.get(operation)
         if known is None:
             return str(strategy), sources, None
-        if known.code_only and _origin(attempt) != "code_built":
+        # CHANGED (2026-10-27, the card agent marks): a model proposal with a
+        # code-only operation runs when the person directed the whole
+        # construction (schema_catalog.person_parts holds /construction).
+        if known.code_only and _origin(attempt) != "code_built" \
+                and "/construction" not in schema_catalog.person_parts(dict(proposal)):
             return str(strategy), sources, constructions.code_only_reason(operation)
         if operation in constructions.DATE_OPERATIONS:
             source = construction.get("source_id")
@@ -2046,6 +2753,35 @@ def _failure_record(attempt: Path) -> dict[str, Any] | None:
     if not path.is_file():
         return None
     return run_common._read_json(path, "attempt failure receipt")
+
+
+def adopt_missing(store: approved_columns.ApprovedColumns,
+                  attempt: Path | None) -> bool:
+    """Put the all-missing column of a card that the person set to missing
+    in the store of the run. True when the store holds that column now.
+
+    Added (2026-10-26, set to missing). The brief: "treat [m] like the
+    approval of an all-missing result: a later card that reads this variable
+    recalculates". Another attempt, and a record that does not load, give
+    False and change nothing. No model call and no write."""
+    if attempt is None:
+        return False
+    try:
+        found = proposal_review.missing_values(attempt)
+    except (proposal_review.ProposalReviewError, run_common.RunError,
+            OSError, ValueError, KeyError, TypeError):
+        return False
+    if found is None:
+        return False
+    values, identity = found
+    variable = Path(attempt).parent.parent.name
+    if store.identity(variable) == identity:
+        return True
+    try:
+        store.add(variable, values, identity)
+    except approved_columns.ApprovedColumnsError:
+        return False
+    return True
 
 
 def parent_state(survey: Path, state: RunState,
@@ -2088,6 +2824,108 @@ def automatic_names(variables: Sequence[str]) -> list[str]:
             for child in schema_catalog.AUTOMATIC_AFTER.get(name, ())]
 
 
+# CHANGED (2026-10-27, check audit): the texts of an agent that stops with an
+# error. The run gives its open variables unresolved cards and goes on to the
+# next agent. Before, the error stopped the whole run. Owner, 2026-10-26:
+# "Stop being so anal", and his rule "checks flag, never block". The card
+# text holds the error type and fixed words only, never the text of the
+# error, because a card is a saved output.
+AGENT_STOPPED_REASON = ("The {code} agent stopped with an error ({name}) before "
+                        "it gave a proposal for this variable.")
+AGENT_STOPPED = ("The {code} agent stopped. {cards} got an unresolved card, and "
+                 "the run goes on with the next agent.")
+AGENT_STOPPED_KEPT = ("The {code} agent stopped. Its variables keep their cards, "
+                      "and the run goes on with the next agent.")
+AGENT_STOPPED_NO_CARD = ("The {code} agent stopped before its payload was built, "
+                         "so its variables have no card in this run. The run "
+                         "goes on with the next agent.")
+# Added (2026-10-28, the section run): the words that the line of the last
+# group of a --section run leaves out.
+NEXT_AGENT = " with the next agent"
+
+
+def error_name(error: BaseException) -> str:
+    """The type name of an error, or RunFailure for a name that is not a
+    plain identifier. It never holds the text of the error."""
+    name = type(error).__name__
+    return name if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", name) else "RunFailure"
+
+
+def unresolved_after_error(survey: Path, code: str, state: RunState,
+                           error: BaseException) -> int | None:
+    """Give each variable of the agent ``code`` with no card an unresolved
+    card fill_failed after an error inside the agent, and return the count
+    of the new cards. None when the agent has no payload in this run, so no
+    card can be written (Added 2026-10-27, check audit).
+
+    The reason of the card is AGENT_STOPPED_REASON with the type of the
+    error. [s] on the card opens the talk, as on every fill_failed card. A
+    variable that has a card keeps it. The variables with no decision stay
+    open for the later agents (state.open_earlier), as after a failed find.
+    No model call runs."""
+    survey = Path(survey).resolve()
+    code = str(code).upper()
+    agent = _agent(code)
+    reason = AGENT_STOPPED_REASON.format(code=code, name=error_name(error))
+    written = 0
+    with_payload = False
+    for variable in agent.variables:
+        payload = state.payloads.get(variable)
+        if payload is None:
+            continue
+        with_payload = True
+        try:
+            if run_common._current_attempt(survey, payload, variable=variable) is not None:
+                continue
+            _unresolved_attempt(survey, payload, variable,
+                                section=state.payload_sections.get(variable, code),
+                                origin="fill_failed", reason=reason)
+        except Exception:  # noqa: BLE001 - the variable stays open with no card
+            continue
+        written += 1
+    state.open_earlier |= {name for name in agent.variables
+                           if name not in state.approved}
+    return written if with_payload else None
+
+
+def agent_failed(screen: plan_page.Screen, survey: Path, state: RunState,
+                 code: str, error: BaseException, *,
+                 run: str = "harmonization", last: bool = False) -> int | None:
+    """The lines of an agent that stopped with an error, and its unresolved
+    cards (unresolved_after_error). It returns the count of the new cards,
+    or None when the agent had no payload, so it has no card.
+
+    Added (2026-10-27, check audit). The fail line is the safe line of
+    run_common._safe_error, as before. "Saved work" names the open card,
+    when one was open. Each other line is one dim line, folded at words.
+    Owner, 2026-10-26: "Stop being so anal".
+
+    CHANGED (2026-10-28, the section run): ``last`` True is the last group
+    of a --section run. Its dim line ends "the run goes on", because no
+    agent comes next."""
+    if screen.asking:
+        screen.end_prompt_line()
+    screen.asking = False
+    screen.mark("fail", run_common._safe_error(error, run=run), whole=True)
+    if state.attempt is not None:
+        screen.dim(f"Saved work: {run_common._durable(state.attempt)}")
+        state.attempt = None
+    state.paid_step = None
+    written = unresolved_after_error(survey, code, state, error)
+    if written is None:
+        text = AGENT_STOPPED_NO_CARD.format(code=code)
+    elif written == 0:
+        text = AGENT_STOPPED_KEPT.format(code=code)
+    else:
+        text = AGENT_STOPPED.format(code=code,
+                                    cards=progress.count(written, "open variable"))
+    if last:
+        text = text.replace(NEXT_AGENT, "")
+    for piece in textwrap.wrap(text, plan_page.LINE_LIMIT - 4):
+        screen.dim(piece)
+    return written
+
+
 def count_outcomes(survey: Path, state: RunState,
                    variables: tuple[str, ...] | list[str]) -> dict[str, int]:
     """The counts of approved, skipped, unresolved and open variables.
@@ -2101,7 +2939,9 @@ def count_outcomes(survey: Path, state: RunState,
     card with a result is skipped, a skip of a "waits for" card is
     unresolved, and no decision is open (B2 plan, section 3.4).
     """
-    counts = {"approved": 0, "skipped": 0, "unresolved": 0, "open": 0}
+    # CHANGED (2026-10-26, set to missing): the count of the cards that the
+    # person set to missing.
+    counts = {"approved": 0, "missing": 0, "skipped": 0, "unresolved": 0, "open": 0}
     for variable in variables:
         parent = constructions.AUTOMATIC_PARENT.get(variable)
         if parent is not None:
@@ -2139,6 +2979,11 @@ def counts_text(counts: Mapping[str, int], stale: int = 0) -> str:
     approved = f"{counts['approved']} approved"
     if stale > 0:
         approved += f" ({stale} stale)"
+    # CHANGED (2026-10-26, set to missing): "N set to missing" follows the
+    # approved count when N is above 0. A run with no such card keeps its
+    # words.
+    if counts.get("missing", 0) > 0:
+        approved += f", {counts['missing']} set to missing"
     return (f"{approved}, {counts['skipped']} skipped, "
             f"{counts['unresolved']} unresolved, {counts['open']} open")
 
@@ -2188,8 +3033,21 @@ def run_agent(
     extract_find: Callable = questionnaire_extract.find_from_extract,
     talk: Callable = card_conversation.talk,
     active_variables: Sequence[str] | None = None,
+    phase: str | None = None,
 ) -> str:
     """Run or resume one agent of the harmonization run.
+
+    CHANGED (2026-10-26, cards at the end): ``phase`` splits the steps of
+    the whole run in two calls. FILLS runs the payload, the replay, the code
+    and reused attempts, the pre-pass, the find and the fills, and returns
+    FILLED with no card. It counts the open variables of the earlier agents
+    as open (state.open_earlier), and a new payload lists them as deferred
+    dependencies. CARDS shows the cards (card_pass)
+    with the payload and the held records of FILLS. None runs both in one
+    call, as before, for --section and tier 1. Owner, 2026-10-26: "It's
+    just that you have still the 9 agents, like the 9 separate find and
+    fill sessions ... And then all the proposals, all the variable cards
+    would just happen in the end."
 
     Added (2026-09-30, B1 run loop). It returns "done" when every variable
     of the agent has a decision and "paused" when a card waits for a
@@ -2284,14 +3142,10 @@ def run_agent(
     """
     section = str(section).upper()
     survey = Path(survey).resolve()
-    # CHANGED (2026-10-02, document access): a bad GLD_ATTACH_MAX_PAGES
-    # stops the run before any request.
-    import session_limits  # noqa: PLC0415
-
-    try:
-        session_limits.attach_max_pages()
-    except ValueError:
-        raise SectionRunError(session_limits.ATTACH_ERROR) from None
+    # CHANGED (2026-10-27, check audit): a bad GLD_ATTACH_MAX_PAGES no longer
+    # stops the agent. session_limits.attach_max_pages gives the default, and
+    # the start check shows the flag line. Owner, 2026-10-26: "Stop being so
+    # anal".
     agent = _agent(section)
     variables = tuple(active_variables) if active_variables is not None else agent.variables
     if not set(variables) <= set(agent.variables):
@@ -2352,9 +3206,12 @@ def run_agent(
             return
         variable = Path(root).parent.parent.name
         try:
+            # CHANGED (2026-10-28, second look): a card that the second look
+            # changed gets the column "before", the draft of the fill.
             stored_compare.refresh(survey, payload_of(variable), root,
                                    section=section_of(variable),
-                                   column_loader=loader_of(variable))
+                                   column_loader=loader_of(variable),
+                                   before=second_look.before_record(root))
         except Exception:  # noqa: BLE001 - the card shows with no stored part
             pass
 
@@ -2385,6 +3242,9 @@ def run_agent(
     # take it keeps the key row of before.
     review_billable = _takes(review_attempt, "billable")
     failure_billable = _takes(review_failed_attempt, "billable")
+    # CHANGED (2026-10-27, the card agent marks): the local-failure reviews
+    # that take the talk (proposal_review does).
+    failure_converse = _takes(review_failed_attempt, "converse")
 
     def check(survey: Path, payload: Any, root: Path,
               pins: Mapping[str, str] | None = None) -> Any:
@@ -2456,6 +3316,11 @@ def run_agent(
         if state_record.decision == "approve" \
                 and state_record.next_action == "complete":
             return "approve"
+        # CHANGED (2026-10-26, set to missing): a card that the person set
+        # to missing is decided, as an approved card is.
+        if state_record.decision == "missing" \
+                and state_record.next_action == "complete":
+            return "missing"
         if state_record.decision == "skip":
             return "skip"
         # CHANGED (2026-10-06, Escape stops one variable): the card of a
@@ -2521,10 +3386,15 @@ def run_agent(
             earlier = state.paid_step
             state.paid_step = (section, "questionnaire read")
             try:
+                # CHANGED (2026-10-27, check audit): the ``dim`` of the
+                # default read prints the one dim line of the items at fault
+                # that the check dropped (dim_option), as for the find.
                 held["extract"] = read_questionnaire(
                     survey, payload, runner_factory=runner_factory,
                     status=status, before_read=before_read,
                     **say_option(read_questionnaire,
+                                 questionnaire_extract.read_or_load),
+                    **dim_option(read_questionnaire,
                                  questionnaire_extract.read_or_load))
             except questionnaire_extract.SavedExtractError:
                 raise
@@ -2559,6 +3429,63 @@ def run_agent(
 
         return {"dim": dim}
 
+    def ask_midrun(cause: str) -> str:
+        """The resume question for this agent when its saved payload stops
+        loading during the run (Added 2026-10-27, check audit). It returns
+        the answer of run_start.ask_resume: yes keeps the saved work for the
+        rebuilt payload (the carry, free), fresh rebuilds the agent (its
+        find and fill are billable), and stop stops the run. The end of
+        input and an empty line stop, as at the start. Before, the run
+        always stopped here (decision D8). Owner, 2026-10-26: "Stop being so
+        anal"."""
+        import run_start  # noqa: PLC0415 - it imports no module of the run
+
+        live.close()
+        screen.blank()
+        flag_line(screen, MIDRUN_FLAG.format(code=section, cause=cause))
+        # CHANGED (2026-10-28, the resume question): one yes covers every
+        # stale agent of the run. A later stale agent gets the flag line and
+        # one dim line, and its saved work stays, with no new question. The
+        # start log and the card log record the yes for that agent too. A
+        # fresh or a stop asks again at the next stale agent, as before.
+        if getattr(state, "midrun_yes", False):
+            screen.dim(MIDRUN_COVERED.format(code=section))
+            try:
+                import resume_change  # noqa: PLC0415
+
+                scan = resume_scan.scan(survey, confirmation=confirmation,
+                                        codes=(section,))
+                try:
+                    changes = resume_change.detect(survey, scan,
+                                                   confirmation=confirmation)
+                except Exception:  # noqa: BLE001 - the words of each cause
+                    changes = resume_change.from_scan(scan)
+                run_start.record_answer(survey, run_start.YES, None, changes, screen)
+            except Exception:  # noqa: BLE001 - a record never stops the run
+                pass
+            state.rebuild = frozenset({*(state.rebuild or ()), section})
+            state.carry = frozenset({*state.carry, section})
+            return run_start.YES
+        try:
+            scan = resume_scan.scan(survey, confirmation=confirmation,
+                                    codes=(section,))
+            choice, _changes = run_start.ask_resume(
+                scan, screen, survey=survey, confirmation=confirmation)
+        except Exception:  # noqa: BLE001 - a scan that fails asks the plain question
+            import resume_change  # noqa: PLC0415
+
+            choice = run_start.choice_of(screen.ask(
+                resume_change.PROMPT.format(
+                    what=resume_change.FRESH_ONE.format(code=section)),
+                color=plan_page.theme.QUESTION_COLOR))
+        if choice == run_start.STOP:
+            return MIDRUN_STOP
+        state.rebuild = frozenset({*(state.rebuild or ()), section})
+        if choice == run_start.YES:
+            state.carry = frozenset({*state.carry, section})
+            state.midrun_yes = True
+        return choice
+
     def ask_exports() -> None:
         """CHANGED (2026-10-02, document access): before the first find or
         read of the process, the one question about the Doc/Technical tables
@@ -2567,6 +3494,20 @@ def run_agent(
         if "documents_asked" in held:
             return
         held["documents_asked"] = True
+        # CHANGED (2026-10-27, check audit): one flag line, once in a run, for
+        # each questionnaire PDF that the payload leaves out because it
+        # cannot be read. The payload build stopped the run before. Owner,
+        # 2026-10-26: "Stop being so anal".
+        said = getattr(state, "said_once", None)
+        if isinstance(said, set) and UNREADABLE_KEY not in said:
+            said.add(UNREADABLE_KEY)
+            try:
+                names = payload_builder.unreadable_questionnaires(survey)
+            except Exception:  # noqa: BLE001 - no flag line
+                names = []
+            for name in names:
+                live.close()
+                flag_line(screen, UNREADABLE_PDF.format(name=name))
         try:
             shared, _tasks, _categorical, _assigned = _verified_records(
                 payload, section)
@@ -2714,8 +3655,13 @@ def run_agent(
                         survey, payload, extract, section=section,
                         extract_revision=payload.revision)
         except (questionnaire_extract.SavedFindError,
-                questionnaire_extract.SavedExtractError):
-            raise
+                questionnaire_extract.SavedExtractError) as error:
+            # CHANGED (2026-10-27, check audit): the bad file moves into the
+            # archive with one flag line (set_aside), and this free step
+            # gives no find. It stopped the run before. Owner, 2026-10-26:
+            # "Stop being so anal".
+            set_aside(error)
+            return None
         except section_session.SectionSessionError:
             return None
         assessed = reuse_inputs()
@@ -2761,8 +3707,12 @@ def run_agent(
         if extract is None:
             try:
                 extract = saved_extract_of()
-            except questionnaire_extract.SavedExtractError:
-                raise
+            except questionnaire_extract.SavedExtractError as error:
+                # CHANGED (2026-10-27, check audit): the bad extract moves
+                # into the archive with one flag line, and the evidence gets
+                # no printed universe. It stopped the run before.
+                set_aside(error)
+                return None
             except section_session.SectionSessionError:
                 return None
         universe = extract.get("labor_universe") if isinstance(extract, Mapping) \
@@ -2810,20 +3760,38 @@ def run_agent(
             problems: dict[str, str] = {}
             if names:
                 shared = _verified_records(payload, section)[0]
-                plan = code_built.key_plan(code_built.findings_masters(survey),
-                                           held["columns"](),
-                                           run_common._column_types(shared))
+                masters = code_built.findings_masters(survey)
+                types = run_common._column_types(shared)
+                plan = code_built.key_plan(masters, held["columns"](), types)
                 proposals = (code_built.key_proposals(
                     plan, payload, section=section,
                     columns=set(payload.available_columns))
                     if isinstance(plan, code_built.KeyPlan) else {})
+                reason = plan if isinstance(plan, str) else None
+                # CHANGED (2026-10-27, check audit): when only the person-line
+                # part of the key is not clear, code builds hhid from the
+                # household parts (code_built.household_plan), and only pid
+                # gets the card keys_unclear. The plan of the attempts is
+                # then the plan of hhid. Before, both got that card, and
+                # hsize and relationharm waited for hhid. Owner, 2026-10-26:
+                # "Stop being so anal".
+                house = (code_built.household_plan(masters, held["columns"](), types)
+                         if reason is not None else None)
+                if house is not None:
+                    plan = house
+                    proposals = {"hhid": code_built.key_proposals(
+                        house, payload, section=section,
+                        columns=set(payload.available_columns))["hhid"]}
                 for name in names:
                     proposal = proposals.get(name)
                     if proposal is not None:
                         built[name] = proposal
+                    elif reason is not None and not (house is not None
+                                                     and name == "hhid"):
+                        problems[name] = reason
                     else:
-                        problems[name] = plan if isinstance(plan, str) \
-                            else f"the assembled data holds {name} and {name}_src"
+                        problems[name] = (f"the assembled data holds {name} and "
+                                          f"{name}_src")
             held["keys_by_code"] = (plan, built, problems)
         return held["keys_by_code"]
 
@@ -2948,10 +3916,50 @@ def run_agent(
                    f"{text} {'has' if len(names) == 1 else 'have'} no approved "
                    "result.", waits_for=text, model_attempt=model)
 
+    def changed_copy(variable: str, attempt: Path) -> bool:
+        """The free copy of an approved proposal whose new run gave another
+        result (Added 2026-10-27, check audit). True when the copy is
+        written. A model proposal gets the origin RESULT_CHANGED_COPY, and a
+        proposal that code built keeps the origin code_built, so its card
+        keeps the keys of a card from code. task.json holds the flag
+        RESULT_CHANGED_FLAG, which NOTES shows, and the model attempt. No
+        model call runs. False for an origin with no proposal to copy, and
+        when the check of the copy refuses it."""
+        origin = _origin(attempt)
+        if origin not in (*_PARENT_CHECKED, RESULT_CHANGED_COPY,
+                          proposal_review.CODE_BUILT):
+            return False
+        model = model_attempt_of(attempt)
+        try:
+            _copied_attempt(
+                survey, payload_of(variable), attempt,
+                section=section_of(variable), variable=variable,
+                origin=(proposal_review.CODE_BUILT
+                        if origin == proposal_review.CODE_BUILT
+                        else RESULT_CHANGED_COPY),
+                fields={"flag": RESULT_CHANGED_FLAG.format(variable=variable),
+                        CHANGED_RESULT: True,
+                        **({"model_attempt": model.name} if model is not None else {}),
+                        **{key: value for key, value in
+                           proposal_review._task_record(attempt).items()
+                           if key in ("basis", "prep_roles", "logic")}})
+        except (ValueError, KeyError, TypeError, run_common.RunError,
+                section_session.SectionSessionError,
+                proposal_runtime.ProposalRuntimeError,
+                proposal_transport.ProposalTransportError,
+                payload_builder.PayloadBuildError):
+            return False
+        return True
+
     def adopt(variable: str, attempt: Path) -> str:
         """Put the approved column of one attempt in the store, or write the
         unresolved card of a changed result or of a parent with no
-        approval."""
+        approval.
+
+        CHANGED (2026-10-26, set to missing): a card that the person set to
+        missing puts its all-missing column in the store, with no replay."""
+        if adopt_missing(store, attempt):
+            return approved_columns.ADDED
         kind, names = approved_columns.adopt(
             survey, payload_of(variable), attempt, store=store,
             section=section_of(variable), column_loader=loader_of(variable))
@@ -2974,9 +3982,16 @@ def run_agent(
                             section=section_of(variable), variable=variable,
                             origin=GROUP_RULE_COPY)
         elif kind == approved_columns.CHANGED:
-            unresolved(variable, "result_changed",
-                       f"A new run of the approved {variable} proposal gave "
-                       "another result.", model_attempt=attempt.name)
+            # CHANGED (2026-10-27, check audit): a free copy of the same
+            # proposal (changed_copy), so the card shows the new result with
+            # one flag, and [a] approves it with no model call. Before, the
+            # card was the unresolved card result_changed, and only a paid
+            # [s] gave a card to approve. A copy that the check refuses still
+            # gives that card. Owner, 2026-10-26: "Stop being so anal".
+            if not changed_copy(variable, attempt):
+                unresolved(variable, "result_changed",
+                           f"A new run of the approved {variable} proposal gave "
+                           "another result.", model_attempt=attempt.name)
         elif kind == approved_columns.WAITS:
             waits(variable, names, attempt)
         return kind
@@ -2998,8 +4013,8 @@ def run_agent(
         return _origin(attempt) is None and "lstatus" in store \
             and _group_rule_pending(attempt)
 
-    def find_failed(names: list[str], error: BaseException | None = None
-                    ) -> None:
+    def find_failed(names: list[str], error: BaseException | None = None,
+                    *, quiet: bool = False) -> None:
         """D5: each variable gets an unresolved card, and the run goes on.
 
         CHANGED (2026-10-03, hotfix): one dim line under the flag gives the
@@ -3008,18 +4023,97 @@ def run_agent(
         value. The unresolved card keeps the same reason in NOTES. Owner,
         2026-10-03: "So i got this issue sayinh EDM find gave no valid
         result. Its variables get unresoled cards... Why does that happen"
-        and "I think it didnt even make an effort"."""
+        and "I think it didnt even make an effort".
+
+        CHANGED (2026-10-27, check audit): with ``quiet`` (after an answer
+        other than yes to the retry question, find_again) the reason line
+        does not come again, because the question showed it, and one dim
+        line says that the next run runs the find again."""
         live.close()
         reason = (questionnaire_extract.failure_reason(error)
                   if error is not None else None)
         screen.mark("flag", f"The {section} find gave no valid result. Its "
                     "variables get unresolved cards.", whole=True)
-        if reason:
+        if reason and not quiet:
             screen.dim(f"Reason: {reason}.", 4)
+        if quiet:
+            screen.dim(FIND_AGAIN_SKIPPED)
         for name in names:
             unresolved(name, "find_failed",
                        f"The {section} find gave no valid result"
                        + (f": {reason}." if reason else "."))
+
+    def set_aside(error: BaseException) -> Path | None:
+        """Move the saved find or extract that ``error`` names into a new
+        folder of Work/harmonization/archive, with one flag line, and forget
+        the held find and extract (Added 2026-10-27, check audit). It
+        returns the archive folder, or None when no file moved. Nothing is
+        deleted. A file that cannot move gives one flag line too, and the
+        run goes on. Before, the run stopped and said to delete the file.
+        Owner, 2026-10-26: "Stop being so anal"."""
+        import fresh_run  # noqa: PLC0415 - it does not import this module
+
+        for key in ("find", "extract", "read_error"):
+            held.pop(key, None)
+        path = getattr(error, "path", None)
+        what = ("questionnaire extract"
+                if isinstance(error, questionnaire_extract.SavedExtractError)
+                else "find")
+        live.close()
+        if path is None or not Path(path).exists():
+            flag_line(screen, SET_ASIDE_FAILED.format(agent=section, what=what))
+            return None
+        root = run_common._harmonization_root(survey)
+        try:
+            folder = fresh_run.set_aside_file(root, Path(path))
+        except fresh_run.FreshRunError:
+            flag_line(screen, SET_ASIDE_FAILED.format(agent=section, what=what))
+            return None
+        flag_line(screen, SET_ASIDE.format(
+            agent=section, what=what,
+            folder=plan_page.durable(str(Path("Work") / "harmonization"
+                                         / folder.relative_to(root)))))
+        return folder
+
+    def find_again(error: BaseException | None) -> bool:
+        """The retry question at once after a failed find or a saved find
+        that went to the archive (Added 2026-10-27, check audit). True on a
+        yes, so the find runs again in this run (paid). Enter, another
+        answer and the end of input give False. The question comes at most
+        once for each agent in a run (state.retried). Owner, 2026-10-26:
+        "Stop being so anal", and the audit fix: "Ask the retry question at
+        once after the failed find (Enter skips)"."""
+        import run_start  # noqa: PLC0415 - it imports no module of the run
+
+        # A find that this run already ran again by the yes at the start
+        # (state.retry) asks nothing more: its cards come, and the next run
+        # runs it again, as the owner chose for the retry at the start.
+        if section in state.retried or section in state.retry:
+            return False
+        state.retried.add(section)
+        live.close()
+        saved = isinstance(error, (questionnaire_extract.SavedFindError,
+                                   questionnaire_extract.SavedExtractError))
+        reason = (questionnaire_extract.failure_reason(error)
+                  if error is not None and not saved else None)
+        screen.blank()
+        flag_line(screen, (FIND_AGAIN_SAVED if saved else FIND_AGAIN_LEAD)
+                  .format(agent=section))
+        if reason:
+            for piece in textwrap.wrap(f"Reason: {reason}.", plan_page.LINE_LIMIT - 6):
+                screen.dim(piece, 4)
+        failed = types.SimpleNamespace(code=section, read=bool(extract_agent))
+        screen.line(screen.c("y", run_start.retry_cost([failed])))
+        answer = screen.ask(FIND_AGAIN_PROMPT.format(agent=section),
+                            color=plan_page.theme.QUESTION_COLOR)
+        if answer is None:
+            screen.end_prompt_line()
+            screen.asking = False
+        if answer is not None and ui.is_yes(answer):
+            return True
+        # find_failed then gives its flag line with no second reason line.
+        held["find_again_asked"] = True
+        return False
 
     def found_or_failed(names: list[str]) -> Mapping[str, Any] | None:
         """The find, or None after the unresolved cards of a failed find.
@@ -3051,22 +4145,44 @@ def run_agent(
             ask_exports()
             found = saved_find_of()
             return found if found is not None else reuse_cards.merge_find(None, assessed)
-        try:
-            return the_find()
-        except (questionnaire_extract.SavedFindError,
-                questionnaire_extract.SavedExtractError):
-            raise
-        except Exception as error:  # noqa: BLE001 - D5: unresolved cards, then go on
-            if section_session.gateway_fault(error) is not None:
-                raise
-            state.paid_step = None
-            unknown = [name for name in names if name not in known]
-            held["find_failed_names"] = set(unknown)
-            if unknown:
-                find_failed(unknown, error)
-            if known.intersection(names):
-                return reuse_cards.merge_find(None, assessed)
-            return None
+        unknown = [name for name in names if name not in known]
+        # CHANGED (2026-10-27, check audit): a saved find or extract that
+        # does not pass the check moves into the archive with one flag line
+        # (set_aside), and a find that fails asks the retry question at once
+        # (find_again). A yes runs the find again (paid) in this run. Enter,
+        # another answer and the end of input give the find_failed cards, as
+        # before. Before, a bad saved file stopped the whole run, and a
+        # failed find waited for the start of the next run. Owner,
+        # 2026-10-26: "Stop being so anal". The retry question comes at most
+        # once for each agent in a run, so a find that fails again gives its
+        # cards.
+        error: BaseException | None = None
+        for _round in range(2):
+            try:
+                return the_find()
+            except (questionnaire_extract.SavedFindError,
+                    questionnaire_extract.SavedExtractError) as bad:
+                state.paid_step = None
+                error = bad
+                set_aside(bad)
+            except Exception as failed:  # noqa: BLE001 - D5: unresolved cards, then go on
+                if section_session.gateway_fault(failed) is not None:
+                    raise
+                state.paid_step = None
+                error = failed
+            if not unknown or not find_again(error):
+                break
+            # A failed read keeps its error for the next call (route_read),
+            # so the yes clears it.
+            held.pop("find", None)
+            held.pop("read_error", None)
+        held["find_failed_names"] = set(unknown)
+        if unknown:
+            find_failed(unknown, error,
+                        quiet=bool(held.pop("find_again_asked", False)))
+        if known.intersection(names):
+            return reuse_cards.merge_find(None, assessed)
+        return None
 
     def open_without_proposal(variable: str) -> bool:
         _found, state_record = state_of(variable)
@@ -3265,6 +4381,52 @@ def run_agent(
         elif not failed:
             screen.mark("done", f"Revised {names[0]} proposal received", whole=True)
 
+    def look_after(names: list[str], found: Mapping[str, Any],
+                   noted: list[str]) -> None:
+        """The user lens and the second look of one fill (Added 2026-10-28,
+        second look). Owner, 2026-10-28: "Yes, good Lets try to do
+        everything" and "Ok so all defaults".
+
+        It runs right after the draft step of the fill, before the next
+        fill or agent, so a corrected result reaches the later agents. The
+        second look takes the fill options of the agent: the drafts of fill
+        1 for tier 1, and the labor universe and the column index for LS. A
+        variable that the second look changed gets its draft again, with
+        no request. The run stops the lens and the second looks after 3
+        sessions in a row with no answer, and at once on a gateway error
+        (second_look.after_fill); the fills and the cards go on. A resumed
+        run reaches this step only after a fill of that run, and
+        --plan-only never reaches it."""
+        looks = getattr(state, "looks", None)
+        if looks is None:
+            looks = state.looks = second_look.RunLooks()
+        if looks.stopped is not None or not second_look.offered(runner_factory):
+            return
+        options: dict[str, Any] = {}
+        try:
+            if section == "TIER1":
+                options["batch_proposals"] = saved_batch_proposals()
+            if extract_agent:
+                universe = labor_universe()
+                if universe is not None:
+                    options["labor_universe"] = universe
+                options["column_index"] = True
+        except Exception as error:  # noqa: BLE001 - the fills and the cards go on
+            screen.dim(second_look.LOOK_FAULT.format(agent=section,
+                                                     error=type(error).__name__))
+            looks.answered(False)
+            return
+        live.label = section
+        changed = second_look.after_fill(
+            survey, payload, section=section, names=names, variables=variables,
+            find=found, drafts=state.drafts, looks=looks, runner_factory=runner_factory,
+            column_loader=held["columns"], status=tell, screen=screen,
+            step=lambda name: live.step(name, child_screen.WAITING), **options)
+        if changed:
+            draft_step(survey, payload, section, state=state, variables=variables,
+                       names=[], noted=noted, column_loader=held["columns"],
+                       screen=screen)
+
     def saved_extract_of() -> Mapping[str, Any] | None:
         """The questionnaire extract of the LS payload with no model request
         (Added 2026-10-04, lstatus fix A2): the held extract, else the saved
@@ -3402,17 +4564,38 @@ def run_agent(
         # CHANGED (2026-10-20, the derivation fallback): the card of the
         # derivation fallback talks, also when the detailed variable is
         # approved.
-        if code_rule(variable) and not fallback_card(attempt):
+        # CHANGED (2026-10-27, the card agent marks): a card that code
+        # computed opens the talk (below), also a version and the count of
+        # hsize. A card that waits keeps the line of waits_converse, and a
+        # broad variable whose detailed variable is approved keeps no talk,
+        # because derive_step builds it again from the detailed variable on
+        # the next pass, so a change of the talk would not stay.
+        if code_rule(variable) and not fallback_card(attempt) \
+                and (waiting or variable in schema_catalog.CODE_INPUTS):
             return waits_converse(variable, waiting) if waiting else None
         # CHANGED (2026-10-05, the minimum ages from the data): the card of a
         # minimum age that code took from the data opens the conversation,
         # so the person can give a documented age. A documented age wins.
+        # CHANGED (2026-10-27, the card agent marks): every card that code
+        # computed (code_built) opens the talk, so the value or the rule of
+        # the person wins over the result of code. Before, [s] said "Code
+        # computed this result, so no agent can be spawned."
         if origin not in _TALK_FROM and origin != WAITS_FOR \
-                and not from_data(attempt):
+                and origin != code_built.CODE_BUILT and not from_data(attempt):
             return None
-        if origin != WAITS_FOR \
-                and store.missing(variable, proposal_of(model_attempt_of(attempt))):
-            return None
+        # CHANGED (2026-10-27, the card agent marks): a card whose model
+        # proposal has a parent with no approval opens the talk with the
+        # wait (card_conversation.waits_facts). A change that removes the
+        # parent runs, and the dependency check decides. Before, [s] kept
+        # the note on such a card.
+        # A card with no model proposal (for example a failed find) whose
+        # variable needs a parent with no approval keeps the note, as
+        # before: no proposal of the agent can run while the parent waits.
+        if origin != WAITS_FOR:
+            model = proposal_of(model_attempt_of(attempt))
+            waiting = list(store.missing(variable, model))
+            if waiting and model is None:
+                return None
         wait: dict[str, Any] = {}
         if waiting:
             wait["waits_for"] = card_conversation.waits_facts(
@@ -3513,9 +4696,20 @@ def run_agent(
             options["billable"] = spawn_billable(variable, attempt, converse)
         review = (functools.partial(review_card, **options)
                   if options else review_card)
-        failure = (functools.partial(review_failure,
-                                     billable=spawn_billable(variable, attempt, None))
-                   if failure_billable else review_failure)
+        # CHANGED (2026-10-27, the card agent marks): the local-failure card
+        # gets the talk too, when the review takes it (design section 5.3).
+        # [s] then starts the resolve turn with the safe failure text. A
+        # failed attempt of code keeps the note: its [s] fill gets the source
+        # columns of the code proposal (the find check of 2026-10-04).
+        failure_options: dict[str, Any] = {}
+        if converse is not None and failure_converse \
+                and _origin(attempt) != code_built.CODE_BUILT:
+            failure_options["converse"] = converse
+        if failure_billable:
+            failure_options["billable"] = spawn_billable(
+                variable, attempt, failure_options.get("converse"))
+        failure = (functools.partial(review_failure, **failure_options)
+                   if failure_options else review_failure)
         if variable in code_built.VERSION_OF and pair_review:
             review = with_pair(variable, review)
         action = state_record.next_action
@@ -3583,6 +4777,13 @@ def run_agent(
                 continue
             if kind == "skip":
                 return "done"
+            # CHANGED (2026-10-26, set to missing): the all-missing column of
+            # a card set to missing goes in the store, as an approved column
+            # does, so a later card that reads the variable runs with it.
+            if kind == "missing":
+                if variable not in store:
+                    adopt_missing(store, attempt)
+                return "done"
             # S7 (B2): a version with no attempt gets its code attempt, or
             # the card that waits for its partner.
             if variable in schema_catalog.CODE_DERIVED and attempt is None:
@@ -3625,6 +4826,22 @@ def run_agent(
             if variable in schema_catalog.CODE_INPUTS and derive_source(attempt) \
                     and derive_step(variable, attempt):
                 continue
+            # CHANGED (2026-10-26, cards at the end): in the whole run, a
+            # card of the fill pass with no proposal (no source, a failed
+            # find or fill, a stop) waits for a parent of an earlier agent
+            # that has no approval now. Before the cards came at the end,
+            # the pre-pass of the agent gave this card and ran no find and
+            # no fill for the variable, so the card is the same as before.
+            # A parent of this agent counts when its own card waits, as in
+            # that pre-pass, where the wait goes down the chain.
+            if phase == CARDS and _origin(attempt) in _NO_PROPOSAL \
+                    and state_record.decision is None:
+                missing = [name for name in store.missing(variable)
+                           if name not in variables
+                           or _origin(state_of(name)[0]) == WAITS_FOR]
+                if any(name not in variables for name in missing):
+                    waits(variable, missing, attempt)
+                    continue
             # D3: a parent that is decided and not approved. A model
             # proposal (or a copy) then gets the card from code, and the
             # model attempt stays. A card from code is unresolved already;
@@ -3702,6 +4919,12 @@ def run_agent(
                                 section=section_of(variable), variable=variable,
                                 origin=GROUP_RULE_COPY)
                 continue
+            # CHANGED (2026-10-27, from the comparison to the run): a reused
+            # card that passes every check of reuse_cards.code_reason gets
+            # its approval from code in the card pass of the whole run, and
+            # no card shows. Code checks the result first (free).
+            if code_approves(variable, attempt, state_record) is not None:
+                continue
             # CHANGED (2026-10-01, B4b item 13): [s] on a model card opens the
             # card conversation. A revised proposal ("revised") is the new
             # current attempt, so the loop shows its card.
@@ -3711,7 +4934,8 @@ def run_agent(
             # of a variable that an agent fills (conversation_for). The
             # branch that gave it the line of waits_converse is gone.
             decision = show_card(variable, attempt, state_record, converse)
-            if decision.decision in {"approve", "skip", "revised"}:
+            # CHANGED (2026-10-26, set to missing): "missing" is a decision.
+            if decision.decision in {"approve", "skip", "revised", "missing"}:
                 if decision.decision == "revised" and section == "TIER1":
                     return "reordered"
                 continue
@@ -3766,6 +4990,61 @@ def run_agent(
                 # card. Before, every variable was in the find.
                 given = covering(given, [variable])
             fill_and_mark([variable], decision.instructions, given)
+
+    def code_approves(variable: str, attempt: Path, state_record: Any) -> str | None:
+        """The approval of a reused card by code (Added 2026-10-27, from
+        the comparison to the run). Owner, 2026-10-26: the reused variables
+        are "approved in the end", with "an option to just inspect".
+
+        Only the card pass of the whole run (phase CARDS) approves by code;
+        a --section run and tier 1 show every card. "checked" when code ran
+        the free local stages of the card, so the loop reads its state
+        again. "approved" when code saved the record of reuse_cards and the
+        approval: the card does not show, and the loop adds the column to
+        the store before a later card reads it. None shows the card as
+        before. A copy that a review or a carry made (REOPENED_FROM,
+        CARRIED_FROM) always shows, so a person decides it."""
+        if phase != CARDS or state_record is None or state_record.decision is not None \
+                or _origin(attempt) != reuse_cards.REUSED:
+            return None
+        reuse_inputs()
+        plan = held.get("reuse_plan")
+        copies = (REOPENED_FROM, CARRIED_FROM)
+        if plan is None or reuse_cards.code_reason(
+                attempt, plan, variable, copies=copies, checked=False) is not None:
+            return None
+        action = state_record.next_action
+        if action in {"acceptance", "execution", "result", "checker"}:
+            try:
+                check(survey, payload_of(variable), attempt)
+            except (proposal_executor.ProposalExecutionError,
+                    proposal_runtime.ProposalConstructionError) as error:
+                persist_failed_attempt(attempt, stage="execution", error=error)
+            return "checked"
+        if action != "review" or state_record.failure_stage is not None:
+            return None
+        refresh_stored(attempt)
+        if reuse_cards.code_reason(attempt, plan, variable, copies=copies) is not None:
+            return None
+        try:
+            record = reuse_cards.save_code_approval(attempt, plan, variable)
+            proposal_review.save_approval(attempt)
+        except (proposal_review.ProposalReviewError, run_common.RunError,
+                OSError, ValueError):
+            return None
+        # CHANGED (2026-10-27, the card agent marks): the card log records the
+        # approval as an approval of code (the event code_approval). The
+        # rebuild of the log gave it the actor person, which was wrong. A
+        # failed write gives one dim line, and the run goes on.
+        if not card_log.record_code_approval(survey, attempt, record,
+                                             section=section_of(variable)):
+            live.close()
+            screen.dim(card_log.FAILED_LINE)
+        # The line closes with no done line, so the run lists no code
+        # approval one by one. The end of the run counts them (code_line).
+        live.checked = False
+        live.close()
+        return "approved"
 
     def code_unresolved(variable: str, problem: str,
                         attempt: Path | None = None) -> None:
@@ -4317,6 +5596,10 @@ def run_agent(
             if attempt is None or record is None or decided(record) is not None \
                     or _origin(attempt) != code_built.CODE_BUILT:
                 continue
+            # CHANGED (2026-10-27, check audit): the free copy of a changed
+            # result gets its own card (the_card), with its flag and [s].
+            if proposal_review._task_record(attempt).get(CHANGED_RESULT) is True:
+                continue
             if record.next_action in {"acceptance", "execution", "result", "checker"}:
                 if _cannot_run(attempt, column_formats=formats_of(name)) is not None:
                     continue
@@ -4416,6 +5699,13 @@ def run_agent(
         except (proposal_review.ProposalReviewError, run_common.RunError,
                 OSError, ValueError):
             return False
+        # CHANGED (2026-10-27, from the comparison to the run): a kept code
+        # approval stays a code approval: its record goes to the copy. A
+        # copy that cannot be written gives one dim line, and the approval
+        # stays.
+        if not reuse_cards.keep_code_approval(old, new):
+            live.close()
+            screen.dim(CODE_RECORD_NOT_SAVED.format(variable=variable))
         adopt(variable, new)
         return True
 
@@ -4430,6 +5720,22 @@ def run_agent(
             persist_failed_attempt(new, stage="execution", error=error)
         try:
             proposal_review.save_skip(new)
+        except proposal_review.ProposalReviewError:
+            return False
+        return True
+
+    def keep_missing(new: Path) -> bool:
+        """Execute the copy of a card set to missing (free) and save its
+        decision again (Added 2026-10-26, set to missing)."""
+        if not (new / "proposal.json").is_file():
+            return False
+        try:
+            check(survey, payload, new)
+        except (proposal_executor.ProposalExecutionError,
+                proposal_runtime.ProposalConstructionError) as error:
+            persist_failed_attempt(new, stage="execution", error=error)
+        try:
+            proposal_review.save_missing(new)
         except proposal_review.ProposalReviewError:
             return False
         return True
@@ -4513,6 +5819,15 @@ def run_agent(
                     noted += marked
                 else:
                     again += 1
+            elif kind == "missing":
+                # CHANGED (2026-10-26, set to missing): the copy of a card
+                # set to missing runs again (free) and keeps the decision.
+                if keep_missing(new):
+                    kept += 1
+                    noted += marked
+                    adopt_missing(store, new)
+                else:
+                    again += 1
         # The "waits for" skips name the parent attempt (code_cards.waits_id).
         for variable, (old, new) in copies.items():
             for child in schema_catalog.AUTOMATIC_AFTER.get(variable, ()):
@@ -4563,6 +5878,9 @@ def run_agent(
         names: list[str] = []
         if kind == "approve":
             words = "approved"
+        elif kind == "missing":
+            # CHANGED (2026-10-26, set to missing): the words of the list.
+            words = "set to missing"
         elif state_record.decision != "skip":
             words = "stopped with Esc (counts as skipped)"
         elif _origin(attempt) == WAITS_FOR:
@@ -4577,7 +5895,7 @@ def run_agent(
                            lambda name: name in store,
                            functools.partial(reopen, variable, attempt.name))
 
-    def reopen(variable: str, kept: str) -> str:
+    def reopen(variable: str, kept: str | None, *, restore: bool = False) -> str:
         """Show again one card that an earlier run decided (Added
         2026-10-20, the earlier decisions). Free: no model call.
 
@@ -4588,12 +5906,33 @@ def run_agent(
         that proposal. An approved variable leaves the store until its new
         decision. The new decision goes in the copy, and current.json names
         the copy; the old attempt keeps its record. It returns "paused" at
-        the end of input, else "done"."""
+        the end of input, else "done".
+
+        CHANGED (2026-10-26, the end of the run): ``kept`` None takes the
+        current attempt, whatever its name. With ``restore``, the end of
+        input names the attempt of before again (keep_before), so its
+        decision stays, and the result is "end"."""
         attempt, state_record = state_of(variable)
         kind = decided(state_record)
-        if attempt is None or attempt.name != kept or kind is None:
+        # CHANGED (2026-10-27, check audit): the reopen is never refused. A
+        # card that changed since the list showed opens as it is now
+        # (EARLIER_GONE). A variable with no card, and a saved card that
+        # does not pass the check of this run, open as an unresolved card
+        # result_changed with the reason and [s] (reopen_changed). Before,
+        # each case refused the reopen, and only --section <agent> --fresh,
+        # which pays every find and fill of the agent again, could change
+        # the card. Owner, 2026-10-26: "Stop being so anal".
+        if attempt is None:
+            return reopen_changed(variable, None, None, restore=restore)
+        if kind is None:
             screen.dim(EARLIER_GONE.format(variable=variable))
-            return "done"
+            try:
+                return "paused" if card_loop(variable) == "paused" else "done"
+            finally:
+                state.attempt = None
+                live.close()
+        if kept is not None and attempt.name != kept:
+            screen.dim(EARLIER_GONE.format(variable=variable))
         source = attempt
         if kind == "skip" and state_record.decision == "skip" \
                 and _origin(attempt) == WAITS_FOR \
@@ -4612,8 +5951,7 @@ def run_agent(
                 ValueError):
             copy_root = None
         if copy_root is None or not (copy_root / "proposal.json").is_file():
-            screen.mark("flag", EARLIER_FAILED.format(variable=variable), whole=True)
-            return "done"
+            return reopen_changed(variable, attempt, kind, restore=restore)
         if proposal_review.stopped_by_person(copy_root):
             # The copy of an Escape stop shows once, as a stop of this run.
             fresh.add(copy_root.name)
@@ -4623,20 +5961,427 @@ def run_agent(
             while outcome == "reordered":
                 outcome = the_card(variable)
             if outcome == "paused":
+                if restore:
+                    keep_before(variable, attempt, kind)
+                    return "end"
                 return "paused"
             for child in schema_catalog.AUTOMATIC_AFTER.get(variable, ()):
                 if automatic(child, variable) == "paused":
-                    return "paused"
+                    return "end" if restore else "paused"
             return "done"
         finally:
             state.attempt = None
             live.close()
 
+    def reopen_changed(variable: str, old: Path | None, kind: str | None, *,
+                       restore: bool = False) -> str:
+        """The reopen of a card whose saved card does not pass the check of
+        this run, or of a variable with no card (Added 2026-10-27, check
+        audit). One flag line gives the reason, and the card opens as an
+        unresolved card result_changed with the reason, [s] and [k]. The
+        approved column leaves the store until the new decision. With
+        ``restore``, the end of input names the attempt of before again
+        (keep_before). No model call runs, except an [s] that the person
+        types. Before, the reopen was refused (EARLIER_FAILED). Owner,
+        2026-10-26: "Stop being so anal"."""
+        flag_line(screen, EARLIER_FAILED.format(variable=variable))
+        model = model_attempt_of(old) if old is not None else None
+        try:
+            unresolved(variable, "result_changed",
+                       EARLIER_FAILED_REASON.format(variable=variable),
+                       **({"model_attempt": (model or old).name}
+                          if (model or old) is not None else {}))
+        except (run_common.RunError, section_session.SectionSessionError,
+                proposal_runtime.ProposalRuntimeError,
+                payload_builder.PayloadBuildError, KeyError, ValueError):
+            screen.dim(EARLIER_NO_CARD.format(variable=variable))
+            return "done"
+        store.discard(variable)
+        try:
+            if card_loop(variable) == "paused":
+                if restore and old is not None:
+                    keep_before(variable, old, kind)
+                    return "end"
+                return "paused"
+            return "done"
+        finally:
+            state.attempt = None
+            live.close()
+
+    # CHANGED (2026-10-26, the end of the run): the review of the cards
+    # after the last card (end_review). Owner, 2026-10-26: "all skipped will
+    # be reviewed again in the end", "Then it should ask would you like to
+    # review other variables approved or set to missing? Understand?" and
+    # "if I approve the harmonization, then I realize I made a mistake.
+    # Can't I go back to it?". No model call, except an [s] that the person
+    # types on a card.
+
+    def restore_notes(variable: str, old: Path) -> None:
+        """Give the variable the do-file notes that the decision of ``old``
+        keeps, when the notes file holds other notes, and print NOTES_KEPT
+        (Added 2026-10-27, do-file notes). A decision or a file that cannot
+        be read, or a failed write, changes nothing: the export then writes
+        the notes of the decision and flags the difference."""
+        try:
+            kept = proposal_review.decision_notes(old)
+            if kept is None:
+                return
+            try:
+                now = proposal_review.do_file_notes(old)
+            except proposal_review.ProposalReviewError:
+                now = None
+            if now == kept:
+                return
+            proposal_review.save_do_file_notes(old, kept)
+        except (proposal_review.ProposalReviewError, OSError, ValueError):
+            return
+        live.close()
+        screen.dim(NOTES_KEPT.format(variable=variable))
+
+    def keep_before(variable: str, old: Path, kind: str | None) -> None:
+        """The end of input on a card that the review opened again:
+        current.json names the attempt of before again, so its decision
+        stays, and the store gets its column back.
+
+        CHANGED (2026-10-27, do-file notes, check round 1): the do-file
+        notes of the variable go back to the notes that the decision of
+        before keeps (proposal_review.decision_notes), with one dim line
+        (NOTES_KEPT) when the talk changed them. Before, a note of the card
+        stayed with no decision, and the next export wrote it into the old
+        approved block. Nothing else is written."""
+        _point_current(survey, payload_of(variable), variable, old)
+        restore_notes(variable, old)
+        store.discard(variable)
+        try:
+            if kind == "missing":
+                adopt_missing(store, old)
+            elif kind == "approve":
+                approved_columns.adopt(
+                    survey, payload_of(variable), old, store=store,
+                    section=section_of(variable), column_loader=loader_of(variable))
+        except (approved_columns.ApprovedColumnsError, run_common.RunError,
+                proposal_review.ProposalReviewError, OSError, ValueError):
+            pass
+
+    def card_loop(variable: str) -> str:
+        """The card loop of one variable and the automatic cards after it:
+        "done" or "paused"."""
+        outcome = the_card(variable)
+        while outcome == "reordered":
+            outcome = the_card(variable)
+        if outcome == "paused":
+            return "paused"
+        for child in schema_catalog.AUTOMATIC_AFTER.get(variable, ()):
+            if automatic(child, variable) == "paused":
+                return "paused"
+        return "done"
+
+    def review_again(variable: str) -> str:
+        """Show the card of one variable again, with all its keys. A decided
+        card gets a copy (reopen), so its new decision replaces the old one.
+        "end" at the end of input: the decision of before stays."""
+        attempt, state_record = state_of(variable)
+        if attempt is None:
+            screen.dim(NO_CARD.format(variable=variable))
+            return "done"
+        if decided(state_record) is None:
+            try:
+                return "end" if card_loop(variable) == "paused" else "done"
+            finally:
+                state.attempt = None
+                live.close()
+        return reopen(variable, None, restore=True)
+
+    def recheck(variable: str) -> str:
+        """Run the card of one variable again after a card that it reads got
+        a new decision, as the card pass does. An approval whose new result
+        is the same stays ("kept", one dim line). Another approval and a
+        skipped "waits for" card whose parents are approved now show the
+        card again. Any other card does not change ("kept"). "end" at the
+        end of input."""
+        attempt, state_record = state_of(variable)
+        kind = decided(state_record)
+        if attempt is None:
+            return "kept"
+        if kind == "skip" and state_record.decision == "skip" \
+                and _origin(attempt) == WAITS_FOR:
+            if waited_names(variable, attempt):
+                return "kept"
+            if variable in schema_catalog.CODE_COUNTED \
+                    or variable in schema_catalog.CODE_DERIVED:
+                # Code makes the variable from its parent at its card.
+                if variable in schema_catalog.CODE_COUNTED:
+                    count_step(variable, attempt)
+                else:
+                    version_step(variable, attempt)
+                try:
+                    if card_loop(variable) == "paused":
+                        keep_before(variable, attempt, kind)
+                        return "end"
+                    return "done"
+                finally:
+                    state.attempt = None
+                    live.close()
+            return reopen(variable, None, restore=True)
+        if kind != "approve":
+            return "kept"
+        try:
+            copy_root = _carried_attempt(survey, payload_of(variable), attempt,
+                                         section=section_of(variable),
+                                         variable=variable, marker=REOPENED_FROM)
+        except (proposal_runtime.ProposalRuntimeError,
+                proposal_transport.ProposalTransportError,
+                run_common.RunError, section_session.SectionSessionError,
+                payload_builder.PayloadBuildError, KeyError, TypeError, ValueError):
+            copy_root = None
+        store.discard(variable)
+        try:
+            if copy_root is not None and (copy_root / "proposal.json").is_file() \
+                    and keep_approval(variable, attempt, copy_root, state_record):
+                live.close()
+                screen.dim(KEPT_SAME.format(variable=variable))
+                return "kept"
+            if card_loop(variable) == "paused":
+                keep_before(variable, attempt, kind)
+                return "end"
+            return "done"
+        finally:
+            state.attempt = None
+            live.close()
+
+    def reads(variable: str, names: set) -> bool:
+        """True when the card of the variable reads one of the names: a
+        parent, an approved input of its result, or a name that it waits
+        for."""
+        attempt = state_of(variable)[0]
+        if attempt is None:
+            return False
+        found = set(store.parents(variable, proposal_of(model_attempt_of(attempt))))
+        try:
+            found |= set(proposal_review.approved_inputs(attempt))
+        except (proposal_review.ProposalReviewError, OSError, ValueError):
+            pass
+        text = proposal_review._task_record(attempt).get(WAITS_FOR)
+        if isinstance(text, str):
+            found |= {name for name in re.split(r", | and ", text.strip()) if name}
+        partner = schema_catalog.VERSION_PARTNERS.get(variable)
+        if partner:
+            found.add(partner)
+        return bool(found & set(names))
+
+    def outcome_of(variable: str) -> str:
+        attempt = state_of(variable)[0]
+        if attempt is None:
+            return "open"
+        try:
+            return proposal_review.outcome(attempt)
+        except (proposal_review.ProposalReviewError, OSError, ValueError):
+            return "open"
+
+    def reason_of(variable: str) -> str:
+        """The short reason of a skipped card: the words of its verdict."""
+        attempt = state_of(variable)[0]
+        try:
+            checker = proposal_review._read_checker(attempt) if attempt else None
+        except (proposal_review.ProposalReviewError, OSError, ValueError):
+            checker = None
+        return verdict_words(checker.get("status") if isinstance(checker, Mapping)
+                             else None)
+
+    def group_again(members: Sequence[str]) -> tuple[str, tuple[str, ...]]:
+        """Show the group card of the skipped members of a group again, and
+        give the result with the names of the members on that card. A member
+        that code did not build is not on the group card; it shows its own
+        card. The skip of each member stays at the end of input."""
+        roots: list[Path] = []
+        names: list[str] = []
+        for name in members:
+            attempt, record = state_of(name)
+            if attempt is not None and record is not None \
+                    and record.decision == "skip" and record.next_action == "review" \
+                    and _origin(attempt) == code_built.CODE_BUILT:
+                roots.append(attempt)
+                names.append(name)
+        if not roots:
+            return "done", ()
+        try:
+            if code_cards.review_group(roots, screen=screen) == "paused":
+                return "end", tuple(names)
+            for name in members:
+                if name in variables and card_loop(name) == "paused":
+                    return "end", tuple(names)
+            return "done", tuple(names)
+        finally:
+            state.attempt = None
+            live.close()
+
+    def automatic_review(child: str, parent: str) -> CardReview:
+        """The review of one automatic card.
+
+        CHANGED (2026-10-27, the review of an automatic card): its card
+        shows again with all its keys, whatever its decision, and a new
+        decision replaces the old one (code_cards.automatic_step with
+        ``again``). Before, an approval or a missing.json showed one line
+        that sent the person to the parent, and the parent review kept the
+        approval when its numbers did not change. Owner, 2026-10-26: "if I
+        approve the harmonization, then I realize I made a mistake. Can't I
+        go back to it?"."""
+
+        def found() -> code_cards.ParentState | None:
+            try:
+                return parent_state(survey, state, parent)
+            except (run_common.RunError, proposal_review.ProposalReviewError,
+                    OSError, ValueError):
+                return None
+
+        def outcome() -> str:
+            held = found()
+            try:
+                return code_cards.automatic_outcome(survey, child, held) \
+                    if held is not None else "open"
+            except (code_cards.CodeCardsError, OSError, ValueError):
+                return "open"
+
+        def again() -> str:
+            held = found()
+            if held is None:
+                screen.dim(NO_CARD.format(variable=child))
+                return "done"
+            live.done()
+            state.attempt = None
+            return "end" if code_cards.automatic_step(
+                survey, child, held, inputs=automatic_inputs(), screen=screen,
+                again=True) == "paused" else "done"
+
+        def recheck_child() -> str:
+            if found() is None:
+                return "kept"
+            live.done()
+            state.attempt = None
+            return "end" if automatic(child, parent) == "paused" else "done"
+
+        def reason() -> str:
+            held = found()
+            if held is None or held.decision != "approved":
+                return verdict_words(None)
+            folder = code_cards.record_folder(survey, child, held)
+            try:
+                status = json.loads((folder / code_cards.CHECKER).read_text(
+                    encoding="utf-8")).get("status")
+            except (OSError, ValueError):
+                status = None
+            return verdict_words(status)
+
+        def identity() -> Any:
+            held = found()
+            return None if held is None else (held.decision, held.attempt, outcome())
+
+        return CardReview(child, outcome, reason, lambda: found() is not None, again,
+                          lambda names: parent in names, recheck_child, identity)
+
+    def register_reviews() -> None:
+        """One CardReview for each variable of the agent and each automatic
+        variable after it, in card order (Added 2026-10-26, the end of the
+        run)."""
+        for name in variables:
+            group = next((tuple(members) for members in (code_built.CONSTANTS,
+                                                         code_built.KEYS)
+                          if name in members), ())
+            state.reviews[name] = CardReview(
+                name, functools.partial(outcome_of, name),
+                functools.partial(reason_of, name),
+                functools.partial(lambda item: state_of(item)[0] is not None, name),
+                functools.partial(review_again, name),
+                functools.partial(reads, name),
+                functools.partial(recheck, name),
+                functools.partial(store.identity, name),
+                group=group,
+                again_group=functools.partial(group_again, group) if group else None,
+                attempt=functools.partial(lambda item: state_of(item)[0], name))
+            for child in schema_catalog.AUTOMATIC_AFTER.get(name, ()):
+                state.reviews[child] = automatic_review(child, name)
+
     # CHANGED (2026-10-05, option B): the_route_step is gone. It ran the
     # lstatus session of the pilot loop (lstatus_pilot.run) between the
     # cards of minlaborage and icls_v. lstatus has its card in the_card.
 
+    def card_pass() -> str:
+        """Step 5: the card of each variable of the agent in card order.
+        It returns "done" or "paused".
+
+        CHANGED (2026-10-26, cards at the end): the card loop of before,
+        in one closure with no change to its lines, so the phase CARDS of
+        the whole run shows the cards with no payload step and no
+        pre-pass. Owner, 2026-10-26: "all the variable cards would just
+        happen in the end"."""
+        shown: set[tuple[str, ...]] = set()
+        remaining = set(variables)
+        card_order = variables
+        reorder = section == "TIER1"
+        # CHANGED (2026-10-26, the end of the run): the review of each card,
+        # for the review at the end of the whole run.
+        register_reviews()
+        # CHANGED (2026-10-20, the earlier decisions): the decided attempt
+        # of each variable before its card, so a card that an earlier run
+        # decided, and that shows no card now, goes on the list of
+        # earlier_review (state.earlier).
+        before: dict[str, str] = {}
+        for name in variables:
+            found, record = state_of(name)
+            if found is not None and decided(record) is not None:
+                before[name] = found.name
+        while remaining:
+            if reorder:
+                card_order = proposal_transport.validate_batch_dependency_graph(
+                    saved_batch_proposals(), allowed_batch_variables=variables,
+                    approved_variables=store.names())
+                reorder = False
+            variable = next(name for name in card_order if name in remaining)
+            # Step 7 (B2): a group card at its first member.
+            for members in (code_built.CONSTANTS, code_built.KEYS):
+                if variable in members and members not in shown:
+                    shown.add(members)
+                    if group_step(members) == "paused":
+                        return "paused"
+            outcome = the_card(variable)
+            if outcome == "paused":
+                return "paused"
+            if outcome == "reordered":
+                reorder = True
+                continue
+            if variable in before \
+                    and all(item.variable != variable for item in state.earlier):
+                found, record = state_of(variable)
+                kind = decided(record)
+                # CHANGED (2026-10-27, from the comparison to the run): a
+                # code approval of an earlier run is not on the list, because
+                # the count line names the code approvals once (code_line).
+                if found is not None and found.name == before[variable] \
+                        and kind is not None \
+                        and reuse_cards.code_approval(found) is None:
+                    state.earlier.append(earlier_card(variable, found, record, kind))
+                    if variable in state.reviews:
+                        state.reviews[variable].earlier = True
+            # Step 8 (B2): the automatic cards after their parent.
+            for child in schema_catalog.AUTOMATIC_AFTER.get(variable, ()):
+                if automatic(child, variable) == "paused":
+                    return "paused"
+            remaining.remove(variable)
+        state.attempt = None
+        return "done"
+
     try:
+        # CHANGED (2026-10-26, cards at the end): the phase CARDS of the
+        # whole run. The phase FILLS of this agent ran the payload step,
+        # the replay, the code and reused attempts, the pre-pass, the find
+        # and the fills, so this call shows the cards only. The column
+        # loader is new, so one dataset copy stays in memory at a time.
+        if phase == CARDS and section in state.filled:
+            payload, kept, stopped = state.filled.pop(section)
+            held.update(kept)
+            fresh.update(stopped)
+            held["columns"] = run_common._column_loader(payload)
+            return card_pass()
         # CHANGED (2026-10-01, B4a item 1): a rerun whose saved payload is
         # current says "replaying, free". Owner, 2026-10-01: "The replay
         # lines say "replaying, free"."
@@ -4660,6 +6405,17 @@ def run_agent(
         # to rebuild (decision D8). A custom builder gets no new keyword.
         if build_payload is _load_or_build_payload and state.rebuild is not None:
             options["rebuild"] = state.rebuild
+            # CHANGED (2026-10-27, check audit): the resume question in place
+            # of the stop of decision D8 (ask_midrun).
+            options["ask_resume"] = ask_midrun
+        # CHANGED (2026-10-26, cards at the end): the drafts of the earlier
+        # agents, in agent order, for a new payload of the phase FILLS. A
+        # custom builder gets no new keyword.
+        deferred = [name for item in schema_catalog.AGENTS for name in item.variables
+                    if name in state.open_earlier and name not in store
+                    and name not in own]
+        if build_payload is _load_or_build_payload and phase == FILLS and deferred:
+            options["deferred_dependencies"] = deferred
         if build_payload is _load_or_build_payload and dataset_words is not None:
             words = dataset_words
             options["on_read"] = lambda: live.tell(
@@ -4692,12 +6448,22 @@ def run_agent(
         # The approvals of an earlier pass, in card order (free).
         # CHANGED (2026-10-01, B4a item 1): one "replaying, free" line per
         # approved card, "<variable>, approved card <i> of <n>".
+        # CHANGED (2026-10-26, set to missing): a card set to missing puts its
+        # all-missing column in the store at its place in card order (free),
+        # so a later approval that read it replays with it.
         replayed = [variable for variable in variables
                     if variable not in store
                     and decided(state_of(variable)[1]) == "approve"]
-        for number, variable in enumerate(replayed, 1):
+        number = 0
+        for variable in variables:
+            if variable in store:
+                continue
             attempt, state_record = state_of(variable)
-            if variable not in store and decided(state_record) == "approve":
+            kind = decided(state_record)
+            if kind == "missing":
+                adopt_missing(store, attempt)
+            elif kind == "approve" and variable in replayed:
+                number += 1
                 live.step("replaying, free", f"{variable}, approved card "
                           f"{number} of {len(replayed)}")
                 adopt(variable, attempt)
@@ -4715,6 +6481,13 @@ def run_agent(
         # parent is not open for its own dependents, so D3 goes down the
         # chain (lstatus, then industrycat_isic, then isic_version).
         open_names = {name for name in variables if not decided(state_of(name)[1])}
+        # CHANGED (2026-10-26, cards at the end): in the phase FILLS, the
+        # open variables of the earlier agents are open too, because their
+        # cards come later. So their dependents go to the fill, and the
+        # parent check gives "waits for" only for a parent with a decision
+        # and no approval, or a parent that waits itself.
+        if phase == FILLS:
+            open_names |= state.open_earlier
         if LSTATUS in variables and LSTATUS not in store:
             found, state_record = state_of(LSTATUS)
             if decided(state_record) == "approve" and _labor_age_pending(found):
@@ -4837,54 +6610,45 @@ def run_agent(
                     fill_and_mark(names, None, found,
                                   f"fill {number} of {len(groups)}"
                                   if len(groups) > 1 else "fill")
+                    # CHANGED (2026-10-28, second look): right after each
+                    # fill, code computes the draft result of each variable
+                    # of the agent, with no request (draft_step). The
+                    # triggers read the variables of this fill group, the
+                    # "no source" cards included. A run with its own
+                    # execution or its own payload (a test) has no draft.
+                    # Owner, 2026-10-28: "Ok so all defaults".
+                    if default_checks and isinstance(payload, payload_builder.PayloadBuild):
+                        group = next((items for items in schema_catalog.fill_groups(section)
+                                      if names[0] in items), names)
+                        looked = [name for name in needed if name in group]
+                        noted = [name for name, _note in small]
+                        if draft_step(survey, payload, section, state=state,
+                                      variables=variables, names=looked, noted=noted,
+                                      column_loader=held["columns"], screen=screen):
+                            # CHANGED (2026-10-28, second look): the user
+                            # lens and the second look of this fill, before
+                            # the next fill or agent (look_after).
+                            look_after(looked, found, noted)
                 for variable, note in small:
                     fill_and_mark([variable], note, found)
-        shown: set[tuple[str, ...]] = set()
-        remaining = set(variables)
-        card_order = variables
-        reorder = section == "TIER1"
-        # CHANGED (2026-10-20, the earlier decisions): the decided attempt
-        # of each variable before its card, so a card that an earlier run
-        # decided, and that shows no card now, goes on the list of
-        # earlier_review (state.earlier).
-        before: dict[str, str] = {}
-        for name in variables:
-            found, record = state_of(name)
-            if found is not None and decided(record) is not None:
-                before[name] = found.name
-        while remaining:
-            if reorder:
-                card_order = proposal_transport.validate_batch_dependency_graph(
-                    saved_batch_proposals(), allowed_batch_variables=variables,
-                    approved_variables=store.names())
-                reorder = False
-            variable = next(name for name in card_order if name in remaining)
-            # Step 7 (B2): a group card at its first member.
-            for members in (code_built.CONSTANTS, code_built.KEYS):
-                if variable in members and members not in shown:
-                    shown.add(members)
-                    if group_step(members) == "paused":
-                        return "paused"
-            outcome = the_card(variable)
-            if outcome == "paused":
-                return "paused"
-            if outcome == "reordered":
-                reorder = True
-                continue
-            if variable in before \
-                    and all(item.variable != variable for item in state.earlier):
-                found, record = state_of(variable)
-                kind = decided(record)
-                if found is not None and found.name == before[variable] \
-                        and kind is not None:
-                    state.earlier.append(earlier_card(variable, found, record, kind))
-            # Step 8 (B2): the automatic cards after their parent.
-            for child in schema_catalog.AUTOMATIC_AFTER.get(variable, ()):
-                if automatic(child, variable) == "paused":
-                    return "paused"
-            remaining.remove(variable)
-        state.attempt = None
-        return "done"
+        if phase == FILLS:
+            # CHANGED (2026-10-26, cards at the end): the open variables
+            # of this agent are open for the later agents, because their
+            # cards come first. A variable whose card waits for a parent is
+            # not open, as in the pre-pass, where the wait goes down the
+            # chain. The cards wait for the phase CARDS. Before, only an
+            # open variable with a proposal counted, so the dependents of a
+            # failed fill, a "no source" card or an unclear key waited, also
+            # after [s] on that card gave an approval. Owner, 2026-10-26:
+            # "The stale benchmarks need to be updated".
+            state.open_earlier |= {name for name in variables
+                                   if name in open_names
+                                   and _origin(state_of(name)[0]) != WAITS_FOR}
+            state.filled[section] = (
+                payload, {key: value for key, value in held.items()
+                          if key != "columns"}, set(fresh))
+            return FILLED
+        return card_pass()
     finally:
         live.close()
 
@@ -4932,9 +6696,12 @@ def replay_earlier(
                                                       variable=variable)
                 if attempt is None:
                     continue
-                approved_columns.adopt(
-                    survey, payload, attempt, store=store,
-                    section=agent.code, column_loader=loader)
+                # CHANGED (2026-10-26, set to missing): a card set to
+                # missing gives its all-missing column.
+                if not adopt_missing(store, attempt):
+                    approved_columns.adopt(
+                        survey, payload, attempt, store=store,
+                        section=agent.code, column_loader=loader)
                 if variable in store:
                     state.payloads[variable] = payload
                     state.payload_sections[variable] = agent.code
@@ -4980,6 +6747,13 @@ def replay_saved(
                     attempt = run_common._current_attempt(survey, payload, variable=variable)
                     if attempt is None:
                         continue
+                    # CHANGED (2026-10-26, set to missing): a card set to
+                    # missing gives its all-missing column at once; it reads
+                    # no parent.
+                    if adopt_missing(state.approved, attempt):
+                        state.payloads[variable] = payload
+                        state.payload_sections[variable] = code
+                        break
                     if approved_columns.approval_identity(attempt) is not None:
                         proposal = run_common._read_json(attempt / "proposal.json",
                                                          "approved proposal")
@@ -5015,6 +6789,11 @@ def replay_saved(
         pending = waiting
 
 
+# CHANGED (2026-10-27, check audit): the section run has the switch that
+# leaves an unreadable questionnaire PDF out of the manifest. Prep keeps the
+# error (payload_builder._LEAVE_OUT_UNREADABLE). run_agent has no switch of
+# its own, because only this run and survey_run.run call it.
+@payload_builder.leaving_out_unreadable()
 def run(
     survey_dir: Path | str,
     *,
@@ -5073,10 +6852,29 @@ def run(
             for group in selection.groups:
                 if group.prerequisite:
                     screen.dim("Required first: " + ", ".join(group.variables) + ".")
-                result = run_agent(
-                    survey, group.section, screen=screen, state=state,
-                    active_variables=group.variables, confirmation=confirmation,
-                    runner_factory=runner_factory, **injectables)
+                # CHANGED (2026-10-27, check audit): an error inside a
+                # prerequisite agent gives its open variables unresolved
+                # cards (agent_failed), and the run goes on with the next
+                # group. Owner, 2026-10-26: "Stop being so anal".
+                # CHANGED (2026-10-28, the section run): the error of the last
+                # group does the same, as in the whole run. It ended the run
+                # with the FAIL line and gave its open variables no card. A
+                # gateway error and a Ctrl-C still stop the run.
+                try:
+                    result = run_agent(
+                        survey, group.section, screen=screen, state=state,
+                        active_variables=group.variables, confirmation=confirmation,
+                        runner_factory=runner_factory, **injectables)
+                except RebuildNotConfirmed:
+                    raise
+                except Exception as error:  # noqa: BLE001 - one group, then go on
+                    if section_session.gateway_fault(error) is not None:
+                        raise
+                    agent_failed(screen, survey, state, group.section, error,
+                                 run=group.section,
+                                 last=group is selection.groups[-1])
+                    result = "done"
+                    continue
                 if result == "paused":
                     break
         else:
@@ -5087,8 +6885,13 @@ def run(
         # CHANGED (2026-10-20, the earlier decisions): the list of the
         # cards that an earlier run decided, at the end of a run with no
         # pause (earlier_review).
+        # CHANGED (2026-10-28, the section run): section_end gives the count
+        # line of the code approvals before that list, and the question of a
+        # review after it when the line showed. The run called
+        # earlier_review only, so a code approval of an earlier whole run had
+        # no line and no way to open it.
         if result != "paused":
-            result = earlier_review(screen, state)
+            result = section_end(screen, state)
         if result == "paused":
             screen.dim(f"The {section} review is waiting for your "
                        "decision. Run the command again to resume.")
@@ -5102,6 +6905,12 @@ def run(
         screen.mark("flag", f"The {section} run was interrupted. Its completed "
                     "work was kept.", whole=True)
         return INTERRUPTED
+    except RebuildNotConfirmed as error:
+        # CHANGED (2026-10-27, check audit): the answer stop of the resume
+        # question during the run (ask_midrun). The question printed its stop
+        # line, and the saved work stays.
+        stop_lines(screen, error)
+        return 0 if error.asked else 1
     except Exception as error:  # the command must never print a false completion
         # CHANGED (2026-10-01, B4a item 2): a gateway error is an
         # interruption, not a failure of the model (decision D6).

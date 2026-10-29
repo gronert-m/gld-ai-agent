@@ -210,14 +210,24 @@ class TheJobCardTests(JobRunCase):
                       .read_text())
         # The JOB payload lists the approval, and the transport filled the
         # pin of the whours proposal (the script sent no pin).
+        # CHANGED (2026-10-26, cards at the end): the JOB fill runs before
+        # the lstatus card, so the JOB payload lists lstatus as a deferred
+        # dependency and not as an approval, and the transport writes the
+        # pin DRAFT. The assertions were the approval pin in the
+        # approved_dependencies of the JOB fill and in the whours proposal.
+        # The result keeps the property: result.json below pins the real
+        # approval. Owner, 2026-10-26: "all the variable cards would just
+        # happen in the end".
         pin = approval["identity"]["result_revision"]
         fill = next(item for item in script.sessions
                     if item.get("kind") == "section_fill_task"
                     and item["section"] == "JOB")
-        self.assertEqual(pin, fill["opening"]["shared_payload"][
-            "approved_dependencies"]["lstatus"]["result_revision"])
+        shared = fill["opening"]["shared_payload"]
+        self.assertNotIn("lstatus", shared["approved_dependencies"])
+        self.assertIn("lstatus", shared["deferred_dependencies"])
         proposal = self.record("whours", "proposal.json")
-        self.assertEqual({"lstatus": pin}, proposal["dependency_revisions"])
+        self.assertEqual({"lstatus": proposal_transport.DRAFT_DEPENDENCY_REVISION},
+                         proposal["dependency_revisions"])
         # The whours card passes the employed-universe check with the
         # approved lstatus, and only the employed person keeps hours.
         self.assertEqual("pass", self.finding("whours", "employed_universe")["status"])
@@ -270,6 +280,11 @@ class TheSkippedParentTests(JobRunCase):
 
     def test_a_skipped_lstatus_makes_every_later_card_wait(self):
         script = self.script()
+        # CHANGED (2026-10-27, the card agent): the scripted agent of the
+        # whours talk answers NOTE in text. A change can run on a waiting
+        # card now, so the default agent (a submit) would revise the card.
+        # This is an input change. Owner, 2026-10-26: "Yes please".
+        script.talk_with = lambda opening, first: []
         # CHANGED (2026-10-20, the waiting cards): [s] on the whours card
         # that waits opens the talk, so an empty line ends the talk before
         # [k]. The answers were "s", NOTE, "k": [s] asked for a note and
@@ -282,9 +297,24 @@ class TheSkippedParentTests(JobRunCase):
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
         # No find and no fill for the four agents after LS.
-        self.assertEqual(["SUR", "DEM", "GEO", "EDU"],
+        # CHANGED (2026-10-26, cards at the end): the four agents after LS
+        # run their finds, and JOB its fill, before the lstatus card, because
+        # the lstatus proposal is a draft then. The assertions were the finds
+        # ["SUR", "DEM", "GEO", "EDU"] and the fills ["DEM", "GEO", "LS"],
+        # and a "waits for" card for every later variable. Every later
+        # variable still gets the "waits for" card of before at its card: a
+        # JOB proposal by the parent check, and a variable that the find
+        # marked no_source by the check of a card with no proposal. The
+        # property stays: the card pass makes no request for a later card;
+        # the only request after the fills is the talk of [s]. Owner,
+        # 2026-10-26: "all the variable cards would just happen in the end".
+        self.assertEqual(["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE"],
                          script.sections("section_find_task"))
-        self.assertEqual(["DEM", "GEO", "LS"], script.sections("section_fill_task"))
+        self.assertEqual(["DEM", "GEO", "LS", "JOB"],
+                         script.sections("section_fill_task"))
+        kinds = script.kinds()
+        self.assertEqual(["card_conversation_task"],
+                         kinds[kinds.index("card_conversation_task"):])
         later = ["icls_v", *(name for code_ in ("JOB", "IND", "OCC", "WAGE")
                              for name in schema_catalog.agent_variables(code_))]
         # The card names every parent with no approval, so a version
@@ -307,13 +337,15 @@ class TheSkippedParentTests(JobRunCase):
         self.assertEqual(1, boxes(lines).count("whours"))
         talks = [item for item in script.sessions
                  if item.get("kind") == "card_conversation_task"]
-        self.assertEqual(["question"], [item["opening"].get("mode") for item in talks])
+        # CHANGED (2026-10-27, the card agent): one talk with no mode, and
+        # no line WAITS_NO_CHANGE (gone). The test asserted the mode
+        # "question", no change session and the line. Owner, 2026-10-26:
+        # "Yes please" (one session).
+        self.assertEqual([None], [item["opening"].get("mode") for item in talks])
         self.assertEqual({"parents": ["lstatus"]},
                          {"parents": talks[0]["opening"]["waits_for"]["parents"]})
         self.assertIn("--section LS", talks[0]["opening"]["waits_for"]["route"])
-        self.assertEqual([], rf.change_talks(script))
-        self.assertIn(card_conversation.WAITS_NO_CHANGE.format(
-            variable="whours", names="lstatus", them="it has"), text)
+        self.assertNotIn(card_conversation.REVISED, text)
         self.assertNotIn(proposal_review._NOTE_PROMPT, text)
         # CHANGED (2026-10-01, B2 new constructions): SUR holds 14 variables
         # and the summary counts the 4 automatic variables (B2 plan, R7). The
@@ -373,6 +405,11 @@ class TheSkippedParentTests(JobRunCase):
         # start. The test asserted the line WAITS_NO_AGENT and no talk.
         # The rest of C6 stays: no new fill, and the same card. Owner,
         # 2026-10-20, issue 4 option A: "Yes do this".
+        # CHANGED (2026-10-27, the card agent): the scripted agent answers
+        # the question in text, and the line WAITS_NO_CHANGE is gone. The
+        # test asserted that line and no change session. The card does not
+        # change, as before. Owner, 2026-10-26: "Yes please".
+        script.talk_with = lambda opening, first: []
         ask, lines, held = self.answers("a", "s", "why does it wait?", "", "k", "k")
         code = section_run.run(self.survey, section="LS", say=lines.append,
                                ask=ask, runner_factory=script.factory)
@@ -381,11 +418,9 @@ class TheSkippedParentTests(JobRunCase):
         self.assertEqual([], held)
         self.assertEqual(["questionnaire_read_task", "section_fill_task",
                           "card_conversation_task"], script.kinds())
-        self.assertEqual([], rf.change_talks(script))
         # CHANGED (2026-10-02, card titles): "lstatus" was "labor status".
         self.assertEqual(1, boxes(lines).count("lstatus"))
-        self.assertIn(card_conversation.WAITS_NO_CHANGE.format(
-            variable="lstatus", names="age", them="it has"), text)
+        self.assertNotIn(card_conversation.REVISED, text)
         self.assertNotIn(section_run.WAITS_NO_AGENT.format(
             variable="lstatus", names="age", them="it has"), text)
         self.assertNotIn(proposal_review._NOTE_PROMPT, text)
@@ -408,22 +443,24 @@ class TheSkippedParentTests(JobRunCase):
         self.addCleanup(case.doCleanups)
         script = run_tests.Script()
         script.proposals["subnatid1"] = calculation
-        code, lines = case.front_door(script, "yes", "s", NOTE, "k", "a")
+        # CHANGED (2026-10-27, the card agent): the cannot_run card is an
+        # unresolved card, so [s] starts the resolve turn at once with no
+        # typed message: one conversation whose opening holds ``resolve``.
+        # The scripted agent sends the calculation again, so the card
+        # cannot run again, and [k] and [a] decide the two cards. The test
+        # typed NOTE and asserted two conversations and NOTE as the
+        # person_message. Owner, 2026-10-26: "Yes please" (on an unresolved
+        # card [s] resolves it).
+        code, lines = case.front_door(script, "yes", "s", "k", "a")
         self.assertEqual(0, code, "\n".join(lines))
         kinds = [item.get("opening", {}).get("message_type")
                  for item in script.sessions]
         self.assertEqual(1, kinds.count("section_fill_task"))
-        # CHANGED (2026-10-08, no word triggers): the talk starts in question
-        # mode, and the scripted agent calls request_change, so a question
-        # session comes before the change session. The test asserted one
-        # conversation; it asserts two, and the change session keeps the
-        # assertions.
         talks = [item for item in script.sessions
                  if item.get("kind") == "card_conversation_task"]
-        self.assertEqual(2, len(talks))
-        talks = run_tests.change_talks(script)
         self.assertEqual(1, len(talks))
-        self.assertEqual(NOTE, talks[0]["opening"]["person_message"])
+        self.assertNotIn("person_message", talks[0]["opening"])
+        self.assertTrue(talks[0]["opening"]["resolve"]["issues"])
         self.assertEqual("cannot_run", talks[0]["opening"]["card"]["origin"])
 
 
@@ -508,13 +545,71 @@ class TheResumeTests(JobRunCase):
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
         # CHANGED (2026-10-02, card titles): "lstatus" was "labor status".
+        # CHANGED (2026-10-27, check audit): the changed lstatus result gets a
+        # free copy of the same proposal (origin result_changed_copy) with one
+        # NOTES flag, so its card is a normal card that [a] can approve with
+        # no model call. A skipped normal card shows again at the end of the
+        # run, so lstatus shows twice. The test asserted the unresolved card
+        # result_changed ("the approved result changed") and five cards.
+        # Owner, 2026-10-26: "Stop being so anal". The dependents still wait,
+        # and no request runs.
         self.assertEqual(["lstatus", "icls_v", "firmsize_l", "firmsize_u",
-                          "whours"], boxes(lines))
-        self.assertIn("the approved result changed", text)
-        self.assertEqual("result_changed", self.record("lstatus", "task.json")["origin"])
+                          "whours", "lstatus"], boxes(lines))
+        flat = " ".join(text.split())
+        self.assertIn(section_run.RESULT_CHANGED_FLAG.format(variable="lstatus"), flat)
+        self.assertNotIn("Unresolved: approval is unavailable", text.split("lstatus >")[0])
+        task = self.record("lstatus", "task.json")
+        self.assertEqual("result_changed_copy", task["origin"])
+        self.assertTrue(task["copied_from"])
         for variable in ("icls_v", "firmsize_l", "firmsize_u", "whours"):
             task = self.record(variable, "task.json")
             self.assertEqual("waits_for", task["origin"], variable)
+        self.assertIn("0 requests", text)
+
+    def test_a_copy_that_the_check_refuses_keeps_the_unresolved_card(self):
+        # Added (2026-10-27, check audit): the guard next to the free copy.
+        # A copy that the check of the proposal refuses gives the unresolved
+        # card result_changed, as before, so no result that the check
+        # refuses reaches a card with [a].
+        code, lines, _held = self.run_all(self.script(), *run_answers())
+        self.assertEqual(0, code, "\n".join(lines))
+        real = approved_columns.replay
+
+        def changed(survey, payload, attempt, **options):
+            values, revision = real(survey, payload, attempt, **options)
+            if Path(attempt).parent.parent.name == "lstatus":
+                return values, SHA
+            return values, revision
+
+        with mock.patch.object(approved_columns, "replay", side_effect=changed), \
+                mock.patch.object(section_run, "_copied_attempt",
+                                  side_effect=ValueError("invented refusal")):
+            code, lines, _held = self.run_all(None, *(["k"] * 5))
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual("result_changed", self.record("lstatus", "task.json")["origin"])
+        self.assertIn("the approved result changed", text)
+
+    def test_a_changed_replay_can_be_approved_with_no_model_call(self):
+        # Added (2026-10-27, check audit): [a] on the free copy approves the
+        # new result, the store gets it, and no request runs.
+        code, lines, _held = self.run_all(self.script(), *run_answers())
+        self.assertEqual(0, code, "\n".join(lines))
+        real = approved_columns.replay
+
+        def changed(survey, payload, attempt, **options):
+            values, revision = real(survey, payload, attempt, **options)
+            if Path(attempt).parent.parent.name == "lstatus":
+                return values, SHA
+            return values, revision
+
+        with mock.patch.object(approved_columns, "replay", side_effect=changed):
+            code, lines, _held = self.run_all(None, "a", *(["k"] * 8))
+        text = "\n".join(lines)
+        self.assertEqual("lstatus", boxes(lines)[0], text)
+        self.assertIn("lstatus approved", text)
+        self.assertEqual("result_changed_copy", self.record("lstatus", "task.json")["origin"])
+        self.assertTrue((self.attempt("lstatus") / proposal_review.APPROVAL_RECORD).is_file())
         self.assertIn("0 requests", text)
 
     def test_a_stale_approval_is_counted_and_not_reopened(self):
@@ -644,7 +739,17 @@ class TheSameNameTests(JobRunCase):
         # CHANGED (2026-10-05, option B): the assertion was no lstatus
         # session. lstatus has no session now, so the check is that no fill
         # holds the lstatus task (no lstatus proposal is bought).
-        self.assertEqual(0, lstatus_fills(script))
+        # CHANGED (2026-10-26, cards at the end): the LS fill runs before the
+        # age card, while the age proposal is a draft, so one fill holds the
+        # lstatus task. The assertion was 0 fills. The owner accepted that a
+        # later fill is paid before its parent card ("I think 2 is the
+        # relevant one"). The rule of the test stays, and it is checked
+        # more strongly: the lstatus proposal never ran, so no number of
+        # lstatus came from the raw age, and lstatus has no approval.
+        self.assertEqual(1, lstatus_fills(script))
+        model = self.attempt("lstatus").parent / task["model_attempt"]
+        self.assertFalse((model / proposal_review.RESULT_RECORD).exists())
+        self.assertNotEqual("approved", proposal_review.outcome(self.attempt("lstatus")))
 
 
 def lstatus_fills(script: rf.RunScript) -> int:
@@ -710,13 +815,20 @@ class TheDeclaredSameNameTests(JobRunCase):
         self.assertIn("whours approved", text)
         pin = self.record("age", proposal_review.APPROVAL_RECORD)[
             "identity"]["result_revision"]
-        self.assertEqual({"age": pin}, self.record("whours", "proposal.json")[
-            "dependency_revisions"])
+        # CHANGED (2026-10-26, cards at the end): the JOB fill runs before
+        # the age card, so the transport writes the pin DRAFT for the
+        # deferred age. The assertion was the approval pin in the proposal.
+        # The card binds the pin to the approval, and result.json records
+        # that pin (checked below, a new assertion). Owner, 2026-10-26: "all
+        # the variable cards would just happen in the end".
+        self.assertEqual({"age": proposal_transport.DRAFT_DEPENDENCY_REVISION},
+                         self.record("whours", "proposal.json")["dependency_revisions"])
         for check in ("dependencies", "dependency_revision", "input_preservation",
                       "employed_universe"):
             self.assertEqual("pass", self.finding("whours", check)["status"], check)
         result = self.record("whours", proposal_review.RESULT_RECORD)
         self.assertEqual({"age", "lstatus"}, set(result["approved_inputs"]))
+        self.assertEqual(pin, result["approved_inputs"]["age"])
         # Only the third person is employed.
         self.assertEqual(3, result["summary"]["missing_rows"])
         self.rerun_shows_nothing()
@@ -853,8 +965,17 @@ class TheFailedSessionTests(JobRunCase):
         self.assertEqual(1, len(failed))
         # D3: icls_v and every later variable wait for lstatus, and the
         # four agents after LS make no find and no fill.
-        self.assertEqual(["SUR", "DEM", "GEO", "EDU"],
+        # CHANGED (2026-10-26, cards at the end): the four agents after LS
+        # run their finds, and JOB its fill, before the lstatus card,
+        # because lstatus has no decision then and [s] on its card can still
+        # give it an approval. The assertion was the finds ["SUR", "DEM",
+        # "GEO", "EDU"]. The property of the test stays: every later
+        # variable waits for lstatus, and the summary line does not change.
+        # The owner accepted that a later fill is paid before its parent
+        # card ("I think 2 is the relevant one").
+        self.assertEqual(["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE"],
                          script.sections("section_find_task"))
+        self.assertEqual(["DEM", "GEO", "LS", "JOB"], script.sections("section_fill_task"))
         later = ["icls_v", *(name for code_ in ("JOB", "IND", "OCC", "WAGE")
                              for name in schema_catalog.agent_variables(code_))]
         for variable in later:
@@ -1146,14 +1267,31 @@ class TheTransportPinTests(unittest.TestCase):
             _expected_shared_payload_sha256=SHA, _expected_survey_id="TST",
             _expected_row_unit="person", _expected_dependency_revisions=expected)
 
+    # CHANGED (2026-10-27, check audit): code writes the list of
+    # dependencies from the proposal and drops a name that nothing uses. So
+    # each invented proposal of these two tests uses its name in the scope.
+    # The proposals had an empty scope.
+    @staticmethod
+    def scope(name):
+        return {"applies_if": {"input": {"gld_variable": name},
+                               "operator": "eq", "value": 1}}
+
     def test_an_approved_name_gets_the_trusted_pin(self):
-        proposal = {"scope": {}, "dependencies": ["lstatus"],
+        proposal = {"scope": self.scope("lstatus"), "dependencies": ["lstatus"],
                     "dependency_revisions": {"lstatus": "0" * 64}}
         proposal_transport._fill_task_identity(proposal, self.session({"lstatus": SHA}))
         self.assertEqual({"lstatus": SHA}, proposal["dependency_revisions"])
 
+    def test_an_unused_name_goes_with_its_pin(self):
+        # Added (2026-10-27, check audit).
+        proposal = {"scope": {}, "dependencies": ["lstatus"],
+                    "dependency_revisions": {"lstatus": "0" * 64}}
+        proposal_transport._fill_task_identity(proposal, self.session({"lstatus": SHA}))
+        self.assertEqual(([], {}), (proposal["dependencies"],
+                                    proposal["dependency_revisions"]))
+
     def test_an_unapproved_name_keeps_the_model_pins_and_is_refused(self):
-        proposal = {"scope": {}, "dependencies": ["empstat"],
+        proposal = {"scope": self.scope("empstat"), "dependencies": ["empstat"],
                     "dependency_revisions": {"empstat": "0" * 64}}
         proposal_transport._fill_task_identity(proposal, self.session({"lstatus": SHA}))
         self.assertEqual({"empstat": "0" * 64}, proposal["dependency_revisions"])

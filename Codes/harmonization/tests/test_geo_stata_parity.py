@@ -160,8 +160,11 @@ FILL_CASES = [
                                      conversion="identity")), True),
     ("a household key of two columns with a text part",
      lambda: with_fill(geo.subnatid1_recode(), ("hhid", "hhtext")), True),
+    # CHANGED (2026-10-28, readable code): the fill with a scope gets the
+    # plain form now, so it is readable, and the case also runs the compiled
+    # form. Before, it kept the compiled form, and this line expected False.
     ("urban recode with a household fill and the scope Age >= 15",
-     scoped_urban_fill, False),
+     scoped_urban_fill, True),
 ]
 
 # (name, proposal, extra columns, whether the block must be readable)
@@ -171,15 +174,18 @@ CASES = [
      {}, True),
     ("subnatid1 lossless_string copy", copy_proposal, {}, True),
     ("urban recode 1 to 1 and 2 to 0", geo.urban_recode, {}, True),
+    # CHANGED (2026-10-28, readable code): the retained column and the
+    # mapped code that is declared missing get the plain form, so they are
+    # readable now. Before, both kept the compiled form.
     ("urban retained", retained_proposal,
-     {"urban": [1.0, 0.0, NAN, 1.0, 0.0, 1.0]}, False),
+     {"urban": [1.0, 0.0, NAN, 1.0, 0.0, 1.0]}, True),
     # CHANGED (2026-09-30, household fill): the fixed value is a value of
     # survey, because the owner deferred subnatidsurvey. The test adds survey
     # to the readable variables, so Stata still runs the readable line.
     ("survey fixed value", fixed_proposal, {}, True),
     ("Region 99 declared missing in a copy", declared_missing_copy, {}, True),
     ("Region 99 declared missing in a recode", declared_missing_recode, {}, True),
-    ("a mapped code that is declared missing", mapped_missing_code, {}, False),
+    ("a mapped code that is declared missing", mapped_missing_code, {}, True),
     ("urban unresolved", lambda: unresolved("urban"), {}, False),
     ("Region_name identity copy",
      lambda: copy_proposal(column="Region_name", conversion="identity"), {}, True),
@@ -230,14 +236,20 @@ class GeoStataParityTests(unittest.TestCase):
         text += [f"* case: {name}", *setup_lines(columns, types),
                  block.rstrip("\n"), *assertion_lines(variable, values)]
         if readable:
-            with mock.patch.object(template_adapter, "_section_readable_lines",
+            # CHANGED (2026-10-28, readable code): the compiled form is the
+            # form with _plain_lines patched to None. With only
+            # _section_readable_lines patched, the block takes the plain
+            # form now. The data is made again before the compiled block,
+            # because a retained block changes its column in place. clear
+            # also drops the value label of the template block. Before, the
+            # case dropped the variable and the labels.
+            with mock.patch.object(template_adapter, "_plain_lines",
                                    return_value=None):
                 compiled = render(proposal, column_types=types,
                                   available_columns=set(columns))
             self.assertIn("tempvar", compiled, name)
             text += [f"* case: {name}, the compiled block",
-                     # The template block defines its value label again.
-                     f"drop {variable}", "label drop _all",
+                     *setup_lines(columns, types),
                      compiled.rstrip("\n"),
                      *assertion_lines(variable, values)]
         return readable

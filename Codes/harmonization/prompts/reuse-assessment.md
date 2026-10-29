@@ -21,13 +21,25 @@ Work sequentially:
    equivalent meaning. Use the current profiles, categories and relevant source
    documents to reason about concept, units, reference period, population and
    routing. A changed distribution can reflect genuine population change.
+   Each input of a variable has main. An input with main false reaches the
+   construction only as a helper: a universe, such as an age limit, or a key.
+   shared_input_changes names each changed helper input once, with the
+   variables that use it. Judge such a change once. When it matters, report
+   it once in shared_setup with the kind helper. Do not repeat that
+   judgment in each variable. Still align the input in the source_alignments
+   of each variable that reads it.
 3. Investigate renamed, moved, split or combined sources. Dataset and column
    together identify a source. Do not confuse equal column names in two files.
 4. Inspect every listed new current source. It may be a rename, better direct
    measurement, newly available GLD information, an administrative column, or an
    unresolved change. Name the affected requested outputs and explain its use or
    why no action is needed. An old construction working is not reason to ignore
-   a better new source.
+   a better new source. Put the short question text that you read for the
+   column in label, with no respondent value. new_source_labels gives the
+   label that the data, a codebook or the label review already holds.
+   When a column may code a requested GLD variable, use new_opportunity and
+   name that variable in affected_variables. Check this above all for a
+   variable that the previous construction left missing.
 5. Choose one route per requested GLD variable:
    - reuse: equivalent inputs and unchanged construction;
    - reuse_renamed: equivalent inputs with explicit source-name changes;

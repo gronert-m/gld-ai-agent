@@ -322,13 +322,33 @@ class TestTheWholeRun(ThaCase):
                          text)
 
 
+def stopped_survey(root: Path) -> Path:
+    """The THA survey with a stop that stays at the readiness gate.
+
+    CHANGED (2026-10-27, check audit): a doc record of REVIEW stopped the
+    gate. It is a flag now, and prep goes on. The owner: "checks flag,
+    never block". Two copies of one dataset still stop the gate, so the
+    survey gets a second copy of the crosswalk in Data/Stata. The courtesy
+    check runs data-check on the disk, and data-check finds the copy. The
+    doc record of REVIEW stays, as a flag.
+    """
+    import shutil  # noqa: PLC0415
+
+    import link_fixtures as lf  # noqa: PLC0415
+
+    survey = prep_run.build_survey(root, doc_state="REVIEW")
+    stata = lf.tha_stata_dir(survey)
+    shutil.copyfile(stata / lf.THA_CROSSWALK,
+                    stata / f"{Path(lf.THA_CROSSWALK).stem} copy.dta")
+    return survey
+
+
 class TestTheStops(ThaCase):
     """F3: a stop prints its reason, each skipped step a NOT RUN block,
     and the run ends on NOT READY."""
 
     def test_no_connection_and_force_matches_the_golden(self):
-        survey = prep_run.build_survey(self.root / "forced",
-                                       doc_state="REVIEW")
+        survey = stopped_survey(self.root / "forced")
         ran = run_hand(survey, ["no"], exe=self.exe, backend=None,
                        flags=("--no-chat", "--force"))
         sf.golden(self, "P3_stop_no_connection_force",
@@ -339,7 +359,11 @@ class TestTheStops(ThaCase):
         closing = shown[shown.index("NOT READY for harmonization"):]
         self.assertIn("model steps  Run harmonization-readiness --configure,"
                       " then run harmonization-prep again.", closing)
-        self.assertIn("You gave --force. doc-review was not clean.", closing)
+        # CHANGED (2026-10-27, check audit): the item named doc-review
+        # alone. The stop is the second copy in Data/Stata now
+        # (stopped_survey), so data-check is not clean too.
+        self.assertIn("You gave --force. data-check and doc-review were not "
+                      "clean.", closing)
         rows = list(runlog.read_entries(prep_run.prep_folder(survey)
                                         / "prep_log.jsonl"))
         self.assertTrue(any(row.get("kind") == "force" for row in rows))
@@ -372,8 +396,7 @@ class TestTheStops(ThaCase):
         self.assertFalse((self.prep / "assembly" / "assembled.dta").exists())
 
     def test_the_gate_stop_matches_the_golden(self):
-        survey = prep_run.build_survey(self.root / "early",
-                                       doc_state="REVIEW")
+        survey = stopped_survey(self.root / "early")
         ran = run_hand(survey, [], exe=self.exe)
         self.assertEqual(1, ran["code"])
         sf.golden(self, "P2_gate_stop", sf.normalize(ran["screen"], self.root))
@@ -387,6 +410,19 @@ class TestTheStops(ThaCase):
         shown = sf.visible(run_hand(self.survey, ANSWERS,
                                     exe=self.exe)["screen"])
         self.assertNotIn("NOT RUN", shown)
+
+    # Added 2026-10-27 (check audit): the other direction of the gate stop.
+    # A doc record of REVIEW alone is a flag, so the gate opens and the run
+    # goes on with no --force. The owner: "checks flag, never block".
+    def test_a_doc_review_alone_opens_the_gate(self):
+        survey = prep_run.build_survey(self.root / "flagged",
+                                       doc_state="REVIEW")
+        ran = run_hand(survey, ANSWERS, exe=self.exe)
+        shown = sf.visible(ran["screen"])
+        self.assertNotIn("Nothing ran.", shown)
+        self.assertNotIn("NOT READY for harmonization-prep", shown)
+        self.assertNotIn("--force given", shown)
+        self.assertRegex(shown, r"PROFILE\s+")
 
 
 class TestTheLabelQuestionWithNoProfile(ThaCase):

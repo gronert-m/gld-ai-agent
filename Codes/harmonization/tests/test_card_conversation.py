@@ -220,7 +220,7 @@ class GeoConversationTests(unittest.TestCase):
                          [line for line in lines if line.startswith("subnatid1 > ")])
         self.assertEqual([ASK + QUESTION, ASK],
                          [line for line in lines if line.startswith(ASK)])
-        self.assertNotIn("Revised subnatid1 proposal received", text)
+        self.assertNotIn(card_conversation.REVISED, text)
         # The end line counts the request of the conversation.
         self.assertIn("GEO: 2 approved, 0 skipped, 0 unresolved, 0 open, "
                       "3 requests", text)
@@ -266,7 +266,7 @@ class GeoConversationTests(unittest.TestCase):
         self.assertEqual(0, code, text)
         first, revised = self.attempts("subnatid1")
         self.assertEqual(revised, self.case.current("subnatid1"))
-        self.assertIn("Revised subnatid1 proposal received", text)
+        self.assertIn(card_conversation.REVISED, text)
         # CHANGED (2026-10-02, card titles): the revised card shows its title
         # again, but the survey box shows once in the command. The title was
         # "GLD HARMONIZATION - TST_2024_LFS - subnatid1". Owner, 2026-10-02:
@@ -289,11 +289,12 @@ class GeoConversationTests(unittest.TestCase):
         # comes first: two rows. The test asserted one row; the row of the
         # change session keeps every assertion, and the row of the question
         # session names another attempt.
+        # CHANGED (2026-10-27, the card agent): one session, so one row
+        # again. The test asserted two rows, the first of the question
+        # session. Owner, 2026-10-26: "Yes please" (one session).
         talk_rows = [row for row in self.log_rows()
                      if row["agent"] == "card-conversation"]
-        self.assertEqual(2, len(talk_rows))
-        self.assertNotEqual(revised.name, talk_rows[0]["attempt_id"])
-        talk_rows = talk_rows[1:]
+        self.assertEqual(1, len(talk_rows))
         self.assertEqual(revised.name, talk_rows[0]["attempt_id"])
         self.assertEqual(["subnatid1"], talk_rows[0]["variables"])
         self.assertNotIn("last_request_notice", talk_rows[0])
@@ -379,14 +380,22 @@ class GeoConversationTests(unittest.TestCase):
 
     # -- 7. a long message ------------------------------------------------
 
-    def test_a_message_of_4001_characters_gets_one_line_and_no_request(self):
+    def test_a_message_of_4001_characters_goes_to_the_agent(self):
+        # CHANGED (2026-10-27, the card agent): this test was
+        # test_a_message_of_4001_characters_gets_one_line_and_no_request. It
+        # asserted the line "A message holds at most 4,000 characters." and
+        # no session. The owner removed the cap: "Don't add a check on what
+        # I'm saying." Now the message goes to the agent in full, and the
+        # line never comes. test_card_agent.py sends 5,000 characters.
+        # CHANGED (2026-10-27, check audit): the number of the old cap is a
+        # literal, because card_conversation.MAX_MESSAGE_CHARS is gone.
         script = run_tests.Script()
-        script.factory = no_talk(script)
-        long = "x" * (card_conversation.MAX_MESSAGE_CHARS + 1)
+        script.talk_with = lambda opening, first: []
+        long = "x" * (4000 + 1)
         code, lines, text = self.run_geo(script, "yes", "s", long, "", "a", "a")
         self.assertEqual(0, code, text)
-        self.assertIn("A message holds at most 4,000 characters.", text)
-        self.assertEqual([], self.talks(script))
+        self.assertNotIn("A message holds at most", text)
+        self.assertEqual(long, self.talks(script)[0]["opening"]["person_message"])
         # The other direction: 4,000 characters is a message.
         case = run_tests.SectionRunTests(
             methodName="test_yes_runs_find_fill_and_two_cards")
@@ -394,7 +403,7 @@ class GeoConversationTests(unittest.TestCase):
         self.addCleanup(case.doCleanups)
         script = run_tests.Script()
         script.talk_with = lambda opening, first: []
-        exact = "y" * card_conversation.MAX_MESSAGE_CHARS
+        exact = "y" * 4000
         code, lines = case.front_door(script, "yes", "s", exact, "", "a", "a")
         self.assertEqual(0, code, "\n".join(lines))
         talks = [item for item in script.sessions if item.get("kind") == TALK]
@@ -432,10 +441,18 @@ class GeoConversationTests(unittest.TestCase):
                                          "Repair it.", "", "a", "a")
         self.assertEqual(0, code, text)
         record = run_tests.change_talks(script)[0]
-        self.assertEqual(["repair_required", "repair_failed"],
+        # CHANGED (2026-10-27, the card agent): each message starts the
+        # draft of the slot again, so the repair of the second message finds
+        # no draft and is refused. It was "repair_failed" (the second repair
+        # of the budget of one submission and two repairs, which the talk no
+        # longer has). Nothing is saved, as before. Owner, 2026-10-26: "Yes
+        # please" (one session).
+        self.assertEqual(["repair_required", "refused"],
                          [reply["status"] for reply in record["replies"]])
+        self.assertEqual("There is no invalid submitted draft to repair.",
+                         record["replies"][1]["reason"])
         self.assertEqual(1, len(self.attempts("subnatid1")))
-        self.assertNotIn("Revised subnatid1 proposal received", text)
+        self.assertNotIn(card_conversation.REVISED, text)
         self.assertEqual(["subnatid1 > s", "subnatid1 > a"],
                          [line for line in lines if line.startswith("subnatid1 > ")])
         self.assertIn("subnatid1 approved", text)
@@ -465,35 +482,42 @@ class GeoConversationTests(unittest.TestCase):
         # CHANGED (2026-10-08, no word triggers): NOTE opened change mode by
         # its words. Now the agent of question mode calls request_change for
         # NOTE. This is an input change only; no assertion changed.
+        # CHANGED (2026-10-27, the card agent): QUESTION gets a reply in
+        # text and NOTE submits, in one session. This is an input change.
         script.talk_with = lambda opening, first: (
-            ([run_tests.CHANGE_REQUEST]
-             if (opening.get("person_message") or opening.get("text")) == NOTE
-             else [])
-            if first.get("mode") == "question" else
             [("submit_variable_proposal", {"variable": "subnatid1",
-                                           "proposal": geo.subnatid1_recode()})])
+                                           "proposal": geo.subnatid1_recode()})]
+            if (opening.get("person_message") or opening.get("text")) == NOTE
+            else [])
         code, lines, text = self.run_geo(script, "yes", "s", QUESTION, NOTE,
                                          "a", "a")
         self.assertEqual(0, code, text)
-        question, change = (item["opening"] for item in self.talks(script))
-        self.assertEqual(["message_type", "agent", "section", "mode",
-                          "column_names", "documents", "runtime", "card",
-                          "person_message"], list(question))
-        self.assertEqual(QUESTION, question["person_message"])
-        self.assertEqual("subnatid1", question["card"]["variable"])
-        self.assertIn("respondent_name", question["column_names"])
-        self.assertEqual(LIMIT, question["runtime"]["request_limit"])
-        opening = change
+        # CHANGED (2026-10-27, the card agent): one session holds both
+        # messages, so the test reads its opening and its second message.
+        # It read two openings: the short opening of question mode (keys
+        # message_type, agent, section, mode, column_names, documents,
+        # runtime, card, person_message) and the change opening with
+        # earlier_messages. The opening now ends with person_message and
+        # person_message_number, and the second message holds its number.
+        # The value checks are the same. Owner, 2026-10-26: "Yes please".
+        (talk,) = self.talks(script)
+        opening = talk["opening"]
         self.assertEqual("card-conversation", opening["agent"])
-        self.assertEqual(NOTE, opening["person_message"])
+        self.assertEqual(QUESTION, opening["person_message"])
+        self.assertEqual(1, opening["person_message_number"])
         self.assertEqual("subnatid1", opening["card"]["variable"])
+        self.assertIn("respondent_name", opening["column_names"])
         self.assertIn("respondent_name", [column["variable"] for column
                                           in opening["evidence"]["columns"]])
         self.assertEqual(["message_type", "agent", "section", "shared_payload",
                           "tasks", "runtime", "column_names", "evidence", "card",
-                          "earlier_messages", "person_message"], list(opening))
+                          "person_message", "person_message_number"],
+                         list(opening))
         self.assertEqual(LIMIT, opening["runtime"]["request_limit"])
-        for sent in (json.dumps(question), json.dumps(opening)):
+        later = talk["openings"][1]
+        self.assertEqual({"message_type": "person_message", "number": 2,
+                          "text": NOTE}, later)
+        for sent in (json.dumps(opening), json.dumps(later)):
             for value in ("Alice", "Bob"):
                 self.assertNotIn(value, sent)
         for value in ("Alice", "Bob"):
@@ -513,6 +537,11 @@ def named_answers(answers):
     asked: list[str] = []
 
     def ask(prompt):
+        # CHANGED (2026-10-26, the end of the run): Enter at the question of
+        # a review after the last card, so the run goes on to its end.
+        if prompt.startswith(section_run.REVIEW_QUESTION):
+            lines.append(prompt)
+            return ""
         name = prompt.split(" ")[0]
         asked.append(name)
         if len(asked) > 100:
@@ -577,7 +606,10 @@ class GuardTests(unittest.TestCase):
         self.addCleanup(case.doCleanups)
         script = rf.RunScript()
         script.read_fail = True
-        code, lines, held = case.run_ls(script, "k", "k", "s", NOTE, "k")
+        # CHANGED (2026-10-27, check audit): Enter ("") skips the retry
+        # question of the failed read first. Owner, 2026-10-26: "Stop being
+        # so anal".
+        code, lines, held = case.run_ls(script, "", "k", "k", "s", NOTE, "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
@@ -623,8 +655,10 @@ class GuardTests(unittest.TestCase):
         # CHANGED (2026-10-08, no word triggers): a question session whose
         # agent calls request_change comes before the change session, so
         # two conversations; the test asserted one.
-        self.assertEqual(2, case.script.kinds().count(TALK))
-        self.assertIn("Revised industrycat10 proposal received", text)
+        # CHANGED (2026-10-27, the card agent): one session again, so one
+        # conversation. Owner, 2026-10-26: "Yes please" (one session).
+        self.assertEqual(1, case.script.kinds().count(TALK))
+        self.assertIn(card_conversation.REVISED, text)
         self.assertIn("industrycat10 approved", text)
         task = case.task("industrycat10")
         self.assertEqual("card-conversation", task["agent"])
@@ -645,7 +679,7 @@ class TheWeightConversationTests(unittest.TestCase):
         _card, text, script = case.run_sur(
             lambda opening: twc.weight_retained(),
             "k", "k", "k", "k", "k", "k", "s", NOTE, "a", "k", "k")
-        self.assertIn("Revised weight proposal received", text)
+        self.assertIn(card_conversation.REVISED, text)
         self.assertIn("weight approved", text)
         fill = next(item for item in script.sessions
                     if item.get("kind") == "section_fill_task")
@@ -739,17 +773,34 @@ class ReviewCallbackTests(unittest.TestCase):
                       lines)
 
     def test_a_card_built_by_code_never_calls_the_callback(self):
+        # CHANGED (2026-10-27, the card agent marks): a card from code calls
+        # the talk that the run gives it, so the value or the rule of the
+        # person wins over the result of code. The test
+        # asserted that the callback never ran and that CODE_BUILT_NO_SPAWN
+        # showed. With no callback the line still shows (the other
+        # direction below, and test_card_agent_marks.TheReviewKeyTests).
+        # Owner, 2026-10-26: "I'm responsible for harmonization, not you."
         proposal_review.persist_checked_attempt(self.root, self.case.checked("pass"))
         task = json.loads((self.root / "task.json").read_text())
         task["origin"] = proposal_review.CODE_BUILT
         review_tests.write_json(self.root / "task.json", task)
+        calls = []
 
-        def converse(_root):
-            raise AssertionError("the callback ran on a card from code")
+        def converse(root):
+            calls.append(root)
+            return False
 
         screen, lines = self.case.screen("s", "k")
         decision = proposal_review.review_attempt(self.root, screen=screen,
                                                   converse=converse)
+        self.assertEqual("skip", decision.decision)
+        self.assertEqual([self.root], calls)
+        self.assertNotIn(proposal_review.CODE_BUILT_NO_SPAWN, " ".join(lines))
+        screen, lines = self.case.screen("s", "k")
+        root = self.root
+        # The other direction: no callback, so the line of before.
+        (root / proposal_review.SKIP_RECORD).unlink()
+        decision = proposal_review.review_attempt(root, screen=screen)
         self.assertEqual("skip", decision.decision)
         self.assertIn(proposal_review.CODE_BUILT_NO_SPAWN, " ".join(lines))
 

@@ -854,8 +854,14 @@ class SectionSessionCase(unittest.TestCase):
         with self.assertRaisesRegex(session.SectionSessionError,
                                     "without a valid proposal"):
             built.run()
-        self.assertEqual(1, len(gateway.requests))
+        # CHANGED (2026-10-27, check audit): the budget of one submission is
+        # gone, so a refused envelope no longer closes the slot after the
+        # first request. The transport refuses each such submission, and the
+        # stop after three requests with no progress ends the session. The
+        # assertion was 1 request. Owner, 2026-10-26: "Stop being so anal."
+        self.assertEqual(session.MAX_CONSECUTIVE_NO_PROGRESS, len(gateway.requests))
         self.assertTrue(built.should_stop())
+        self.assertFalse(built.proposal_persisted)
         self.assertFalse(built.proposal_path.exists())
 
     def test_runner_limit_hook_receives_session_stop_predicate(self):

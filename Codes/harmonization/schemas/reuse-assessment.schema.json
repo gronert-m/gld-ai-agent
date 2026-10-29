@@ -277,6 +277,12 @@
         "source": {
           "$ref": "#/$defs/source"
         },
+        "label": {
+          "description": "Optional. The short question text that the agent read for this column, with no respondent value.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
         "disposition": {
           "enum": [
             "renamed_source",

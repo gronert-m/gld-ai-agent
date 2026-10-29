@@ -163,21 +163,35 @@ class StoppedFillTests(fill_tests.SectionFillCase):
         self.assertTrue(self.failure("urban")["looked_at"])
         self.assertFalse(self.failure("subnatid1")["looked_at"])
 
-    def test_a_closed_variable_is_not_stopped(self):
-        # A malformed submission closes its slot, so urban is not "not looked
-        # at", while the open subnatid1 is.
-        closed = [(fill_tests.SUBMIT, {"variable": "urban",
-                                       "proposal": "not an object"})]
+    # CHANGED (2026-10-27, check audit): a malformed submission no longer
+    # closes its slot, because the fill has no budget of one submission. The
+    # test was test_a_closed_variable_is_not_stopped, and it asserted that
+    # urban is not in the stopped variables and has a failure with no stop.
+    # Now urban stays open, so the limit stops it as "not finished" (it has
+    # a submission), while subnatid1 is "not looked at". Owner, 2026-10-26:
+    # "Stop being so anal."
+    def test_a_malformed_submission_leaves_its_variable_not_finished(self):
+        malformed = [(fill_tests.SUBMIT, {"variable": "urban",
+                                          "proposal": "not an object"})]
         # CHANGED (2026-10-01, B4b item 26): the script of 4 requests is
         # padded with progress reads to LIMIT; the assertions do not change.
         # Owner, 2026-10-01: "I think request calls limits are problematic,
         # we should limit it all to 10."
-        result, _runners = self.fill([closed, *progress_reads(LIMIT - 1)],
+        result, _runners = self.fill([malformed, *progress_reads(LIMIT - 1)],
+                                     variables=["urban", "subnatid1"])
+        self.assertEqual("request_limit", result.stop)
+        self.assertEqual(NOT_FINISHED_LIMIT, result.stopped["urban"])
+        self.assertEqual(NOT_LOOKED_LIMIT, result.stopped["subnatid1"])
+
+    def test_an_accepted_variable_is_not_stopped(self):
+        # Added (2026-10-27, check audit): an accepted variable is closed, so
+        # the limit does not stop it.
+        accepted = [geo.call("urban", geo.urban_recode())]
+        result, _runners = self.fill([accepted, *progress_reads(LIMIT - 1)],
                                      variables=["urban", "subnatid1"])
         self.assertEqual("request_limit", result.stop)
         self.assertNotIn("urban", result.stopped)
-        self.assertIn("urban", result.failed)
-        self.assertNotIn("stop", self.failure("urban"))
+        self.assertIn("urban", result.accepted)
         self.assertEqual(NOT_LOOKED_LIMIT, result.stopped["subnatid1"])
 
     def test_an_early_end_of_the_turn_has_no_stop(self):
@@ -252,9 +266,11 @@ class StoppedCardTests(unittest.TestCase):
             card = "\n".join(card_tests.card_of(lines, variable))
             self.assertIn(NOT_LOOKED_LIMIT, card_tests.logic(
                 card_tests.card_of(lines, variable)))
-            self.assertIn("needed: A fill that reaches this variable ([s] on the "
+            # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+            # short tag stands in its column with no colon (the NOTES mockup).
+            self.assertIn("* needed  A fill that reaches this variable ([s] on the "
                           "card).", card)
-            self.assertIn(f"limit: Not looked at: the fill reached its {LIMIT}-request "
+            self.assertIn(f"* limit   Not looked at: the fill reached its {LIMIT}-request "
                           "limit.", card)
             self.assertIn(review.UNRESOLVED_FLAG, card)
             task = self.task(variable)
@@ -294,18 +310,27 @@ class StoppedCardTests(unittest.TestCase):
         # with its own line, and, as before, that urban keeps its card
         # fill_stopped with the same LOGIC. An empty line ends the talk, so
         # the answers have one more "".
+        # CHANGED (2026-10-27, the card agent): the fill_stopped card is an
+        # unresolved card, so [s] starts the resolve turn at once, with no
+        # typed message. The reading agent stops it at the request limit,
+        # the talk prints RESOLVE_KEPT, and the empty line ends the talk. The
+        # test typed NOTE and asserted it as the person_message. The limit,
+        # its line and the card are as before. Owner, 2026-10-26: "Yes
+        # please" (on an unresolved card [s] resolves it).
         runner = ReadingRunner()
-        code, lines = self.case.run_section(runner, "k", "s", run_tests.NOTE, "", "k")
+        code, lines = self.case.run_section(runner, "k", "s", "", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(2, len(runner.fills))
         talk = json.loads(runner.fills[1].texts[0])
         self.assertEqual("card_conversation_task", talk["message_type"])
-        self.assertEqual(run_tests.NOTE, talk["person_message"])
+        self.assertNotIn("person_message", talk)
+        self.assertIn("resolve", talk)
         self.assertEqual(card_conversation.MAX_TALK_REQUESTS, runner.fills[1].requests)
         self.assertIn("flag  The agent used the "
                       f"{card_conversation.MAX_TALK_REQUESTS} requests of this "
                       "message.", lines)
+        self.assertIn("flag  " + card_conversation.RESOLVE_KEPT, lines)
         self.assertEqual(("fill_stopped", NOT_LOOKED_LIMIT),
                          (self.task("urban")["origin"], self.task("urban")["logic"]))
 

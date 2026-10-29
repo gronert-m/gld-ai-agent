@@ -55,6 +55,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import secrets
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -422,10 +423,17 @@ def save_dataset(
     confirmed_at = utc_now()
     entry = {"path": str(safe_dataset), "bytes": size, "sha256": sha256,
              "confirmed_at_utc": confirmed_at}
-    temporary = path.with_name("." + FILE_NAME + ".tmp")
-    if temporary.exists() or _link_like(temporary):
+    # CHANGED (2026-10-27, check audit): each yes writes through a unique
+    # temporary name in the same folder. Before, the name was always
+    # .plan.json.tmp, so a file left by a crash stopped every later yes
+    # until the person deleted it. A link at the name is still refused, and
+    # the "x" mode never opens a file that exists. Owner, 2026-10-26: "Stop
+    # being so anal."
+    temporary = path.with_name(
+        f".{FILE_NAME}.{os.getpid()}.{secrets.token_hex(8)}.tmp")
+    if _link_like(temporary):
         raise DatasetError(
-            "The harmonization plan temporary file already exists."
+            "The harmonization plan temporary file is a link."
         )
     try:
         with open(temporary, "x", encoding="utf-8") as handle:

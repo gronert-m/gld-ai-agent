@@ -372,7 +372,10 @@ class EducationCandidateTests(FromTheDataCase):
                       "an answer to s1", card)
         self.assertIn("youngest age with an answer to s1 (from the school proposal): 6",
                       card)
-        self.assertIn("basis: the questionnaire states no minimum age, so code took "
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("basis the questionnaire states no minimum age, so code took "
                       "the youngest approved age with an answer to s1, a column from "
                       "the school proposal", card)
         self.assertIn("other candidates: s5 (the find shortlist of school): 4; s2 (the "
@@ -441,7 +444,10 @@ class EducationCandidateTests(FromTheDataCase):
         self.assertEqual(0, code, text)
         self.assertIn("youngest age with an answer to s1 (from the school proposal): 6",
                       card)
-        self.assertIn("basis: the proposal gives no minimum age, so code took the "
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn("basis the proposal gives no minimum age, so code took the "
                       "youngest approved age with an answer to s1, a column from the "
                       "school proposal", card)
         attempt = self.current("ed_mod_age")

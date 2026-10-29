@@ -220,6 +220,16 @@ def answer(asked: list[str], lines: list[str], approve=APPROVE):
             reply = "no"
         elif "again" in folded:
             reply = ""
+        # CHANGED (2026-10-26, the end of the run): Enter at the question of a
+        # review after the last card, so the run goes on to its end. A
+        # skipped card that shows again gets [k] again, as on the first
+        # pass. Owner, 2026-10-26: "Then it should ask would you like to
+        # review other variables approved or set to missing?".
+        # CHANGED (2026-10-28, the review question): the prompt is the second
+        # line of the question, after the head line "Would you like to review
+        # other variables, approved or set to missing?". It matched the head.
+        elif prompt.startswith("Type a name, or press Enter to make the do-file"):
+            reply = ""
         else:
             name = prompt.rstrip().rsplit(" ", 1)[0]
             reply = "a" if name in approve and name not in asked else "k"

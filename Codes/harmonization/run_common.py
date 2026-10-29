@@ -526,9 +526,16 @@ def _batch_dependency_context(shared: Mapping[str, Any]) -> dict[str, tuple[str,
     The names come from the hash-checked shared payload, never from a model
     proposal. Variables without an approval when that payload was built are
     the only variables whose saved proposal may carry a ``DRAFT`` pin.
+
+    CHANGED (2026-10-26, cards at the end): the payload of another agent
+    gives its ``deferred_dependencies`` (the whole run): the variables of
+    the earlier agents with no decision when the payload was built. A
+    proposal may name them with a ``DRAFT`` pin. A
+    payload with no such field gives {} as before. Owner, 2026-10-26: "all
+    the proposals, all the variable cards would just happen in the end".
     """
     if shared.get("section") != "TIER1":
-        return {}
+        return _deferred_context(shared)
     assigned = shared.get("assigned_variables")
     approved = shared.get("approved_dependencies")
     if not isinstance(assigned, list) or not assigned \
@@ -540,6 +547,34 @@ def _batch_dependency_context(shared: Mapping[str, Any]) -> dict[str, tuple[str,
         "allowed_batch_variables": tuple(assigned),
         "deferred_dependencies": tuple(
             name for name in assigned if name not in approved),
+    }
+
+
+def _deferred_context(shared: Mapping[str, Any]) -> dict[str, tuple[str, ...]]:
+    """The trusted acceptance context of the deferred dependencies of an
+    agent payload, or {} when it has none (Added 2026-10-26, cards at the
+    end). Each name must be a variable of an agent before the agent of the
+    payload, with no approval and no task in the payload."""
+    if "deferred_dependencies" not in shared:
+        return {}
+    import schema_catalog  # noqa: PLC0415
+
+    names = shared.get("deferred_dependencies")
+    assigned = shared.get("assigned_variables")
+    approved = shared.get("approved_dependencies")
+    codes = [agent.code for agent in schema_catalog.AGENTS]
+    section = shared.get("section")
+    earlier = {name for agent in schema_catalog.AGENTS[:codes.index(section)]
+               for name in agent.variables} if section in codes else set()
+    if not isinstance(names, list) or not names \
+            or not all(isinstance(name, str) and name in earlier for name in names) \
+            or len(set(names)) != len(names) \
+            or not isinstance(assigned, list) or not isinstance(approved, Mapping) \
+            or any(name in assigned or name in approved for name in names):
+        raise RunError("The trusted deferred dependency context is incomplete.")
+    return {
+        "allowed_batch_variables": (*names, *assigned),
+        "deferred_dependencies": tuple(names),
     }
 
 
@@ -717,7 +752,8 @@ class _LiveLine:
 
     def tell(self, *, action: str | None = None, tokens: int | None = None,
              cached: int | None = None, waiting: int | None = None,
-             phase: str | None = None, notice: str | None = None) -> None:
+             phase: str | None = None, notice: str | None = None,
+             notice_style: str | None = None, notice_indent: int = 2) -> None:
         """The current action, or the tokens of one model reply.
 
         CHANGED (2026-10-08, s-start-speed): ``phase`` names a start step of
@@ -740,14 +776,21 @@ class _LiveLine:
         "waiting for the gateway, request N, m:ss", and the timer of the
         styled line updates the time each second. The plain line prints it
         once, with no time.
+
+        CHANGED (2026-10-27, the card agent): ``notice_style`` "dim" paints
+        the notice dim, and ``notice_indent`` gives its indent, so a status
+        line of the card talk comes under the label "agent" with 4 spaces.
+        The defaults keep the plain notice of before.
         """
         with self._lock:
             self._tell(action=action, tokens=tokens, cached=cached,
-                       waiting=waiting, phase=phase, notice=notice)
+                       waiting=waiting, phase=phase, notice=notice,
+                       notice_style=notice_style, notice_indent=notice_indent)
 
     def _tell(self, *, action: str | None, tokens: int | None,
               cached: int | None, waiting: int | None,
-              phase: str | None = None, notice: str | None = None) -> None:
+              phase: str | None = None, notice: str | None = None,
+              notice_style: str | None = None, notice_indent: int = 2) -> None:
         """The body of tell, under the lock. CHANGED (2026-10-06, Escape
         stops one variable): a held line counts and does not draw."""
         if tokens is not None:
@@ -776,7 +819,11 @@ class _LiveLine:
         if self.held:
             return
         if notice:
-            self.screen.line(proposal_review._terminal_text(notice).strip())
+            said = proposal_review._terminal_text(notice).strip()
+            if notice_style == "dim":
+                self.screen.dim(said, int(notice_indent))
+            else:
+                self.screen.line(said, int(notice_indent))
         if self.screen.styled:
             if self.block is None:
                 block = progress.LiveBlock(1).start(

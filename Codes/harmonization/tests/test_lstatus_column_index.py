@@ -370,6 +370,17 @@ class TheOtherOpeningsTests(unittest.TestCase):
         # still compared, and the other direction below still finds a
         # changed fill opening. The golden file does not change. Owner,
         # 2026-10-09, to the declared test changes: "Yes, as recommended".
+        # CHANGED (2026-10-27, check audit): the golden file changed in three
+        # texts only: the fill rule "Each variable gets one submission and up
+        # to two repairs." is the progress rule
+        # (section_session.FILL_BUDGET_RULE), and the formula of the
+        # arithmetic operation has no "maxItems":8 and says "2 or more
+        # terms" (it said "2 to 8 terms").
+        # CHANGED (2026-10-27, check audit, the card checks): the golden file
+        # changed in the output schemas only. dependencies left the required
+        # list and its description says that the runtime fills it, and the
+        # two descriptions of a data step say "Bind it, so that code can
+        # count the step." (they said "It needs a matched binding.").
         golden = GOLDEN.read_text(encoding="utf-8")
         built = build_openings()
         self.assertEqual(golden.count(KB_MARK), 0)

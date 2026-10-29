@@ -161,7 +161,10 @@ class ReusedCardTests(ReuseCase):
             self.assertEqual("complete_result", approval["approval_scope"])
             self.assertIn(f"{variable} approved", text)
         self.assertIn("reused from TST 2023 V02, lines 10 to 14", text)
-        self.assertIn(f"basis: Reused from {LINES}.", text)
+        # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
+        # short tag stands in its column with no colon (the approved NOTES
+        # mockup).
+        self.assertIn(f"* basis   Reused from {LINES}.", text)
         # No find and no fill ran: the runner factory refuses any session.
         self.assertIn("GEO: 2 approved, 0 skipped, 0 unresolved, 0 open, "
                       "0 requests", text)
@@ -172,8 +175,12 @@ class ReusedCardTests(ReuseCase):
         self.assertEqual("metadata", proposal["evidence"][0]["kind"])
         self.assertEqual(LINES, proposal["evidence"][0]["reference"])
         # The card keeps all four keys: [s] is not removed as on code_built.
-        self.assertTrue(any("[s]" in line and "[a]" in line and "[c]" in line
-                            and "[k]" in line for line in lines), text)
+        # CHANGED (2026-10-26, set to missing): [m] follows [k], and the row
+        # of five keys breaks before [c], so [c] is on the next line.
+        rows = [index for index, line in enumerate(lines)
+                if "[s]" in line and "[a]" in line and "[k]" in line and "[m]" in line]
+        self.assertTrue(rows, text)
+        self.assertTrue(all(lines[index + 1].startswith("[c]") for index in rows), text)
 
     def test_a_reused_card_flags_each_rename_in_notes(self):
         """Added (2026-10-07, check round 1): design 3.3, "a NOTES line for
@@ -224,16 +231,20 @@ class ReusedCardTests(ReuseCase):
         # CHANGED (2026-10-08, no word triggers): the talk starts in question
         # mode, and the scripted agent calls request_change, so the kinds
         # hold two conversations. The test asserted one. Both hold the card.
+        # CHANGED (2026-10-27, the card agent): one session again, so one
+        # conversation with no mode, and the line REVISED of the talk. The
+        # test asserted two conversations, the first in question mode, and
+        # "Revised subnatid1 proposal received". Owner, 2026-10-26: "Yes
+        # please" (one session).
         kinds = [item.get("kind") for item in script.sessions]
-        self.assertEqual(["card_conversation_task", "card_conversation_task"],
-                         kinds)
-        self.assertEqual("question", script.sessions[0]["opening"]["mode"])
-        opening = script.sessions[1]["opening"]
+        self.assertEqual(["card_conversation_task"], kinds)
+        opening = script.sessions[0]["opening"]
+        self.assertNotIn("mode", opening)
         self.assertEqual("subnatid1", opening["card"]["variable"])
         task = self.task("subnatid1")
         self.assertEqual("card-conversation", task["agent"])
         self.assertNotEqual("reused", task.get("origin"))
-        self.assertIn("Revised subnatid1 proposal received", text)
+        self.assertIn("Applying the change...", text)
         self.assertIn("subnatid1 approved", text)
         self.assertEqual("reused", self.task("urban")["origin"])
 
@@ -424,13 +435,47 @@ class IndustryReuseTests(classification.ClassificationRunCase):
         self.assertNotEqual("reused", self.task("industry_orig").get("origin"))
         self.assertIn("industry_orig", asked)
 
-    def test_a_chain_that_makes_zero_missing_goes_to_its_agent(self):
+    def test_a_chain_that_does_not_validate_still_goes_to_its_agent(self):
+        # Added (2026-10-27, check audit): the guard of a reused card holds.
+        # A blank target fails the schema, so code builds no card.
         self.check_refused(industry_chain(
-            {4510: "4510", 8530: "8530"}, missing=[0]))
+            {0: "", 4510: "4510", 8530: "8530"}, missing=[]))
 
-    def test_a_chain_that_gives_zero_another_code_goes_to_its_agent(self):
-        self.check_refused(industry_chain(
-            {0: "9999", 4510: "4510", 8530: "8530"}, missing=[]))
+    # CHANGED (2026-10-27, check audit): the zero agreement refusals of the
+    # proposal check are gone, so code builds these two reused cards. The
+    # tests were test_a_chain_that_makes_zero_missing_goes_to_its_agent and
+    # test_a_chain_that_gives_zero_another_code_goes_to_its_agent, and they
+    # asserted (check_refused) that the card goes to its agent because the
+    # proposal does not validate. Now the card shows the zero row in LOGIC,
+    # and the checker counts the lost or changed zero with a review
+    # (original_industry_zero), so code approves nothing by itself. Owner,
+    # 2026-10-26: "Stop being so anal." The owner's rule of 2026-09-27: "Zero
+    # is preserved unless cited source documentation identifies it as
+    # missing".
+    def check_flagged(self, entry, row):
+        self.write_plan(entry)
+        code, text, asked = self.run_ind()
+        self.assertEqual("done", code, text)
+        self.assertIn("IND: code built 1 reused card from the reuse plan: "
+                      "industry_orig.", text)
+        self.assertNotIn("industry_orig goes to its agent", text)
+        self.assertEqual("reused", self.task("industry_orig")["origin"])
+        self.assertRegex(text, row)
+        checker = json.loads((self.attempt("industry_orig") / "checker.json").read_text())
+        zero = next(item for item in checker["report"]["findings"]
+                    if item["check"] == "original_industry_zero")
+        self.assertEqual(("review", 1), (zero["status"], zero["metrics"]["affected_rows"]))
+        self.assertEqual("review", checker["status"])
+
+    def test_a_chain_that_makes_zero_missing_is_built_with_a_review(self):
+        self.check_flagged(industry_chain(
+            {4510: "4510", 8530: "8530"}, missing=[0]),
+            r"0 \(no label\) +1 +-> missing")
+
+    def test_a_chain_that_gives_zero_another_code_is_built_with_a_review(self):
+        self.check_flagged(industry_chain(
+            {0: "9999", 4510: "4510", 8530: "8530"}, missing=[]),
+            r'0 \(no label\) +1 +-> "9999"')
 
 
 class NoPlanTests(ReuseCase):

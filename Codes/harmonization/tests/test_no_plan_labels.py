@@ -57,12 +57,14 @@ BARE_CODE = re.compile(r"[A-Z]{1,2}\d{1,2}[a-z]?")
 
 # The files of other running work. This test may allow a hit only in one of
 # them: the brief of this build says to leave their labels and name the
-# change in the report.
+# change in the report. CHANGED (2026-10-28, stale texts): the list named
+# Codes/harmonization/benchmark_compare.py, which the check audit of
+# 2026-10-27 removed. test_each_file_of_other_work_is_there keeps the list
+# true.
 OTHER_WORK = frozenset({
     "Codes/harmonization/proposal_review.py",
     "Codes/harmonization/section_run.py",
     "Codes/harmonization/card_conversation.py",
-    "Codes/harmonization/benchmark_compare.py",
     "Codes/harmonization/harmonize.py",
     "Codes/harmonization/run_start.py",
     "Codes/harmonization/plan_page.py",
@@ -172,6 +174,13 @@ class TheTreeTests(unittest.TestCase):
         outside = [rel for rel, _label in ALLOWED if rel not in OTHER_WORK
                    and not rel.startswith(OTHER_WORK_FOLDERS)]
         self.assertEqual([], outside)
+
+    def test_each_file_of_other_work_is_there(self):
+        # Added (2026-10-28, stale texts): a removed module leaves the list.
+        self.assertEqual([], sorted(rel for rel in OTHER_WORK
+                                    if not (REPO / rel).is_file()))
+        self.assertEqual([], [rel for rel in OTHER_WORK_FOLDERS
+                              if not (REPO / rel).is_dir()])
 
     def test_the_cards_of_a_construction_that_cannot_run_name_no_label(self):
         for strategy, (words, later) in schema_catalog.STRATEGY_BUILDS.items():

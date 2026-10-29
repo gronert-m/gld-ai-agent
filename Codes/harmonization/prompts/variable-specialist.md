@@ -64,15 +64,17 @@ remainder.
 
 Follow the variable task's contract knowledge and complete output schema.
 Express transformations only through that schema; do not write Python or
-Stata. Submit the complete proposal once with `submit_variable_proposal`. The
-runtime fills `variable`, `survey_id`, `input_revision`, `shared_payload_sha256`
-and `scope.row_unit` from the task. It checks the complete local schema and
-every source-column and questionnaire reference. If it returns repair
-locations, use `repair_variable_proposal` with the stated base revision and
-only the small JSON Patch needed to correct those locations. Do not repeat the
-full proposal or shared payload in a repair. You may send up to two
-repairs. The runtime allows the second repair only when the first one left
-fewer errors.
+Stata. Submit the complete proposal with `submit_variable_proposal`. The
+runtime fills `variable`, `survey_id`, `input_revision`, `shared_payload_sha256`,
+`scope.row_unit` and `dependencies` from the task and the proposal. It checks
+the complete local schema and every source-column and questionnaire
+reference, and it names every fault in one reply with their count. If it
+returns repair locations, use `repair_variable_proposal` with the stated base
+revision and only the small JSON Patch needed to correct those locations. Do
+not repeat the full proposal or shared payload in a repair. Submit or repair
+as often as you need inside the request limit. A failed submission or repair
+is progress only when it leaves fewer errors, or errors at other places.
+Three requests in a row with no progress stop the session.
 
 If the first message has `prior_attempt`, it holds your earlier proposal
 with its checked counts and checker findings. Send one complete new

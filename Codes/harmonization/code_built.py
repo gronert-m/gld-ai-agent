@@ -234,8 +234,13 @@ def write_code_attempt(
     if reserved:
         raise CodeBuiltError("The task fields of a code-built attempt are reserved.")
     task = tasks[variable]
-    inputs = run_common._validation_inputs(payload, proposal, shared, task,
-                                           variable=variable)
+    # CHANGED (2026-10-26, cards at the end): the proposal validates with the
+    # trusted names whose pin may be DRAFT (run_common._batch_dependency_
+    # context), so a derived card or a data-minimum card that copies the
+    # DRAFT pin of the model proposal validates. Before, it failed.
+    inputs = run_common._validation_inputs(
+        payload, proposal, shared, task, variable=variable,
+        **run_common._batch_dependency_context(shared))
     validated, _validation = proposal_runtime.validate_submission(
         {"variable": variable, "proposal": dict(proposal)}, **inputs)
     root = run_common._harmonization_root(Path(survey))
@@ -441,7 +446,8 @@ def _part_width(column: str, values: Sequence[Any], kind: str | None) -> int | s
 
 def key_plan(masters: list[Mapping[str, Any]] | None,
              before: Mapping[str, Sequence[Any]],
-             column_types: Mapping[str, str] | None = None) -> KeyPlan | str:
+             column_types: Mapping[str, str] | None = None, *,
+             person_part: bool = True) -> KeyPlan | str:
     """The parts of hhid and pid from the confirmed key of prep, or the
     reason that the key is not clear.
 
@@ -451,7 +457,16 @@ def key_plan(masters: list[Mapping[str, Any]] | None,
     at most one part has the role period; exactly one part has the role
     person line; every other part has a household role (decision B2-D26);
     every part is an assembled column; and every number in a part is whole,
-    from 0 to 2**53 - 1. The reason holds column names and roles only."""
+    from 0 to 2**53 - 1. The reason holds column names and roles only.
+
+    CHANGED (2026-10-27, check audit): with ``person_part`` False, the plan
+    holds the household parts and the period part only. The rule of the
+    person-line part is not checked, and the person-line columns are not
+    read. This is the plan of hhid when only the person-line part is not
+    clear (household_plan), so code builds hhid and only pid gets the card
+    keys_unclear. Before, both got that card. The hhid contract does not
+    need a person part; VAR-pid forbids a pid from row order only. Owner,
+    2026-10-26: "Stop being so anal"."""
     if masters is None:
         return f"prep wrote no readable {FINDINGS}"
     if not masters:
@@ -488,12 +503,16 @@ def key_plan(masters: list[Mapping[str, Any]] | None,
     person = [column for column in key if roles[column] == PERSON_ROLE]
     if len(period) > 1:
         return "prep found more than one period part in the confirmed key"
-    if len(person) != 1:
+    if not person_part:
+        person = []
+    elif len(person) != 1:
         return ("prep found more than one person-line part in the confirmed key"
                 if person else "prep found no person-line part in the confirmed key")
     types = dict(column_types or {})
     widths: dict[str, int] = {}
     for column in key:
+        if not person_part and roles[column] == PERSON_ROLE:
+            continue
         if column not in before:
             return f"the key part {column} is not an assembled column"
         width = _part_width(column, before[column], types.get(column))
@@ -507,6 +526,28 @@ def key_plan(masters: list[Mapping[str, Any]] | None,
         *(KeyPart(column, PERIOD_ROLE, PERIOD_ROLE, widths[column]) for column in period),
         *(KeyPart(column, PERSON_ROLE, PERSON_ROLE, widths[column]) for column in person),
     ]))
+
+
+def household_plan(masters: list[Mapping[str, Any]] | None,
+                   before: Mapping[str, Sequence[Any]],
+                   column_types: Mapping[str, str] | None = None
+                   ) -> KeyPlan | None:
+    """The plan of hhid alone when the full key plan is not clear only
+    because of its person-line part, else None (Added 2026-10-27, check
+    audit). The plan holds the household parts and the period part
+    (key_plan with ``person_part`` False)."""
+    full = key_plan(masters, before, column_types)
+    if isinstance(full, KeyPlan) or full not in PERSON_PROBLEMS:
+        return None
+    found = key_plan(masters, before, column_types, person_part=False)
+    return found if isinstance(found, KeyPlan) else None
+
+
+# The reasons of key_plan that come from the person-line part only.
+PERSON_PROBLEMS = frozenset({
+    "prep found more than one person-line part in the confirmed key",
+    "prep found no person-line part in the confirmed key",
+})
 
 
 def joined_text(parts: Sequence[KeyPart]) -> str:
@@ -1296,6 +1337,10 @@ def weight_facts(survey: Path, shared: Mapping[str, Any],
     if types.get(source) != "numeric":
         return None
     plan = key_plan(findings_masters(survey), before, types)
+    # CHANGED (2026-10-27, check audit): the period part of the plan of hhid
+    # alone counts too, when only the person-line part is not clear.
+    if not isinstance(plan, KeyPlan):
+        plan = household_plan(findings_masters(survey), before, types)
     period = None
     if isinstance(plan, KeyPlan) and len(plan.period_keys) == 1 \
             and plan.period_keys[0] in before:

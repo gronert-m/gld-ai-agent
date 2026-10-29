@@ -42,6 +42,33 @@ line "The run stopped safely before review was completed." does not come,
 because nothing failed: the rerun repeats the interrupted step. Owner (the
 investigation fixes 1 and 2, approved with "yes approve"): "Run the
 command again to retry it."
+
+CHANGED (2026-10-26, cards at the end): the run makes two passes over the
+9 agents. The first pass runs the find and the fills of each agent in
+order, with no card and no stop between the agents (run_agent with the
+phase FILLS). A later agent uses the proposals of the earlier agents with
+the pin DRAFT where it used their approvals, as fill 2 of tier 1 does. The
+second pass shows the cards of each agent in the order of before (the
+phase CARDS). Each card executes and checks at the moment it shows, with
+the approved results of the cards before it, so a changed parent gives
+the new numbers. A stop in the first pass resumes at the agent where it
+stopped, and the saved find and fill steps are not paid again. Owner,
+2026-10-26: "So like all section agents would just run all at once rather
+than stopping" and "all the proposals, all the variable cards would just
+happen in the end". To the risk that a later card shows the numbers of an
+old parent: "I think 2 is the relevant one. The stale benchmarks need to
+be updated".
+
+CHANGED (2026-10-26, the end of the run): after the last card,
+section_run.end_review shows the skipped cards of this run again, then the
+list of the cards of an earlier run, one BENCHMARKS table of the stored
+figures, and the question "Would you like to review other variables,
+approved or set to missing?". A name opens that card again, and a later
+card that reads it runs again. Enter goes on to the summary line and the
+do-file step, as before. The summary line counts the cards that the person
+set to missing ([m]). Owner, 2026-10-26: "all skipped will be reviewed
+again in the end" and "if I approve the harmonization, then I realize I
+made a mistake. Can't I go back to it?".
 """
 from __future__ import annotations
 
@@ -57,19 +84,31 @@ for _folder in (HERE, HERE.parent / "readiness"):
 
 import run_common  # noqa: E402
 import plan_choices  # noqa: E402
+import payload_builder  # noqa: E402
 import plan_page  # noqa: E402
 import progress  # noqa: E402
 import schema_catalog  # noqa: E402
 import section_run  # noqa: E402
+import section_session  # noqa: E402
 import session_limits  # noqa: E402
 
 INTERRUPTED = 130
 REVIEW_PENDING = 2
+# CHANGED (2026-10-27, check audit): the return value after the answer stop
+# to the resume question during the run (RX-08). The person stopped the run,
+# so the command starts no do-file step, and harmonize.continue_with_run
+# gives the exit code 0 for it. Owner, 2026-10-26: "Stop being so anal".
+STOPPED = 3
 PAUSED_MESSAGE = ("The review is waiting for your decision. Run the command "
                   "again to resume.")
 INTERRUPTED_MESSAGE = ("The harmonization run was interrupted. Its completed "
                        "work was kept.")
 FAILED_MESSAGE = "The run stopped safely before review was completed."
+# CHANGED (2026-10-26, cards at the end): the dim line before the first
+# agent and the dim line before the first card.
+NO_STOP_LINE = ("The {count} agents run one after the other, with no stop "
+                "between them. All cards come after the last agent.")
+CARDS_LINE = "The {count} agents are done. The cards follow in agent order."
 # The widest line of the summary, in columns.
 LINE_LIMIT = 99
 
@@ -153,6 +192,23 @@ def summary_line(screen: plan_page.Screen, survey: Path,
             screen.dim(piece)
 
 
+def agent_failed(screen: plan_page.Screen, survey: Path,
+                 state: section_run.RunState, code: str,
+                 error: BaseException) -> int | None:
+    """The lines of an agent that stopped with an error, and its unresolved
+    cards (section_run.unresolved_after_error). It returns the count of the
+    new cards, or None when the agent had no payload, so it has no card.
+
+    Added (2026-10-27, check audit). The fail line is the safe line of
+    run_common._safe_error, as before. "Saved work" names the open card,
+    when one was open. Owner, 2026-10-26: "Stop being so anal"."""
+    return section_run.agent_failed(screen, survey, state, code, error,
+                                    run="harmonization")
+
+
+# CHANGED (2026-10-27, check audit): the run has the switch that leaves an
+# unreadable questionnaire PDF out of the manifest. Prep keeps the error.
+@payload_builder.leaving_out_unreadable()
 def run(
     survey_dir: Path | str,
     *,
@@ -169,11 +225,24 @@ def run(
     a safe failure and 130 after a Ctrl-C. ``injectables`` go to
     section_run.run_agent() for every agent.
 
+    CHANGED (2026-10-27, check audit): an error inside one agent is no safe
+    failure of the run. The agent gets the lines of agent_failed and its
+    unresolved cards, and the run goes on, so the return value is 0 or 2.
+    A gateway error, a Ctrl-C, a drift of the agent table and an error
+    outside the agents still end the run. The answer stop of the resume
+    question during the run gives STOPPED (3), and the command maps it to
+    the exit code 0 with no do-file step. Owner, 2026-10-26: "Stop being so
+    anal".
+
     CHANGED (2026-10-01, B4a items 1 to 3): ``start`` is the start check of
     the command. None (a direct call) keeps the old silent rebuild.
 
     CHANGED (2026-10-03, retry question): ``start.retry`` names the agents
-    whose failed find runs again in their pre-pass (owner: "yes")."""
+    whose failed find runs again in their pre-pass (owner: "yes").
+
+    CHANGED (2026-10-26, cards at the end): two passes. The first calls
+    run_agent with the phase FILLS for each agent, the second with the
+    phase CARDS. A pause in the second pass gives exit 2, as before."""
     survey = Path(survey_dir).resolve()
     screen = screen or plan_page.Screen(say=say, ask=ask)
     state = section_run.RunState()
@@ -194,20 +263,56 @@ def run(
             summary_line(screen, survey, state)
             return 1
         section_run.replay_saved(survey, state=state, confirmation=confirmation)
-        for agent in schema_catalog.AGENTS:
-            result = section_run.run_agent(
-                survey, agent.code, screen=screen, state=state,
-                confirmation=confirmation, runner_factory=runner_factory,
-                **injectables)
-            if result == "paused":
-                screen.dim(PAUSED_MESSAGE)
-                summary_line(screen, survey, state)
-                return REVIEW_PENDING
+        # CHANGED (2026-10-26, cards at the end): the first pass runs the
+        # find and the fills of the 9 agents in order, with no card between
+        # them. The second pass shows the cards in the order of before.
+        count = len(schema_catalog.AGENTS)
+        screen.dim(NO_STOP_LINE.format(count=count))
+        # CHANGED (2026-10-27, check audit): the agents that stopped with an
+        # error before their payload was built. Their cards pass shows
+        # nothing, because the first line said why.
+        no_card: set[str] = set()
+        for phase in (section_run.FILLS, section_run.CARDS):
+            if phase == section_run.CARDS:
+                screen.dim(CARDS_LINE.format(count=count))
+            for agent in schema_catalog.AGENTS:
+                if agent.code in no_card:
+                    continue
+                # CHANGED (2026-10-27, check audit): an error inside one agent
+                # gives its open variables unresolved cards, and the run goes
+                # on with the next agent (agent_failed). Before, it stopped the
+                # whole run, and no later agent got a card. A Ctrl-C, a gateway
+                # error and the answer stop of the resume question still stop
+                # the run. Owner, 2026-10-26: "Stop being so anal", and his
+                # rule "checks flag, never block".
+                try:
+                    result = section_run.run_agent(
+                        survey, agent.code, screen=screen, state=state,
+                        confirmation=confirmation, runner_factory=runner_factory,
+                        phase=phase, **injectables)
+                except section_run.RebuildNotConfirmed:
+                    raise
+                except Exception as error:  # noqa: BLE001 - one agent, then go on
+                    if section_session.gateway_fault(error) is not None:
+                        raise
+                    if agent_failed(screen, survey, state, agent.code, error) is None:
+                        no_card.add(agent.code)
+                    continue
+                if result == "paused":
+                    screen.dim(PAUSED_MESSAGE)
+                    summary_line(screen, survey, state)
+                    return REVIEW_PENDING
         # CHANGED (2026-10-20, the earlier decisions): the list of the cards
         # that an earlier run decided, before the summary line, so the
         # counts hold a decision of a reopened card. Owner, 2026-10-20,
         # issue 3, design B.
-        if section_run.earlier_review(screen, state) == "paused":
+        # CHANGED (2026-10-26, the end of the run): end_review shows the
+        # skipped cards of this run first, then that list, the BENCHMARKS
+        # table and the question of a review, before the summary line.
+        # Owner, 2026-10-26: "all skipped will be reviewed again in the end"
+        # and "Then it should ask would you like to review other variables
+        # approved or set to missing? Understand?".
+        if section_run.end_review(screen, state) == "paused":
             screen.dim(PAUSED_MESSAGE)
             summary_line(screen, survey, state)
             return REVIEW_PENDING
@@ -220,6 +325,14 @@ def run(
         screen.mark("flag", INTERRUPTED_MESSAGE, whole=True)
         summary_line(screen, survey, state)
         return INTERRUPTED
+    except section_run.RebuildNotConfirmed as error:
+        # CHANGED (2026-10-27, check audit): the answer stop of the resume
+        # question during the run. The question printed its stop line, and
+        # the saved work stays. The return value is STOPPED, so the command
+        # starts no do-file step after it.
+        section_run.stop_lines(screen, error)
+        summary_line(screen, survey, state)
+        return STOPPED if error.asked else 1
     except Exception as error:  # the command must never print a false completion
         # CHANGED (2026-10-01, B4a item 2): a gateway error is an
         # interruption (decision D6): the flag line, then the summary line.

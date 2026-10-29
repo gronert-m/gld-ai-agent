@@ -99,7 +99,6 @@ import hashlib
 import json
 import math
 from pathlib import Path
-import re
 import sys
 import textwrap
 from typing import Any, Callable, Mapping, Sequence
@@ -142,9 +141,9 @@ COMPARE_TOOLS = frozenset({SEARCH_ILOSTAT_TOOL, SEARCH_WDI_TOOL, SHARES_TOOL,
 # comparison, benchmark, official report, WDI, ILOSTAT), asks_compare and
 # compare_only are gone. They read the words of the person's message in
 # [s]. Owner, 2026-10-08: "Agree let th emodel judge by meaning not word
-# rules. please no word triggers...". _REPORT stays for the direct call
-# benchmark_compare.compare_card, which no [s] path reaches.
-_REPORT = re.compile(r"\breports?\b", re.IGNORECASE)
+# rules. please no word triggers...".
+# CHANGED (2026-10-27, check audit): _REPORT and asks_report are gone too,
+# with their only caller benchmark_compare.compare_card.
 SOURCES = ("report", "WDI", "ILOSTAT")
 COMPARISON_FILE = "comparison.json"
 # The budgets of one variable in one session (owner additions 6 and 7).
@@ -297,13 +296,6 @@ def _refused(reason: str) -> str:
 
 def _key(folder: Path | str) -> str:
     return str(Path(folder).resolve())
-
-
-def asks_report(message: Any) -> bool:
-    """True when a message names a report (Added 2026-10-03, compare).
-    CHANGED (2026-10-08, no word triggers): only the direct call
-    benchmark_compare.compare_card uses it; [s] does not."""
-    return bool(_REPORT.search(str(message or "")))
 
 
 def year_flag(used: Any, survey_year: Any) -> str | None:
@@ -557,9 +549,14 @@ def needs_fetch(survey: Path | str) -> bool:
         cache = benchmarks.read_cache(benchmarks.cache_path(survey))
     except ValueError:
         return True
+    # CHANGED (2026-10-25, benchmark counts): also True when the cache holds
+    # no counts of the count tables (shortlist.counts_held), so a cache from
+    # before 2026-10-25 gets the counts at the next run. The question is the
+    # fetch question of today.
     return (not benchmarks.holds_population(cache)
             or benchmarks.failed_requests(cache) > 0
-            or not shortlist.held(cache))
+            or not shortlist.held(cache)
+            or not shortlist.counts_held(cache))
 
 
 def start(survey: Path | str, screen: Any, *, opener: Any = None) -> RunContext | None:
@@ -1100,6 +1097,12 @@ class SessionBenchmarks:
         if self.report_offered:
             tools.append(report_schema(self.compared, self.reports))
         return tools
+
+    def new_message(self) -> None:
+        """Added (2026-10-27, the card agent): each message of the card talk
+        gets the lookup and report budgets again."""
+        for held in self.state.values():
+            held.lookups, held.report_calls, held.budget_spent = 0, 0, False
 
     def offered(self) -> frozenset[str]:
         return frozenset(tool["name"] for tool in self.schemas())
@@ -1801,7 +1804,66 @@ def card_share(store: Any, values: Callable[[], Sequence[Any]], variable: str,
 
     Added (2026-10-04, code compare): the body of SessionBenchmarks._ours,
     with no change, so the stored comparison of a card (stored_compare.py)
-    and record_comparison compute ours in the same way."""
+    and record_comparison compute ours in the same way.
+
+    CHANGED (2026-10-25, benchmark counts): the body moved to _card_sums, with
+    no change, so card_count sums the same rows in the same order."""
+    sums, refusal = _card_sums(store, values, variable, spec)
+    if sums is None:
+        return None, refusal
+    canonical = sums["spec"]
+    return {"percent": round(100.0 * sums["part"] / sums["total"], 1), "spec": canonical,
+            "words": ours_words(variable, canonical)}, None
+
+
+def card_count(store: Any, values: Callable[[], Sequence[Any]], variable: str,
+               spec: Any, *, blank_where: tuple[str, Any] | None = None
+               ) -> tuple[dict[str, Any] | None, str | None]:
+    """(the weighted count of a card's result, None) or (None, a refusal).
+
+    Added (2026-10-25, benchmark counts). Owner, 2026-10-25: "So can we pull
+    the counts instead of the percent". The inputs and the refusals are the
+    ones of card_share. The count is the weighted number of people with one
+    of ``codes`` (the approved weight), for the age group and the sex.
+
+    The result: "people" (the count, rounded to whole people), "rows" (the
+    people with a weight in ``codes``), "weighted" and "among" (the weighted
+    counts of ``codes`` and of ``among``, not rounded), "exact" (the share of
+    card_share before it is rounded), "blank" and "blank_rows" (the people of
+    the age group and the sex with a blank result) and "spec". A row of
+    fewer than MIN_SHARE_ROWS people is the caller's to hide: "rows" gives
+    the number. 100 * weighted / among is the share of card_share, to the
+    last digit, because both sum the same rows in the same order.
+
+    CHANGED (2026-10-25, benchmark counts, fix round 3): ``blank_where`` is
+    (the name of an approved column, a code). With it, "blank" and
+    "blank_rows" count only the people with a blank result whose approved
+    column has that code. The empstat card counts the employed (lstatus 1)
+    only, because empstat is blank for every person who is not employed.
+    When the store holds no such column, or the column does not have the
+    rows of the result, "blank" and "blank_rows" are None. The other
+    numbers do not change."""
+    sums, refusal = _card_sums(store, values, variable, spec, blank_where=blank_where)
+    if sums is None:
+        return None, refusal
+    exact = 100.0 * sums["part"] / sums["total"]
+    blank = sums["blank"]
+    return {"people": int(round(sums["part"])), "rows": sums["rows"],
+            "weighted": sums["part"], "among": sums["total"], "exact": exact,
+            "percent": round(exact, 1),
+            "blank": None if blank is None else int(round(blank)),
+            "blank_rows": sums["blank_rows"], "spec": sums["spec"]}, None
+
+
+def _card_sums(store: Any, values: Callable[[], Sequence[Any]], variable: str,
+               spec: Any, *, blank_where: tuple[str, Any] | None = None
+               ) -> tuple[dict[str, Any] | None, str | None]:
+    """The weighted sums of card_share and card_count, or (None, a refusal).
+
+    Added (2026-10-25, benchmark counts): the body of card_share, with no
+    change to its sums or its refusals. It also counts the people with a
+    blank result: every one of them, or, with ``blank_where`` (card_count),
+    only the people whose approved column has the code."""
     if not isinstance(spec, Mapping):
         typed = not isinstance(spec, bool) and _number(spec) is not None
         return None, TYPED_OURS if typed else (
@@ -1848,8 +1910,16 @@ def card_share(store: Any, values: Callable[[], Sequence[Any]], variable: str,
     male = store.column("male") if "male" in needed else None
     if any(item is not None and len(item) != len(column) for item in (weight, age, male)):
         return None, "The approved columns and the result of the card do not have the same rows."
-    part = total = 0.0
-    people = 0
+    # The column of blank_where, or None when the store does not hold it with
+    # the rows of the result: then the sums give no blank count.
+    other = wanted_other = None
+    if blank_where is not None:
+        name, wanted_other = blank_where[0], _code(blank_where[1])
+        other = store.column(name) if name in store else None
+        if other is not None and len(other) != len(column):
+            other = None
+    part = total = blank = 0.0
+    people = rows = blank_rows = 0
     for index, value in enumerate(column):
         share = _number(weight[index])
         if share is None or share <= 0:
@@ -1862,20 +1932,29 @@ def card_share(store: Any, values: Callable[[], Sequence[Any]], variable: str,
         if male is not None and _code(male[index]) != (1 if sex == "male" else 0):
             continue
         code = _code(value)
-        if code is None or (whole is not None and code not in whole):
+        if code is None:
+            if blank_where is None or (other is not None
+                                       and _code(other[index]) == wanted_other):
+                blank_rows += 1
+                blank += share
+            continue
+        if whole is not None and code not in whole:
             continue
         people += 1
         total += share
         if code in wanted:
             part += share
+            rows += 1
     if people < MIN_SHARE_ROWS or total <= 0:
         return None, (f"The group holds fewer than {MIN_SHARE_ROWS} people with a "
                       "weight, so code gives no share.")
     canonical = {"codes": sorted(wanted, key=str),
                  "among": None if whole is None else sorted(whole, key=str),
                  "age_min": low, "age_max": high, "sex": sex}
-    return {"percent": round(100.0 * part / total, 1), "spec": canonical,
-            "words": ours_words(variable, canonical)}, None
+    known = blank_where is None or other is not None
+    return {"part": part, "total": total, "rows": rows,
+            "blank": blank if known else None,
+            "blank_rows": blank_rows if known else None, "spec": canonical}, None
 
 
 def for_session(output_root: Path | str | None, *, variables: Sequence[str],
@@ -2113,6 +2192,6 @@ __all__ = [
     "ALTERNATES", "COMPARISONS", "COMPARISON_FILE", "LOOKUP_BUDGET",
     "REPORT_BUDGET", "RunContext", "SessionBenchmarks", "bind_store", "card_lines",
     "clear", "context", "for_session", "needs_fetch", "register", "report_documents",
-    "start", "CardBinding", "COMPARE_TOOLS", "RECORD_TOOL", "asks_report",
-    "card_values", "record_stamp", "card_share",
+    "start", "CardBinding", "COMPARE_TOOLS", "RECORD_TOOL",
+    "card_values", "record_stamp", "card_share", "card_count",
 ]

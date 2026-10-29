@@ -36,6 +36,20 @@ CHANGED (2026-10-22, reuse review fix): that rule is for the free plan of
 --local. A plan with a paid assessment follows its files: a changed input
 gives one flag line, a flag in the REUSE block of each variable that cites
 the input, and no code card for that variable. The plan still loads.
+
+CHANGED (2026-10-27, from the comparison to the run): four additions.
+Owner, 2026-10-26: the reused variables are "approved in the end", with "an
+option to just inspect".
+
+* A plan entry with new_source true gets the new column of its new
+  opportunity or better source among its assessed sources (assessed_find).
+* summary gives the reuse plan in the groups of the plan page (GROUPS), with
+  the requests that the plan expects. It writes no file and imports no
+  model module, so the heavy modules load in the functions that use them.
+* code_reason, save_code_approval and code_approval are the approval of a
+  reused card by code in the card pass of the whole run (section_run). The
+  record code-approval.json goes beside the normal approval.json.
+* keep_code_approval copies that record to a copy whose approval code kept.
 """
 from __future__ import annotations
 
@@ -47,12 +61,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-import code_built
+# CHANGED (2026-10-27, from the comparison to the run): code_built,
+# questionnaire_extract and run_common load in the functions that use them.
+# They import the model modules, and the plan page reads the reuse plan
+# (summary) with no model module.
 import compare_translate
 import proposal_executor
 import proposal_review
-import questionnaire_extract
-import run_common
+import proposal_transport
 import schema_catalog
 
 REUSED = proposal_review.REUSED
@@ -86,11 +102,28 @@ class Plan:
     # The lines that the run shows once: ("flag", text) or ("dim", text).
     notes: list[tuple[str, str]] = field(default_factory=list)
     made: str = ""
+    # Added (2026-10-27, from the comparison to the run): every variable
+    # entry of the plan, in plan order, for the reuse block of the plan page
+    # (summary), and whether the plan holds a paid assessment.
+    entries: list[dict[str, Any]] = field(default_factory=list)
+    assessed_plan: bool = False
 
 
 def plan_path(survey: Path) -> Path:
     """<Work>/harmonization/reuse/plan.json of the survey."""
+    import run_common  # noqa: PLC0415
+
     return run_common._harmonization_root(Path(survey)) / REUSE_DIRNAME / PLAN_NAME
+
+
+def page_plan_path(survey: Path) -> Path:
+    """The same file for the plan page, with no model module (Added
+    2026-10-27, from the comparison to the run): plan_choices.plan_file
+    names the Work/harmonization folder. The page only reads the file, and
+    the run checks the folder again with plan_path."""
+    import plan_choices  # noqa: PLC0415
+
+    return Path(plan_choices.plan_file(Path(survey))).parent / REUSE_DIRNAME / PLAN_NAME
 
 
 def _sha256(path: Path) -> str:
@@ -118,15 +151,24 @@ def _inside(root: Path, relative: Any) -> Path | None:
     return path if path.is_file() else None
 
 
-def load_plan(survey: Path) -> tuple[Plan | None, str | None]:
+def load_plan(survey: Path, *, path: Path | None = None,
+              record: bool = True) -> tuple[Plan | None, str | None]:
     """The current plan of the survey and None, or None and the one line
     that says why no reused card is built. (None, None) when the survey has
-    no plan file."""
+    no plan file.
+
+    CHANGED (2026-10-27, from the comparison to the run): ``path`` names
+    the plan file (the plan page gives page_plan_path), and ``record`` False
+    writes no file: a reference folder that the plan names in another place
+    is used for this read only. The run calls it with neither, as before."""
     survey = Path(survey)
-    try:
-        path = plan_path(survey)
-    except run_common.RunError:
-        return None, None
+    if path is None:
+        import run_common  # noqa: PLC0415
+
+        try:
+            path = plan_path(survey)
+        except run_common.RunError:
+            return None, None
     if not path.is_file():
         return None, None
     try:
@@ -160,7 +202,8 @@ def load_plan(survey: Path) -> tuple[Plan | None, str | None]:
             if not assessed:
                 return None, STALE_LINE
             changed.append(("target", str(relative)))
-    reference_root, note = _reference_root(path, document, reference, root)
+    reference_root, note = _reference_root(path, document, reference, root,
+                                           record=record)
     held = _inside(reference_root, reference.get("path"))
     if held is None or _sha256(held) != reference.get("sha256"):
         if not assessed:
@@ -182,7 +225,7 @@ def load_plan(survey: Path) -> tuple[Plan | None, str | None]:
     plan = Plan(path=path, reference=label,
                 source_inventory=dict(document.get("target_source_inventory") or {}),
                 documents=list(document.get("assessment_documents") or []),
-                made=str(document.get("made") or ""))
+                made=str(document.get("made") or ""), assessed_plan=assessed)
     if note:
         plan.notes.append(("dim", note))
     if changed:
@@ -193,6 +236,8 @@ def load_plan(survey: Path) -> tuple[Plan | None, str | None]:
     for entry in document.get("variables") or []:
         if not isinstance(entry, Mapping):
             continue
+        if isinstance(entry.get("variable"), str):
+            plan.entries.append(dict(entry))
         card = entry.get("card")
         moved: list[tuple[str, str]] = []
         if isinstance(entry.get("assessment"), Mapping) and isinstance(entry.get("variable"), str):
@@ -215,6 +260,100 @@ def load_plan(survey: Path) -> tuple[Plan | None, str | None]:
     return plan, None
 
 
+# Added (2026-10-27, from the comparison to the run): the groups of the
+# reuse block of the plan page, in the order of the page. Each variable of
+# the plan is in one group only.
+CODE_COPIES = "code copies"
+FILL_ONLY = "Fill only"
+FIND_AND_FILL = "Find and Fill"
+NEW_SOURCE = "new source"
+NO_SOURCE = "no source"
+CODE_BUILDS = "code builds"
+GROUPS = (CODE_COPIES, FILL_ONLY, FIND_AND_FILL, NEW_SOURCE, NO_SOURCE, CODE_BUILDS)
+
+
+@dataclass
+class Summary:
+    """The reuse plan of a survey in the words of the plan page (Added
+    2026-10-27, from the comparison to the run).
+
+    ``groups`` maps each group of GROUPS to its variables in plan order.
+    ``expected`` is the most requests that the plan needs: a find for each
+    agent with a variable of Find and Fill, and a fill for each agent with a
+    variable that Fill writes. ``ceiling`` is the most requests of a first
+    run (session_limits.max_requests).
+
+    CHANGED (2026-10-28, second look): each fill of ``expected`` also counts
+    the user lens and one second look (session_limits.after_fill_requests)."""
+
+    reference: str
+    made: str
+    assessed: bool
+    groups: dict[str, list[str]]
+    expected: int
+    ceiling: int
+
+
+def group_of(entry: Mapping[str, Any], plan: Plan) -> str:
+    """The group of one plan entry on the plan page. A variable that the
+    plan names with no rule of its own goes to Find and Fill, as the run of
+    before sends it."""
+    variable = entry.get("variable")
+    if entry.get("class") == "built_by_code":
+        return CODE_BUILDS
+    if variable in plan.cards:
+        return CODE_COPIES
+    if entry.get("new_source") is True:
+        return NEW_SOURCE
+    if isinstance(entry.get("assessment"), Mapping):
+        route = entry.get("execution_route")
+        if route in {"unavailable", "unresolved"}:
+            return NO_SOURCE
+        if route in {"fill", "code"}:
+            return FILL_ONLY
+    return FIND_AND_FILL
+
+
+def summary(survey: Path) -> tuple[Summary | None, str | None]:
+    """The reuse plan of the survey for the plan page, or None with the
+    line of load_plan (None and None with no plan file). It reads the file
+    of page_plan_path, hashes the raw files once in a process (_sha256),
+    writes no file and imports no model module."""
+    import session_limits  # noqa: PLC0415
+
+    plan, problem = load_plan(survey, path=page_plan_path(survey), record=False)
+    if plan is None:
+        return None, problem
+    groups: dict[str, list[str]] = {name: [] for name in GROUPS}
+    by_variable: dict[str, str] = {}
+    for entry in plan.entries:
+        group = group_of(entry, plan)
+        if entry["variable"] not in by_variable:
+            by_variable[entry["variable"]] = group
+            groups[group].append(entry["variable"])
+    expected = 0
+    for agent in schema_catalog.AGENTS:
+        held = [by_variable.get(name, FIND_AND_FILL) for name in agent.variables]
+        if FIND_AND_FILL in held:
+            expected += session_limits.find_requests(agent.code)
+            if getattr(agent, "extract_find", False):
+                expected += session_limits.find_requests(agent.code)
+        writes = {name for name in agent.variables
+                  if by_variable.get(name, FIND_AND_FILL) in (FILL_ONLY, NEW_SOURCE,
+                                                              FIND_AND_FILL)}
+        # CHANGED (2026-10-28, second look): each fill also counts the user
+        # lens and one second look (session_limits.after_fill_requests), as
+        # the ceiling counts them. The page said "at most 270" against a
+        # ceiling of 418, and the gap was mostly these requests.
+        expected += (session_limits.fill_requests(agent.code)
+                     + session_limits.after_fill_requests(agent.code)) * sum(
+            1 for group in session_limits._fill_groups(agent)
+            if any(name in writes for name in group))
+    return Summary(reference=plan.reference, made=plan.made, assessed=plan.assessed_plan,
+                   groups=groups, expected=expected,
+                   ceiling=session_limits.max_requests(schema_catalog.AGENTS)), None
+
+
 def _write_json(path: Path, value: Any) -> None:
     """Write a JSON file whole: a temporary file, then a replace with the
     short retries of file_retry (a synced folder can hold a file)."""
@@ -234,14 +373,18 @@ def _write_json(path: Path, value: Any) -> None:
 
 
 def _reference_root(path: Path, document: Mapping[str, Any],
-                    reference: Mapping[str, Any], root: Path) -> tuple[Path, str | None]:
+                    reference: Mapping[str, Any], root: Path, *,
+                    record: bool = True) -> tuple[Path, str | None]:
     """The folder of the reference survey and the line of a found folder.
 
     Added (2026-10-22, reuse review fix). The plan holds the folder relative
     to the target's folder. When the do-file is not under that folder with
     its sha256, the run tries the target's folder. A match there is used:
     the plan file then records that folder, and one dim line says so. A
-    plan with no folder uses the target's folder, as before."""
+    plan with no folder uses the target's folder, as before.
+
+    CHANGED (2026-10-27, from the comparison to the run): ``record`` False
+    (the plan page) uses the found folder and writes nothing."""
     stored = reference.get("root")
     if not isinstance(stored, str) or not stored:
         return root, None
@@ -250,7 +393,7 @@ def _reference_root(path: Path, document: Mapping[str, Any],
         held = _inside(candidate, reference.get("path"))
         if held is None or _sha256(held) != reference.get("sha256"):
             continue
-        if candidate == first:
+        if candidate == first or not record:
             return candidate, None
         try:
             text = Path(os.path.relpath(candidate.resolve(), root.resolve())).as_posix()
@@ -311,6 +454,154 @@ def save_assessment(attempt: Path, entry: Mapping[str, Any], reference: str, *,
 
     try:
         section_session._atomic_json(target, record, root=attempt)
+    except OSError:
+        return False
+    return True
+
+
+# Added (2026-10-27, from the comparison to the run): the approval of a
+# reused card by code. Owner, 2026-10-26: the reused variables are
+# "approved in the end", with "an option to just inspect". The record goes
+# beside approval.json, which is the normal approval of the runtime, so the
+# do-file, the resume and the counts treat it as an approval. The record
+# says that code approved the card from the reuse plan, with the reference
+# survey and the gate. It holds names, counts and shares, never a data
+# value of one person.
+CODE_APPROVAL_NAME = "code-approval.json"
+CODE_APPROVAL_SCHEMA = "1.0"
+
+
+def code_reason(attempt: Path, plan: Plan, variable: str, *,
+                copies: Sequence[str] = (), checked: bool = True) -> str | None:
+    """None when code may approve the reused card of ``attempt``, else the
+    short reason why the card shows for the person.
+
+    The card qualifies when all of these hold: its origin is reused, it is
+    no copy of another attempt (``copies`` are the task.json fields of a
+    copy), its task names the plan entry, the plan entry passed the
+    fidelity gate, the REUSE block has no flag, no new-source finding names
+    the variable, the checker status is pass, and the stored benchmark rows
+    have no year flag and no gap over benchmark_tools.GAP_FLAG_POINTS.
+    ``checked`` False skips the checks of the result (the checker and the
+    benchmark rows), for a card whose result is not checked yet."""
+    task = proposal_review._task_record(attempt)
+    if task.get("origin") != REUSED:
+        return "not a reused card"
+    if any(task.get(field) for field in copies):
+        return "a copy of another card"
+    entry = plan.cards.get(variable)
+    if entry is None or not task.get("plan_entry_sha256") \
+            or task.get("plan_entry_sha256") != entry.get("entry_sha256"):
+        return "no current plan entry"
+    gate = (entry.get("card") or {}).get("gate")
+    if not isinstance(gate, Mapping) or gate.get("status") != "pass":
+        return "no passed fidelity gate"
+    if entry.get("new_source") is True:
+        return "a new source"
+    for assessment in _assessments(attempt, entry):
+        if assessment.get("flags"):
+            return "a flag in REUSE"
+        if assessment.get("new_sources"):
+            return "a new-source finding"
+    if not checked:
+        return None
+    try:
+        checker = proposal_review._read_checker(attempt)
+    except (proposal_review.ProposalReviewError, OSError, ValueError):
+        checker = None
+    if not isinstance(checker, Mapping) or checker.get("status") != "pass":
+        return "a checker status other than pass"
+    return _benchmark_reason(attempt, variable)
+
+
+def _assessments(attempt: Path, entry: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """The assessment of the plan entry and the one of the reuse record of
+    the attempt (the REUSE block), when they exist."""
+    held = [entry["assessment"]] if isinstance(entry.get("assessment"), Mapping) else []
+    try:
+        record = json.loads((attempt / ASSESSMENT_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        record = None
+    if isinstance(record, Mapping) and isinstance(record.get("assessment"), Mapping):
+        held.append(record["assessment"])
+    return held
+
+
+def _benchmark_reason(attempt: Path, variable: str) -> str | None:
+    """None when the stored benchmark rows of the card have no year flag
+    and no gap over benchmark_tools.GAP_FLAG_POINTS, else the reason. A card
+    with no stored rows has neither."""
+    import benchmark_tools  # noqa: PLC0415
+    import stored_compare  # noqa: PLC0415
+
+    record = benchmark_tools.read_record(attempt)
+    stored = record.get(stored_compare.STORED) if isinstance(record, Mapping) else None
+    if not isinstance(stored, Mapping) or stored.get("variable") != variable:
+        return None
+    for group in stored.get("groups") or []:
+        if not isinstance(group, Mapping):
+            continue
+        if group.get("year_flag"):
+            return "a benchmark year flag"
+        for row in group.get("rows") or []:
+            gap = row.get("gap") if isinstance(row, Mapping) else None
+            if isinstance(gap, (int, float)) and not isinstance(gap, bool) \
+                    and abs(gap) > benchmark_tools.GAP_FLAG_POINTS:
+                return "a benchmark gap over the flag"
+    return None
+
+
+def save_code_approval(attempt: Path, plan: Plan, variable: str) -> dict[str, Any]:
+    """Write the record of a code approval in ``attempt`` and return it.
+    The caller saves approval.json after it."""
+    import section_session  # noqa: PLC0415
+
+    entry = plan.cards[variable]
+    gate = (entry.get("card") or {}).get("gate") or {}
+    record = {
+        "schema_version": CODE_APPROVAL_SCHEMA,
+        "variable": variable,
+        "approved_by": "code",
+        "rule": "reuse plan",
+        "reference": plan.reference,
+        "reference_lines": ((entry.get("card") or {}).get("draft") or {}).get("reference"),
+        "gate": {key: gate.get(key) for key in ("status", "rows", "agree", "share", "text")},
+        "plan_entry_sha256": entry.get("entry_sha256"),
+        "plan_made": plan.made,
+        "checker_status": "pass",
+        "decided_at_utc": proposal_review._utc_now(),
+    }
+    section_session._atomic_json(attempt / CODE_APPROVAL_NAME, record, root=attempt)
+    return record
+
+
+def code_approval(attempt: Path | None) -> dict[str, Any] | None:
+    """The record of a code approval of ``attempt`` when the attempt holds
+    an approval too, else None."""
+    if attempt is None or not (Path(attempt) / proposal_review.APPROVAL_RECORD).is_file():
+        return None
+    try:
+        record = json.loads((Path(attempt) / CODE_APPROVAL_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict) or record.get("approved_by") != "code":
+        return None
+    return record
+
+
+def keep_code_approval(source: Path, target: Path) -> bool:
+    """Copy the record of a code approval to a copy of the attempt whose
+    approval code kept (the same numbers after a parent changed). False
+    when the copy cannot be written. Nothing happens for another approval."""
+    record = code_approval(source)
+    if record is None:
+        return True
+    import section_session  # noqa: PLC0415
+
+    try:
+        section_session._atomic_json(target / CODE_APPROVAL_NAME,
+                                     {**record, "kept_from": Path(source).name},
+                                     root=target)
     except OSError:
         return False
     return True
@@ -390,6 +681,7 @@ def _assembled_sources(survey: Path, payload: Any, plan: Plan,
     column. Transformed columns also need a fresh Find decision.
     """
     import column_lineage
+    import run_common  # noqa: PLC0415
 
     available = set(payload.available_columns)
     inventory = plan.source_inventory
@@ -481,6 +773,15 @@ def assessed_find(survey: Path, payload: Any, plan: Plan,
             continue
         targets = [target for alignment in assessment.get("source_alignments", [])
                    for target in alignment.get("target", [])]
+        # CHANGED (2026-10-27, from the comparison to the run): the new
+        # column of a new opportunity or a better source joins the assessed
+        # sources of a variable whose entry holds new_source. When prep did
+        # not assemble it, the variable is refused here, so the flag line
+        # shows and Find runs for it.
+        if entry.get("new_source") is True:
+            import compare_plan  # noqa: PLC0415 - only for a new source
+
+            targets += compare_plan.new_columns(assessment)
         targets = list({(item["dataset"], item["variable"]): item for item in targets}.values())
         try:
             columns = _assembled_sources(survey, payload, plan, targets)
@@ -527,6 +828,10 @@ class ReuseRefused(Exception):
 def proposal_for(payload: Any, variable: str, entry: Mapping[str, Any], *,
                  section: str) -> dict[str, Any]:
     """The reused proposal of one variable, or ReuseRefused."""
+    import code_built  # noqa: PLC0415
+    import questionnaire_extract  # noqa: PLC0415
+    import run_common  # noqa: PLC0415
+
     draft = entry["card"]["draft"]
     shared = questionnaire_extract._verified_find_inputs(payload, section)[0]
     columns = set(payload.available_columns)
@@ -537,7 +842,16 @@ def proposal_for(payload: Any, variable: str, entry: Mapping[str, Any], *,
             raise ReuseRefused(f"the assembled data has no column {source}")
     approved = shared.get("approved_dependencies") or {}
     dependencies = list(draft.get("dependencies") or [])
-    missing = [name for name in dependencies if name not in approved]
+    # CHANGED (2026-10-26, cards at the end): a dependency that the payload
+    # of the whole run lists as deferred (a proposal of an earlier agent
+    # with no approval yet) gets the pin DRAFT, as a fill proposal does.
+    # Code binds it to the approval at the card. A tier 1 payload has no
+    # such field, so its reused cards do not change.
+    deferred = shared.get("deferred_dependencies") if shared.get("section") != "TIER1" \
+        else None
+    deferred = set(deferred) if isinstance(deferred, list) else set()
+    missing = [name for name in dependencies
+               if name not in approved and name not in deferred]
     if missing:
         raise ReuseRefused(f"{', '.join(missing)} "
                            f"{'has' if len(missing) == 1 else 'have'} no "
@@ -547,7 +861,9 @@ def proposal_for(payload: Any, variable: str, entry: Mapping[str, Any], *,
             variable, draft, source_column=source,
             source_kind=types.get(source) if source else None,
             target_kind=proposal_executor._target_kind(variable),
-            revisions={name: str(approved[name]["result_revision"])
+            revisions={name: (str(approved[name]["result_revision"])
+                              if name in approved
+                              else proposal_transport.DRAFT_DEPENDENCY_REVISION)
                        for name in dependencies},
             reference=str(draft.get("reference") or "the reference do-file"),
             unmapped=schema_catalog.recode_unmapped_rule(variable))
@@ -578,6 +894,9 @@ def build_attempts(survey: Path, payload: Any, *, section: str,
     used (None when the plan is used or there is none). ``has_attempt(name)``
     is True when the variable has a current attempt; such a variable keeps
     it."""
+    import code_built  # noqa: PLC0415
+    import run_common  # noqa: PLC0415
+
     plan, problem = load_plan(survey)
     if plan is None:
         return [], [], problem

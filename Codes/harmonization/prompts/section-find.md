@@ -213,7 +213,9 @@ When the text of a page that you read is blank or broken, read it with
 legible either.
 <!-- end tool -->
 
-Submit the complete find result once. If the runtime returns error
-locations, send the complete corrected find result again with the same tool.
-The runtime allows a second correction only when the first one left fewer
-errors. End after the runtime accepts the find result.
+Submit the complete find result. If the runtime returns error locations,
+send the complete corrected find result again with the same tool. Correct as
+often as you need inside the request limit. A correction is progress only
+when it leaves fewer errors, or errors at other places. Three requests in a
+row with no progress stop the find. End after the runtime accepts the find
+result.

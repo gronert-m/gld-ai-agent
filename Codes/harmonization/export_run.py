@@ -4,10 +4,110 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import textwrap
 
 import export_do
 import export_verify
 import session_limits
+
+# Added (2026-10-27, check audit): the screen lines of the flags of the
+# export. A flag does not stop the export. The do-file goes to Programs when
+# it passes Stata and has the standard GLD file name.
+# Owner, 2026-10-26: "checks flag, never block".
+NAME_STAYS = ("The do-file stays in Work, because only a do-file with the "
+              "standard GLD file name goes to Programs.")
+LOG_GAP_NOTE = ("The do-file goes to Programs when it passes Stata. "
+                "repair-summary.json in the run folder records the gap.")
+# The width of a screen line (plan_page.LINE_LIMIT).
+LINE_LIMIT = 99
+# Added (2026-10-28, readable export): the flag line of the blocks that went
+# back to their saved block because Stata did not pass their plain form, and
+# the folders of the drafts of that check. The check is free. A plain block
+# never starts a paid repair or a model call.
+# CHANGED (2026-10-28, readable export, check round 2): the words are true
+# also when every plain block goes back after the second check.
+SAVED_FLAG = ("Stata did not pass the draft with the plain blocks, so the do-file "
+              "uses {blocks} of {names}.")
+SAVED_FOLDER = "saved-blocks-{number}"
+# The most free Stata checks of the drafts with saved blocks, after the
+# first check.
+MAX_SAVED_CHECKS = 2
+
+
+def _names(names) -> str:
+    """"a", "a and b" or "a, b and c"."""
+    names = list(names)
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _saved_blocks(result, report, verify, event):
+    """Build the draft again with the saved blocks when the first Stata check
+    of a draft with plain blocks fails, and check it again, for free.
+
+    Added (2026-10-28, readable export). Owner, 2026-10-28: "we would convert
+    those codes into like a readable format". The first try keeps the saved
+    block of the variable that the report names, when it is a plain block
+    and the draft has other plain blocks. Then every plain block goes back to
+    its saved block. There are at most MAX_SAVED_CHECKS more checks. It
+    returns (the result, its report, the variables that went back). With
+    no failed check or no plain block, it returns the same result and no
+    variable, and no Stata check runs."""
+    plain = [record.variable for record in getattr(result, "records", ())
+             if getattr(record, "form", "") == export_do.FORM_PLAIN]
+    if report.get("status") != "failed" or not plain:
+        return result, report, []
+    named = (report.get("repair") or {}).get("block")
+    tries = [[named]] if named in plain and len(plain) > 1 else []
+    tries.append(plain)
+    root = result.path.parent.parent
+    for number, names in enumerate(tries[:MAX_SAVED_CHECKS], start=1):
+        result = export_do.export_survey(
+            result.survey, run_dir=root / SAVED_FOLDER.format(number=number),
+            saved={name: export_do.STATA_REASON for name in names})
+        event("saved_blocks", candidate=str(result.path), variables=list(names))
+        report = verify(result)
+        if report.get("status") == "passed":
+            return result, report, names
+    return result, report, plain
+
+
+def _labels_flag(count: int) -> str:
+    """The flag line of ``count`` label differences."""
+    if count == 1:
+        return ("One label differs from the expected label. The do-file keeps it, "
+                "and the report lists it.")
+    return (f"{count} labels differ from the expected labels. The do-file keeps "
+            "them, and the report lists each one.")
+
+
+def _dim(screen, text: str) -> None:
+    """One dim text that wraps at its words, each line in the same column.
+    No text is cut. Added (2026-10-27, check audit)."""
+    for piece in textwrap.wrap(" ".join(str(text).split()), width=LINE_LIMIT - 4,
+                               break_long_words=False, break_on_hyphens=False) or [""]:
+        screen.dim(piece)
+
+
+def _flag(screen, text: str, subs=()) -> None:
+    """One flag line that wraps at its words, with each next line under the
+    first letter of the text. Each of ``subs`` is a point under the flag
+    with the dim dash. No text is cut. Added (2026-10-27, check audit)."""
+    marks = getattr(screen, "marks", None) or {"flag": "flag", "sub": "-"}
+    styled = getattr(screen, "styled", False)
+    lead = len(marks["flag"]) + 1 if styled else max(6, len(marks["flag"]))
+    room = max(20, LINE_LIMIT - 4 - lead)
+    pieces = textwrap.wrap(" ".join(str(text).split()), width=room,
+                           break_long_words=False, break_on_hyphens=False) or [""]
+    screen.mark("flag", pieces[0], whole=True)
+    for piece in pieces[1:]:
+        screen.line(" " * lead + screen.c("y", piece))
+    dash = marks.get("sub", "-")
+    for sub in subs:
+        parts = textwrap.wrap(" ".join(str(sub).split()), width=room - len(dash) - 1,
+                              break_long_words=False, break_on_hyphens=False) or [""]
+        screen.line(" " * lead + screen.c("dim", dash) + " " + parts[0])
+        for part in parts[1:]:
+            screen.line(" " * (lead + len(dash) + 1) + part)
 
 
 def run(survey: Path, screen, *, stata_exe: str | None = None,
@@ -41,10 +141,39 @@ def run(survey: Path, screen, *, stata_exe: str | None = None,
         event("draft_created", candidate=str(result.path))
         screen.line(f"Draft: {result.path}")
         screen.line(f"Run folder: {root}")
-        screen.dim("Local Stata checks are free. If code needs repair, the agent may "
-                   f"use up to {session_limits.MAX_EXPORT_REQUESTS} billable requests and save up to "
-                   f"{session_limits.MAX_EXPORT_REPAIRS} repair drafts.")
+        # CHANGED (2026-10-28, readable export): the flags of the plain form,
+        # for example a render that failed. A flag does not stop the export.
+        # Owner, 2026-10-26: "checks flag, never block".
+        for flag in getattr(result, "form_flags", ()):
+            _flag(screen, flag)
+        # CHANGED (2026-10-27, check audit): folder names that give no
+        # standard GLD file name are a flag. The draft keeps a fallback name
+        # in Work, Stata still checks it, and no paid repair starts, because
+        # the draft cannot go to Programs.
+        name_flag = getattr(result, "name_flag", "")
+        if name_flag:
+            event("name_flag", candidate=str(result.path))
+            _flag(screen, name_flag)
+        publishable = result.status == "ready_for_verification" and not name_flag
+        if publishable:
+            screen.dim("Local Stata checks are free. If code needs repair, the agent may "
+                       f"use up to {session_limits.MAX_EXPORT_REQUESTS} billable requests and save up to "
+                       f"{session_limits.MAX_EXPORT_REPAIRS} repair drafts.")
         report = verify(result)
+        # CHANGED (2026-10-28, readable export): when the first check fails
+        # and the draft holds plain blocks, the draft is built again with the
+        # saved blocks and checked again, for free, before the repair path.
+        # So a plain block never starts a paid repair.
+        # Owner, 2026-10-28: "we would convert those codes into like
+        # a readable format".
+        result, report, reverted = _saved_blocks(result, report, verify, event)
+        if reverted:
+            _flag(screen, SAVED_FLAG.format(
+                names=_names(reverted),
+                blocks="the saved block" if len(reverted) == 1 else "the saved blocks"))
+            screen.line(f"Draft: {result.path}")
+            name_flag = getattr(result, "name_flag", "")
+            publishable = result.status == "ready_for_verification" and not name_flag
         if report.get("status") == "failed":
             diagnostic = report.get("repair") or {}
             codes = ", ".join(f"r({code})" for code in diagnostic.get("r_codes", []))
@@ -52,21 +181,27 @@ def run(survey: Path, screen, *, stata_exe: str | None = None,
             if codes or block:
                 screen.line(f"Stata error: {codes or 'output comparison failed'}; "
                             f"last checked block: {block or 'see the log'}.")
-        if (report.get("status") != "passed" and report.get("repairable")
-                and result.status == "ready_for_verification"):
+        log_complete = True
+        if report.get("status") != "passed" and report.get("repairable") and publishable:
             import export_repair
             screen.line("Stata found a problem. The agent is checking where it stopped…")
             event("repair_started")
             session = export_repair.RepairSession(result, report, verify=verify,
                         say=screen.line, runner_factory=runner_factory)
             result, report = session.run()
+            log_complete = session.audit_complete
             event("repair_finished", status=report.get("status"),
-                  repairs=session.repairs, reason=session.stop_reason)
-            if not session.audit_complete:
-                screen.mark("flag", session.stop_reason, whole=True)
-                screen.dim("The verified draft stays in Work because its repair request log is incomplete.")
-                return 2
-            if session.stop_reason and report.get("status") != "passed":
+                  repairs=session.repairs, reason=session.stop_reason,
+                  audit_complete=log_complete)
+            # CHANGED (2026-10-27, check audit): a gap in the repair request
+            # log is a flag. Before, it kept a do-file that passed Stata in
+            # Work and the export ended with exit 2.
+            log_flags = list(getattr(session, "log_flags", ()))
+            if not log_complete:
+                _flag(screen, " ".join(log_flags) or export_repair.LOG_UNSAVED)
+                _dim(screen, LOG_GAP_NOTE)
+            if session.stop_reason and report.get("status") != "passed" \
+                    and session.stop_reason not in log_flags:
                 screen.mark("flag", session.stop_reason, whole=True)
         screen.line(f"Report: {result.report_path}")
         if report.get("status") != "passed":
@@ -74,15 +209,28 @@ def run(survey: Path, screen, *, stata_exe: str | None = None,
             screen.dim("All drafts and logs are kept in Work. Nothing was copied to Programs.")
             event("needs_attention", candidate=str(result.path))
             return 2
+        # CHANGED (2026-10-27, check audit): a label difference is a flag of
+        # a passed report, and the do-file still goes to Programs. Before, it
+        # failed the verification and started a paid repair.
+        label_flags = list(report.get("label_flags") or [])
         if result.status != "ready_for_verification":
             screen.mark("flag", "Stata checks passed, but variables still need review. "
                         "The draft stays in Work; see the report.", whole=True)
+            if label_flags:
+                _flag(screen, _labels_flag(len(label_flags)), label_flags)
             event("pending_review", candidate=str(result.path))
             return 2
         screen.line("Stata checks passed. The assembly and approved variable values match.")
+        if label_flags:
+            _flag(screen, _labels_flag(len(label_flags)), label_flags)
+        if name_flag:
+            _flag(screen, NAME_STAYS)
+            event("name_kept_in_work", candidate=str(result.path))
+            return 2
         screen.line("Saving in Programs folder…")
         published = export_verify.publish_export(result)
-        event("published", path=str(published))
+        event("published", path=str(published), label_flags=len(label_flags),
+              repair_log_complete=log_complete)
         screen.line(f"Do-file ready: {published}")
         return 0
     except KeyboardInterrupt:

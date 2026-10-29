@@ -305,8 +305,17 @@ class TestPipeline(unittest.TestCase):
             # the closing must say what is pending instead of pointing
             # at harmonization-prep. test_honest_summary.py pins the
             # builders; this pins the wired output.
-            self.assertNotIn("next: harmonization-prep", board)
-            self.assertIn("Not ready for harmonization-prep", board)
+            # CHANGED (2026-10-27, check audit): the closing said "Not
+            # ready" and gave no next-step line. Documents that were never
+            # classified are a flag of the readiness rule now, and prep goes
+            # on. So the closing points at harmonization-prep, and the flag
+            # and the pending item follow under "Also open". The owner:
+            # "checks flag, never block".
+            self.assertIn("next: harmonization-prep", board)
+            self.assertNotIn("Not ready for harmonization-prep", board)
+            self.assertIn("Also open. These do not stop harmonization-prep:",
+                          board)
+            self.assertIn("the documents are not classified", board)
             self.assertIn("the documents were not classified this run: "
                           "no model backend", board)
             # --no-chat suppresses the agent offered after readiness, the
@@ -367,11 +376,18 @@ class TestReviewLoopTools(unittest.TestCase):
     # the file to Data/Original/Archive. The owner, 2026-10-15: "the waived
     # data file is only in Original". The rule of this test does not depend
     # on the folder, so it waives note.txt in Doc. Every assertion stays.
-    def test_a_waiver_voids_itself_when_the_file_changes(self):
+    # CHANGED (2026-10-27, check audit): the waiver of a changed file was
+    # void. It stays active now, and its status says that the file changed,
+    # so the chat flags it. The owner's rule of 2026-10-17: a record follows
+    # its file, with a flag. The test was
+    # test_a_waiver_voids_itself_when_the_file_changes.
+    def test_a_waiver_flags_a_file_that_changed(self):
         self.tools.waive("Doc/note.txt", "reviewed", confirm=lambda _: "yes")
         (self.survey / "Doc" / "note.txt").write_text("changed notes")
         entry = self.tools.load_waivers()[0]
-        self.assertIn("void", self.tools.waiver_status(entry))
+        self.assertEqual(survey_tools.WAIVER_CHANGED_STATUS,
+                         self.tools.waiver_status(entry))
+        self.assertTrue(self.tools.waiver_status(entry).startswith("active"))
 
     # CHANGED (2026-10-01, one readiness rule): this was
     # test_assess_readiness_applies_waivers, which asserted that a waiver
@@ -383,12 +399,18 @@ class TestReviewLoopTools(unittest.TestCase):
     # weaker: it now asserts that the fault stays visible after a waiver,
     # and that the answer no longer copies the row text, which can hold a
     # column's value.
+    # CHANGED (2026-10-27, check audit): the data record of REVIEW gave
+    # needs_human, and the disagreement was in "unresolved". It is a flag
+    # now: the verdict is ready, "unresolved" is empty, and the
+    # disagreement is in "flags", with no row text. The owner: "checks
+    # flag, never block".
     def test_a_data_waiver_does_not_clear_data_check(self):
         first = json.loads(self.tools.assess_readiness())
-        self.assertEqual(first["verdict"], "needs_human")
+        self.assertEqual(first["verdict"], "ready")
+        self.assertEqual([], first["unresolved"])
         self.assertTrue(any("1 dataset name(s) disagreed between the copies"
-                            in u for u in first["unresolved"]))
-        self.assertFalse(any("wage mean" in u for u in first["unresolved"]))
+                            in u for u in first["flags"]))
+        self.assertFalse(any("wage mean" in u for u in first["flags"]))
         # CHANGED (2026-10-15, data waiver): the answer said that the
         # waiver does not let harmonization-prep start, and the waiver was
         # recorded and listed as not counted. A waiver on a data file now
@@ -396,17 +418,31 @@ class TestReviewLoopTools(unittest.TestCase):
         # "the waived data file is only in Original". A waiver on a file in
         # Data/Stata is not done: one plain line, and nothing is recorded.
         # The fault stays visible after it, as before.
+        # CHANGED (2026-10-27, check audit): the waiver on a.csv in
+        # Data/Stata was refused, and nothing was recorded. It now moves
+        # a.csv into Data/Stata/Archive with the reason (the owner:
+        # "Override that! I'm already telling you what to do."). The last
+        # data-check record still holds the finding, so the verdict stays
+        # needs_human and names the moved file. The fault stays visible and
+        # the answer copies no row text, as before.
         out = self.tools.waive("Data/Stata/a.csv", "known benign",
                                confirm=lambda _: "yes")
-        self.assertEqual(survey_tools.WAIVER_DATA_ONLY.format(name="a.csv"),
-                         out)
-        self.assertEqual([], self.tools.load_waivers())
+        self.assertTrue(out.startswith(
+            "waived and moved: Data/Stata/a.csv -> Data/Stata/Archive/a.csv."),
+            out)
+        [entry] = self.tools.load_waivers()
+        self.assertEqual("Data/Stata/Archive/a.csv", entry["target"])
         second = json.loads(self.tools.assess_readiness())
-        self.assertEqual(second["verdict"], "needs_human")
+        self.assertEqual(second["verdict"], "ready")
+        self.assertTrue(any("1 dataset name(s) disagreed between the copies"
+                            in u for u in second["flags"]))
         self.assertEqual([], second["waivers_not_counted"])
-        self.assertEqual([], second["waivers_used"])
-        self.assertEqual([], second["caveats"])
-        self.assertFalse(any("wage mean" in u for u in second["unresolved"]))
+        self.assertEqual(["Data/Stata/Archive/a.csv"], second["waivers_used"])
+        self.assertEqual(1, len(second["caveats"]))
+        self.assertIn("a.csv: waived by you on ", second["caveats"][0])
+        self.assertIn("moved to Data/Stata/Archive: known benign.",
+                      second["caveats"][0])
+        self.assertFalse(any("wage mean" in u for u in second["flags"]))
         saved = (self.meta / "readiness_assessment.json").read_text()
         self.assertNotIn("wage mean", saved)
 
@@ -635,21 +671,39 @@ class TestReviewFixes(unittest.TestCase):
     # Original"), so a waiver on b.csv or a.csv in Data/Stata is not done:
     # each answer is the plain line, and nothing is recorded. Both assess
     # calls still say needs_human.
+    # CHANGED (2026-10-27, check audit): both waivers in Data/Stata were
+    # refused. A waiver on a file in Data/Stata now moves that file into
+    # Data/Stata/Archive (the owner: "Override that! I'm already telling you
+    # what to do."). The rule of the test holds in the new form: the
+    # waiver on b.csv moves b.csv only, a.csv stays, and the store names
+    # b.csv only. Both assess calls still say needs_human.
     def test_a_waiver_on_one_file_cannot_silence_another(self):
+        stata = self.survey / "Data" / "Stata"
         out = self.tools.waive("Data/Stata/b.csv", "b is fine",
                                confirm=lambda _: "yes")
-        self.assertEqual(survey_tools.WAIVER_DATA_ONLY.format(name="b.csv"),
-                         out)
+        self.assertTrue(out.startswith("waived and moved: Data/Stata/b.csv"),
+                        out)
+        self.assertTrue((stata / "a.csv").is_file())
+        self.assertFalse((stata / "b.csv").exists())
+        self.assertEqual(["Data/Stata/Archive/b.csv"],
+                         [e["target"] for e in self.tools.load_waivers()])
+        # CHANGED (2026-10-27, check audit): the verdict was needs_human.
+        # The data record of REVIEW is a flag now, so the verdict is ready,
+        # and the finding of a.csv is still a flag after the waiver on b.csv.
         out = json.loads(self.tools.assess_readiness())
-        self.assertEqual(out["verdict"], "needs_human")
+        self.assertEqual(out["verdict"], "ready")
+        self.assertTrue(out["flags"])
+        self.assertEqual(["Data/Stata/Archive/b.csv"], out["waivers_used"])
         out = self.tools.waive("Data/Stata/a.csv", "a reviewed",
                                confirm=lambda _: "yes")
-        self.assertEqual(survey_tools.WAIVER_DATA_ONLY.format(name="a.csv"),
-                         out)
+        self.assertTrue(out.startswith("waived and moved: Data/Stata/a.csv"),
+                        out)
         out = json.loads(self.tools.assess_readiness())
-        self.assertEqual(out["verdict"], "needs_human")
+        self.assertEqual(out["verdict"], "ready")
         self.assertEqual([], out["waivers_not_counted"])
-        self.assertEqual([], self.tools.load_waivers())
+        self.assertEqual(["Data/Stata/Archive/a.csv",
+                          "Data/Stata/Archive/b.csv"],
+                         sorted(e["target"] for e in self.tools.load_waivers()))
 
     # CHANGED (2026-10-15, data waiver): the test waived Data/Stata/a.csv. A waiver on
     # a data file now applies only to a file in Data/Original, and it moves
@@ -676,8 +730,10 @@ class TestReviewFixes(unittest.TestCase):
         # the broken bytes are still there, untouched, for a person to fix
         self.assertIn('"Data/Stata/a.csv"', path.read_text())
         self.assertIn("corrupt", self.tools.read_proposals())
+        # CHANGED (2026-10-27, check audit): the corrupt store was in
+        # "unresolved". It is a flag now, and the write refusal above stays.
         out = json.loads(self.tools.assess_readiness())
-        self.assertTrue(any("waivers" in u for u in out["unresolved"]))
+        self.assertTrue(any("waivers" in u for u in out["flags"]))
 
     def test_search_refuses_unknown_formats_and_never_matches_its_own_wrapper(self):
         self.assertIn("cannot be searched",
@@ -722,9 +778,11 @@ class TestReviewFixes(unittest.TestCase):
                       why=["1 file(s) need a person"])
         tools = SurveyTools(self.survey, metadata_dir=meta)
         out = json.loads(tools.assess_readiness())
-        self.assertEqual("needs_human", out["verdict"])
+        # CHANGED (2026-10-27, check audit): the doc record of REVIEW gave
+        # needs_human, in "unresolved". It is a flag now.
+        self.assertEqual("ready", out["verdict"])
         self.assertIn("doc-review's last recorded run was REVIEW, not clean "
-                      "(1 file(s) need a person)", out["unresolved"])
+                      "(1 file(s) need a person)", out["flags"])
 
     # CHANGED (2026-10-15, data waiver): the test waived Data/Stata/a.csv. A waiver on
     # a data file now applies only to a file in Data/Original, and it moves
@@ -850,7 +908,18 @@ class TestFileVerbs(unittest.TestCase):
                                    confirm=lambda _: "yes")
         self.assertIn("moved", out)
         self.assertTrue((q / "note.txt").exists())
+        # CHANGED (2026-10-27, check audit): a destination folder that does
+        # not exist was refused. The panel flags it now, and the move makes
+        # it after the yes. A file in the place of the folder is still
+        # refused. The owner's rule of 2026-10-01: flag a file operation,
+        # and do not restrict it.
         out = self.tools.move_file("Doc/note.md", "Doc/DoesNotExist",
+                                   confirm=lambda _: "yes")
+        self.assertTrue(out.startswith("moved:"), out)
+        self.assertTrue((self.survey / "Doc" / "DoesNotExist"
+                         / "note.md").is_file())
+        out = self.tools.move_file("Doc/Questionnaires/note.txt",
+                                   "Doc/DoesNotExist/note.md",
                                    confirm=lambda _: "yes")
         self.assertIn("is not a folder", out)
 
@@ -969,17 +1038,24 @@ class TestTheChatWritesTheRunLog(unittest.TestCase):
         self.assertEqual("person via chat", entry["actor"])
 
     def test_no_metadata_folder_refuses_the_file_verbs(self):
-        """A change with no place to record it is refused BEFORE the
-        question, and the disk is untouched. Both directions: with a
-        metadata folder the same call succeeds (proven above)."""
+        """CHANGED (2026-10-27, check audit): a change with no place to
+        record it was refused BEFORE the question. It is a flag now: the
+        panel says that the run log will not record it, a no changes
+        nothing, and a yes renames the file and says that no log recorded
+        it. The owner: "checks flag, never block"."""
         bare = SurveyTools(self.survey)
         asked = []
         out = bare.rename_file("Doc/note.txt", "renamed.txt",
-                               confirm=lambda p: asked.append(p) or "yes")
-        self.assertIn("no metadata folder", out)
-        self.assertEqual([], asked, "it asked before refusing")
+                               confirm=lambda p: asked.append(p) or "no")
+        self.assertIn("did not confirm", out)
+        self.assertEqual(1, len(asked))
         self.assertTrue((self.survey / "Doc" / "note.txt").exists())
         self.assertFalse((self.survey / "Doc" / "renamed.txt").exists())
+        out = bare.rename_file("Doc/note.txt", "renamed.txt",
+                               confirm=lambda p: "yes")
+        self.assertTrue(out.startswith("renamed:"), out)
+        self.assertTrue(out.endswith(survey_tools.NO_LOG_DONE), out)
+        self.assertTrue((self.survey / "Doc" / "renamed.txt").exists())
 
     def test_chat_changes_json_is_still_written(self):
         # The chat's own receipt stays: every tool answer names it.
@@ -1207,13 +1283,26 @@ class TestCreateFolder(unittest.TestCase):
         self.assertFalse((self.survey / "Doc" / "Questionnaires").exists())
         self.assertIn("did not confirm", out)
 
-    def test_a_folder_the_contract_does_not_name_is_refused(self):
+    # CHANGED (2026-10-27, check audit): the test was
+    # test_a_folder_the_contract_does_not_name_is_refused, and the tool
+    # refused with no question. Such a folder is a flag in the panel now,
+    # with "Are you sure you want to proceed?": a no makes nothing, and a
+    # yes makes the folder. The owner's rule of 2026-10-01: flag a file
+    # operation, and do not restrict it.
+    def test_a_folder_the_contract_does_not_name_is_flagged(self):
         for path in ("Doc/Old", "Data/Backup", "Scratch", "Doc/Questionnaires/2019"):
             with self.subTest(path=path):
-                out, asked, _ = self.ask(path)
-                self.assertIn("not a folder the GLD structure names", out)
-                self.assertEqual(asked, [], "it must not ask about a refused path")
+                out, asked, panel = self.ask(path, answer="no")
+                self.assertIn("did not confirm", out)
+                self.assertIn("is not a folder that the GLD structure names.",
+                              " ".join(panel.split()))
+                self.assertEqual(1, len(asked))
                 self.assertFalse((self.survey / path).exists())
+        out, asked, panel = self.ask("Doc/Old")
+        self.assertIn("The doc check reports an extra Doc subfolder",
+                      " ".join(panel.split()))
+        self.assertTrue(out.startswith("created:"), out)
+        self.assertTrue((self.survey / "Doc" / "Old").is_dir())
 
     def test_a_path_outside_the_survey_is_refused(self):
         with self.assertRaises(PermissionError):
