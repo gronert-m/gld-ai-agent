@@ -317,12 +317,26 @@ def _verified_dataset_stat(
         ) from None
 
 
+def read_plan(survey: Path, prep_lexical: Path) -> tuple[dict[str, Any], bytes]:
+    """(the assembly plan of prep, its bytes), or ({}, b"") when it is
+    missing or cannot be read. It never raises. Added (2026-10-30,
+    assembled.dta only)."""
+    try:
+        path = _assert_trusted_input_file(
+            prep_lexical / "assembly-plan.json", survey,
+            direct_parent=prep_lexical)
+        plan, raw = _load_json_bytes(path)
+    except (PayloadBuildError, OSError, ValueError):
+        return {}, b""
+    return (plan, raw) if isinstance(plan, dict) else ({}, b"")
+
+
 def _assembly_inputs(
     survey_dir: Path | str,
     confirmation: plan_choices.DatasetConfirmation | None = None,
 ) -> _AssemblyInputs:
-    """Read and bind the confirmed dataset to the successful assembly plan."""
-    import assembly  # noqa: PLC0415
+    """Read the confirmed assembled.dta, and the assembly plan when it is
+    there."""
     import prep_paths  # noqa: PLC0415
 
     survey = Path(survey_dir).resolve()
@@ -376,35 +390,15 @@ def _assembly_inputs(
         )
 
     prep = prep_lexical.resolve(strict=True)
-    plan_path = _assert_trusted_input_file(
-        prep_lexical / "assembly-plan.json", survey, direct_parent=prep_lexical
-    )
-    plan, plan_raw = _load_json_bytes(plan_path)
-    if plan.get("status") != "assembled":
-        raise PayloadBuildError("assembly-plan.json is not in assembled status.")
-    # CHANGED (2026-10-30, datasets left out with no join): a plan that
-    # leaves datasets out with no join builds a payload. Since 2026-10-29
-    # Stata saves assembled.dta without them, and the start of the run
-    # names them (run_start.check). The builder refused every plan with
-    # no_join or incomplete before. A no_join entry that is not such a
-    # dataset, and an incomplete with no such dataset, still refuse.
-    try:
-        assembly.no_join_names(plan)
-    except ValueError:
-        raise PayloadBuildError(
-            "assembly-plan.json still records an incomplete assembly."
-        ) from None
-
-    stata = plan.get("stata") if isinstance(plan.get("stata"), dict) else {}
-    final_run = stata.get("final_run") if isinstance(stata.get("final_run"), dict) else {}
-    if stata.get("status") != "saved" or final_run.get("ok") is not True \
-            or final_run.get("saves") is not True:
-        raise PayloadBuildError("assembly-plan.json has no successful final saved run.")
-    expected_plan_fingerprint = assembly.plan_fingerprint(plan)
-    if final_run.get("plan_fingerprint") != expected_plan_fingerprint:
-        raise PayloadBuildError(
-            "The saved assembly was produced from a different assembly plan."
-        )
+    # CHANGED (2026-10-30, assembled.dta only): the harmonization checks
+    # assembled.dta and nothing else. assembly-plan.json gives the row key
+    # and the source names when it is there, and it never stops a run.
+    # Before, the builder refused a plan that was not assembled, had no
+    # final saved run or had another fingerprint, so a person who fixed
+    # the assembly by hand could not run. Owner, 2026-10-30: "The
+    # harmonization should only check assembled.dta".
+    plan_path = prep_lexical / "assembly-plan.json"
+    plan, plan_raw = read_plan(survey, prep_lexical)
 
     # CHANGED (2026-10-18, dataset record): the saved path of the final
     # assembly run ("saved") is a record of prep, and the builder never reads
@@ -436,10 +430,9 @@ def _verify_inputs_unchanged(
     inputs: _AssemblyInputs,
     reviewed_document: Mapping[str, Any] | None = None,
 ) -> plan_choices.FileStatSignature:
-    plan_sha = _fingerprint(inputs.plan_path)[1]
-    expected_plan = inputs.input_revision["assembly_manifest"]["sha256"]
-    if plan_sha != expected_plan:
-        raise PayloadBuildError("assembly-plan.json changed while the payload was built.")
+    # CHANGED (2026-10-30, assembled.dta only): a change of
+    # assembly-plan.json during the build no longer stops it. Only
+    # assembled.dta counts.
     dataset_record = inputs.input_revision["assembled_dataset"]
     current_dataset_stat = _verified_dataset_stat(
         inputs.dataset,
@@ -631,7 +624,10 @@ def _plan_row_key(plan: Mapping[str, Any]) -> list[str]:
     profile): the first checks of ``_scope``."""
     row_key = list(plan.get("append_key") or plan.get("master_key") or [])
     if not row_key or any(not isinstance(name, str) or not name for name in row_key):
-        raise PayloadBuildError("The assembly plan does not establish a final row key.")
+        raise PayloadBuildError(
+            "No row key is known for assembled.dta, because "
+            "assembly-plan.json is missing or names no key. Run "
+            "harmonization-prep once to write it.")
     if len(set(row_key)) != len(row_key):
         raise PayloadBuildError("The final row key repeats a column name.")
     return row_key
@@ -674,12 +670,9 @@ def _scope_from_facts(facts: Mapping[str, Any], plan: Mapping[str, Any],
     if facts["key_duplicated"]:
         raise PayloadBuildError("The final row key is not unique in assembled.dta.")
 
-    stata = plan.get("stata") or {}
-    final = ((stata.get("final_run") or {}).get("final") or {})
-    if final.get("rows") is not None and int(final["rows"]) != rows:
-        raise PayloadBuildError("The saved assembly row count does not match assembled.dta.")
-    if final.get("columns") is not None and int(final["columns"]) != len(columns):
-        raise PayloadBuildError("The saved assembly column count does not match assembled.dta.")
+    # CHANGED (2026-10-30, assembled.dta only): the rows and the columns
+    # of assembled.dta decide. The counts that the plan saved no longer
+    # stop a run, so a hand edit that drops rows runs.
     return {
         "row_unit": _row_unit(plan, row_key),
         "row_key": row_key,
@@ -1270,6 +1263,8 @@ def _complete_source_inventory(
 
 
 def _included_source_names(plan: Mapping[str, Any]) -> list[str]:
+    if not plan.get("master"):
+        return []  # Added (2026-10-30, assembled.dta only): no plan.
     names = [str(plan.get("master") or "")]
     names.extend(
         str(step.get("input") or "")
