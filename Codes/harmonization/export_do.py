@@ -1052,6 +1052,70 @@ def _defer_reverse_template_dependencies(selected, pending, template):
         pending[variable] = reason
 
 
+def plan_reason(inputs) -> str:
+    """Why assembly-plan.json does not describe assembled.dta, or "".
+
+    Added (2026-10-30, assembled.dta only). The harmonization checks
+    assembled.dta only, so a plan that does not describe the file never
+    stops the export. Then the do-file opens the saved file."""
+    plan = inputs.plan
+    if not plan:
+        return "there is no assembly plan"
+    stata = plan.get("stata") if isinstance(plan.get("stata"), dict) else {}
+    final = stata.get("final_run") if isinstance(stata.get("final_run"), dict) else {}
+    if plan.get("status") != "assembled" or final.get("ok") is not True \
+            or final.get("saves") is not True:
+        return "the assembly plan has no finished prep run"
+    try:
+        same_plan = final.get("plan_fingerprint") == assembly.plan_fingerprint(plan)
+    except (TypeError, ValueError):
+        same_plan = False
+    if not same_plan:
+        return "the assembly plan changed after the last prep run"
+    do_file = inputs.prep / assembly.DO_NAME
+    if final.get("do_sha256") and do_file.is_file():
+        ran = hashlib.sha256(do_file.read_text(encoding="utf-8", errors="replace")
+                             .encode("utf-8")).hexdigest()
+        if ran != final["do_sha256"]:
+            return "assembly.do was changed after the last prep run"
+    import plan_page  # noqa: PLC0415 - reads the .dta header only
+    counts = final.get("final") if isinstance(final.get("final"), dict) else {}
+    rows, columns = plan_page._dta_shape(inputs.dataset)
+    if (counts.get("rows") is not None and rows is not None and counts["rows"] != rows) \
+            or (counts.get("columns") is not None and columns is not None
+                and counts["columns"] != columns):
+        return "assembled.dta was changed after the last prep run"
+    try:
+        at = datetime.fromisoformat(str(final.get("at_utc")).replace("Z", "+00:00"))
+        changed = inputs.dataset.stat().st_mtime > at.timestamp() + 120
+    except (TypeError, ValueError, OSError):
+        changed = False
+    if changed:
+        return "assembled.dta was changed after the last prep run"
+    return ""
+
+
+def assembly_body(inputs) -> tuple[str, str]:
+    """(the assembly part of the do-file, the reason it opens the saved
+    assembled.dta or ""). Added (2026-10-30, assembled.dta only).
+
+    When the plan describes assembled.dta, the part is the compact
+    assembly, as before. Otherwise the part opens the saved file, so the
+    do-file gives the data the harmonization used."""
+    reason = plan_reason(inputs)
+    if not reason:
+        try:
+            return assembly.compact_assembly(inputs.plan), ""
+        except ValueError:
+            reason = "the assembly plan cannot rebuild it"
+    folder = inputs.dataset.parent.as_posix()
+    return "\n".join([
+        f"* {reason[0].upper()}{reason[1:]}, so this file opens the saved "
+        "assembled.dta.",
+        "* The appends and merges are in assembly.do in Work/harmonization-prep.",
+        f'use "{folder}/{inputs.dataset.name}", clear']), reason
+
+
 def _selection_paths(survey, scopes, inputs, selected):
     """Pin the exact control files, including absent decisions, used by export."""
     root = run_common._harmonization_root(survey)
@@ -1325,7 +1389,7 @@ def _export(survey: Path, *, run_dir: Path | None = None,
     output_home = Path(output).parent.parent if output else None
     programs_path = (output_home / "Programs" / name
                      if output_home is not None and not name_flag else None)
-    body = assembly.compact_assembly(inputs.plan)
+    body, body_reason = assembly_body(inputs)
     # CHANGED (2026-10-27, do-file notes): the do-file notes of each
     # variable go into its block. The control snapshot pins each notes file.
     # CHANGED (2026-10-27, do-file notes, check round 1): a variable whose
@@ -1452,6 +1516,7 @@ def _export(survey: Path, *, run_dir: Path | None = None,
                    for name, inputs in stale.items()], ""]
                 if stale else []),
               *_form_report(records, form_flags),
+              *([f"The assembly part opens the saved assembled.dta, because {body_reason}.", ""] if body_reason else []),
               "The survey setup and compact assembly precede the approved blocks. The pinned template's final cleanup and save follow them."]
     report_path.write_text("\n".join(report) + "\n", encoding="utf-8")
     return ExportResult(path, report_path, manifest_path, tuple(selected), pending, status,

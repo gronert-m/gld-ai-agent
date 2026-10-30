@@ -705,10 +705,17 @@ class ConfirmTests(_Survey):
             return fx.build_survey(self.root, "fresh")
 
         def not_assembled():
+            # CHANGED (2026-10-30, assembled.dta only): this case also
+            # removes assembled.dta. Before, the file stayed, and the yes
+            # printed NO_DATASET. The file decides now, so a plan that is
+            # not assembled beside the file saves the file
+            # (test_yes_saves_the_file_of_a_plan_that_is_not_assembled).
+            # Owner, 2026-10-30: "The harmonization should only check assembled.dta".
             survey = fx.build_survey(self.root, "prepped")
             (fx.work_folder(survey) / "harmonization-prep"
              / "assembly-plan.json").write_text(json.dumps(
                  fx.assembly_plan(status="incomplete")), encoding="utf-8")
+            (survey / DATASET).unlink()
             return survey
 
         def missing():
@@ -735,6 +742,26 @@ class ConfirmTests(_Survey):
                 self.assertEqual([PROMPT + "yes", last], held[-2:])
                 self.assertEqual(before, folder_hash(survey))
                 self.assertFalse((survey / PLAN_JSON).exists())
+
+    def test_yes_saves_the_file_of_a_plan_that_is_not_assembled(self):
+        """NEW (2026-10-30, assembled.dta only). With assembled.dta in its
+        place, a plan that is not assembled and a missing plan do not stop
+        the yes: it saves the file. Owner, 2026-10-30: "The harmonization should only check assembled.dta"."""
+        for change in ("not_assembled", "no_plan"):
+            with self.subTest(change=change):
+                self.setUp()
+                survey = fx.build_survey(self.root, "prepped")
+                plan = (fx.work_folder(survey) / "harmonization-prep"
+                        / "assembly-plan.json")
+                if change == "no_plan":
+                    plan.unlink()
+                else:
+                    plan.write_text(json.dumps(fx.assembly_plan(
+                        status="incomplete")), encoding="utf-8")
+                code, held = self.lines(survey, "yes")
+                self.assertEqual(0, code, held)
+                self.assertNotIn(harmonize.NO_DATASET, held)
+                self.assertTrue((survey / PLAN_JSON).is_file())
 
     def test_the_reader_uses_the_file_without_a_plan_file(self):
         """CHANGED (2026-10-18, dataset record): this test was

@@ -20,6 +20,35 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The harmonization checks assembled.dta only (hash: pending)
+
+What changed:
+
+- **The plan no longer stops the harmonization.** When `assembled.dta` is in
+  `Work/harmonization-prep/assembly`, the plan page shows it and the yes
+  saves it, also when `assembly-plan.json` is missing or its status is not
+  assembled. Before, the yes said "There is no assembled dataset to
+  confirm, so nothing was saved."
+- **The payload reads the file.** It no longer refuses a plan that is not
+  assembled, a plan with no final saved run, a plan with another
+  fingerprint, or counts that differ from the file. The checks on
+  `assembled.dta` itself stay: the file must be there, and its row key must
+  be unique with no missing value. The row key still comes from the plan.
+  With no plan at all, the payload says that no row key is known.
+- **The exported do-file follows the file.** When the plan describes
+  `assembled.dta`, the do-file holds the appends and merges as before.
+  When `assembly.do` or `assembled.dta` changed after the last prep run, or
+  the plan is missing or not assembled, the do-file opens the saved
+  `assembled.dta`. A comment gives the reason, and `report.md` says so.
+
+Why it changed: a harmonizer who fixed the assembly by hand could not run
+the harmonization, because it checked the plan. The owner, 2026-10-30:
+"The harmonization should only check assembled.dta its taht simple".
+
+What you will see differently: `harmonize` starts on any `assembled.dta`
+that prep, the prep agent or your own Stata run saved. The export passes on
+an edited assembly and opens the saved file.
+
 ## The harmonization runs on a plan that leaves a dataset out (hash: pending)
 
 What changed:
