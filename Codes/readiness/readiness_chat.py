@@ -20,6 +20,11 @@ A screen that opens the chat can give it the findings that it showed, with
 --context. The chat prints them, and the first message of the person
 carries them to the gateway. --context sends nothing by itself.
 
+doc-review opens the doc agent with --next-steps. The chat then prints the
+next steps of proposed_actions.json before any request, and sends one first
+message with no typing: the agent starts with the first step. With no open
+step the chat prints one line and sends nothing.
+
 The model route: the World Bank gateway, and nothing else. It speaks the
 OpenAI Responses API (the API the bank's own sample code calls); set
 MAIFACTORY_API=chat to use the chat-completions endpoint instead. The token
@@ -2954,6 +2959,116 @@ def with_context(block: str, text: str) -> str:
 
 
 # ---------------------------------------------------------------------------
+# the next steps of the doc agent (--next-steps)
+# ---------------------------------------------------------------------------
+
+# Added (2026-10-29, next steps). The owner: "doc check doesn't really walk
+# me through what to do next". doc-review writes the next steps into
+# proposed_actions.json just before it opens the doc agent, and gives
+# --next-steps. The chat prints them before any request. Then it sends one
+# first message with no typing, and the agent starts with the first step.
+# With no open step the chat prints one line and sends nothing.
+WALK_REQUEST = (
+    "Walk the person through these steps one at a time, starting with "
+    "step {first}. For each step, say what it is and why, say what you "
+    "will do, and ask for the person's yes. When a step is done or the "
+    "person skips it, go on to the next step until the list is done. The "
+    "person can type a step number or a question at any time.")
+
+
+def _whole_number(value) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def load_next_steps(docs_dir: Path | None) -> dict | None:
+    """The survey and the next steps of proposed_actions.json in
+    ``docs_dir``, or None when the file is not there, cannot be read or
+    has no next steps. A step with no number or no words is left out."""
+    if docs_dir is None:
+        return None
+    try:
+        blob = json.loads((Path(docs_dir) / "proposed_actions.json")
+                          .read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(blob, dict) or not isinstance(blob.get("next_steps"),
+                                                    list):
+        return None
+    steps: list[dict] = []
+    for item in blob["next_steps"]:
+        if not isinstance(item, dict):
+            continue
+        number = _whole_number(item.get("step"))
+        text = _context_text(item.get("text"))
+        if number is None or not text:
+            continue
+        step = {"step": number, "text": text}
+        action = _whole_number(item.get("action"))
+        if action is not None:
+            step["action"] = action
+        else:
+            step["file"] = _context_text(item.get("file"))
+        steps.append(step)
+    survey = _context_text(blob.get("survey")) or "this survey"
+    return {"survey": survey, "steps": steps}
+
+
+def next_steps_lines(plan: dict) -> list[str]:
+    """The lines that the chat prints for the next steps: a title line and
+    one line for each step, or one line when nothing is open."""
+    steps = plan["steps"]
+    if not steps:
+        return [f"Nothing is left to do for {plan['survey']}. You can ask "
+                "about the documents."]
+    return ([f"Next steps for {plan['survey']} ({len(steps)} open):"]
+            + [f"  {step['step']}. {step['text']}" for step in steps])
+
+
+def print_next_steps(plan: dict) -> None:
+    """Print the next steps. A line wraps at words to the width of the
+    terminal, under the words of its step, and no line is cut."""
+    width = max(shutil.get_terminal_size((100, 24)).columns - 1, 40)
+    first, *rest = next_steps_lines(plan)
+    print(textwrap.fill(first, width=width, break_long_words=False,
+                        break_on_hyphens=False))
+    for step, line in zip(plan["steps"], rest):
+        # "  12. " is the number of the step and its indent.
+        indent = " " * (len(str(step["step"])) + 4)
+        print(textwrap.fill(line, width=width, subsequent_indent=indent,
+                            break_long_words=False, break_on_hyphens=False))
+
+
+def next_steps_text(plan: dict | None) -> str:
+    """The block of the next steps for the model, with the map from each
+    step number to its proposed action or its finding. "" when no step is
+    open."""
+    if not plan or not plan["steps"]:
+        return ""
+    lines = [f"The chat showed the person these next steps for "
+             f"{plan['survey']}:"]
+    for step in plan["steps"]:
+        if "action" in step:
+            where = f"proposed action {step['action']}"
+        else:
+            where = (f"a finding about {step['file']}, with no proposed "
+                     "action")
+        lines.append(f"{step['step']}. {step['text']} ({where})")
+    if any("action" in step for step in plan["steps"]):
+        lines.append("The number of a step with a proposed action is the "
+                     "number n of that action in proposed_actions.json.")
+    return "\n".join(lines)
+
+
+def opening_message(block: str, plan: dict) -> str:
+    """The first message that the chat sends with no typing: the findings,
+    the next steps, and the request to walk the person through them."""
+    first = plan["steps"][0]["step"]
+    return f"{block}\n\n{WALK_REQUEST.format(first=first)}"
+
+
+# ---------------------------------------------------------------------------
 # main
 # ---------------------------------------------------------------------------
 
@@ -3001,6 +3116,14 @@ def main() -> None:
                              "finding. The chat prints the findings, and "
                              "the first message carries them. It sends "
                              "nothing by itself")
+    parser.add_argument("--next-steps", action="store_true",
+                        help="doc-review gives this when it opens the doc "
+                             "agent. The chat prints the next steps of "
+                             "proposed_actions.json in --docs before any "
+                             "request. Then it sends one first message, and "
+                             "the agent starts with the first step. With no "
+                             "open step it prints one line and sends "
+                             "nothing")
     # One choice left. The option stays so a command line that already
     # says --provider company keeps working.
     parser.add_argument("--provider", choices=("company",),
@@ -3076,11 +3199,22 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
     # keys. The hint line sits under the chat box (ui.message_hint).
     placeholder = CHAT_PLACEHOLDERS.get(stage, CHAT_PLACEHOLDERS["prep"])
     findings = getattr(args, "findings", None) or []
-    print_context(findings)
+    # CHANGED (2026-10-29, next steps): with --next-steps the chat prints
+    # the next steps in place of the lines of the findings. The findings
+    # still go to the model.
+    plan = (load_next_steps(args.docs)
+            if getattr(args, "next_steps", False) else None)
+    if plan is None:
+        print_context(findings)
+    else:
+        print_next_steps(plan)
     print("Answering sends report text from the given folders (up to "
           f"{MAX_REPORT_CHARS:,} characters per file) to the World Bank "
           "gateway.\n")
-    block = context_text(findings)
+    # The block of the findings and the next steps. A lost chain sends it
+    # again with the message of the person.
+    block = "\n\n".join(part for part in (context_text(findings),
+                                          next_steps_text(plan)) if part)
     opening = {"first": True}
 
     def turn(text: str) -> None:
@@ -3100,6 +3234,15 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
         _answer(runner, sent, retry_text=lambda: with_context(block, text),
                 status=status)
 
+    if plan is not None and plan["steps"]:
+        # The first message of the doc agent, sent with no typing. It is a
+        # normal turn: the live line, the token line and the request count
+        # are those of any message. When it fails, the first message of the
+        # person carries the block.
+        if new_turn is not None:
+            new_turn()
+        if _answer(runner, opening_message(block, plan), status=status):
+            opening["first"] = False
     if getattr(args, "ask", None):
         # The first question comes from the command line (the plan page
         # sends its facts and the typed text). The reply prints as any
@@ -3129,10 +3272,10 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
 
 
 def _answer(runner: ChatRunner, text: str, retry_text=None,
-            status=None) -> None:
+            status=None) -> bool:
     """One turn of the chat: send the text and print the reply, or print
     the error and go on. ``retry_text`` goes to run_turn only when it is
-    given.
+    given. True when a reply came.
 
     CHANGED (2026-10-15, reply style): ``status`` (chat_status.ChatStatus)
     shows the live line while the turn runs, and the line goes before the
@@ -3148,11 +3291,12 @@ def _answer(runner: ChatRunner, text: str, retry_text=None,
         print(f"\n[error] {type(exc).__name__}: {exc}\n"
               "If this is a 401, the bank token has expired - restart the "
               "chat to sign in again.\n")
-        return
+        return False
     finally:
         if status is not None:
             status.end()
     ui.chat_reply(reply)
+    return True
 
 
 if __name__ == "__main__":
