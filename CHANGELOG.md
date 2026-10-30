@@ -140,9 +140,9 @@ thing to ask.
 
 What you will see differently: the doc agent opens with a numbered list
 and a first reply about the first step on the list, for one model
-request. The data agent and
-the prep agent did not change. The model instructions did not change: the
-request to go through the steps is in the first message only.
+request. The data agent and the prep agent did not change. The model
+instructions did not change: the request to go through the steps is in
+the first message only.
 
 ## The evaluation counts the tokens of each request (hash: pending)
 
