@@ -48,6 +48,7 @@ sys.path.insert(0, str(READINESS))
 
 import chat_status  # noqa: E402 - the live line of a message
 import code_change  # noqa: E402 - changes to the pipeline's code, by pull request
+import gateway_sign_in  # noqa: E402 - the App or Desktop question of a launch
 import household_guard  # noqa: E402 - no tool reads household-heads.csv
 import readiness_chat as engine  # noqa: E402 - the shared chat engine
 import reply_rules  # noqa: E402 - the shared block of reply rules
@@ -1349,6 +1350,7 @@ def build_parser() -> argparse.ArgumentParser:
                              "read-only Python calculation)")
     parser.add_argument("--no-packs", action="store_true",
                         help="mount no tool packs at all, only wba's own tools")
+    gateway_sign_in.add_flag(parser)
     return parser
 
 
@@ -1407,6 +1409,14 @@ def main() -> None:
     # name the gateway cannot be reached, and there is no other route.
     if not wb_auth.team_name():
         sys.exit(wb_auth.NO_TEAM_SENTENCE)
+    # CHANGED (2026-10-30, sign-in question): wba asks the sign-in question
+    # of a launch, App or Desktop, as harmonization-prep does, before any
+    # client exists. --sign-in answers it with no prompt. Owner,
+    # 2026-10-30: "i want wba to ask e what sign in to use just like in
+    # harmonizationprep".
+    _, stop = gateway_sign_in.settle(args.sign_in, ask=ui.ask)
+    if stop:
+        sys.exit(stop)
 
     tools_obj = WorkspaceTools(workspace)
     tools = tool_schemas()

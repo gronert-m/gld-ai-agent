@@ -66,10 +66,16 @@ class WbaStatusTests(unittest.TestCase):
                                       default):
                 return real(provider, system_text, tools, dispatch)
 
+        # CHANGED (2026-10-30, sign-in question): wba asks App or Desktop at
+        # launch now. This helper answers it with no line and no change of
+        # the environment, so the screen and the other tests stay as they
+        # were. test_wba.py tests the question itself.
         buffer = io.StringIO()
         with mock.patch.object(sys, "argv", ["wba", str(self.root),
                                              "--no-packs"]), \
                 mock.patch.object(wba.wb_auth, "team_name", lambda: "team"), \
+                mock.patch.object(wba.gateway_sign_in, "settle",
+                                  lambda flag, **kwargs: ("desktop", "")), \
                 mock.patch.object(wba.engine, "build_runner", build), \
                 mock.patch.object(wba.ui, "ask", ask), \
                 contextlib.redirect_stdout(buffer):
