@@ -2062,9 +2062,11 @@ def with_leave_out(entry: dict | None, dataset: str, frame,
         # The agent set no rule for it: the code set every rule it has.
         entry["by_code"] = True
     left = left_out_of(entry) or {}
-    entry["nature"] = " and ".join(
-        part for part in (entry.get("nature"),
-                          "rows that share the join key and differ") if part)
+    # The nature stays what the duplicate step found, so the do-file can
+    # say "The agent found: ...". The rule's own comment and the reason
+    # say what the code leaves out.
+    entry["nature"] = (entry.get("nature")
+                       or "rows that share the join key and differ")
     entry["reason"] = " ".join(
         part for part in (str(entry.get("reason") or "").strip(),
                           repeated_keys_sentence(dataset, left)) if part)
@@ -2187,6 +2189,44 @@ def rule_short(rule: dict) -> str:
     return name
 
 
+def _counted(number: int, word: str) -> str:
+    """``1 row``, ``20 rows``."""
+    return f"{number} {word}" + ("" if number == 1 else "s")
+
+
+def code_rule_comment(entry: dict, index: int) -> str:
+    """The do-file comment of rule ``index`` (from 1) of ``entry``, for a
+    rule the code set, as a GLD harmonizer writes it.
+
+    A rule of an entry the code set says what it does to the file. The
+    code's leave_out_repeated after the agent's rules also says what the
+    agent found, so the comment never says the opposite of it. Any other
+    rule keeps the words of ``rule_sentence``.
+    """
+    name = str(entry["dataset"])
+    rule = (entry.get("rules") or [])[index - 1]
+    steps = entry.get("steps") or []
+    counted = dict(steps[index - 1]) if index <= len(steps) else {}
+    kind = rule.get("rule")
+    if kind == DROP_EXACT and entry.get("by_code"):
+        return f"{name}: drop the rows that are exact copies."
+    if kind != LEAVE_OUT:
+        return f"Rule {index}, {rule_sentence(rule)}."
+    columns = " ".join(rule.get("columns") or entry.get("key") or [])
+    keys = _counted(int(counted.get("keys_dropped") or 0), "value")
+    rows = _counted(int(counted.get("rows_dropped") or 0), "row")
+    if entry.get("by_code"):
+        return (f"{name} has {keys} of {columns} with two or more different "
+                f"rows, {rows} in all. We cannot tell which row is right, so "
+                "we leave them out of this merge.")
+    nature = str(entry.get("nature") or "").strip().rstrip(".")
+    found = (f"In {name} the agent found: {nature}. Its rules keep"
+             if nature else f"The agent's rules for {name} keep")
+    return (f"{found} the {rows} of {keys} of {columns}, and a merge on "
+            f"{columns} would repeat rows of the master. We leave these "
+            f"{rows} out of this merge.")
+
+
 def do_lines(entry: dict, *, diagnostics: bool = True) -> list[str]:
     """The Stata lines of one dataset's rules, for section 1.3.
 
@@ -2202,12 +2242,11 @@ def do_lines(entry: dict, *, diagnostics: bool = True) -> list[str]:
     name = str(entry["dataset"])
     key = [str(c) for c in entry.get("key") or []]
     held = [dict(c) for c in entry.get("columns") or []]
-    if diagnostics and entry.get("by_code"):
-        lines = _comment(
-            f"Duplicate rules of {name}, set by the code with no model call. "
-            f"Its key {' '.join(key)} leaves {entry.get('duplicates', 0)} "
-            "duplicate row(s), and the duplicate step left them. The key "
-            f"after the rules is {' '.join(entry.get('resolved_key') or [])}.")
+    if entry.get("by_code"):
+        # Nobody chose these rules, so the block has no head of its own.
+        # Each rule says what it does to the file, as a harmonizer writes
+        # it (code_rule_comment).
+        lines = []
     elif diagnostics:
         lines = _comment(
             f"Duplicate rules of {name}, from the duplicate step. Its best key "
@@ -2221,17 +2260,8 @@ def do_lines(entry: dict, *, diagnostics: bool = True) -> list[str]:
                   f'display "GLD_DUP {number} ROWS " {_count("_N")}']
     row_made = False
     for index, rule in enumerate(entry.get("rules") or [], 1):
-        if rule.get("rule") == LEAVE_OUT:
-            # The counts make the comment read as a person wrote it.
-            counts = entry.get("steps") or []
-            counted = dict(counts[index - 1]) if index <= len(counts) else {}
-            lines += _comment(
-                f"Rule {index}, {LEAVE_OUT}: {counted.get('keys_dropped', 0)}"
-                f" value(s) of {' '.join(rule.get('columns') or key)} in "
-                f"{name} hold two or more different rows, "
-                f"{counted.get('rows_dropped', 0)} row(s) in all. We cannot "
-                "tell which row is right, so we leave them out of this "
-                "merge.")
+        if entry.get("by_code") or rule.get("rule") == LEAVE_OUT:
+            lines += _comment(code_rule_comment(entry, index))
         else:
             lines += _comment(f"Rule {index}, {rule_sentence(rule)}.")
         if diagnostics:
