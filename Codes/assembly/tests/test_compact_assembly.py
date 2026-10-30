@@ -121,6 +121,31 @@ def test_compact_refuses_unfinished_plan(change):
         assembly.compact_assembly(approved)
 
 
+def test_compact_names_the_datasets_left_out_with_no_join():
+    """NEW (2026-10-30). Prep saves assembled.dta without the datasets
+    that have no join, so the body builds and one comment line names them.
+    The plans of 2026-10-29 also say incomplete; that alone refuses."""
+    approved = plan()
+    approved["no_join"] = [
+        {"dataset": "p_educ.dta", "status": "no_join", "reason": "invented"},
+        {"dataset": "p_labor.dta", "status": "join_does_not_fit",
+         "reason": "invented"}]
+    approved["incomplete"] = True
+    text = assembly.compact_assembly(approved)
+    assert_compact(text)
+    named = [line for line in text.splitlines() if "p_educ.dta" in line]
+    assert named == ["* p_educ.dta and p_labor.dta have no join to the "
+                     "master, so this file does not merge them. Their "
+                     "variables are not in the data."]
+    assert 'use "`path_in_stata\'/master.dta", clear' in text
+    # A no_join entry that names a step input, or with no status, is no
+    # dataset left out with no join, and it still refuses.
+    for gone in ({"dataset": "using.dta", "status": "no_join"},
+                 {"dataset": "p_educ.dta"}):
+        with pytest.raises(ValueError):
+            assembly.compact_assembly(dict(approved, no_join=[gone]))
+
+
 @pytest.mark.parametrize("change", [
     {"n": 2}, {"input": ""}, {"operation": "joinby"}, {"key": []},
     {"right_key": ["id", "other"]}, {"expected": "m:m"},

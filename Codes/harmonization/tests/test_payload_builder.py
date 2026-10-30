@@ -1268,6 +1268,45 @@ class PayloadBuilderTests(unittest.TestCase):
             self.build()
         self.assertEqual(before, current.read_bytes())
 
+    def test_a_plan_that_leaves_datasets_out_with_no_join_builds(self) -> None:
+        """NEW (2026-10-30). Prep saves assembled.dta without the datasets
+        that have no join, so the payload builds and the start of the run
+        names them in one flag line. The plans of 2026-10-29 also say
+        incomplete. The other refusals stay."""
+        import assembly
+
+        self.plant()
+        plan_path = self.prep / "assembly-plan.json"
+        plan = json.loads(plan_path.read_text())
+        plan["no_join"] = [{"dataset": "p_educ.dta", "status": "no_join",
+                            "reason": "invented"}]
+        plan["incomplete"] = True
+        plan["stata"]["final_run"]["plan_fingerprint"] = \
+            assembly.plan_fingerprint(plan)
+        plan_path.write_text(json.dumps(plan), encoding="utf-8")
+        self.build()
+        self.assertEqual("assembled.dta leaves out 1 dataset with no join to "
+                         "the master: p_educ.dta. Its variables are not in "
+                         "the data.", builder.no_join_flag(self.survey))
+        saved_run = dict(plan["stata"], status="not_run")
+        for change, refusal in (
+                ({"status": "incomplete"}, "not in assembled status"),
+                ({"stata": saved_run}, "no successful final saved run"),
+                ({"no_join": [{"dataset": "p_health.dta",
+                               "status": "no_join"}]},
+                 "different assembly plan"),
+                ({"no_join": []}, "incomplete assembly"),
+                ({"no_join": [{"dataset": "persons.dta",
+                               "status": "no_join"}]},
+                 "incomplete assembly")):
+            with self.subTest(change=change):
+                plan_path.write_text(json.dumps(dict(plan, **change)),
+                                     encoding="utf-8")
+                with self.assertRaisesRegex(builder.PayloadBuildError,
+                                            refusal):
+                    self.build()
+        self.assertEqual("", builder.no_join_flag(self.survey))
+
     def test_refuses_plan_and_reviewed_label_survey_id_mismatch(self) -> None:
         import assembly
 

@@ -784,9 +784,16 @@ class TestAUWithNoJoinMakesThePlanIncomplete(unittest.TestCase):
         # CHANGED (2026-10-29, a dataset with no join is left out). The
         # texts said "no join" and "the plan is incomplete"; they say
         # "left out" now, and Stata ran and saved the master alone.
-        self.assertIn("health.dta has no join to the master, so it is left "
-                      "out: no join the measurement accepts: hhid from "
-                      "persons.dta was refused", ui)
+        # CHANGED (2026-10-30, one flag line on the pilot screen). The line
+        # read "has no join to the master, so it is left out: <reason>". The
+        # pilot screen skips the line by its start "has no join to the
+        # master: ", so the reason comes first now and "It is left out."
+        # last.
+        self.assertIn("health.dta has no join to the master: no join the "
+                      "measurement accepts: hhid from persons.dta was "
+                      "refused", ui)
+        self.assertRegex(ui, r"health\.dta has no join to the master: .*\. "
+                             r"It is left out\.")
         row = next(r for r in self.result["rows"]
                    if r["input"] == "health.dta")
         self.assertEqual("left out", row["operation"])

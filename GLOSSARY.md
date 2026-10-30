@@ -356,8 +356,9 @@ since 2026-10-29. When a best key still has duplicates after the
 duplicate step (a person declined the step, it did not run, or its rules
 were refused), the code first drops the **exact copies** with
 `drop_exact`. Then, in a U dataset, it **leaves the repeated keys out**.
-The duplicates table, `assembly.do` and the reports say that the code set
-them.
+The duplicates table and the reports say that the code set them. In
+`assembly.do` each such rule has a plain comment, for example
+"* p_labor.dta: drop the rows that are exact copies."
 
 **Exact copy.** A row that repeats another row in every column. It holds
 no information, so the code drops it with no model call, as a GLD
@@ -535,8 +536,12 @@ left out, Stata saves the master alone, after its appends and its rules.
 The screens, `assembly-plan.md` and a comment at the top of `assembly.do`
 name each such dataset with the measured reason, and the board asks for a
 review with "N dataset(s) left out with no join: names". The prep agent
-can put it back with `set_assembly_step restore`. Before 2026-10-29 such
-a plan was an **incomplete plan**, and Stata did not run it.
+can put it back with `set_assembly_step restore`. Since 2026-10-30 the
+harmonization run uses such an `assembled.dta`: its start names the
+datasets left out in one flag line, and a comment in the exported
+do-file names them too. Their variables are not in the data. Before
+2026-10-29 the code called such a plan incomplete, and Stata did not run
+it.
 
 **Share (of the key agent).** The budget of one dataset in the key
 agent's session: at most 10 model requests, 24 key measurements, 120

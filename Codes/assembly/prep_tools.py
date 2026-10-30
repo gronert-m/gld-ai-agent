@@ -792,7 +792,6 @@ class PrepTools:
                  "key_columns_stata_fixes":
                      [fix.get("column") for fix in step.get("fixes") or []]}
                 for step in blob.get("steps") or []],
-            "incomplete": bool(blob.get("no_join")),
             "no_join": [
                 {"dataset": gone.get("dataset"),
                  "status": gone.get("status"),
@@ -1529,7 +1528,9 @@ class PrepTools:
         now_x = after_x - before_x
         for name in PLAN_FIELDS:
             result[name] = plan[name]
-        result["incomplete"] = bool(plan.get("no_join"))
+        # A dataset with no join is left out, and the plan is not marked
+        # incomplete for it. A report of 2026-10-29 still holds the field.
+        result.pop("incomplete", None)
         if was_x:
             self._make_used(was_x)
         if now_x:

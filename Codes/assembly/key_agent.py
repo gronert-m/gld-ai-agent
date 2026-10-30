@@ -94,9 +94,9 @@ resolved data. The shares, the ceilings and the turn count run over both
 phases, so the worst case a person approved still holds. PHASE_BOTH is
 the one session of stage B, with the keys and the joins together.
 
-A U dataset with no join makes the plan INCOMPLETE, and the plan names it
-with the measured reason of each attempt. The record's status says exactly
-what happened:
+A U dataset with no join is left out of assembled.dta, and the plan names
+it with the measured reason of each attempt. The record's status says
+exactly what happened:
 
   * unique_primary_key_found: the submitted key identifies every row;
   * candidates_measured_not_unique: keys were measured and none of them
@@ -254,8 +254,8 @@ How to work:
    slices usually needs the period column too.
 5. Stop when the key is unique.
 6. Call submit_key for EVERY dataset, also when no key is unique.
-7. Call submit_join for EVERY dataset marked U. Without it the plan is
-   incomplete, and Stata does not run it.
+7. Call submit_join for EVERY dataset marked U. Without it the dataset
+   is left out of assembled.dta and flagged.
 
 The joins may come in a second phase.
 

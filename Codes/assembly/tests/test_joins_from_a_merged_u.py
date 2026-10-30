@@ -365,7 +365,10 @@ class TestAJoinOnADroppedColumnDoesNotFit(unittest.TestCase):
                                        built["reader"])
         self.assertEqual(["educ.dta"], [step["input"] for step
                                         in plan["steps"]])
-        self.assertTrue(plan["incomplete"])
+        # CHANGED (2026-10-30, datasets left out with no join). The plan
+        # said incomplete: true. hh1.dta is left out with no join, and the
+        # plan no longer has the field incomplete.
+        self.assertNotIn("incomplete", plan)
         gone = plan["no_join"][0]
         self.assertEqual(("hh1.dta", key_agent.JOIN_DOES_NOT_FIT),
                          (gone["dataset"], gone["status"]))

@@ -1806,36 +1806,65 @@ def duplicate_plan(*, enabled: bool, explicit: bool, backend: str | None,
     return ("run" if explicit else "ask"), lines, ""
 
 
+def _left_out_of_merge(result: dict) -> list[tuple[str, int, int]]:
+    """(dataset, keys, rows) of each dataset whose repeated keys stay out
+    of its merge.
+
+    The plan's duplicate rules (``duplicate_rules``) come first. They hold
+    the rules of the duplicate step and the rule the plan adds on the join
+    columns of a join measured 1:m, for example after add_sequence. A
+    dataset with no rules in the plan is read from the record of the
+    duplicate step, when the step resolved it. The keys and the rows are
+    the sums over each leave_out_repeated rule that leaves rows out, as
+    duplicate_agent.left_out_of counts them.
+    """
+    def counted(entry: dict) -> tuple[int, int]:
+        keys = rows = 0
+        for step, rule in zip(entry.get("steps") or [],
+                              entry.get("rules") or []):
+            if rule.get("rule") == "leave_out_repeated" \
+                    and step.get("rows_dropped"):
+                keys += int(step.get("keys_dropped") or 0)
+                rows += int(step.get("rows_dropped") or 0)
+        return keys, rows
+
+    planned = [entry for entry in result.get("duplicate_rules") or []
+               if isinstance(entry, dict)]
+    names = {str(entry.get("dataset")) for entry in planned}
+    records = [record for record in
+               (result.get("duplicates") or {}).get("datasets") or []
+               if record.get("status") == "resolved"
+               and str(record.get("dataset")) not in names]
+    out = []
+    for entry in planned + records:
+        keys, rows = counted(entry)
+        if rows:
+            out.append((str(entry.get("dataset")), keys, rows))
+    return out
+
+
 def duplicates_row(result: dict) -> tuple[str, str] | None:
     """The board row for the duplicate step, or None when no dataset kept
-    duplicates.
+    duplicates and the plan leaves no key out.
 
     It names the datasets the agent's rules resolved, the exact copies the
     code dropped with no model call, the keys the code left out of the
     merge, and the datasets that keep duplicates. Rows left out of the
-    merge, and duplicates kept, ask for a review.
+    merge, and duplicates kept, ask for a review. The keys left out come
+    from the plan (``_left_out_of_merge``), so a key that the plan leaves
+    out after the agent's rules, for example after add_sequence, is named
+    too.
     """
     found = result.get("duplicates") or {}
     records = found.get("datasets") or []
-    if not records:
+    out = _left_out_of_merge(result)
+    if not records and not out:
         return None
-
-    def left_out(record: dict) -> tuple[int, int]:
-        # The sums over every leave_out_repeated rule of the record.
-        keys = rows = 0
-        for step, rule in zip(record.get("steps") or [],
-                              record.get("rules") or []):
-            if rule.get("rule") == "leave_out_repeated":
-                keys += int(step.get("keys_dropped") or 0)
-                rows += int(step.get("rows_dropped") or 0)
-        return keys, rows
 
     agent = [r for r in records if r.get("status") == "resolved"
              and not r.get("by_code")]
     copies = [r for r in records if r.get("by_code")
               and r.get("copies_dropped")]
-    out = [r for r in records if r.get("status") == "resolved"
-           and left_out(r)[1]]
     kept = [r for r in records if r.get("status") != "resolved"]
     finding = (f"{len(records)} dataset(s) with duplicates; "
                f"{len(agent)} resolved by rules")
@@ -1852,8 +1881,8 @@ def duplicates_row(result: dict) -> tuple[str, str] | None:
                     + ", ".join(str(r["dataset"]) for r in copies))
     if out:
         finding += "; the code left out of the merge " + "; ".join(
-            f"{left_out(r)[0]} key(s), {left_out(r)[1]} row(s), of "
-            f"{r['dataset']}" for r in out)
+            f"{keys} key(s), {rows} row(s), of {name}"
+            for name, keys, rows in out)
     if kept:
         finding += "; " + str(found.get("stop_reason") or "not resolved")
     return ("review" if kept or out else "ok"), finding
@@ -1918,7 +1947,9 @@ def uniqueness_row(result: dict) -> tuple[str, str]:
     The row is ok when every key is unique, or when the duplicate rules
     resolved every duplicate it leaves: the agent's rules or the code's
     drop of the exact copies. The text keeps the raw count. Rows left out
-    of the merge do not resolve a duplicate.
+    of the merge do not resolve a duplicate, also when the plan leaves
+    them out after the agent's rules (``_left_out_of_merge``): the row
+    then asks for a review, and the duplicates row names the keys.
     """
     keys = result.get("keys") or []
     confirmed = sum(bool(record.get("unique")) for record in keys)
@@ -1936,9 +1967,11 @@ def uniqueness_row(result: dict) -> tuple[str, str]:
     open_keys = [record for record in keys if not record.get("unique")
                  and not (int(record.get("duplicates") or 0)
                           and resolved(record))]
-    if duplicates and not open_keys:
+    left_out = _left_out_of_merge(result)
+    if duplicates and not open_keys and not left_out:
         finding += ", all resolved by the duplicate rules"
-    return ("ok" if keys and not open_keys else "review"), finding
+    return ("ok" if keys and not open_keys and not left_out
+            else "review"), finding
 
 
 def assembly_row(result: dict) -> tuple[str, str]:
@@ -2244,9 +2277,9 @@ def prep_agent_lines(prep_dir: Path) -> list[str]:
         "  relevant dataset that has none, drop a dataset from the plan,",
         "  which marks it X (not relevant to GLD), or put one back, which",
         "  makes it U, set what a merge keeps, refresh assembly.do, and run",
-        "  assembly.do in Stata. Stata does not run a plan in which a",
-        "  relevant dataset has no join. Stata does every merge and saves",
-        "  the assembled dataset; Python saves no dataset.",
+        "  assembly.do in Stata. A relevant dataset with no join is left",
+        "  out of the assembled dataset and flagged. Stata does every merge",
+        "  and saves the assembled dataset; Python saves no dataset.",
         "  read_duplicate_rules shows the rules the duplicate step set, and",
         "  set_duplicate_rules changes the rules of one dataset. Stata runs",
         "  the rules before each dataset is used.",
