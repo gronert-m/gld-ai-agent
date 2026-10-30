@@ -691,7 +691,12 @@ def check(survey: Path | str, screen: plan_page.Screen, confirmation: Any,
     CHANGED (2026-10-16, resume change): the rebuild question is the resume
     question (ask_resume). After yes, StartCheck.carry holds the stale
     agents, so the run keeps their saved work; after fresh it is empty, so
-    the run rebuilds them as before."""
+    the run rebuilds them as before.
+
+    CHANGED (2026-10-30, datasets left out with no join): when
+    assembled.dta leaves datasets out with no join, the first lines give
+    one flag line that names them (payload_builder.no_join_flag). It never
+    stops the run."""
     survey = Path(survey)
     # CHANGED (2026-10-27, check audit): a bad GLD_ATTACH_MAX_PAGES gives one
     # flag line, and the run uses the default. It stopped the run here with a
@@ -699,6 +704,13 @@ def check(survey: Path | str, screen: plan_page.Screen, confirmation: Any,
     attach = session_limits.attach_flag()
     if attach is not None:
         _flag(screen, attach)
+    # CHANGED (2026-10-30, datasets left out with no join): prep saves
+    # assembled.dta when a relevant dataset has no join, and leaves that
+    # dataset out. The run names those datasets in one flag line here and
+    # goes on. Before, the payload build stopped on such a plan.
+    left_out = payload_builder.no_join_flag(survey)
+    if left_out:
+        _flag(screen, left_out)
     if not confirm_questionnaires(survey, screen):
         return None
     codes = tuple(str(code).upper() for code in codes)

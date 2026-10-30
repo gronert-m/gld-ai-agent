@@ -1692,7 +1692,10 @@ class TestThePrepChatWithoutEvidence(unittest.TestCase):
                           .rsplit("\n", 1)[0])
         self.assertEqual([], blob["steps"])
         self.assertEqual([], blob["left_out"])
-        self.assertTrue(blob["incomplete"])
+        # CHANGED (2026-10-30, datasets left out with no join). The view
+        # said incomplete: true. The crosswalk is left out with no join,
+        # and the view no longer calls the plan incomplete for it.
+        self.assertNotIn("incomplete", blob)
         self.assertEqual([[lf.THA_CROSSWALK, "no_join"]],
                          [[g["dataset"], g["status"]]
                           for g in blob["no_join"]])

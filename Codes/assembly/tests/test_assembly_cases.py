@@ -13,6 +13,10 @@ Tests 7 to 9 come from the checks of that fix. A job file stays at the
 level of its jobs after one exact copy (7) and after add_sequence (8).
 The plan counts a join again after it leaves repeated keys out (9). Tests
 7 and 8 run real Stata when it is installed.
+
+Tests 10 and 11 come from the checks of 2026-10-30. The board asks for a
+review when the plan leaves keys out after add_sequence (10). The
+do-file comments say what the agent found and what the code does (11).
 """
 from __future__ import annotations
 
@@ -391,6 +395,98 @@ class TestTheSixCases(unittest.TestCase):
         # measured counts and its words.
         self.assertNotIn("measured_before", exact["join"])
         self.assertNotIn("left out", assembly.join_step_sentence(exact))
+
+
+def numbered_people() -> tuple[dict, pd.DataFrame]:
+    """A module whose two rows of one key are two people. The agent's
+    rule add_sequence numbers them, and the plan leaves that key out of
+    the merge on hhid pid. Invented numbers."""
+    frame = pd.DataFrame({"hhid": [1, 1, 2, 3], "pid": [1, 1, 1, 1],
+                          "age": [30, 40, 20, 50]})
+    found = dup.apply_rules(frame, ["hhid", "pid"],
+                            [{"rule": dup.ADD_SEQUENCE}])
+    entry = {"dataset": "p_labor.dta", "key": ["hhid", "pid"],
+             "resolved_key": found["key"],
+             "rules": [{"rule": dup.ADD_SEQUENCE}],
+             "nature": "different people share the key",
+             "reason": "two people", "steps": found["steps"], "rows": 4,
+             "duplicates": 2, "duplicate_groups": 1, "rows_after": 4,
+             "duplicates_after": 0,
+             "columns": [{"name": c, "text": False} for c in frame]}
+    return dup.with_leave_out(entry, "p_labor.dta", found["frame"],
+                              ["hhid", "pid"]), entry
+
+
+class TestTheFollowUps(unittest.TestCase):
+    """The follow-ups of 2026-10-30 to the six cases. Invented numbers."""
+
+    def test_10_the_board_names_the_keys_the_plan_leaves_out(self):
+        import run_harmonization_prep as prep  # noqa: PLC0415
+
+        planned, record = numbered_people()
+        keys = [{"dataset": "persons.dta", "unique": True, "duplicates": 0},
+                {"dataset": "p_labor.dta", "unique": False, "duplicates": 2,
+                 "duplicate_resolution": dict(record, status="resolved")}]
+        result = {"keys": keys,
+                  "duplicates": {"datasets": [dict(record,
+                                                   status="resolved")]},
+                  "duplicate_rules": [dict(planned, n=1)]}
+        self.assertEqual("review", prep.uniqueness_row(result)[0])
+        self.assertEqual(("review", "1 dataset(s) with duplicates; 1 "
+                                    "resolved by rules: p_labor.dta "
+                                    "add_sequence; the code left out of the "
+                                    "merge 1 key(s), 2 row(s), of "
+                                    "p_labor.dta"),
+                         prep.duplicates_row(result))
+        # The other direction: when the plan leaves no key out, both rows
+        # stay as they were.
+        result["duplicate_rules"] = [dict(record, n=1)]
+        self.assertEqual(("ok", "2 dataset(s); 1 unique ID(s) confirmed; 2 "
+                                "duplicate case(s), all resolved by the "
+                                "duplicate rules"),
+                         prep.uniqueness_row(result))
+        self.assertEqual(("ok", "1 dataset(s) with duplicates; 1 resolved by "
+                                "rules: p_labor.dta add_sequence"),
+                         prep.duplicates_row(result))
+
+    def test_11_the_comments_say_what_was_found_and_what_the_code_does(self):
+        planned, _ = numbered_people()
+        self.assertEqual("different people share the key", planned["nature"])
+        said = [line for line in dup.do_lines(dict(planned, n=1))
+                if line.startswith("*")]
+        self.assertIn("* In p_labor.dta the agent found: different people "
+                      "share the key. Its rules keep the 2 rows of 1 value "
+                      "of hhid pid, and a merge on hhid pid would repeat "
+                      "rows of the master. We leave these 2 rows out of "
+                      "this merge.", said)
+        self.assertFalse(any("cannot tell" in line for line in said), said)
+        # The code's own rules read as a harmonizer writes them.
+        frame = pd.DataFrame({"hhid": [1, 1, 2, 3, 3], "pid": [1] * 5,
+                              "wage": [10.5, 10.5, 20.0, 30.0, 31.0]})
+        found = step_result("p_labor.dta", ["hhid", "pid"], frame)
+        dup.code_rules(found, FrameReader({"p_labor.dta": frame}),
+                       leave_out=["p_labor.dta"])
+        said = [line for line in dup.do_lines(dict(
+            dup.plan_entry(found["datasets"][0]), n=1)) if line.startswith("*")]
+        self.assertEqual(["* p_labor.dta: drop the rows that are exact "
+                          "copies.",
+                          "* p_labor.dta has 1 value of hhid pid with two or "
+                          "more different rows, 2 rows in all. We cannot "
+                          "tell which row is right, so we leave them out of "
+                          "this merge."], said)
+        # A merge after a 1:m merge gives the reason for its type.
+        plan = {"steps": [
+            {"n": 1, "operation": "merge", "input": "jobs.dta",
+             "expected": "1:m"},
+            {"n": 2, "operation": "merge", "input": "educ.dta",
+             "expected": "m:1", "key": ["hhid", "pid"],
+             "join": {"master_columns": ["hhid", "pid"],
+                      "columns": ["hhid", "pid"], "cardinality": "1:1"}}]}
+        self.assertIn("It is m:1 at this step, and it was measured 1:1, "
+                      "because step 1 repeats rows of the master.",
+                      assembly.join_step_sentence(plan["steps"][1], plan))
+        self.assertIn("It is m:1 at this step, and it was measured 1:1. ",
+                      assembly.join_step_sentence(plan["steps"][1]))
 
 
 if __name__ == "__main__":

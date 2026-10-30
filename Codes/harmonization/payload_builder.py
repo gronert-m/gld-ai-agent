@@ -382,8 +382,18 @@ def _assembly_inputs(
     plan, plan_raw = _load_json_bytes(plan_path)
     if plan.get("status") != "assembled":
         raise PayloadBuildError("assembly-plan.json is not in assembled status.")
-    if plan.get("no_join") or plan.get("incomplete"):
-        raise PayloadBuildError("assembly-plan.json still records an incomplete assembly.")
+    # CHANGED (2026-10-30, datasets left out with no join): a plan that
+    # leaves datasets out with no join builds a payload. Since 2026-10-29
+    # Stata saves assembled.dta without them, and the start of the run
+    # names them (run_start.check). The builder refused every plan with
+    # no_join or incomplete before. A no_join entry that is not such a
+    # dataset, and an incomplete with no such dataset, still refuse.
+    try:
+        assembly.no_join_names(plan)
+    except ValueError:
+        raise PayloadBuildError(
+            "assembly-plan.json still records an incomplete assembly."
+        ) from None
 
     stata = plan.get("stata") if isinstance(plan.get("stata"), dict) else {}
     final_run = stata.get("final_run") if isinstance(stata.get("final_run"), dict) else {}
@@ -2398,6 +2408,29 @@ def assembly_facts(
         at_utc if isinstance(at_utc, str) and at_utc else None)
 
 
+def no_join_flag(survey_dir: Path | str) -> str:
+    """The one flag line for the start of a harmonization run whose
+    assembled.dta leaves datasets out with no join, or "".
+
+    Added (2026-10-30, datasets left out with no join). It reads
+    assembly-plan.json of prep and writes nothing. A plan that is not
+    assembled, or that cannot be read, gives "": the payload build then
+    stops with its own reason."""
+    try:
+        import assembly  # noqa: PLC0415
+        import prep_paths  # noqa: PLC0415
+
+        survey = Path(survey_dir).resolve()
+        prep = _harmonization_output_root(survey).parent \
+            / prep_paths.PREP_DIRNAME
+        plan, _ = _load_json_bytes(prep / "assembly-plan.json")
+    except (ImportError, PayloadBuildError, OSError, ValueError):
+        return ""
+    if plan.get("status") != "assembled":
+        return ""
+    return assembly.no_join_flag(plan)
+
+
 def load_current_payload(
     survey_dir: Path | str,
     *,
@@ -2623,6 +2656,7 @@ __all__ = [
     "current_name",
     "load_verified_payload_records",
     "load_current_payload",
+    "no_join_flag",
     "rules_changed",
     "saved_payload_parts",
     "saved_shared_payload",

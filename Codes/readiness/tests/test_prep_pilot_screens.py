@@ -649,6 +649,19 @@ class TestTheDuplicatesInThePilot(unittest.TestCase):
             self.assertNotIn(word, shown, word)
         self.assertEqual("planned", result["status"])
 
+    def test_one_flag_line_for_each_dataset_left_out(self):
+        """NEW (2026-10-30). The pilot shows one short flag for each
+        dataset with no join, and the measured reason stays in
+        unique-id-findings.md, as at rc17. people.dta has no join here."""
+        text, result = self.run_four("no")
+        flags = [line for line in visible(text).splitlines()
+                 if "⚑" in line and "has no join" in line]
+        self.assertEqual(["people.dta"], [entry["dataset"] for entry
+                                          in result["no_join"]])
+        self.assertEqual(1, len(flags), flags)
+        self.assertTrue(flags[0].rstrip().endswith(
+            "⚑ people.dta has no join to the master"), flags)
+
 
 # ---------------------------------------------------------------------------
 # a survey delivered as one dataset (build P1, 2026-10-01)

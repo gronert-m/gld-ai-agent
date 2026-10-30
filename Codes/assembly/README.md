@@ -292,8 +292,10 @@ the measured reason on a line under the table. The plan is built before
 this section, so each join shows the merge type `assembly.do` runs. When
 that type is not the measured one, the cell gives both and why, for
 example "hhid pid quarter (m:1, measured 1:1, because step 2 repeats rows
-of the master)". The **assembly** section starts only after these
-tables.
+of the master)". The comment of that step in `assembly.do` gives the
+same reason: "It is m:1 at this step, and it was measured 1:1, because
+step 2 repeats rows of the master." The **assembly** section starts only
+after these tables.
 
 At the uniqueness boundary the prep run writes `unique-id-findings.md` and
 `unique-id-findings.json`, and it writes them again at the end with the
@@ -825,7 +827,22 @@ Built in code from the classification and the joins.
    asks for a review with "N dataset(s) left out with no join: names".
    The prep chat puts it back with `set_assembly_step restore`, `key` and
    `using_key`, after it measures the join with `measure_link`. Before
-   2026-10-29 such a plan was INCOMPLETE, and Stata did not start.
+   2026-10-29 such a plan was INCOMPLETE, and Stata did not start. The
+   joins section gives one line for each such dataset: "X has no join to
+   the master: <reason>. It is left out." The pilot screen shows one
+   short flag for it and skips that line by its start.
+   Since 2026-10-30 the plan has no field `incomplete`. The harmonization
+   reads such a plan: `no_join_names` accepts each `no_join` entry with
+   the status `no_join` or `join_does_not_fit` that names no step input
+   and not the master. `compact_assembly` then opens the body of the
+   exported do-file with one comment line that names the datasets, and
+   the start of the harmonization run names them in one flag line
+   (`no_join_flag`). A plan file of 2026-10-29 still says `incomplete`
+   next to its `no_join` entries, and it is read the same way. An
+   `incomplete` with no `no_join` entry, a `no_join` entry with another
+   status, a `left_out` entry and a `reason` still stop the export. A
+   `reason` says that there is no plan at all, and `left_out` is the
+   field of the plans before 2026-09-19.
 5a. A join measured 1:m repeats rows of the master. When the U dataset
    still repeats its join columns after its duplicate rules, and it is
    not at a finer level (`finer_level`: its key is unique, and the key
@@ -1226,12 +1243,28 @@ duplicates left, so the joins and the plan see them. The plan adds
 step 5a of the plan, `with_leave_out`). The agent's tools never offer
 `leave_out_repeated`: it is in `CODE_RULES` and not in `RULES`.
 
-The duplicates table, `duplicate-resolution.md`, the comment of the block
-in `assembly.do` and the board say that the code set the rules. A dataset
-with rows left out stays yellow, and the board asks for a review. A
-dataset can hold two `leave_out_repeated` rules: one on the best key
-before the joins, and one on the join columns in the plan. `left_out_of`
-gives the sum of the keys and the rows of both, and the texts name both.
+The duplicates table, `duplicate-resolution.md` and the board say that
+the code set the rules. A dataset with rows left out stays yellow, and
+the board asks for a review. A dataset can hold two `leave_out_repeated`
+rules: one on the best key before the joins, and one on the join columns
+in the plan. `left_out_of` gives the sum of the keys and the rows of
+both, and the texts name both. The board reads the plan's rules, so the
+uniqueness row and the duplicates row also ask for a review when the
+plan leaves keys out after the agent's rules, for example after
+`add_sequence`, and the duplicates row names the dataset, the keys and
+the rows.
+
+In `assembly.do` and in the exported do-file, each rule the code set has
+a comment as a harmonizer writes it (`code_rule_comment`), for example
+"* p_labor.dta: drop the rows that are exact copies." and "* p_labor.dta
+has 10 values of hhid pid quarter with two or more different rows, 20
+rows in all. We cannot tell which row is right, so we leave them out of
+this merge." When the plan leaves keys out after the agent's rules, the
+comment says what the agent found: "In p_labor.dta the agent found:
+different people share the key. Its rules keep the 20 rows of 10 values
+of hhid pid quarter, and a merge on hhid pid quarter would repeat rows
+of the master." The nature of the entry stays the words of the
+duplicate step. (These counts are invented.)
 
 ### Stata
 
