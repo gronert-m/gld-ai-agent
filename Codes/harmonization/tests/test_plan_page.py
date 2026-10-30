@@ -578,6 +578,15 @@ class AssembledDatasetTests(_Survey):
         self.replan(survey, status="incomplete", no_join=[
             {"dataset": "LFS_Travel_2024.dta", "status": "no_join",
              "reason": "invented"}])
+        # CHANGED (2026-10-30, assembled.dta only): with assembled.dta in
+        # its place, the page shows the file and not NOT_ASSEMBLED. Before,
+        # the page showed NOT_ASSEMBLED beside the file. NOT_ASSEMBLED stays
+        # for a plan that is not assembled with no file. Owner, 2026-10-30: "The harmonization should only check assembled.dta".
+        shown = self.section(survey, 0)
+        self.assertNotIn(plan_page.NOT_ASSEMBLED, shown)
+        self.assertIn("The harmonization uses this assembled dataset:", shown)
+        (fx.work_folder(survey) / "harmonization-prep" / "assembly"
+         / "assembled.dta").unlink()
         self.assertEqual(["-- the assembled dataset " + "-" * 43,
                           plan_page.NOT_ASSEMBLED,
                           "left out  LFS_Travel_2024.dta, no join"],

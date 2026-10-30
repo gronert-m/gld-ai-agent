@@ -784,13 +784,24 @@ def assembly_facts(survey: Path | str) -> dict[str, Any]:
                              "columns": None, "level": "", "steps": [],
                              "left_out": [], "day": None}
     plan = progress.read_json(prep / progress.ASSEMBLY_PLAN_NAME)
-    if plan is None:
+    # CHANGED (2026-10-30, assembled.dta only): the file decides. When
+    # assembled.dta is in its place, the state is "assembled", also with no
+    # plan or a plan that is not assembled, so the yes saves the file and
+    # the run starts. The counts then come from the .dta header. Owner,
+    # 2026-10-30: "The harmonization should only check assembled.dta".
+    present = path.is_file()
+    if plan is None and not present:
         return facts
-    facts["left_out"] = _left_out(plan)
-    if plan.get("status") != "assembled":
-        facts["state"] = "not_assembled"
+    facts["left_out"] = _left_out(plan or {})
+    if plan is None or plan.get("status") != "assembled":
+        if not present:
+            facts["state"] = "not_assembled"
+            return facts
+        facts["state"] = "assembled"
+        facts["rows"], facts["columns"] = _dta_shape(path)
+        facts["level"] = _master_level(plan or {})
         return facts
-    if not path.is_file():
+    if not present:
         facts["state"] = "missing"
         return facts
     facts["state"] = "assembled"

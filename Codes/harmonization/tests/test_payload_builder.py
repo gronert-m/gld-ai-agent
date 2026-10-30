@@ -1264,7 +1264,15 @@ class PayloadBuilderTests(unittest.TestCase):
         plan = json.loads((self.prep / "assembly-plan.json").read_text())
         plan["status"] = "planned"
         (self.prep / "assembly-plan.json").write_text(json.dumps(plan))
-        with self.assertRaisesRegex(builder.PayloadBuildError, "not in assembled status"):
+        # CHANGED (2026-10-30, assembled.dta only): a plan that is not
+        # assembled no longer refuses ("not in assembled status"), so the
+        # build runs. A missing assembled.dta still refuses, and the current
+        # payload stays. Owner, 2026-10-30: "The harmonization should only check assembled.dta".
+        self.build()
+        before = current.read_bytes()
+        dataset = self.prep / "assembly" / "assembled.dta"
+        dataset.unlink()
+        with self.assertRaises(builder.PayloadBuildError):
             self.build()
         self.assertEqual(before, current.read_bytes())
 
@@ -1289,22 +1297,22 @@ class PayloadBuilderTests(unittest.TestCase):
                          "the master: p_educ.dta. Its variables are not in "
                          "the data.", builder.no_join_flag(self.survey))
         saved_run = dict(plan["stata"], status="not_run")
-        for change, refusal in (
-                ({"status": "incomplete"}, "not in assembled status"),
-                ({"stata": saved_run}, "no successful final saved run"),
-                ({"no_join": [{"dataset": "p_health.dta",
+        # CHANGED (2026-10-30, assembled.dta only): these five plans refused
+        # before, with "not in assembled status", "no successful final saved
+        # run", "different assembly plan" and "incomplete assembly". The
+        # payload reads assembled.dta now, so each one builds. Owner, 2026-10-30: "The harmonization should only check assembled.dta".
+        for change in (
+                {"status": "incomplete"},
+                {"stata": saved_run},
+                {"no_join": [{"dataset": "p_health.dta",
                                "status": "no_join"}]},
-                 "different assembly plan"),
-                ({"no_join": []}, "incomplete assembly"),
-                ({"no_join": [{"dataset": "persons.dta",
-                               "status": "no_join"}]},
-                 "incomplete assembly")):
+                {"no_join": []},
+                {"no_join": [{"dataset": "persons.dta",
+                               "status": "no_join"}]}):
             with self.subTest(change=change):
                 plan_path.write_text(json.dumps(dict(plan, **change)),
                                      encoding="utf-8")
-                with self.assertRaisesRegex(builder.PayloadBuildError,
-                                            refusal):
-                    self.build()
+                self.build()
         self.assertEqual("", builder.no_join_flag(self.survey))
 
     def test_refuses_plan_and_reviewed_label_survey_id_mismatch(self) -> None:

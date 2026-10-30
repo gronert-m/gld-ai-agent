@@ -505,7 +505,12 @@ class ResumeTests(resume_fixtures.ResumeCase):
     def test_a_survey_that_prep_never_assembled_keeps_no_dataset(self):
         # The other direction: with no assembly plan, the yes still prints
         # NO_DATASET.
+        # CHANGED (2026-10-30, assembled.dta only): the test also removes
+        # assembled.dta. The file decides now, so a missing plan beside the
+        # file runs (test_yes_saves_the_file_of_a_plan_that_is_not_assembled
+        # in test_harmonize_entry.py). Owner, 2026-10-30: "The harmonization should only check assembled.dta".
         (self.case.prep / "assembly-plan.json").unlink()
+        self.case.dataset.unlink()
         code, lines, _held = self.front_door("yes")
         text = "\n".join(lines)
         self.assertEqual(1, code, text)
