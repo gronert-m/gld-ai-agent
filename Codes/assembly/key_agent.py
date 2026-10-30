@@ -572,9 +572,12 @@ def key_status(record: dict | None) -> str:
 
 
 def resolution_of(record: dict | None) -> dict | None:
-    """The accepted duplicate rules of one key record, or None."""
+    """The duplicate rules Stata runs for one key record, or None: the
+    agent's accepted rules, or the rules the code set with no model call
+    (``by_code``)."""
     found = (record or {}).get("duplicate_resolution") or None
-    if found and found.get("status") == "resolved" and found.get("rules"):
+    if found and found.get("rules") and (found.get("status") == "resolved"
+                                         or found.get("by_code")):
         return found
     return None
 
@@ -582,8 +585,10 @@ def resolution_of(record: dict | None) -> dict | None:
 def effective_record(record: dict | None) -> dict:
     """The key record as the joins and the plan read it.
 
-    A dataset whose duplicate rules were accepted is read after the rules:
-    its key is the resolved key, unique, with no duplicate row. The record
+    A dataset with duplicate rules is read after the rules: its key is
+    the resolved key, with the duplicates the rules leave. The agent's
+    accepted rules leave none, so the key is unique. The code's drop of
+    the exact copies can leave some in the master or a slice. The record
     itself keeps the best key and its duplicates, so the uniqueness table
     and unique-id-findings still show them. Any other record is returned
     as it is.
@@ -593,8 +598,11 @@ def effective_record(record: dict | None) -> dict:
     if not found:
         return record
     key = [str(c) for c in found.get("resolved_key") or []]
-    record.update({"key": key, "primary_key": key, "unique": True,
-                   "duplicates": 0, "duplicate_groups": 0,
+    left = int(found.get("duplicates_after") or 0)
+    record.update({"key": key, "primary_key": key, "unique": not left,
+                   "duplicates": left,
+                   "duplicate_groups": (int(found.get(
+                       "duplicate_groups_after") or 0) if left else 0),
                    "rows": int(found.get("rows_after")
                                or record.get("rows") or 0),
                    "best_key": list(record.get("key") or []),

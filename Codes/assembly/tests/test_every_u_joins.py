@@ -487,7 +487,10 @@ class TestAHardDatasetCannotStarveTheOthers(unittest.TestCase):
         self.assertEqual([["h_agri.dta", "no_join"]],
                          [[g["dataset"], g["status"]]
                           for g in self.result["no_join"]])
-        self.assertEqual("incomplete", self.result["status"])
+        # CHANGED (2026-10-29, a dataset with no join is left out): the
+        # status was "incomplete". h_agri.dta is left out, and the plan
+        # of the seven others may run. This run has no Stata.
+        self.assertEqual("planned", self.result["status"])
 
 
 # ---------------------------------------------------------------------------
@@ -724,7 +727,13 @@ class TestAUWithNoJoinMakesThePlanIncomplete(unittest.TestCase):
     the code refuses as m:m every time. After its share it gets one more
     focused turn with the measured reason. It still has no join, so the
     plan is incomplete: Stata does not start, and every screen and file
-    names it. The prep chat then sets the join and completes the plan."""
+    names it. The prep chat then sets the join and completes the plan.
+
+    CHANGED (2026-10-29, a dataset with no join is left out). An
+    incomplete plan stopped Stata. health.dta is now left out with its
+    measured reason, every screen and file still names it, and Stata
+    saves the master alone. The prep chat runs that plan, then sets the
+    join, as before."""
 
     WRONG = None  # set below the class, as WRONG_JOIN
 
@@ -750,14 +759,16 @@ class TestAUWithNoJoinMakesThePlanIncomplete(unittest.TestCase):
         self.assertIn("90 row(s) with 30 distinct combination(s)", extra)
 
     def test_the_plan_is_incomplete_and_stata_does_not_start(self):
-        self.assertEqual("incomplete", self.result["status"])
+        """CHANGED (2026-10-29): Stata did not start and saved nothing.
+        It now saves the master alone, with health.dta left out."""
+        self.assertEqual("assembled", self.result["status"])
         self.assertEqual([["health.dta", "no_join"]],
                          [[g["dataset"], g["status"]]
                           for g in self.result["no_join"]])
-        self.assertEqual("not_run_incomplete",
-                         self.result["stata"]["status"])
-        self.assertEqual([], self.built["stata_runner"].codes)
-        self.assertEqual("", self.result["saved"])
+        self.assertEqual("saved", self.result["stata"]["status"])
+        self.assertTrue(self.built["stata_runner"].codes)
+        self.assertEqual([], self.result["steps"])
+        self.assertTrue(self.result["saved"])
 
     def test_every_screen_and_file_names_it_with_the_reason(self):
         """CHANGED (2026-09-19, the duplicate step). The uniqueness table
@@ -770,37 +781,46 @@ class TestAUWithNoJoinMakesThePlanIncomplete(unittest.TestCase):
                       "step", ui)
         self.assertIn("step: joins\ndataset name | join to the master\n"
                       "health.dta | NO JOIN", ui)
-        self.assertIn("health.dta has no join to the master: no join the "
-                      "measurement accepts: hhid from persons.dta was "
-                      "refused", ui)
+        # CHANGED (2026-10-29, a dataset with no join is left out). The
+        # texts said "no join" and "the plan is incomplete"; they say
+        # "left out" now, and Stata ran and saved the master alone.
+        self.assertIn("health.dta has no join to the master, so it is left "
+                      "out: no join the measurement accepts: hhid from "
+                      "persons.dta was refused", ui)
         row = next(r for r in self.result["rows"]
                    if r["input"] == "health.dta")
-        self.assertEqual("no join", row["operation"])
+        self.assertEqual("left out", row["operation"])
         shown = RecordingUI()
         assembly.render(self.result, shown)
-        self.assertIn("Stata did not run: the plan is incomplete, 1 "
-                      "relevant dataset(s) have no join.", shown.text())
-        self.assertIn("- | no join | health.dta", shown.text())
+        self.assertIn("Stata ran assembly.do and saved the assembled "
+                      "dataset", shown.text())
+        self.assertIn("- | left out | health.dta", shown.text())
         out = self.built["out"]
         plan_md = (out / assembly.MD_NAME).read_text()
-        self.assertIn("**The plan is incomplete: 1 relevant dataset(s) have "
-                      "no join.**", plan_md)
-        self.assertIn("| - | `health.dta` | **NO JOIN** |", plan_md)
+        self.assertIn("**1 dataset(s) left out with no join: health.dta.**",
+                      plan_md)
+        self.assertIn("| - | `health.dta` | **NO JOIN, left out** |",
+                      plan_md)
         self.assertIn("**NO JOIN**", (out / assembly.UNIQUE_ID_MD_NAME)
                       .read_text())
         text = Path(self.result["do_file"]).read_text()
-        self.assertIn("* NO JOIN. health.dta has no join to the master",
-                      text)
-        self.assertNotIn(stata_run.FINAL_SAVE, text)
-        self.assertNotIn("left out", plan_md + text)
+        self.assertIn("* health.dta is left out: it has no join to the "
+                      "master", text)
+        self.assertIn(stata_run.FINAL_SAVE, text)
+        self.assertNotIn("incomplete", plan_md + text)
 
     def test_the_board_row_says_incomplete(self):
         import run_harmonization_prep as prep  # noqa: PLC0415
 
         mark, finding = prep.assembly_row(self.result)
         self.assertEqual("review", mark)
+        # CHANGED (2026-10-29): the finding started with "incomplete: 1
+        # relevant dataset(s) have no join". Stata now saves the master
+        # alone, and the finding names the dataset left out.
         self.assertTrue(finding.startswith(
-            "incomplete: 1 relevant dataset(s) have no join"), finding)
+            "0 step(s), master persons.dta; Stata saved"), finding)
+        self.assertIn("1 dataset(s) left out with no join: health.dta",
+                      finding)
 
     def test_the_prep_chat_sets_the_join_and_completes_the_plan(self):
         import prep_tools  # noqa: PLC0415
@@ -823,9 +843,12 @@ class TestAUWithNoJoinMakesThePlanIncomplete(unittest.TestCase):
             blob = json.loads((built["out"] / assembly.JSON_NAME)
                               .read_text())
             text = (built["out"] / assembly.DO_NAME).read_text()
-        self.assertIn("the plan is incomplete", refused)
-        self.assertIn("Nothing ran" if "Nothing ran" in refused
-                      else "nothing ran", refused)
+        # CHANGED (2026-10-29): run_assembly_do refused an incomplete
+        # plan. It now runs the plan with health.dta left out, or says
+        # that Stata is not on this machine.
+        self.assertNotIn("incomplete", refused)
+        self.assertTrue("Stata ran assembly.do" in refused
+                        or "Stata was not found" in refused, refused)
         self.assertIn("changed:", answer)
         self.assertIn("hhid pid = hhid line", answer)
         self.assertEqual(1, len(keyboard.prompts))

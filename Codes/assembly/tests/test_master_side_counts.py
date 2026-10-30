@@ -315,10 +315,13 @@ class TestTheSameHouseholdsInBothQuarters(unittest.TestCase):
         self.assertEqual(COUNTED, reason)
         misfits = self.built["session"].placement()[1]
         self.assertEqual(reason, misfits["jobs.dta"]["reason"])
-        self.assertEqual("incomplete", self.result["status"])
-        self.assertEqual("not_run_incomplete",
-                         self.result["stata"]["status"])
-        self.assertEqual([], self.built["stata_runner"].codes)
+        # CHANGED (2026-10-29, a dataset with no join is left out). The
+        # status was "incomplete", and Stata did not start. jobs.dta is
+        # now left out with the same reason, and Stata runs the check run
+        # of the others. This run types no keep rule, so nothing is saved.
+        self.assertEqual("keep_not_chosen", self.result["status"])
+        self.assertEqual("keep_not_chosen", self.result["stata"]["status"])
+        self.assertTrue(self.built["stata_runner"].codes)
 
     def test_the_refused_dataset_gets_the_extra_turn_with_its_join(self):
         self.assertEqual(["jobs.dta"], self.result["agent"]["extra_turns"])
@@ -367,8 +370,12 @@ class TestASecondRosterAfterA1ToMStep(unittest.TestCase):
         self.assertNotIn("the running master repeats", reason)
         self.assertEqual(reason, self.built["session"].placement()[1]
                          ["train.dta"]["reason"])
-        self.assertEqual("incomplete", self.result["status"])
-        self.assertEqual([], self.built["stata_runner"].codes)
+        # CHANGED (2026-10-29, a dataset with no join is left out). The
+        # status was "incomplete", and Stata did not start. train.dta is
+        # now left out, and Stata runs the check run of the others. This
+        # run types no keep rule, so nothing is saved.
+        self.assertEqual("keep_not_chosen", self.result["status"])
+        self.assertTrue(self.built["stata_runner"].codes)
 
     def test_it_gets_the_extra_turn_with_its_accepted_join(self):
         self.assertEqual(["train.dta"], self.result["agent"]["extra_turns"])

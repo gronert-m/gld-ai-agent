@@ -20,6 +20,78 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The assembly keeps one row per master key, and a dataset with no join no longer stops it (hash: pending)
+
+What changed:
+
+- **Exact copies go for free.** When the best key of a dataset still has
+  duplicate rows after the duplicate step (a person said no, the step did
+  not run, or its rules were refused), the code drops the rows that repeat
+  another row in every column. It makes no model call. An exact copy holds
+  no information, so nothing is lost, and a GLD do-file does the same with
+  `duplicates drop`. The duplicates table, `assembly.do` and the board say
+  "The code dropped N exact copies with no model call". See **Code rules**
+  and **Exact copy** in the glossary.
+- **Rows that share a key and differ are left out of the merge.** A U
+  dataset that still holds two or more different rows for one value of
+  its join key, and that is not at a **finer level**, keeps none of those
+  rows in its merge. Each row of the master stays once, and its columns
+  from that dataset stay empty for those keys. This covers a module whose
+  copies differ, a module that `add_sequence` numbered, and a household
+  file with conflicting rows. Stata does it in section 1.3 with
+  `duplicates tag` and `drop if`, and the log counts the rows. The step
+  note, `assembly-plan.md`, the screen and the board name the dataset,
+  the keys and the rows left out, and how to keep them: the duplicate
+  step, or `set_duplicate_rules` in the prep chat. A job file with its own
+  unique key (hhid pid quarter jobno) still merges 1:m. The code reads
+  that key after it drops the exact copies and after the accepted
+  duplicate rules, and it does not count `dup_seq`. So one exact copy, or
+  one job row that the rules resolved or numbered with `add_sequence`,
+  does not cost the other jobs. When two rules leave rows out of one
+  dataset, the board and the reports give the sum of both. When the plan
+  leaves the repeated keys out after the key agent measured the join, the
+  code counts the join again on the data after the rule. The step note in
+  `assembly.do` and the joins table of `assembly-plan.md` give those
+  counts, and they say that the join was measured 1:m before the rule.
+  See **Repeated keys left out** and **Finer level** in the glossary.
+- **A dataset with no join no longer stops Stata.** Stata runs the plan
+  with the datasets that join, and saves `assembled.dta`. Each dataset
+  with no join is **left out with no join**, with its measured reason, on
+  the screen, in `assembly-plan.md`, in a comment at the top of
+  `assembly.do` and on the board: "N dataset(s) left out with no join:
+  names". When no U dataset joins, Stata saves the master alone, after
+  its appends and rules. The prep agent's `run_assembly_do` runs such a
+  plan too.
+- **The joins section shows the merge type that runs.** When an earlier
+  1:m step makes a later 1:1 join run as m:1, or when repeated keys are
+  left out, the line gives both types, for example "m:1, measured 1:1,
+  because step 2 repeats rows of the master".
+- **A rows check after the final run.** When `assembled.dta` has more rows
+  than the master after its appends, the board asks for a review, and the
+  screen and `assembly-plan.md` say "assembled.dta has X rows, Y more than
+  the master after the appends. Step N (file) repeats rows of the master."
+  It is a flag only. See **Rows check** in the glossary.
+- **The uniqueness row of the board says ok when the rules resolve every
+  duplicate.** The text keeps the raw count, for example "10 duplicate
+  case(s), all resolved by the duplicate rules".
+
+Why it changed: an inspection on invented surveys found that a module with
+duplicate rows repeated rows of the master with no warning (372 rows for
+360 person-quarters), that `add_sequence` on a module did the same while
+the board said ok, and that one dataset with no join stopped the whole
+assembly. The owner asked for a fix to each case. The owner's rules: a
+check flags and never blocks, and the assembled dataset keeps the
+master's unit unless a dataset is truly at a finer level.
+
+What you will see differently: on those surveys, `assembled.dta` now holds
+one row per master key. The board asks for a review where rows are left
+out, where a dataset has no join, and where the saved dataset has more
+rows than the master. Surveys with no duplicate and with every join, and
+duplicates that the duplicate step resolves with `drop_exact` or
+`keep_most_complete`, give the same `assembled.dta` as before. The
+harmonization export still refuses a plan with a dataset left out with no
+join.
+
 ## The evaluation counts the tokens of each request (hash: pending)
 
 What changed:

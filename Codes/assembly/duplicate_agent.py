@@ -40,6 +40,13 @@ The rules, applied in the order the agent gives:
      unique and runs 1, 2, 3 inside each group, in the file's row order.
      It joins the key.
 
+When the step leaves duplicates, the code sets rules of its own with no
+model call (``code_rules``): drop_exact for the exact copies, and in a U
+dataset LEAVE_OUT, which leaves every row of a key value that two or more
+different rows share out of the merge. The agent's tools never offer
+LEAVE_OUT. The plan adds LEAVE_OUT on the join columns of a join measured
+1:m (``with_leave_out``).
+
 COUNTS ONLY. No tool returns a data value. describe_dataset reads the file
 header, value_shapes shows a letter as A and a digit as 9, and every other
 answer is a count, a column name, a label text or the agent's own words.
@@ -81,7 +88,8 @@ DUP_SEQ_LABEL = "Row number inside a shared key, from the duplicate step"
 ROW_HELPER = "_dup_row"
 COUNT_HELPER = "_dup_nm"
 DATE_HELPER = "_dup_hasdate"
-HELPERS = (ROW_HELPER, COUNT_HELPER, DATE_HELPER)
+REPEAT_HELPER = "_dup_rep"
+HELPERS = (ROW_HELPER, COUNT_HELPER, DATE_HELPER, REPEAT_HELPER)
 # The file row, in memory only. It never reaches a dataset or an answer.
 _ROW = "__dup_file_row__"
 
@@ -90,6 +98,12 @@ ADD_TO_KEY = "add_to_key"
 KEEP_MOST_COMPLETE = "keep_most_complete"
 ADD_SEQUENCE = "add_sequence"
 RULES = (DROP_EXACT, ADD_TO_KEY, KEEP_MOST_COMPLETE, ADD_SEQUENCE)
+# The rule only the code sets, never the agent: every row of a key value
+# that two or more different rows share is left out of the merge, so each
+# row of the master stays once. The agent's tools do not offer it.
+LEAVE_OUT = "leave_out_repeated"
+CODE_RULES = (LEAVE_OUT,)
+ALL_RULES = RULES + CODE_RULES
 RULE_WORDS = {
     DROP_EXACT: "drop the rows that are exact copies of another row",
     ADD_TO_KEY: "add the date, visit, round or period column(s) to the key",
@@ -637,6 +651,24 @@ def apply_rules(frame, key: list[str], rules: list[dict]) -> dict[str, Any]:
             work[DUP_SEQ] = (work.groupby(ids, sort=False).cumcount()
                              + 1).astype("int64")
             key_now.append(DUP_SEQ)
+        elif name == LEAVE_OUT:
+            # Every row of a value of the columns that two or more rows
+            # share goes, as Stata's "duplicates tag" and "drop if" do it.
+            # A missing value is a value, as in Stata.
+            columns = [str(c) for c in rule.get("columns") or key_now]
+            ids, sizes = _group_ids(work, columns)
+            repeated = sizes > 1
+            keys_out = int(ids[repeated].nunique())
+            work = work[~repeated]
+            found = measure(work, key_now)
+            steps.append({"number": number, "rule": name,
+                          "rows_before": rows_before,
+                          "rows_dropped": rows_before - int(len(work)),
+                          "rows_after": int(len(work)),
+                          "duplicates_left": found["duplicates"],
+                          "keys_dropped": keys_out,
+                          "key": list(key_now)})
+            continue
         else:
             return {"frame": None, "key": key_now, "steps": steps,
                     "before": before, "after": None,
@@ -1799,24 +1831,244 @@ def skipped_result(records: list[dict], status: str, why: str,
 
 
 # ---------------------------------------------------------------------------
+# the rules the code sets with no model call
+# ---------------------------------------------------------------------------
+
+
+def copies_sentence(copies: int) -> str:
+    """The drop of the exact copies, in one sentence."""
+    copy = "exact copy" if copies == 1 else "exact copies"
+    return (f"The code dropped {copies} {copy} with no model call: each "
+            "repeats another row in every column, so nothing is lost.")
+
+
+def repeated_keys_sentence(dataset: str, left: dict) -> str:
+    """The keys the code leaves out of the merge, and how to keep them.
+
+    One text, for the duplicates table, the step note, assembly-plan.md
+    and the board.
+    """
+    values = " and ".join(
+        f"{part.get('keys', 0)} value(s) of "
+        + " ".join(part.get("columns") or [])
+        for part in left.get("parts") or [left])
+    return (f"{dataset} holds {values} with two or more different rows, "
+            f"{left.get('rows', 0)} row(s) in all. The code leaves those "
+            "rows out of the merge, so they do not repeat rows of the "
+            f"master, and the columns from {dataset} stay empty for those "
+            "keys. To keep them, resolve the duplicates with the duplicate "
+            "step, or with set_duplicate_rules in the prep chat.")
+
+
+def left_out_of(entry: dict | None) -> dict | None:
+    """``{"columns", "keys", "rows"}`` of the rows a rule set leaves out of
+    the merge, or None when it leaves none out.
+
+    The keys and the rows are the sums over every LEAVE_OUT rule of the
+    set. A set can hold two: one on the best key before the joins, and
+    one on the join columns in the plan. ``columns`` are those of the
+    first rule that leaves rows out. When two rules on other columns
+    leave rows out, ``parts`` holds one ``{"columns", "keys", "rows"}``
+    for each, so a sentence can name both.
+    """
+    parts = []
+    for step, rule in zip((entry or {}).get("steps") or [],
+                          (entry or {}).get("rules") or []):
+        if rule.get("rule") == LEAVE_OUT and step.get("rows_dropped"):
+            parts.append({"columns": [str(c) for c
+                                      in rule.get("columns") or []],
+                          "keys": int(step.get("keys_dropped") or 0),
+                          "rows": int(step.get("rows_dropped") or 0)})
+    if not parts:
+        return None
+    left = {"columns": list(parts[0]["columns"]),
+            "keys": sum(part["keys"] for part in parts),
+            "rows": sum(part["rows"] for part in parts)}
+    if len(parts) > 1:
+        left["parts"] = parts
+    return left
+
+
+def _code_record(record: dict, frame, rules: list[dict], found: dict,
+                 text: set[str], copies: int) -> None:
+    """Write the code's rules into one record of the step, in place."""
+    status = record.get("step_status") or record.get("status")
+    left = int(found["after"]["duplicates"])
+    record["step_status"] = status
+    record.update({
+        "status": RESOLVED if not left else status,
+        "by_code": True,
+        "rules": [dict(rule) for rule in rules],
+        "resolved_key": list(found["key"]),
+        "steps": [dict(step) for step in found["steps"]],
+        "rows_after": int(found["after"]["rows"]),
+        "duplicates_after": left,
+        "duplicate_groups_after": int(found["after"]["groups"]),
+        "copies_dropped": copies,
+        "columns": [{"name": str(column), "text": str(column) in text}
+                    for column in data_columns(frame)],
+    })
+    nature = []
+    if copies:
+        nature.append("exact copies")
+    left_out = left_out_of(record)
+    if left_out:
+        nature.append("rows that share the key and differ")
+    record["nature"] = " and ".join(nature)
+    said = [copies_sentence(copies)] if copies else []
+    if left_out:
+        said.append(repeated_keys_sentence(str(record.get("dataset")),
+                                          left_out))
+    if left:
+        said.append(f"{left} duplicate row(s) remain on "
+                    f"{' '.join(found['key'])}.")
+    record["reason"] = " ".join(said)
+
+
+def leaves_rows(frame, columns: list[str]) -> bool:
+    """Whether the LEAVE_OUT rule on ``columns`` has rows to leave out and
+    rows to keep.
+
+    When no value repeats there is nothing to leave out. When every row
+    shares its value with another row, the rule would leave the whole
+    dataset out, and the columns are no key of it: the dataset keeps its
+    rows, and the join measures it as it is.
+    """
+    _, sizes = _group_ids(frame, [str(c) for c in columns])
+    repeated = int((sizes > 1).sum())
+    return 0 < repeated < len(frame)
+
+
+def code_rules(found: dict, reader, leave_out=()) -> dict:
+    """The rules the code sets with no model call, after the step.
+
+    The step can end with duplicates on a best key: a person declined it,
+    it did not run, or the agent's rules for a dataset were not accepted.
+    For each such dataset the code drops the rows that repeat another row
+    in every column (``drop_exact``). An exact copy holds no information,
+    so nothing is lost, and a GLD do-file does the same with "duplicates
+    drop". ``leave_out`` names the datasets whose duplicates that remain
+    the code leaves out of the merge (``LEAVE_OUT``): every row of a key
+    value that two or more different rows share. The caller names U
+    datasets only, and only when the running master holds its key once.
+
+    A dataset with no duplicate left is RESOLVED, with ``by_code``. A
+    dataset that still has duplicates keeps the status of the step, and
+    its record carries the rules and the duplicates left. A call again
+    with more datasets in ``leave_out`` sets their rules again from the
+    start. The counts are measured in memory; Stata runs the same rules
+    in section 1.3. Returns ``found``, changed in place.
+    """
+    names = {str(name) for name in leave_out or ()}
+    for record in (found or {}).get("datasets") or []:
+        if record.get("status") == RESOLVED:
+            continue
+        name = str(record.get("dataset"))
+        key = [str(c) for c in record.get("key") or []]
+        if not key or not int(record.get("duplicates") or 0):
+            continue
+        try:
+            frame = reader.frame(name)
+        except Exception:  # noqa: BLE001 - a file the do-file reports
+            continue
+        copied = exact_copies(frame)
+        copies = int(copied.sum())
+        rules = [{"rule": DROP_EXACT}] if copies else []
+        if name in names and leaves_rows(frame[~copied], key):
+            rules.append({"rule": LEAVE_OUT, "columns": list(key)})
+        if not rules:
+            continue
+        applied = apply_rules(frame, key, rules)
+        if applied["refused"] or applied["after"] is None:
+            continue
+        _code_record(record, frame, rules, applied,
+                     set(text_columns(reader, name, frame)), copies)
+    return found
+
+
+# ---------------------------------------------------------------------------
 # the plan, the do-file and the guard
 # ---------------------------------------------------------------------------
 
 
+def accepted(record: dict | None) -> bool:
+    """Whether one record of the step carries rules that Stata runs: the
+    agent's accepted rules, or the code's own."""
+    record = record or {}
+    return bool(record.get("rules")) and (
+        record.get("status") == RESOLVED or bool(record.get("by_code")))
+
+
 def resolutions(result: dict | None) -> dict[str, dict]:
-    """{dataset: the record} of every resolved dataset of the step."""
+    """{dataset: the record} of every dataset of the step whose rules Stata
+    runs: the agent's accepted rules and the rules the code set."""
     return {str(record["dataset"]): record
             for record in (result or {}).get("datasets") or []
-            if record.get("status") == RESOLVED and record.get("rules")}
+            if accepted(record)}
 
 
 def plan_entry(record: dict) -> dict[str, Any]:
-    """What the plan and the do-file keep of one resolved dataset."""
-    return {name: (json.loads(json.dumps(record.get(name), default=str)))
-            for name in ("dataset", "key", "resolved_key", "rules", "nature",
-                         "reason", "columns", "steps", "rows", "duplicates",
-                         "duplicate_groups", "rows_after",
-                         "duplicates_after")}
+    """What the plan and the do-file keep of one resolved dataset.
+
+    ``by_code`` and ``copies_dropped`` are kept only when the code set
+    the rules, so the entry of the agent's rules stays as it was.
+    """
+    entry = {name: (json.loads(json.dumps(record.get(name), default=str)))
+             for name in ("dataset", "key", "resolved_key", "rules",
+                          "nature", "reason", "columns", "steps", "rows",
+                          "duplicates", "duplicate_groups", "rows_after",
+                          "duplicates_after")}
+    for name in ("by_code", "copies_dropped"):
+        if record.get(name):
+            entry[name] = record[name]
+    return entry
+
+
+def with_leave_out(entry: dict | None, dataset: str, frame,
+                   columns: list[str], text: set[str] | None = None
+                   ) -> dict[str, Any]:
+    """One dataset's entry with the code's LEAVE_OUT rule on ``columns``
+    added at the end.
+
+    ``frame`` is the dataset after the rules it already has. ``entry`` is
+    its plan entry, or None when it has no rule yet: the new entry then
+    keys on ``columns``. The plan calls this for a U dataset whose join
+    columns still repeat after its rules.
+    """
+    columns = [str(c) for c in columns]
+    new = not entry
+    if entry:
+        entry = json.loads(json.dumps(entry, default=str))
+    else:
+        found = measure(frame, columns)
+        text = set(text or ())
+        entry = {"dataset": dataset, "key": list(columns),
+                 "resolved_key": list(columns), "rules": [], "nature": "",
+                 "reason": "", "steps": [], "rows": int(found["rows"]),
+                 "duplicates": int(found["duplicates"]),
+                 "duplicate_groups": int(found["groups"]),
+                 "rows_after": int(found["rows"]), "duplicates_after": 0,
+                 "columns": [{"name": str(c), "text": str(c) in text}
+                             for c in data_columns(frame)]}
+    rule = {"rule": LEAVE_OUT, "columns": columns}
+    key = [str(c) for c in entry.get("resolved_key") or columns]
+    applied = apply_rules(frame, key, [rule])
+    step = dict(applied["steps"][0], number=len(entry["rules"]) + 1)
+    entry["rules"] = list(entry["rules"]) + [rule]
+    entry["steps"] = list(entry.get("steps") or []) + [step]
+    entry["rows_after"] = int(applied["after"]["rows"])
+    entry["duplicates_after"] = int(applied["after"]["duplicates"])
+    if new:
+        # The agent set no rule for it: the code set every rule it has.
+        entry["by_code"] = True
+    left = left_out_of(entry) or {}
+    entry["nature"] = " and ".join(
+        part for part in (entry.get("nature"),
+                          "rows that share the join key and differ") if part)
+    entry["reason"] = " ".join(
+        part for part in (str(entry.get("reason") or "").strip(),
+                          repeated_keys_sentence(dataset, left)) if part)
+    return entry
 
 
 def ordered_entries(entries: dict[str, dict], master: str,
@@ -1897,6 +2149,10 @@ def rule_sentence(rule: dict) -> str:
     if name == ADD_SEQUENCE:
         return (f"add_sequence: {DUP_SEQ} numbers the rows of each group "
                 "1, 2, 3 in file order, and joins the key")
+    if name == LEAVE_OUT:
+        return (f"{LEAVE_OUT}: the code leaves every row of a value of "
+                + " ".join(rule.get("columns") or [])
+                + " that two or more rows share out of the merge")
     spec = rule.get("missing") or {}
     parts = []
     if spec.get("tokens"):
@@ -1924,6 +2180,8 @@ def rule_short(rule: dict) -> str:
         return f"add_to_key {' '.join(rule.get('columns') or [])}"
     if name == ADD_SEQUENCE:
         return f"add_sequence {DUP_SEQ}"
+    if name == LEAVE_OUT:
+        return f"{LEAVE_OUT} {' '.join(rule.get('columns') or [])}"
     if name == KEEP_MOST_COMPLETE and rule.get("date_column"):
         return f"keep_most_complete, tie: later {rule['date_column']}"
     return name
@@ -1944,19 +2202,38 @@ def do_lines(entry: dict, *, diagnostics: bool = True) -> list[str]:
     name = str(entry["dataset"])
     key = [str(c) for c in entry.get("key") or []]
     held = [dict(c) for c in entry.get("columns") or []]
-    if diagnostics:
+    if diagnostics and entry.get("by_code"):
+        lines = _comment(
+            f"Duplicate rules of {name}, set by the code with no model call. "
+            f"Its key {' '.join(key)} leaves {entry.get('duplicates', 0)} "
+            "duplicate row(s), and the duplicate step left them. The key "
+            f"after the rules is {' '.join(entry.get('resolved_key') or [])}.")
+    elif diagnostics:
         lines = _comment(
             f"Duplicate rules of {name}, from the duplicate step. Its best key "
             f"{' '.join(key)} leaves {entry.get('duplicates', 0)} duplicate "
             f"row(s). The agent found: {entry.get('nature') or 'not named'}. "
             f"The resolved key is {' '.join(entry.get('resolved_key') or [])}.")
-        lines += [f'display "GLD_DUP {number} BEGIN"',
-                  f'display "GLD_DUP {number} ROWS " {_count("_N")}']
     else:
         lines = _comment(f"Apply the approved duplicate rules of {name}.")
+    if diagnostics:
+        lines += [f'display "GLD_DUP {number} BEGIN"',
+                  f'display "GLD_DUP {number} ROWS " {_count("_N")}']
     row_made = False
     for index, rule in enumerate(entry.get("rules") or [], 1):
-        lines += _comment(f"Rule {index}, {rule_sentence(rule)}.")
+        if rule.get("rule") == LEAVE_OUT:
+            # The counts make the comment read as a person wrote it.
+            counts = entry.get("steps") or []
+            counted = dict(counts[index - 1]) if index <= len(counts) else {}
+            lines += _comment(
+                f"Rule {index}, {LEAVE_OUT}: {counted.get('keys_dropped', 0)}"
+                f" value(s) of {' '.join(rule.get('columns') or key)} in "
+                f"{name} hold two or more different rows, "
+                f"{counted.get('rows_dropped', 0)} row(s) in all. We cannot "
+                "tell which row is right, so we leave them out of this "
+                "merge.")
+        else:
+            lines += _comment(f"Rule {index}, {rule_sentence(rule)}.")
         if diagnostics:
             lines.append("local gld_rows = _N")
         kind = rule.get("rule")
@@ -1994,6 +2271,11 @@ def do_lines(entry: dict, *, diagnostics: bool = True) -> list[str]:
                          f"long {DUP_SEQ} = _n")
             key.append(DUP_SEQ)
             held.append({"name": DUP_SEQ, "text": False})
+        elif kind == LEAVE_OUT:
+            columns = " ".join(rule.get("columns") or key)
+            lines.append(f"duplicates tag {columns}, generate({REPEAT_HELPER})")
+            lines.append(f"drop if {REPEAT_HELPER} > 0")
+            lines.append(f"drop {REPEAT_HELPER}")
         if diagnostics:
             lines.append(f'display "GLD_DUP {number} RULE {index} DROPPED " '
                          + _count("`gld_rows' - _N"))
@@ -2043,6 +2325,9 @@ BLOCK_LINES = [re.compile(pattern) for pattern in (
     rf"{ROW_HELPER}\): keep if _n == _N",
     rf"drop {COUNT_HELPER}(?: {DATE_HELPER})?",
     rf"bysort {_NAMES} \({ROW_HELPER}\): generate long {_SEQ} = _n",
+    rf"duplicates tag {_NAMES}, generate\({REPEAT_HELPER}\)",
+    rf"drop if {REPEAT_HELPER} > 0",
+    rf"drop {REPEAT_HELPER}",
     r'display "GLD_DUP \d+ RULE \d+ DROPPED " string\(`gld_rows\' - _N, '
     r'"%20\.0f"\)',
     rf"sort {ROW_HELPER}",
@@ -2197,7 +2482,8 @@ def stata_differences(plan: dict, outcome: dict | None) -> list[str]:
         if differ:
             said.append(f"The duplicate rules of {entry['dataset']}: "
                         + "; ".join(differ) + ".")
-        if counts.get("left"):
+        expected = int(entry.get("duplicates_after") or 0)
+        if counts.get("left") and int(counts["left"]) != expected:
             said.append(f"The resolved key of {entry['dataset']}, "
                         + " ".join(entry.get("resolved_key") or [])
                         + f", still repeats in {counts['left']} row(s) in "
@@ -2227,7 +2513,13 @@ def panel_lines(plan: dict, indent: str = "  ") -> list[str]:
                          f"{rule_sentence(rule)}{drops}.")
         lines.append(f"{indent}    The resolved key is "
                      f"{' '.join(entry.get('resolved_key') or [])}, with "
-                     f"{entry.get('rows_after')} row(s) and 0 duplicates.")
+                     f"{entry.get('rows_after')} row(s) and "
+                     f"{int(entry.get('duplicates_after') or 0)} "
+                     "duplicates.")
+        left = left_out_of(entry)
+        if left:
+            lines.append(f"{indent}    "
+                         + repeated_keys_sentence(str(entry["dataset"]), left))
     return lines
 
 
@@ -2256,20 +2548,31 @@ def reason_note(record: dict) -> str:
     """The footnote of one dataset: the agent's reason, or why there are no
     rules."""
     name = record.get("dataset")
+    stop = str((record.get("share") or {}).get("stop") or "").rstrip(".")
+    if record.get("status") == RESOLVED and record.get("by_code"):
+        if record.get("step_status") in (DECLINED, NOT_RUN):
+            said = f"{name}: {stop or 'the duplicate step was not run'}"
+        else:
+            said = (f"{name}: the duplicate step accepted no rule set"
+                    + (f" ({stop})" if stop else ""))
+        return (said + f". {str(record.get('reason') or '').rstrip('.')}."
+                f" The key after the rules is "
+                f"{' '.join(record.get('resolved_key') or [])}.")
     if record.get("status") == RESOLVED:
         return (f"{name}: {str(record.get('reason') or NO_REASON).rstrip('.')}."
                 f" The resolved key is "
                 f"{' '.join(record.get('resolved_key') or [])}.")
-    stop = str((record.get("share") or {}).get("stop") or "").rstrip(".")
     refused = record.get("attempts") or []
     said = f"{name} keeps its duplicates: no rule set was accepted"
-    if record.get("status") == DECLINED:
+    if record.get("status") in (DECLINED, NOT_RUN):
         said = f"{name} keeps its duplicates: the duplicate step was not run"
     if stop:
         said += f" ({stop})"
     if refused:
         said += (". The last refused rule set: "
                  + str(refused[-1].get("refusal") or "").rstrip("."))
+    if record.get("by_code") and record.get("reason"):
+        said += ". " + str(record["reason"]).rstrip(".")
     return said + "."
 
 
@@ -2278,15 +2581,20 @@ def table_rows(result: dict) -> tuple[list[list[Any]], list[str]]:
     rows, notes = [], []
     for record in (result or {}).get("datasets") or []:
         done = record.get("status") == RESOLVED
-        style = "green" if done else "yellow"
+        out = left_out_of(record)
+        # Rows left out of the merge are a review item, so the row stays
+        # yellow.
+        style = "green" if done and not out else "yellow"
         notes.append(reason_note(record))
-        left = (record.get("duplicates_after") if done
-                else record.get("duplicates"))
+        left = (record.get("duplicates_after")
+                if done or record.get("by_code") else record.get("duplicates"))
+        cell = (f"0, {out['keys']} key(s) left out" if done and out else
+                str(left) if done else f"{left} FLAGGED")
         rows.append([(str(record.get("dataset")), style),
                      (str(record.get("duplicates") or 0), style),
                      (record.get("nature") or "-", style),
                      (rules_cell(record), style),
-                     (str(left) if done else f"{left} FLAGGED", style),
+                     (cell, style),
                      (f"[{len(notes)}]", style)])
     return rows, notes
 
@@ -2324,7 +2632,11 @@ def markdown(result: dict) -> str:
              "set per dataset. The code applies the rules in memory and "
              "accepts them only when no duplicate of the resolved key "
              "remains. Stata runs the rules in `assembly.do`, section 1.3, "
-             "before each dataset is used.", "",
+             "before each dataset is used. When the step leaves duplicates, "
+             "the code sets rules of its own with no model call: it drops "
+             "the exact copies, and in a dataset that joins the master it "
+             "leaves the rows that share a key and differ out of the "
+             "merge.", "",
              f"- Survey: `{cell(result.get('survey'))}`",
              f"- Status: `{cell(result.get('status'))}`",
              f"- Stop: {cell(result.get('stop_reason'))}", "",
@@ -2333,7 +2645,11 @@ def markdown(result: dict) -> str:
     records = result.get("datasets") or []
     for record in records:
         done = record.get("status") == RESOLVED
-        left = (record.get("duplicates_after") if done
+        out = left_out_of(record)
+        left = (f"0, {out['keys']} key(s) left out **FLAGGED**"
+                if done and out else record.get("duplicates_after") if done
+                else f"{record.get('duplicates_after')} **FLAGGED**"
+                if record.get("by_code")
                 else f"{record.get('duplicates')} **FLAGGED**")
         lines.append(f"| `{cell(record.get('dataset'))}` "
                      f"| {cell(record.get('duplicates'))} "
@@ -2349,9 +2665,12 @@ def markdown(result: dict) -> str:
                   f"{record.get('duplicate_groups')} group(s) of "
                   f"{record.get('rows')} row(s).",
                   f"- Status: `{cell(record.get('status'))}`."]
-        if record.get("status") == RESOLVED:
+        if record.get("status") == RESOLVED or record.get("by_code"):
             lines += [f"- Nature: {cell(record.get('nature'))}.",
-                      f"- The agent's reason: {cell(record.get('reason'))}",
+                      (f"- Set by the code with no model call: "
+                       f"{cell(record.get('reason'))}"
+                       if record.get("by_code") else
+                       f"- The agent's reason: {cell(record.get('reason'))}"),
                       f"- Resolved key: "
                       f"`{cell(' '.join(record.get('resolved_key') or []))}`, "
                       f"{record.get('rows_after')} row(s), "

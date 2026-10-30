@@ -929,11 +929,15 @@ class TestAStatusSaysWhatWasMeasured(unittest.TestCase):
 
     def test_the_do_file_carries_the_same_status(self):
         """CHANGED (2026-09-19). The line said "is left out of the plan";
-        it says "has no join", with the same key status."""
+        it says "has no join", with the same key status.
+
+        CHANGED (2026-10-29, a dataset with no join is left out). The
+        line started "* NO JOIN. extras.dta has no join". It is at the
+        top of the do-file now, with the same status."""
         text = Path(self.result["do_file"]).read_text()
-        self.assertIn("* NO JOIN. extras.dta has no join to the master, "
-                      "status no_join: its key step stopped with status "
-                      "no_allowed_candidate", text)
+        self.assertIn("* extras.dta is left out: it has no join to the "
+                      "master, status no_join: its key step stopped with "
+                      "status no_allowed_candidate", text)
 
     def test_an_agent_that_measured_nothing_says_so(self):
         """CHANGED. A model that says nothing now submits no universe
@@ -1528,7 +1532,6 @@ class TestTheStructuralClassifications(unittest.TestCase):
             built = assemble(Path(tmp), build, lf.ind_stata_dir,
                              lf.IND_ANSWER)
         result = built["result"]
-        self.assertEqual([], result["steps"])
         # CHANGED (2026-09-19, every U dataset needs a join). The lookup
         # was left out with its key status. The join the key agent
         # submits repeats the code on both sides, so submit_join refuses
@@ -1536,11 +1539,21 @@ class TestTheStructuralClassifications(unittest.TestCase):
         record = next(k for k in result["keys"]
                       if k["dataset"] == lf.IND_LOOKUP)
         self.assertEqual("candidates_measured_not_unique", record["status"])
-        gone = result["no_join"][0]
-        self.assertEqual(lf.IND_LOOKUP, gone["dataset"])
-        self.assertEqual("no_join", gone["status"])
-        self.assertIn("unsafe_many_to_many",
-                      {a["status"] for a in gone["attempts"]})
+        # CHANGED (2026-10-29, the code drops exact copies). The test
+        # asserted no step and the lookup in no_join with an m:m attempt.
+        # Every repeated row of this lookup is an exact copy of another
+        # row. The code now drops the copies with no model call, so the
+        # code is unique after the rule and the lookup joins m:1. The key
+        # record above still says that the code repeats in the file.
+        self.assertEqual([], result["no_join"])
+        self.assertEqual([(lf.IND_LOOKUP, "m:1")],
+                         [(step["input"], step["expected"])
+                          for step in result["steps"]])
+        entry = next(e for e in result["duplicate_rules"]
+                     if e["dataset"] == lf.IND_LOOKUP)
+        self.assertEqual(([{"rule": "drop_exact"}], True, 0),
+                         (entry["rules"], entry["by_code"],
+                          entry["duplicates_after"]))
 
 
 # ---------------------------------------------------------------------------

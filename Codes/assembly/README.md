@@ -222,14 +222,18 @@ join columns carry flags gets a note that names each flag with the
 model's reason from `submit_join`.
 
 A note appears for unmatched rows, duplicates left after the best key,
-missing values in a key, a type or leading-zero mismatch, a cardinality
-that did not hold, and a U dataset with no join, as a row "no join" with
-the measured reason. The same table and the same notes go into
+rows that the code leaves out of a merge, missing values in a key, a type
+or leading-zero mismatch, a cardinality that did not hold, and a U dataset
+with no join, as a row "left out" with the measured reason. The master's
+row carries the rows check: when the final run saves more rows than the
+master after its appends, the note says "assembled.dta has X rows, Y more
+than the master after the appends. Step N (file) repeats rows of the
+master.", and the board asks for a review. It is a flag only. The same table and the same notes go into
 `assembly-plan.json` and `assembly-plan.md`. `assembly-plan.md` also has a
 "Joins" table: one row per U dataset with the master's columns = its
 columns, where the master side comes from, the cardinality, the rows with
-a partner on each side and the model's reason, or NO JOIN with the
-measured reason.
+a partner on each side and the model's reason, or "NO JOIN, left out"
+with the measured reason.
 
 A note about the duplicates left after the best key also says why they
 are there, from parts 2 and 3 of `explain_duplicates`. An example is
@@ -284,8 +288,12 @@ for a resolved dataset, green, and the duplicate count FLAGGED in yellow
 for a dataset with no accepted rule. A numbered note under it gives the
 agent's reason. Then the **joins** section: one row per U dataset with its
 join, measured on the data after the rules, or `NO JOIN` in yellow with
-the measured reason on a line under the table. The **assembly** section
-starts only after these tables.
+the measured reason on a line under the table. The plan is built before
+this section, so each join shows the merge type `assembly.do` runs. When
+that type is not the measured one, the cell gives both and why, for
+example "hhid pid quarter (m:1, measured 1:1, because step 2 repeats rows
+of the master)". The **assembly** section starts only after these
+tables.
 
 At the uniqueness boundary the prep run writes `unique-id-findings.md` and
 `unique-id-findings.json`, and it writes them again at the end with the
@@ -807,15 +815,34 @@ Built in code from the classification and the joins.
    that stops with r(111).
 5. A U dataset with no accepted join, or with a join that would be m:m
    against the running master, is in `no_join`, with the status `no_join`
-   or `join_does_not_fit`, its measured reason and its attempts. The plan
-   is INCOMPLETE: `assembly.do` names the dataset and saves nothing, Stata
-   does not start, the uniqueness screen and the assembly screen show it
-   as "no join" with the reason, `assembly-plan.md` opens with "The plan
-   is incomplete", and the board row says "incomplete: N relevant
-   dataset(s) have no join". The prep chat sets the join with
-   `set_assembly_step restore`, `key` and `using_key`, after it measures
-   it with `measure_link`. No U dataset is left out: only X datasets are
-   outside the plan, with their reason.
+   or `join_does_not_fit`, its measured reason and its attempts. It is
+   LEFT OUT, and Stata assembles the others and saves `assembled.dta`.
+   When every U dataset is left out, Stata saves the master alone, after
+   its appends and its rules (`saves_a_dataset`). A comment at the top of
+   `assembly.do` names each dataset left out with its reason, the joins
+   section and the assembly screen show it as "NO JOIN" and "left out"
+   with the reason, `assembly-plan.md` names it at its top, and the board
+   asks for a review with "N dataset(s) left out with no join: names".
+   The prep chat puts it back with `set_assembly_step restore`, `key` and
+   `using_key`, after it measures the join with `measure_link`. Before
+   2026-10-29 such a plan was INCOMPLETE, and Stata did not start.
+5a. A join measured 1:m repeats rows of the master. When the U dataset
+   still repeats its join columns after its duplicate rules, and it is
+   not at a finer level (`finer_level`: its key is unique, and the key
+   without `dup_seq` is longer than the join columns, read after the drop
+   of the exact copies and the accepted rules), the plan adds the
+   code's rule `leave_out_repeated` on the join columns to its duplicate
+   rules. Every row of a repeated value stays out of the merge, so each
+   row of the master stays once and the join runs 1:1 or m:1. The plan
+   then counts the join again on the data after the rule
+   (`counted_after_leave_out`). The step keeps the counts before the rule
+   in `measured_before`, and the step note and the joins table of
+   `assembly-plan.md` give the counts after it. The step note,
+   `assembly-plan.md` and the board name the keys and the rows left out.
+   A job file keyed on hhid pid quarter jobno still merges 1:m, also when
+   `add_sequence` numbered two rows of one job, and the rows check flags
+   it. The rule leaves nothing out when every row shares its value with
+   another row: the join columns are then no key of the dataset.
 6. The plan never writes a step Stata refuses, and nothing is ever saved
    from an m:m join.
 7. A non-key column both files carry is kept from the master on a row
@@ -1076,6 +1103,10 @@ Stata when Stata is installed. The same file holds a second survey
 and `long` and hold missing values, as compressed GLD data does. It
 proves that the storage type decides which column holds text, in memory,
 in the do-file and in real Stata.
+`tests/test_assembly_cases.py` holds one small test for each case of the
+inspection of 2026-10-29: the exact copies the code drops, the repeated
+keys it leaves out, a dataset with no join, the merge type of the joins
+section, the rows check and the uniqueness row of the board.
 
 
 ## `duplicate_agent.py`
@@ -1164,7 +1195,43 @@ and 2 turns (`REQUESTS_PER_DATASET` and the others). The worst case is
 spends anything (`consent_lines`); `harmonization-prep --duplicates-live`
 answers yes and `--no-duplicates` answers no, and a run with no person at
 the keyboard takes no. Without a yes nothing is sent, and each best key
-keeps its duplicates, FLAGGED.
+keeps its duplicates, FLAGGED, until the code sets its own rules.
+
+### The rules the code sets
+
+When a best key still has duplicates after the step (a person said no,
+the step did not run, or the agent's rules were refused), the code sets
+rules of its own, with no model call (`code_rules`, called from
+`assembly.code_rules` before the duplicates table is shown):
+
+1. `drop_exact` drops the rows that repeat another row in every column.
+   An exact copy holds no information, so nothing is lost.
+2. In a U dataset, `leave_out_repeated` on the best key drops every row
+   of a key value that two or more different rows still share, so the
+   join can hold each row of the master once. It runs only when the
+   running master after the appends holds its own key once
+   (`assembly.master_holds_its_key`). When the master repeats its own key,
+   a U dataset cut to one row per key would still meet several master
+   rows. It also leaves nothing out when every row shares its value with
+   another row (`leaves_rows`): those columns are then no key of the
+   dataset, and the join measures the dataset as it is.
+
+A dataset with no duplicate left is `resolved`, with `by_code` true, and
+its earlier status in `step_status`. A dataset that still has duplicates
+(the master or a slice with rows that differ, or a master that repeats
+its own key) keeps that status, and its record carries the drop of the
+copies and the duplicates left. `key_agent.effective_record` reads the
+duplicates left, so the joins and the plan see them. The plan adds
+`leave_out_repeated` on the join columns for a join measured 1:m (see
+step 5a of the plan, `with_leave_out`). The agent's tools never offer
+`leave_out_repeated`: it is in `CODE_RULES` and not in `RULES`.
+
+The duplicates table, `duplicate-resolution.md`, the comment of the block
+in `assembly.do` and the board say that the code set the rules. A dataset
+with rows left out stays yellow, and the board asks for a review. A
+dataset can hold two `leave_out_repeated` rules: one on the best key
+before the joins, and one on the join columns in the plan. `left_out_of`
+gives the sum of the keys and the rows of both, and the texts name both.
 
 ### Stata
 
@@ -1173,9 +1240,11 @@ drop`. For `add_to_key`, nothing: the key grows. For `keep_most_complete`,
 a count of the non-missing values of each row with the agent's tokens and
 codes, then `bysort <key> (_dup_nm _dup_hasdate <date> _dup_row): keep if
 _n == _N`, then the helper columns go. For `add_sequence`, a stable row
-number, then `bysort <key> (_dup_row): generate long dup_seq = _n`. The
-block ends with `duplicates report` on the resolved key and its `LEFT`
-count. `block_problems` is part of the guard (`stata_run.code_to_run`):
+number, then `bysort <key> (_dup_row): generate long dup_seq = _n`. For
+`leave_out_repeated`, `duplicates tag <columns>, generate(_dup_rep)`,
+`drop if _dup_rep > 0` and `drop _dup_rep`, with a comment that gives the
+keys and the rows it leaves out. The block ends with `duplicates report`
+on the resolved key and its `LEFT` count. `block_problems` is part of the guard (`stata_run.code_to_run`):
 inside a block it accepts only these lines, and outside a block it
 refuses a `duplicates` command, a helper column, a `GLD_DUP` line and a
 new `dup_seq`. Outside a block it reads each line without its quoted
@@ -1210,7 +1279,7 @@ Read and measure. Free, local, silent, never a data value:
 | tool | what it answers |
 |---|---|
 | `read_classification` | what each dataset is, and which one the code marked the master |
-| `read_assembly_plan` | the ordered steps with their keys and joins, the U datasets with no join and whether the plan is incomplete, and whether the do-file and the dataset still match |
+| `read_assembly_plan` | the ordered steps with their keys and joins, the U datasets left out with no join, and whether the do-file and the dataset still match |
 | `describe_datasets` | the columns of each dataset, what each column is, whether a key may use it, its role in the key agent's identification universe, and its flags |
 | `measure_key` | the rows, the distinct combinations and the duplicates of one candidate key |
 | `explain_duplicates` | why a key leaves duplicates: copies, missing keys, the column that would split them, and how many units they sit in |

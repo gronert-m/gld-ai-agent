@@ -634,13 +634,20 @@ class TestTheDuplicatesInThePilot(unittest.TestCase):
                       "table marks the duplicates.", " ".join(shown.split()))
         self.assertIn("⚑ persons.dta keeps 30 rows that share its key.",
                       shown)
-        self.assertIn("⚑ exact.dta has no join to the master", shown)
+        # CHANGED (2026-10-29, the code drops exact copies, and a dataset
+        # with no join is left out). exact.dta had no join, and the status
+        # was "incomplete". The code now drops the exact copies of
+        # exact.dta with no model call, so it joins m:1. people.dta still
+        # has no join, and it is left out; this run has no Stata.
+        self.assertIn("exact.dta   hhid pid (m:1)", shown)
+        self.assertIn("⚑ people.dta has no join to the master", shown)
+        self.assertNotIn("⚑ exact.dta has no join to the master", shown)
         self.assertIn("The measured reasons are in "
                       + str(Path("Work/harmonization-prep/"
                                  "unique-id-findings.md")), shown)
         for word in INTERNAL:
             self.assertNotIn(word, shown, word)
-        self.assertEqual("incomplete", result["status"])
+        self.assertEqual("planned", result["status"])
 
 
 # ---------------------------------------------------------------------------

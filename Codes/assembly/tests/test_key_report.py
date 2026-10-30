@@ -517,10 +517,13 @@ class TestASameNameMergeWithNoSharedValueIsLeftOut(unittest.TestCase):
                       gone["reason"])
         self.assertIn("0 distinct combination(s) are on both sides",
                       gone["reason"])
-        self.assertEqual("incomplete", result["status"])
+        # CHANGED (2026-10-29, a dataset with no join is left out): the
+        # status was "incomplete", and the do-file line started "* NO
+        # JOIN.". persons.dta is left out, and the master alone may run.
+        self.assertEqual("planned", result["status"])
         text = Path(result["do_file"]).read_text()
-        self.assertIn("* NO JOIN. persons.dta has no join to the master, "
-                      "status no_join", text)
+        self.assertIn("* persons.dta is left out: it has no join to the "
+                      "master, status no_join", text)
         self.assertIn("no_value_overlap", json.dumps(gone["attempts"]))
         self.assertNotIn("merge 1:m hhid", text)
 
