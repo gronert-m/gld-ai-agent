@@ -755,6 +755,32 @@ class TestPacks(unittest.TestCase):
         self.assertEqual(
             [] if none.no_packs else list(none.pack or wba.ALL_PACKS), [])
 
+    def test_the_launch_asks_the_sign_in_question(self):
+        """NEW (2026-10-30, sign-in question). wba asks App or Desktop at
+        each launch, as harmonization-prep does, and --sign-in answers it.
+        A stop text of the question stops the launch before any client."""
+        parser = wba.build_parser()
+        self.assertIsNone(parser.parse_args(["/some/folder"]).sign_in)
+        self.assertEqual("app", parser.parse_args(
+            ["/some/folder", "--sign-in", "app"]).sign_in)
+        calls = []
+
+        def settle(flag, **kwargs):
+            calls.append(flag)
+            return "", "invented stop text"
+
+        with mock.patch.object(sys, "argv", ["wba", ".", "--sign-in",
+                                             "desktop"]), \
+                mock.patch.object(wba.wb_auth, "team_name",
+                                  return_value="invented-team"), \
+                mock.patch.object(wba.gateway_sign_in, "settle", settle), \
+                mock.patch.object(wba.engine, "build_runner") as build:
+            with self.assertRaises(SystemExit) as stopped:
+                wba.main()
+        self.assertEqual(["desktop"], calls)
+        self.assertEqual("invented stop text", str(stopped.exception))
+        build.assert_not_called()
+
     def test_a_checkout_without_the_tools_folder_still_gives_an_agent(self):
         # The packs mount by default now, so a missing Codes/tools must not
         # take the whole agent down with it.

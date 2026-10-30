@@ -20,6 +20,21 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## wba asks which sign-in to use (hash: pending)
+
+What changed: at each launch, `wba` asks "Choose the sign-in to the
+gateway: [a] App or [d] Desktop.", the same question that
+harmonization-prep asks. Enter takes `WB_AUTH_METHOD` from the settings,
+and Desktop when it is not set. `--sign-in app` or `--sign-in desktop`
+answers with no prompt. An App answer is checked at once, and a missing
+value stops the launch before any model call.
+
+Why it changed: the owner, 2026-10-30: "i want wba to ask e what sign in
+to use just like in harmonizationprep". Before, `wba` used Desktop unless a
+setting said App.
+
+What you will see differently: one question when `wba` starts.
+
 ## The harmonization checks assembled.dta only (hash: pending)
 
 What changed:
