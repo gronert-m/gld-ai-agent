@@ -360,19 +360,25 @@ ZERO_PADDED_ANSWER = {"datasets": [
 def build_duplicated_master(root: Path) -> Path:
     """A master that keeps duplicates, and a using file that does not.
 
-    ``people.dta`` holds three rows per household and no column that
+    ``people.dta`` holds three rows per household and no key column that
     separates them, so its best key leaves 40 duplicate rows. It is the
     master because it holds the biggest sample. ``hh.dta`` is unique on
     the same key. Stata refuses a merge 1:1 whose master repeats a key,
     so the plan has to say m:1.
+
+    CHANGED (2026-10-29, the code drops exact copies). The three rows of
+    a household held the same wage, so they were exact copies, and the
+    code now drops exact copies with no model call. The master then holds
+    each household once. Each row now has its own wage, so the rows are
+    not copies and the master still repeats its key.
     """
     survey = Path(root) / "DUM_2026_LFS"
     stata = _folder(root, "DUM_2026_LFS", "DUM_2026_LFS_V01_M")
     people = []
     for hhid in range(1001, 1021):
-        for _ in range(3):
+        for number in range(3):
             people.append({"hhid": hhid, "region": 1 + hhid % 2,
-                           "wage": 100.0 + hhid})
+                           "wage": 100.0 + hhid + 10.0 * number})
     pyreadstat.write_dta(pd.DataFrame(people), str(stata / "people.dta"),
                          column_labels={"hhid": "Household identifier",
                                         "region": "Region of residence",

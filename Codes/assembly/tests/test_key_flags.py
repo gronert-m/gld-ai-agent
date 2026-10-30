@@ -36,6 +36,7 @@ sys.path.insert(0, str(HERE.parents[1] / "readiness"))
 import agent_fakes as fakes  # noqa: E402
 import assembly  # noqa: E402
 import dataset_classification as dc  # noqa: E402
+import duplicate_agent as dup_agent  # noqa: E402
 import key_agent  # noqa: E402
 import key_columns as kc  # noqa: E402
 import key_tools  # noqa: E402
@@ -459,17 +460,40 @@ class TestOnlyMeasuredFactsBlock(unittest.TestCase):
                               if k["dataset"] == lf.LNK_CODES)
                 self.assertEqual(key_agent.NOT_UNIQUE, record["status"])
                 self.assertEqual([], record["primary_key"])
-                self.assertEqual([], self.link_to_codes(built))
-                self.assertEqual([], built["result"]["steps"])
+                # CHANGED (2026-10-29, the code leaves repeated keys out).
+                # The test asserted no link, no step, the lookup in
+                # no_join with an m:m attempt, and the status
+                # "incomplete". The key record still says the code
+                # repeats, as above. Code 2 holds two different rows, so
+                # the code now leaves both out of the merge with no model
+                # call. The lookup then holds each code once and joins
+                # m:1, and the board asks for a review of the code left
+                # out.
+                self.assertEqual([(lf.LNK_CODES, ["code"], "m:1")],
+                                 [(s["input"], s["key"], s["expected"])
+                                  for s in built["result"]["steps"]])
+                # The link reads the lookup after the rule, as the joins
+                # do, so it now confirms the code once code 2 is out.
+                self.assertEqual([key_agent.NAMES_MATCH],
+                                 [link["status"] for link
+                                  in self.link_to_codes(built)])
                 self.assertEqual([], built["result"]["left_out"])
-                # The code repeats on both sides, so the join is m:m.
-                self.assertEqual([[lf.LNK_CODES, key_agent.NO_JOIN,
-                                   [key_agent.MANY_TO_MANY]]],
-                                 self.no_join(built))
-                self.assertEqual("incomplete", built["result"]["status"])
+                self.assertEqual([], self.no_join(built))
+                entry = next(e for e in built["result"]["duplicate_rules"]
+                             if e["dataset"] == lf.LNK_CODES)
+                self.assertEqual({"columns": ["code"], "keys": 1,
+                                  "rows": 2},
+                                 dup_agent.left_out_of(entry))
+                self.assertIn("1 key(s) of codes.dta left out of the merge",
+                              built["result"]["review_reason"])
+                self.assertEqual("planned", built["result"]["status"])
         # Through the key session: the model says the key is unique and
         # explains every flag. The record is measured, not believed.
+        # CHANGED (2026-10-29): after the run the session reads the data
+        # after the code's rule, where code 2 is gone. The session is
+        # given the raw files again, so it measures what the file holds.
         session = built["session"]
+        session.apply_resolutions({}, reader=built["reader"])
         session.dispatch("submit_key", {
             "dataset": lf.LNK_CODES, "columns": ["code"],
             "level": "household", "note": "this key is unique",

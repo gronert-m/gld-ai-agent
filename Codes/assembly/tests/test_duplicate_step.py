@@ -300,13 +300,21 @@ class TestTheBestKeyIsKeptAndFlagged(unittest.TestCase):
 
     def test_without_the_step_the_duplicates_stay_flagged(self):
         """Both directions: no duplicate step ran, so nothing resolves the
-        duplicates, and the duplicates table says so in yellow."""
+        duplicates, and the duplicates table says so in yellow.
+
+        CHANGED (2026-10-29, the code drops exact copies). The reason
+        said "4 dataset(s) still duplicated". The 6 duplicates of
+        exact.dta are exact copies, and the code now drops them with no
+        model call, so 3 datasets stay duplicated and exact.dta's row is
+        green with 0 left."""
         found = self.result["duplicates"]
         self.assertEqual(dup().NOT_RUN, found["status"])
         rows, _ = dup().table_rows(found)
         persons = next(row for row in rows if row[0][0] == "persons.dta")
         self.assertEqual(("30 FLAGGED", "yellow"), persons[4])
-        self.assertIn("4 dataset(s) still duplicated after the best key",
+        exact = next(row for row in rows if row[0][0] == "exact.dta")
+        self.assertEqual(("0", "green"), exact[4])
+        self.assertIn("3 dataset(s) still duplicated after the best key",
                       self.result["review_reason"])
 
 
@@ -443,14 +451,21 @@ class TestEveryUStillNeedsAJoin(unittest.TestCase):
     join makes the plan incomplete, and Stata does not start."""
 
     def test_no_join_makes_the_plan_incomplete(self):
+        """CHANGED (2026-10-29, a dataset with no join is left out). The
+        status was "incomplete", and Stata did not start. The three U
+        datasets with no join are now left out, and Stata saves the
+        master alone, after its own duplicate rules."""
         with tempfile.TemporaryDirectory() as tmp:
             built = run_four(Path(tmp), stata={}, key_options={
                 "join": False})
         result = built["result"]
-        self.assertEqual("incomplete", result["status"])
+        self.assertEqual("assembled", result["status"], result["errors"])
         self.assertEqual({"exact.dta", "twice.dta", "people.dta"},
                          {gone["dataset"] for gone in result["no_join"]})
-        self.assertEqual([], built["stata_runner"].codes)
+        self.assertEqual([], result["steps"])
+        self.assertTrue(built["stata_runner"].codes)
+        self.assertIn("3 dataset(s) left out with no join",
+                      result["review_reason"])
         self.assertEqual(dup().STEP_DONE, result["duplicates"]["status"])
 
 
@@ -623,7 +638,15 @@ class TestARuleSetThatLeavesDuplicatesIsRefused(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             built = run_four(Path(tmp), script=script)
         record = found_of(built["result"], "twice.dta")
-        self.assertEqual(dup().NOT_RESOLVED, record["status"])
+        # CHANGED (2026-10-29, the code leaves repeated keys out). The
+        # agent's rule set is refused as before, and the step leaves
+        # twice.dta unresolved. The code then leaves the 5 keys that two
+        # different rows share out of the merge, with no model call, so
+        # the record is resolved by the code. The refusal stays on the
+        # record.
+        self.assertEqual(dup().NOT_RESOLVED, record["step_status"])
+        self.assertEqual(dup().RESOLVED, record["status"])
+        self.assertTrue(record["by_code"])
         refusal = record["attempts"][0]["refusal"]
         self.assertIn("the resolved key hhid pid still repeats in 5 row(s) "
                       "of 5 group(s)", refusal)
@@ -631,13 +654,17 @@ class TestARuleSetThatLeavesDuplicatesIsRefused(unittest.TestCase):
                       refusal)
         self.assertIn("rule 1, drop_exact, drops 0 row(s) and leaves 5 "
                       "duplicate row(s)", refusal)
-        self.assertEqual([], record["rules"])
-        self.assertIsNone(key_agent.resolution_of(
-            key_of(built["result"], "twice.dta")))
+        self.assertEqual([{"rule": dup().LEAVE_OUT,
+                           "columns": ["hhid", "pid"]}], record["rules"])
+        self.assertTrue(key_agent.resolution_of(
+            key_of(built["result"], "twice.dta"))["by_code"])
         rows, notes = dup().table_rows(built["result"]["duplicates"])
         twice = next(row for row in rows if row[0][0] == "twice.dta")
-        self.assertEqual(("5 FLAGGED", "yellow"), twice[4])
-        self.assertIn("no rule set was accepted", " ".join(notes))
+        self.assertEqual(("0, 5 key(s) left out", "yellow"), twice[4])
+        self.assertIn("the duplicate step accepted no rule set",
+                      " ".join(notes))
+        self.assertIn("5 key(s) of twice.dta left out of the merge, 10 "
+                      "row(s)", built["result"]["review_reason"])
         # The other datasets are resolved all the same.
         self.assertEqual(dup().RESOLVED,
                          found_of(built["result"], "exact.dta")["status"])
@@ -671,10 +698,18 @@ class TestTheJoinsUseTheResolvedKey(Shared):
         self.assertTrue(joins["people.dta"]["measured"]["unique_a"])
         steps = [(s["input"], s["left_key"], s["expected"])
                  for s in self.result["steps"]]
+        # CHANGED (2026-10-29, the code leaves repeated keys out). The
+        # step of people.dta was 1:m: different people share hhid pid
+        # round, and the merge repeated rows of the master. The key agent
+        # still measures the join 1:m. The plan now leaves the 3 repeated
+        # keys out of the merge, so the step is 1:1.
         self.assertEqual([("exact.dta", ["hhid", "pid"], "m:1"),
                           ("twice.dta", ["hhid", "pid"], "m:1"),
-                          ("people.dta", ["hhid", "pid", "round"], "1:m")],
+                          ("people.dta", ["hhid", "pid", "round"], "1:1")],
                          steps)
+        entry = dup().entry_of(self.result, "people.dta")
+        self.assertEqual({"columns": ["hhid", "pid", "round"], "keys": 3,
+                          "rows": 7}, dup().left_out_of(entry))
         self.assertEqual([], self.result["no_join"])
 
     def test_without_the_rules_the_joins_do_not_hold(self):
@@ -764,8 +799,14 @@ class TestTheRulesRunInSection13(Shared):
         self.assertIn("twice.dta, best key hhid pid, 5 duplicate row(s), "
                       "the same person answered twice:", panel)
         self.assertIn("it drops 5 row(s)", panel)
-        self.assertIn("The resolved key is hhid pid round dup_seq, with 64 "
+        # CHANGED (2026-10-29, the code leaves repeated keys out): the
+        # line said "with 64 row(s)". The plan leaves the 7 rows of the 3
+        # repeated keys of people.dta out of its merge.
+        self.assertIn("The resolved key is hhid pid round dup_seq, with 57 "
                       "row(s) and 0 duplicates.", panel)
+        self.assertIn("2. leave_out_repeated: the code leaves every row of "
+                      "a value of hhid pid round that two or more rows "
+                      "share out of the merge; it drops 7 row(s).", panel)
 
     def test_the_log_markers_are_read_back(self):
         log = "\n".join([
@@ -1283,9 +1324,25 @@ class TestTheStepAsksFirst(unittest.TestCase):
         self.assertEqual([["exact.dta", "people.dta", "persons.dta",
                            "twice.dta"]], asked)
         self.assertEqual(dup().DECLINED, result["duplicates"]["status"])
-        self.assertTrue(all(r["status"] == dup().DECLINED
-                            for r in result["duplicates"]["datasets"]))
-        self.assertNotIn("duplicate_rules", result)
+        # CHANGED (2026-10-29, the code drops exact copies and leaves
+        # repeated keys out). Every record was DECLINED, and the plan held
+        # no duplicate rule. The code now drops the exact copies of
+        # exact.dta with no model call. The master still repeats its key,
+        # so the step leaves no row of the other datasets out, and they
+        # stay DECLINED. twice.dta joins hhid pid 1:m, from exact.dta, so
+        # the plan leaves its 5 repeated keys out of that merge.
+        statuses = {r["dataset"]: r["status"]
+                    for r in result["duplicates"]["datasets"]}
+        self.assertEqual({"exact.dta": dup().RESOLVED,
+                          "people.dta": dup().DECLINED,
+                          "persons.dta": dup().DECLINED,
+                          "twice.dta": dup().DECLINED}, statuses)
+        self.assertEqual(
+            [("exact.dta", [{"rule": "drop_exact"}], True),
+             ("twice.dta", [{"rule": dup().LEAVE_OUT,
+                             "columns": ["hhid", "pid"]}], True)],
+            [(entry["dataset"], entry["rules"], entry["by_code"])
+             for entry in result["duplicate_rules"]])
         self.assertIn("the duplicate step was not confirmed",
                       built["ui"].text())
 
@@ -1434,8 +1491,15 @@ class TestTheFourNaturesInRealStata(unittest.TestCase):
             self.assertEqual([], dup().stata_differences(plan, outcome))
 
     def test_assembled_is_unique_on_each_resolved_key(self):
+        """CHANGED (2026-10-29, the code leaves repeated keys out). The
+        file held 64 rows: different people share hhid pid round in
+        people.dta, and its 1:m merge repeated 4 rows of the master. The
+        plan now leaves those keys out of the merge, so the file holds the
+        60 rows of the master, each once. The people.dta columns of the
+        3 keys stay empty."""
         frame, _ = key_tools._read_dta(Path(self.result["saved"]))
-        self.assertEqual(64, len(frame))
+        self.assertEqual(60, len(frame))
+        self.assertFalse(frame.duplicated(["hhid", "pid", "round"]).any())
         self.assertFalse(frame.duplicated(
             ["hhid", "pid", "round", "dup_seq"]).any())
         for entry in self.result["duplicate_rules"]:
@@ -1446,9 +1510,14 @@ class TestTheFourNaturesInRealStata(unittest.TestCase):
         kept = set(frame["rowid"].dropna().astype(int))
         self.assertTrue(set(df.KEPT_ROWIDS) <= kept)
         self.assertEqual(set(), {200, 101, 102, 203, 104} & kept)
-        three = frame[(frame["hhid"] == 2003) & (frame["pid"] == 2)
-                      & (frame["round"] == 2)]
-        self.assertEqual([1, 2, 3], sorted(three["dup_seq"].astype(int)))
+        for hhid, pid, rnd in df.PEOPLE_GROUPS:
+            with self.subTest(key=(hhid, pid, rnd)):
+                row = frame[(frame["hhid"] == hhid) & (frame["pid"] == pid)
+                            & (frame["round"] == rnd)]
+                self.assertEqual(1, len(row))
+                self.assertTrue(row["dup_seq"].isna().all())
+                self.assertTrue(row["job"].isna().all()
+                                or (row["job"] == "").all())
 
     def test_the_screen_showed_the_stata_counts(self):
         text = self.built["ui"].text()
@@ -1501,8 +1570,13 @@ class TestAUnicodeNameInRealStata(unittest.TestCase):
             self.assertEqual([], dup().stata_differences(plan, outcome))
 
     def test_stata_kept_the_rows_the_columns_decide(self):
+        # CHANGED (2026-10-29, the code leaves repeated keys out): 64
+        # rows, of which 4 repeated the master. The plan leaves the
+        # repeated keys of people.dta out, so the file holds the 60 rows
+        # of the master.
         frame, _ = key_tools._read_dta(Path(self.result["saved"]))
-        self.assertEqual(64, len(frame))
+        self.assertEqual(60, len(frame))
+        self.assertFalse(frame.duplicated(["hhid", "pid", "round"]).any())
         self.assertTrue({df.YEAR, df.PROVINCE} <= set(frame.columns))
         self.assertFalse(frame.duplicated(
             ["hhid", "pid", "round", "dup_seq"]).any())

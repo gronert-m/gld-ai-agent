@@ -42,9 +42,9 @@ flagged key columns of the steps it approves, with the flag and the
 model's reason, so a flagged column in an accepted key is never hidden
 from the person.
 
-RUN IN STATA. ``run_assembly_do`` is the one place Stata runs. It does
-not run an incomplete plan: a U dataset with no join stops it before it
-asks. Behind one typed yes it runs assembly.do through the guard in
+RUN IN STATA. ``run_assembly_do`` is the one place Stata runs. A U
+dataset with no join is left out, and Stata runs the others. Behind one
+typed yes it runs assembly.do through the guard in
 ``stata_exec``, reads
 the log, and answers with the _merge counts of each merge, the rows
 after each step, and whether the run succeeded. When every merge has a
@@ -155,8 +155,9 @@ THE TWO TABLES the prep run already wrote, and what they mean:
   to do to the row count: 1:1, m:1, 1:m, or rows add. Every U dataset
   must join the master. A U dataset with no join, or with a join that
   does not fit the running master, is in no_join with the measured
-  reason, and the plan is INCOMPLETE: Stata does not run it. Set its
-  join: measure it with measure_link, then give it with set_assembly_step
+  reason, and it is LEFT OUT: Stata assembles the others without it. To
+  put it back, set its join: measure it with measure_link, then give it
+  with set_assembly_step
   restore, key for the master's columns and using_key for the dataset's
   columns. A dataset the classification marked X is in not_relevant with
   the model's reason; it was never planned. drop takes a dataset out of
@@ -1469,12 +1470,12 @@ class PrepTools:
         for gone in plan.get("not_relevant") or []:
             lines.append("    -  " + assembly.not_relevant_sentence(gone))
         if plan.get("no_join"):
-            lines += ["", "  The plan stays incomplete after this change: "
-                      + assembly.incomplete_text(plan) + ". Stata does not "
-                      "run it until each has a join."]
+            lines += ["", "  After this change, "
+                      + assembly.incomplete_text(plan) + ". Stata assembles "
+                      "the others without them."]
         elif plan_of(result).get("no_join"):
             lines += ["", "  After this change every relevant dataset has a "
-                      "join, and the plan is complete."]
+                      "join."]
         repeats = [step for step in plan["steps"]
                    if step.get("operation") == "append"
                    and step.get("duplicates_on_the_key")]
@@ -1536,12 +1537,9 @@ class PrepTools:
         rows, notes = assembly.screen(plan, None, result.get("keys") or [])
         result["rows"] = rows
         result["notes"] = notes
-        result["status"] = ("incomplete" if plan.get("no_join") else
-                            "planned" if plan["steps"]
-                            or assembly.one_dataset(plan) else "no_plan")
-        result["stata"] = {"status": ("not_run_incomplete"
-                                      if plan.get("no_join") else
-                                      "not run since the plan changed"),
+        result["status"] = ("planned" if assembly.saves_a_dataset(plan)
+                            else "no_plan")
+        result["stata"] = {"status": "not run since the plan changed",
                            "check_run": None, "final_run": None}
         result["saved"] = ""
         result["review_reason"] = assembly.needs_review(result)
@@ -2304,15 +2302,7 @@ class PrepTools:
             return (problem + " Run harmonization-prep first, so the "
                     "assembly plan exists, then write assembly.do.")
         plan = plan_of(result)
-        if plan.get("no_join"):
-            return ("the plan is incomplete: "
-                    + assembly.incomplete_text(plan) + " ("
-                    + ", ".join(str(gone.get("dataset"))
-                                for gone in plan["no_join"])
-                    + "). Stata does not run an incomplete plan, so nothing "
-                    "ran. Measure each join with measure_link, then set it "
-                    "with set_assembly_step restore, key and using_key.")
-        if not plan.get("steps") and not assembly.one_dataset(plan):
+        if not assembly.saves_a_dataset(plan):
             # A one-dataset plan runs: Stata saves the one dataset as the
             # assembled dataset. It has no merge, so no keep rule waits.
             return ("the plan holds no step, so assembly.do assembles "
@@ -2682,7 +2672,7 @@ def tool_schemas() -> list[dict]:
                 "Read the assembly plan: the ordered appends and merges, "
                 "the key, the join and the expected cardinality of each "
                 "step, the U datasets with no join and their measured "
-                "reason (the plan is then incomplete), the measured key of "
+                "reason (each is left out), the measured key of "
                 "every dataset, and whether assembly.do and the assembled "
                 "dataset still match the plan."),
             "input_schema": {"type": "object", "properties": {},

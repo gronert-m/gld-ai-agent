@@ -348,7 +348,50 @@ non-missing values in each group (the same person answered twice);
 `add_sequence` numbers the rows in **dup_seq** (different people share a
 key). The code accepts them only when no duplicate of the **resolved
 key** remains. Stata runs them in `assembly.do`, section 1.3, before the
-dataset is used.
+dataset is used. When the step leaves duplicates, the code sets
+**code rules** of its own.
+
+**Code rules.** The duplicate rules the code sets with no model call,
+since 2026-10-29. When a best key still has duplicates after the
+duplicate step (a person declined the step, it did not run, or its rules
+were refused), the code first drops the **exact copies** with
+`drop_exact`. Then, in a U dataset, it **leaves the repeated keys out**.
+The duplicates table, `assembly.do` and the reports say that the code set
+them.
+
+**Exact copy.** A row that repeats another row in every column. It holds
+no information, so the code drops it with no model call, as a GLD
+do-file does with `duplicates drop`.
+
+**Repeated keys left out.** The code rule `leave_out_repeated`. A U
+dataset that still holds two or more different rows for one value of its
+join key, and that is not at a **finer level**, keeps none of those rows
+in its merge. Each row of the master stays once, and its columns from
+that dataset stay empty for those keys. Stata runs it in section 1.3 with
+`duplicates tag` and `drop if`. The board asks for a review, with the
+number of keys and rows, and the duplicate step or `set_duplicate_rules`
+can resolve them. The rule leaves nothing out when every row of the
+dataset shares its value with another row. Before the joins it acts on
+the best key, and only when the running master holds its own key once.
+In the plan it acts on the join key of a join measured 1:m, such as a
+dataset that `add_sequence` numbered. The plan then counts the join again
+on the data after the rule, and the reports give those counts.
+
+**Finer level.** A U dataset has a finer level than its join when its
+key is unique, and when that key without **dup_seq** is longer than the
+join key. The code reads that key after it drops the **exact copies** and
+after the accepted duplicate rules. A job file keyed on hhid pid quarter
+jobno that joins on hhid pid quarter is one, also when it held one exact
+copy, and also when `add_sequence` numbered two rows of one job. Its merge
+repeats rows of the master on purpose, and the **rows check** flags it.
+dup_seq only numbers rows that share a key, so it does not count. A
+person module keyed on hhid pid quarter dup_seq that joins on hhid pid
+quarter is at the level of its join.
+
+**Rows check.** After the final Stata run, the board asks for a review
+when `assembled.dta` has more rows than the master after its appends. The
+screen and `assembly-plan.md` name each step that repeats rows of the
+master. It is a flag only.
 
 **Resolved key.** The key of a dataset after its duplicate rules: the
 best key, with the columns `add_to_key` adds and with `dup_seq`. The
@@ -465,8 +508,8 @@ into one longer dataset and keeps the source of each observation.
 survey's delivered files into one dataset. It starts from the master,
 appends the period slices of the master's own module in period order, and
 then merges every U dataset on its **join**, from the coarsest level to
-the finest. No U dataset is left out: a U dataset with no join makes the
-plan **incomplete**.
+the finest. A U dataset with no join is **left out with no join**, and
+Stata assembles the others.
 
 **One-dataset plan.** The assembly plan of a survey with one relevant
 dataset. The master has a key, and the plan has no step: there is nothing
@@ -485,12 +528,15 @@ dataset renames them to the master's names, so the step joins on the
 names the running master holds. Only an accepted join becomes a merge
 step. The same names and a link only suggest a join.
 
-**Incomplete plan.** A plan in which at least one U dataset has no join
-that holds against the running master. Stata does not run it,
-`assembly.do` saves nothing, the screens and `assembly-plan.md` name each
-such dataset with the measured reason, and the board row says
-"incomplete: N relevant dataset(s) have no join". The prep agent sets the
-missing join with `set_assembly_step restore`.
+**Left out with no join.** A U dataset with no join that holds against
+the running master. Since 2026-10-29 it no longer stops Stata: Stata runs
+the plan without it and saves `assembled.dta`. When every U dataset is
+left out, Stata saves the master alone, after its appends and its rules.
+The screens, `assembly-plan.md` and a comment at the top of `assembly.do`
+name each such dataset with the measured reason, and the board asks for a
+review with "N dataset(s) left out with no join: names". The prep agent
+can put it back with `set_assembly_step restore`. Before 2026-10-29 such
+a plan was an **incomplete plan**, and Stata did not run it.
 
 **Share (of the key agent).** The budget of one dataset in the key
 agent's session: at most 10 model requests, 24 key measurements, 120
@@ -528,8 +574,8 @@ and the plan start from the same running master.
 pairs every row of one side with every row of the other and invents rows
 that neither file holds. The plan never writes one: the key agent's
 `submit_join` refuses it, and a join that would become m:m against the
-running master does not fit, so the dataset has no join and the plan is
-incomplete. The prep agent measures a changed plan with counts
+running master does not fit, so the dataset has no join and it is left
+out. The prep agent measures a changed plan with counts
 before it asks, and refuses a change that makes a join m:m. If the data
 turns out worse than the keys the agent measured, Stata stops the merge
 with r(459), and the screen names the step and the file.
@@ -643,7 +689,12 @@ changes anything by itself; a person reads it and agrees or not.
 - **Proposed action.** One numbered suggestion on the document check
   screen ("Convert X", "Rename Y", "Move the ReadMe"). The list is
   saved as `proposed_actions.json`, so "do proposed action 2" always
-  means the same thing to the person and to the agent.
+  means the same thing to the person and to the agent. Since 2026-10-29
+  an action keeps the number of the last screen that printed the list,
+  also when an action before it is done. An action that comes later
+  takes the next free number, after the numbers of the **next steps**
+  that the doc agent showed. `doc_check_screen.json` gives each action
+  the same number.
 - **The do-file proposal.** A Stata script the pipeline writes
   (`apply_labels_PROPOSED.do`, `apply_labels_FROM_DOCS_PROPOSED.do`).
   The saving line is switched off; a person runs it only after reading.
@@ -889,7 +940,28 @@ filing. The chat prints one line for each, "The agent knows the finding:
 <file>, <finding>.", and the reason on the next line. The findings go to
 the gateway with the first message of the person, and the conversation
 keeps them. They hold only these lines, never a page of a document or a
-data value.
+data value. Since 2026-10-29 the doc-check agent prints its **next steps**
+in place of these lines, and the findings go with the first message that
+the chat sends by itself.
+
+**Next steps.** The numbered list that the doc-check agent prints when it
+opens, before any model request: "Next steps for <survey> (<n> open):".
+Code makes it for free from the **proposed actions** and the findings of
+the doc check. At the agent question, the list holds each open proposed
+action with the sentence of its question, and then each finding that the
+screen holds for a person with no proposed action. At the year question,
+or after a failed action or filing, the list holds only that finding. A
+step that the disk already shows as settled is not on the list. A
+proposed action keeps the number of the screen. A finding takes the next
+free number, and it keeps that number for the run. An action that comes
+later takes a number after it. The archive question after the year
+question has the number of the step of its file. So a step number always
+means one thing, and the list goes in the order of the numbers. The agent
+then starts by itself: one first message asks it to go through the steps
+one at a time from the first one, and the person can type a step number
+or a question at any time. This costs one model request. With no open
+step, the chat prints "Nothing is left to do for <survey>. You can ask
+about the documents." and sends nothing. Added 2026-10-29.
 
 **Readiness rule.** The one rule that says whether a survey is ready for
 harmonization-prep: `readiness_rule.decide_readiness`. The chat's

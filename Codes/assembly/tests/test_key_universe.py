@@ -762,7 +762,10 @@ class TestNoUniverseMeansNoKey(unittest.TestCase):
                           for g in result["no_join"]])
         self.assertIn("no_universe_from_model",
                       result["no_join"][0]["reason"])
-        self.assertEqual("incomplete", result["status"])
+        # CHANGED (2026-10-29, a dataset with no join is left out): the
+        # status was "incomplete". The crosswalk is left out, and the
+        # master alone may run. This run has no Stata.
+        self.assertEqual("planned", result["status"])
         self.assertIn("status no_universe_from_model", text)
         self.assertEqual([lf.THA_CROSSWALK],
                          result["agent"]["no_universe_from_model"])
@@ -823,7 +826,9 @@ class TestNoUniverseMeansNoKey(unittest.TestCase):
         result = built["result"]
         self.assertEqual([], result["steps"])
         self.assertEqual("no_join", result["no_join"][0]["status"])
-        self.assertEqual("incomplete", result["status"])
+        # CHANGED (2026-10-29, a dataset with no join is left out): the
+        # status was "incomplete". This run has no Stata.
+        self.assertEqual("planned", result["status"])
         self.assertNotIn("cwd", json.dumps(result["links"]))
         self.assertNotIn('"cwd"', json.dumps(result["no_join"]))
         answer = built["session"].dispatch("submit_join", {

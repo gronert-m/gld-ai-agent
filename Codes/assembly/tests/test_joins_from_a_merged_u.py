@@ -320,20 +320,25 @@ class TestAJoinOnADroppedColumnDoesNotFit(unittest.TestCase):
         self.assertEqual([("educ.dta", ["hhno", "mem_no"],
                            ["hhid", "line"], "1:1")],
                          every.merges(self.result))
-        self.assertEqual("incomplete", self.result["status"])
+        # CHANGED (2026-10-29, a dataset with no join is left out). The
+        # status was "incomplete", Stata did not start, and the do-file
+        # saved nothing. hh1.dta is now left out with the same reason.
+        # Stata runs the plan with educ.dta, and the keep question gets
+        # no typed answer in this run, so nothing is saved.
+        self.assertEqual("keep_not_chosen", self.result["status"])
         self.assertEqual([["hh1.dta", key_agent.JOIN_DOES_NOT_FIT]],
                          [[g["dataset"], g["status"]]
                           for g in self.result["no_join"]])
         reason = self.result["no_join"][0]["reason"]
         self.assertIn("the merge of educ.dta drops its column hhno, because "
                       "a join column of educ.dta takes the name hhno", reason)
-        self.assertEqual("not_run_incomplete",
-                         self.result["stata"]["status"])
-        self.assertEqual([], self.built["stata_runner"].codes)
+        self.assertTrue(self.built["stata_runner"].codes)
         text = Path(self.result["do_file"]).read_text()
         self.assertNotIn("using hh1.dta", text)
-        self.assertNotIn(stata_run.FINAL_SAVE, text)
-        self.assertIn("* NO JOIN. hh1.dta has no join to the master", text)
+        self.assertNotIn('"`path_in_stata\'/hh1.dta"', text)
+        self.assertIn(stata_run.FINAL_SAVE, text)
+        self.assertIn("* hh1.dta is left out: it has no join to the master",
+                      text)
 
     def test_the_model_was_told_and_got_one_more_turn(self):
         self.assertEqual(["hh1.dta"], self.result["agent"]["extra_turns"])

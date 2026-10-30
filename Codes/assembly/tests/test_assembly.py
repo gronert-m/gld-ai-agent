@@ -1129,7 +1129,14 @@ class TestADatasetThatCannotBeJoined(unittest.TestCase):
     is incomplete and names it with the measured reason. The scripted
     agent keys hh.dta on region alone and offers one join, hhid = region,
     which shares no value with the master. The assertions on "left out"
-    became assertions on "no join", and the plan is incomplete."""
+    became assertions on "no join", and the plan is incomplete.
+
+    CHANGED (2026-10-29, a dataset with no join is left out). An
+    incomplete plan stopped Stata. A U dataset with no join is now left
+    out with its measured reason, and Stata assembles the others. The
+    status is the status of a plan Stata may run ("planned" here, with no
+    Stata), the screen row says "left out", and the do-file names the
+    dataset at its top and saves the others."""
 
     JOINS = {"hh.dta": [{"master_columns": ["hhid"], "columns": ["region"],
                          "reason": "a join a careless model might try"}]}
@@ -1155,14 +1162,15 @@ class TestADatasetThatCannotBeJoined(unittest.TestCase):
         self.assertIn("m:m", missing[0]["reason"])
         self.assertIn("0 distinct combination(s) are on both sides",
                       missing[0]["reason"])
-        self.assertEqual("incomplete", result["status"])
+        self.assertEqual("planned", result["status"])
         row = next(r for r in result["rows"] if r["input"] == "hh.dta")
-        self.assertEqual("no join", row["operation"])
+        self.assertEqual("left out", row["operation"])
         self.assertTrue(row["note"])
-        self.assertIn("hh.dta has no join to the master",
+        self.assertIn("hh.dta is left out: it has no join to the master",
                       result["notes"][row["note"] - 1])
-        self.assertIn("The plan is incomplete", markdown)
-        self.assertIn("**NO JOIN**", markdown)
+        self.assertIn("1 dataset(s) left out with no join: hh.dta",
+                      markdown)
+        self.assertIn("**NO JOIN, left out**", markdown)
 
     def test_the_do_file_says_which_dataset_has_no_join(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1171,15 +1179,20 @@ class TestADatasetThatCannotBeJoined(unittest.TestCase):
                 fixtures.CLASSIFICATION_ANSWER,
                 order={"hh.dta": ["region"]}, joins=self.JOINS)
             text = Path(result["do_file"]).read_text()
-        self.assertIn("* NO JOIN. hh.dta has no join to the master", text)
+        # CHANGED (2026-10-29): the line was "* NO JOIN. hh.dta has no
+        # join to the master", near the end. It is at the top now.
+        self.assertIn("* This file leaves 1 dataset(s) out, because each "
+                      "has no join to the master.", text)
+        self.assertIn("* hh.dta is left out: it has no join to the master",
+                      text)
         # CHANGED (2026-09-19, the template's locals): the raw files are
         # read through the GLD template's path_in_stata, where they were
         # read through `raw'.
         self.assertNotIn('using "`path_in_stata\'/hh.dta"', text)
-        # An incomplete plan saves nothing, even when a person runs the
-        # file by hand.
-        self.assertNotIn("save ", text)
-        self.assertIn("This file saves nothing", text)
+        # CHANGED (2026-10-29): an incomplete plan saved nothing. The
+        # file now saves the other datasets, and hh.dta is never read.
+        self.assertNotIn('"`path_in_stata\'/hh.dta"', text)
+        self.assertIn(stata_run.FINAL_SAVE, text)
 
 
 DUPLICATED_ANSWER = {"datasets": [
@@ -1260,14 +1273,34 @@ class TestOneDatasetThatKeepsDuplicates(unittest.TestCase):
         thats super important". The report now says the one-dataset
         sentence. The duplicates stay in it."""
         markdown = (self.out / assembly.MD_NAME).read_text()
+        # CHANGED (2026-10-29, the code drops exact copies). The sentence
+        # ended "is people.dta.". The 40 duplicates are exact copies, and
+        # the code now drops them in Stata with no model call, so the
+        # sentence names the duplicate rules.
         self.assertIn("One dataset: nothing to merge. The assembled dataset "
-                      "is people.dta.", markdown)
+                      "is people.dta, after its duplicate rules.", markdown)
         self.assertNotIn("No plan was built", markdown)
         self.assertIn("keeps 40 duplicate row(s)", markdown)
+        self.assertIn("The code dropped 40 exact copies with no model call",
+                      markdown)
 
     def test_the_board_reason_names_what_a_person_must_look_at(self):
-        self.assertIn("still duplicated after the best key",
-                      self.result["review_reason"])
+        """CHANGED (2026-10-29, the code drops exact copies). The reason
+        said "still duplicated after the best key". Every one of the 40
+        duplicate rows is an exact copy, so the code drops them with no
+        model call, and no duplicate is left for a person to look at. The
+        do-file drops them with "duplicates drop", and the master's key
+        after the rules is unique."""
+        self.assertNotIn("still duplicated after the best key",
+                         self.result["review_reason"])
+        entry = self.result["duplicate_rules"][0]
+        self.assertEqual("people.dta", entry["dataset"])
+        self.assertTrue(entry["by_code"])
+        self.assertEqual([{"rule": "drop_exact"}], entry["rules"])
+        self.assertEqual(40, entry["steps"][0]["rows_dropped"])
+        self.assertEqual(0, entry["duplicates_after"])
+        self.assertIn("duplicates drop",
+                      Path(self.result["do_file"]).read_text())
 
     def test_the_evidence_of_every_dataset_reaches_the_notes(self):
         plan = {"master": "hh.dta", "steps": [], "left_out": [],
@@ -1438,11 +1471,28 @@ class TestThreeLevelsInOnePlan(unittest.TestCase):
     @needs_stata
     def test_the_screen_says_the_60_rows_and_asks_for_nothing(self):
         """CHANGED. The cell said "60 rows now" in the result column. The
-        rows after the step have their own column."""
+        rows after the step have their own column.
+
+        CHANGED (2026-10-29, the rows check after the final run). The
+        review reason was empty. The final run saves 60 rows from a
+        master of 10 households, and the board now flags any assembled
+        dataset with more rows than the master after the appends. The
+        two rosters are at a finer level, so their merges stay 1:m, and
+        the flag names both steps. The step rows still carry no note.
+        Without Stata there is no final run and no flag."""
         row = next(r for r in self.result["rows"] if r["input"] == "jobs.dta")
         self.assertEqual("60", row["rows_after"])
         self.assertEqual(0, row["note"])
-        self.assertEqual("", self.result["review_reason"])
+        if not STATA:
+            self.assertEqual("", self.result["review_reason"])
+            return
+        self.assertEqual("assembled.dta has 60 rows, 50 more than the "
+                         "master after the appends",
+                         self.result["review_reason"])
+        master = next(r for r in self.result["rows"] if r["step"] == 0)
+        note = self.result["notes"][master["note"] - 1]
+        self.assertIn("Step 1 (persons.dta) repeats rows of the master. "
+                      "Step 2 (jobs.dta) repeats rows of the master.", note)
 
     def test_the_do_file_merges_on_the_same_keys_in_the_same_order(self):
         # CHANGED (2026-09-19, the template's locals): path_in_stata where
@@ -1469,7 +1519,13 @@ class TestAStepThatWouldBeManyToMany(unittest.TestCase):
     repeats hhid, so the join does not fit. The plan is incomplete, names
     persons.dta with that measured reason, and Stata does not start. The
     assertions on "left out" became assertions on "no join", and the
-    Stata test now asserts that nothing is saved at all."""
+    Stata test now asserts that nothing is saved at all.
+
+    CHANGED (2026-10-29, a dataset with no join is left out). persons.dta
+    has no join, as before, and it is left out with that reason. Stata
+    now runs the plan without it and saves the master with dwell.dta.
+    The screen row says "left out", and the do-file names persons.dta at
+    its top."""
 
     @classmethod
     def setUpClass(cls):
@@ -1497,13 +1553,21 @@ class TestAStepThatWouldBeManyToMany(unittest.TestCase):
         self.assertIn("dwell.dta joined 1:m", reason)
 
     def test_stata_does_not_start_and_nothing_is_saved(self):
-        """An m:m join would have made 120 rows, and a plan that left
-        persons.dta out would read as the survey. Stata does not start."""
-        self.assertEqual("incomplete", self.result["status"])
-        self.assertEqual("not_run_incomplete",
-                         self.result["stata"]["status"])
-        self.assertIsNone(self.result["stata"]["check_run"])
-        self.assertEqual("", self.result["saved"])
+        """An m:m join would have made 120 rows. CHANGED (2026-10-29): the
+        test asserted that Stata did not start and saved nothing. Stata
+        now saves the master with dwell.dta, and no row or column of
+        persons.dta: the m:m join is still never made."""
+        if not STATA:
+            self.assertEqual("planned", self.result["status"])
+            self.assertEqual("", self.result["saved"])
+            return
+        self.assertEqual("assembled", self.result["status"],
+                         self.result.get("errors"))
+        self.assertEqual("saved", self.result["stata"]["status"])
+        frame = saved_frame(self.result)
+        self.assertNotIn("pid", frame.columns)
+        self.assertNotIn("age", frame.columns)
+        self.assertIn("dwellno", frame.columns)
 
     def test_the_do_file_holds_no_step_stata_refuses(self):
         self.assertEqual(1, self.text.count("merge 1:m"))
@@ -1512,16 +1576,20 @@ class TestAStepThatWouldBeManyToMany(unittest.TestCase):
         # read through `raw'.
         self.assertIn('merge 1:m hhid using "`path_in_stata\'/dwell.dta"',
                       self.text)
-        self.assertIn("* NO JOIN. persons.dta has no join to the master",
-                      self.text)
+        # CHANGED (2026-10-29): the line was "* NO JOIN. persons.dta has
+        # no join to the master". The do-file names it at its top now.
+        self.assertIn("* persons.dta is left out: it has no join to the "
+                      "master", self.text)
         self.assertNotIn('using "`path_in_stata\'/persons.dta"', self.text)
 
     def test_the_screen_and_the_board_say_which_dataset_has_no_join(self):
         row = next(r for r in self.result["rows"]
                    if r["input"] == "persons.dta")
-        self.assertEqual("no join", row["operation"])
+        # CHANGED (2026-10-29): the row said "no join", and the review
+        # reason "incomplete: 1 relevant dataset(s) have no join".
+        self.assertEqual("left out", row["operation"])
         self.assertIn("m:m", self.result["notes"][row["note"] - 1])
-        self.assertIn("incomplete: 1 relevant dataset(s) have no join",
+        self.assertIn("1 dataset(s) left out with no join: persons.dta",
                       self.result["review_reason"])
 
     def test_the_count_walk_refuses_the_m_to_m_step(self):
