@@ -1,16 +1,14 @@
 {
   "format": 1,
-  "version": "0.1.0-rc20",
-  "source_commit": "74f43d33439776194f33d1c154715741543ed172",
+  "version": "0.1.0-rc21",
+  "source_commit": "f34ce9a858b003012f0f28f715ff20bebe024e63",
   "notes": [
-    "harmonize now checks assembled.dta only. When assembled.dta is in Work/harmonization-prep/assembly, the yes saves it and the run starts, also when assembly-plan.json is missing or not assembled.",
-    "A hand edit of assembly.do that you run in Stata now works. The payload uses your assembled.dta, and the exported do-file opens the saved file.",
-    "harmonize still needs assembled.dta and a unique row key. With no assembly plan at all, it says that no row key is known."
+    "wba now asks which sign-in to use, App or Desktop, at each launch, as harmonization-prep does. --sign-in app or --sign-in desktop answers with no prompt."
   ],
   "files": {
     ".gitattributes": "0616ecc131b493d501af4ee912cd15597b33b36d575cb9b3a6c05e6a728e6e22",
     ".github/workflows/release-integrity.yml": "b2a6b8fe99c49df36174797f6e65f7aff6599468594acf8af62578a65be5fe97",
-    "CHANGELOG.md": "2a1a1da850341604165b7a548ae3e96c4d5dcf6f21065a2c3bd4e9431c6287d0",
+    "CHANGELOG.md": "e4e96af3803b36a21bec9f6924a56be54bae0e6d307cb7b550a3dc630a528b9a",
     "Codes/Summarized Data/README.md": "ee40f30093a04e8b08026d64f0997c7a5f899cc47cde2693bd76816115cb4074",
     "Codes/Summarized Data/do/00_config.do": "73da7cc289b115b371aec54f1bd6cde1ee61b1567b0524e85d23f28f4294e639",
     "Codes/Summarized Data/do/RUN_ME.do": "b9b598af5c57e8168bd7e17c7d18dbab5496be0106a3ef7479aabf26b247885a",
@@ -780,7 +778,7 @@
     "skills/gld_wage_no_compen/references/sources.md": "b42cb457a4da19685b478f3a01cbe1e97d5124667b5abf4bc01e3a5bfffd0be9",
     "skills/stata-app-location/SKILL.md": "fba725d2b62fe2c9d66780fe7e4a2c92721f670549eac587fe6febd39dfebe4e",
     "skills/stata-inlist-limits/SKILL.md": "181a27a93b67a0908aec99d143b7ec42426f56cdd5545bcd895cee9a722fd217",
-    "wba/README.md": "36130a8116b23d3ff243409ae78ef52c4c5de7c3c1a7bfbe4137e436812b5369",
-    "wba/wba.py": "5d3704c45234491d4db3310851b908688f32885298c8cb2dbbfedc4330d14c39"
+    "wba/README.md": "92968b5b20801efe5fc8cfc69a50431915742d8822f4e94d6d25b5bd84851eb7",
+    "wba/wba.py": "93b04672b91bc1b853ee9bfd3fde14ef25782494e3c389e7596fd52c814f5db9"
   }
 }

@@ -16,7 +16,9 @@ setup once (`Codes\remote\setup_shortcuts.py`). It writes `wba.bat` into
 It reuses the readiness engine in `Codes\readiness` (the bank sign-in, the
 gateway transports, the styling, the daily token ledger), so the setup is
 the same: run the readiness `--configure` interview once and wba works too.
-The bank gateway is its only model route. Without `WB_TEAM_NAME` it stops
+At each launch it asks which sign-in to use, App or Desktop, as
+harmonization-prep does. `--sign-in app` or `--sign-in desktop` answers
+with no prompt. The bank gateway is its only model route. Without `WB_TEAM_NAME` it stops
 before it builds a client, says one sentence that points to
 `Codes\readiness\SETUP.md`, and sends nothing. `--provider company` is
 still accepted, because it names that one route; any other provider is
