@@ -15,8 +15,9 @@ screen showed before the question, as --context:
 
 A screen with no held row gives no --context, and the command is as
 before. The last test runs the year command through the chat with a fake
-client: the chat prints the finding, no request goes before the person
-types, and the first request carries the file and the finding.
+client: the chat prints the next step of the finding, and the first
+request goes before the person types and carries the file and the finding
+(CHANGED 2026-10-29, next steps).
 
 No model and no network: the agent command is captured, and a fake
 client answers the chat. Every survey, file and finding in here is
@@ -167,8 +168,17 @@ class AgentCase(unittest.TestCase):
             answer = seq.pop(0)
             return answer() if callable(answer) else answer
 
+        # proposed_actions.json as the agent read it at each spawn. The
+        # closing screen rewrites the file after the agent.
+        self.spawned_plans = []
+
         def fake_spawn(command, *args, **kwargs):
             launched.append(list(command))
+            self.spawned_plans.append(
+                (self.tmp / "out" / "proposed_actions.json").read_text())
+            # What the agent does in the chat, when a test gives it.
+            if getattr(self, "agent_does", None) is not None:
+                self.agent_does()
             return SimpleNamespace(returncode=0)
 
         buf = io.StringIO()
@@ -453,35 +463,55 @@ class TestYearCommandThroughTheChat(AgentCase):
         return client, out.getvalue()
 
     def year_command(self) -> list[str]:
+        """The year command, and proposed_actions.json as the agent read
+        it when it opened. The closing screen of the run rewrote the file
+        after the agent, so the file goes back to its state at the open."""
         doc = self.survey()
         _, _, _, launched = self.run_cli(
             doc, self.responses(year=2019), ("no", "a", "", "no"))
         self.assertEqual(1, len(launched))
         self.assertTrue(launched[0][1].endswith("readiness_chat.py"))
+        (self.tmp / "out" / "proposed_actions.json").write_text(
+            self.spawned_plans[0])
+        self.step = json.loads(self.spawned_plans[0])["next_steps"][0]["step"]
         return launched[0]
 
-    def test_the_chat_prints_the_finding_and_sends_it_first(self):
+    # CHANGED (2026-10-29, next steps): the year command gives
+    # --next-steps. The chat prints the one step of the finding in place of
+    # the line "The agent knows the finding", and it sends the first message
+    # with no typing. The owner said yes to this start of the agent: "The
+    # cost is one model request when the agent opens." Before, these two
+    # tests said that the first request carried the finding with the first
+    # typed message, and that no request went before the person typed.
+    def test_the_chat_prints_the_step_and_sends_the_finding_first(self):
         client, text = self.chat(self.year_command(),
                                  ["what is this document", "and its year?"])
         lines = text.splitlines()
         start = lines.index("BANNER")
-        self.assertEqual(f"The agent knows the finding: {Q}, document "
-                         "year mismatch.", lines[start + 1])
-        self.assertEqual(REASON, lines[start + 2])
-        self.assertTrue(lines[start + 3].startswith(
-            "Answering sends report text"))
-        self.assertEqual(2, len(client.requests))
+        self.assertEqual("Next steps for GEO_2024_LFS (1 open):",
+                         lines[start + 1])
+        end = next(n for n, line in enumerate(lines)
+                   if line.startswith("Answering sends report text"))
+        self.assertEqual(
+            f"{self.step}. Decide on {Q}: document year mismatch. {REASON} "
+            "Waive it, archive it, or ask me to read it.",
+            " ".join(" ".join(lines[start + 2:end]).split()))
+        self.assertNotIn("The agent knows the finding", text)
+        self.assertEqual(3, len(client.requests))
         first = client.requests[0]["input"][0]["content"]
         self.assertIn(f"- {Q}: document year mismatch. {REASON}", first)
-        self.assertTrue(first.endswith(
-            "The person typed:\nwhat is this document"))
-        self.assertEqual([{"role": "user", "content": "and its year?"}],
+        self.assertIn(f"starting with step {self.step}.", first)
+        self.assertEqual([{"role": "user", "content": "what is this "
+                                                      "document"}],
                          client.requests[1]["input"])
+        self.assertEqual([{"role": "user", "content": "and its year?"}],
+                         client.requests[2]["input"])
 
-    def test_no_request_goes_before_the_person_types(self):
-        client, text = self.chat(self.year_command(), [])
-        self.assertEqual([], client.requests)
-        self.assertIn(f"The agent knows the finding: {Q}", text)
+    def test_one_request_goes_before_the_person_types(self):
+        client, _ = self.chat(self.year_command(), [])
+        self.assertEqual(1, len(client.requests))
+        self.assertIn(f"- {Q}: document year mismatch. {REASON}",
+                      client.requests[0]["input"][0]["content"])
 
 
 if __name__ == "__main__":

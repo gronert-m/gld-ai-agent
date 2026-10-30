@@ -643,7 +643,12 @@ changes anything by itself; a person reads it and agrees or not.
 - **Proposed action.** One numbered suggestion on the document check
   screen ("Convert X", "Rename Y", "Move the ReadMe"). The list is
   saved as `proposed_actions.json`, so "do proposed action 2" always
-  means the same thing to the person and to the agent.
+  means the same thing to the person and to the agent. Since 2026-10-29
+  an action keeps the number of the last screen that printed the list,
+  also when an action before it is done. An action that comes later
+  takes the next free number, after the numbers of the **next steps**
+  that the doc agent showed. `doc_check_screen.json` gives each action
+  the same number.
 - **The do-file proposal.** A Stata script the pipeline writes
   (`apply_labels_PROPOSED.do`, `apply_labels_FROM_DOCS_PROPOSED.do`).
   The saving line is switched off; a person runs it only after reading.
@@ -889,7 +894,28 @@ filing. The chat prints one line for each, "The agent knows the finding:
 <file>, <finding>.", and the reason on the next line. The findings go to
 the gateway with the first message of the person, and the conversation
 keeps them. They hold only these lines, never a page of a document or a
-data value.
+data value. Since 2026-10-29 the doc-check agent prints its **next steps**
+in place of these lines, and the findings go with the first message that
+the chat sends by itself.
+
+**Next steps.** The numbered list that the doc-check agent prints when it
+opens, before any model request: "Next steps for <survey> (<n> open):".
+Code makes it for free from the **proposed actions** and the findings of
+the doc check. At the agent question, the list holds each open proposed
+action with the sentence of its question, and then each finding that the
+screen holds for a person with no proposed action. At the year question,
+or after a failed action or filing, the list holds only that finding. A
+step that the disk already shows as settled is not on the list. A
+proposed action keeps the number of the screen. A finding takes the next
+free number, and it keeps that number for the run. An action that comes
+later takes a number after it. The archive question after the year
+question has the number of the step of its file. So a step number always
+means one thing, and the list goes in the order of the numbers. The agent
+then starts by itself: one first message asks it to go through the steps
+one at a time from the first one, and the person can type a step number
+or a question at any time. This costs one model request. With no open
+step, the chat prints "Nothing is left to do for <survey>. You can ask
+about the documents." and sends nothing. Added 2026-10-29.
 
 **Readiness rule.** The one rule that says whether a survey is ready for
 harmonization-prep: `readiness_rule.decide_readiness`. The chat's

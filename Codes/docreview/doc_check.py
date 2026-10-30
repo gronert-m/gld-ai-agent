@@ -171,9 +171,15 @@ BACK_EXIT = 75
 _BLOCKS: dict[str, Any] = {}
 # The questions the block screen asked in this process, and the sentences
 # of the numbered actions it printed, so a question names the number the
-# person saw.
+# person saw. CHANGED (2026-10-29, next steps): the long screen fills
+# _SHOWN_PLAN too, and an action that comes after the screen gets the next
+# number (action_number). The screen, the questions, proposed_actions.json
+# and the next steps of the doc agent then give one action one number. A
+# next step for a finding takes its number from this list too
+# (finding_number), so a later action never gets the number of a finding.
+# The entry of a finding is a tuple, so it never equals a sentence.
 _ASKED = [0]
-_SHOWN_PLAN: list[str] = []
+_SHOWN_PLAN: list[Any] = []
 _LAST_SCREEN: dict[str, Any] = {}
 
 
@@ -1550,13 +1556,51 @@ def ask_agent_first(confirm: Any = None, brief: bool = False,
     return _yes(answer)
 
 
+def action_number(step: dict[str, Any]) -> int:
+    """The number of one proposed action in this run of doc-review.
+
+    It is the number that the last screen printed for the action. An
+    action that came after that screen gets the next free number, and it
+    keeps that number for the rest of the run. Added 2026-10-29 (next
+    steps): proposed_actions.json numbered its actions again on each
+    write, so after an action left the list, "action 2" in the chat could
+    be another action than the 2 on the screen.
+    """
+    sentence = str(step.get("sentence") or "")
+    if sentence not in _SHOWN_PLAN:
+        _SHOWN_PLAN.append(sentence)
+    return _SHOWN_PLAN.index(sentence) + 1
+
+
+def finding_number(file: str, finding: str) -> int:
+    """The number of the next step for one finding in this run of
+    doc-review.
+
+    The finding takes the next free number the first time the doc agent
+    lists it, and it keeps that number for the rest of the run. An action
+    that comes later gets a number after it. Added 2026-10-30 (next
+    steps). Before, the list did not keep the number of a finding, so the
+    next new action took the same number. The screen then asked "File 5?"
+    about a new rename, and the agent had shown "5. Decide on empty.pdf".
+    """
+    key = ("finding", str(file), str(finding))
+    if key not in _SHOWN_PLAN:
+        _SHOWN_PLAN.append(key)
+    return _SHOWN_PLAN.index(key) + 1
+
+
 def ask_action(step: dict[str, Any], index: int, total: int,
-               confirm: Any = None) -> bool:
+               confirm: Any = None, number: int | None = None) -> bool:
     """One proposed action, one question, one answer.
 
     The batch confirmation used to buy the whole list with one yes. Each
     action is its own decision now, so a person can convert the .doc,
     decline the rename beside it, and both answers land in the log.
+
+    ``number`` is the number of the short question on the vertical screen
+    when the action is not on the list of the run, for example the archive
+    of a next step for a finding (finding_number). Added 2026-10-30: that
+    archive asked "Archive 1?", and 1 was the number of another action.
     """
     confirm = confirm or input
     if blocks_mode():
@@ -1565,8 +1609,10 @@ def ask_action(step: dict[str, Any], index: int, total: int,
         # "back" raises blocks.Back, and run_full goes back.
         view = block_view()
         sentence = str(step.get("sentence") or "")
-        number = (_SHOWN_PLAN.index(sentence) + 1 if sentence in _SHOWN_PLAN
-                  else index)
+        if sentence in _SHOWN_PLAN:
+            number = _SHOWN_PLAN.index(sentence) + 1
+        elif number is None:
+            number = index
         verb = _KIND_VERBS.get(str(step.get("kind")), "Do")
         view._last_question = sentence
         answer = view.prompt(f"{verb} {number}? (y/n):")
@@ -2115,6 +2161,15 @@ def terminal_report(manifest: IntakeManifest, rows: list[dict[str, Any]],
     the actions: the vertical screen prints nothing for it, because the
     verdict of harmonization-readiness gives the state after the actions.
     """
+    if not (blocks_mode() and closing):
+        # This screen prints the actions from 1, so the numbers of the run
+        # start again here. The closing block screen prints nothing, so the
+        # numbers the person saw stay. CHANGED (2026-10-30, next steps):
+        # doc_check_screen.json numbers its actions with action_number now.
+        # Before, it numbered them from 1 on the closing block screen, and
+        # proposed_actions.json kept the numbers of the run.
+        _SHOWN_PLAN[:] = [str(step.get("sentence") or "")
+                          for step in plan or []]
     if not blocks_mode():
         return _terminal_report_long(
             manifest, rows, summary, contracts, doc_dir, report_path,
@@ -2338,8 +2393,10 @@ def _terminal_report_long(manifest: IntakeManifest,
                      "recorded in the document log.", "dim")
     screen["notes"] = {str(i): note for i, note in enumerate(notes, 1)}
     if plan:
+        # The number of each action in this run (action_number): the
+        # number that proposed_actions.json gives it too.
         screen["proposed_actions"] = [
-            {"n": number, **step} for number, step in enumerate(plan, 1)]
+            {"n": action_number(step), **step} for step in plan]
     if listed:
         screen["legend"] = _legend(listed, actions, contracts)
     screen["not_looked_in"] = [f"Doc/{name}" for name, _ in

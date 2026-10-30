@@ -382,6 +382,49 @@ def run_full(
         # the phases: (step, effect).
         session_answers: list[tuple[dict[str, Any], str]] = []
 
+        def open_agent(findings: list[dict[str, str]] | None) -> None:
+            """Write the open actions and the next steps, run the doc
+            agent, and read the survey again.
+
+            ``findings`` None means the rows that the screen holds. The
+            next steps are then the open actions, and after them each held
+            finding with no action. A list names the findings that the
+            agent opens for (the year question, a failed action, a failed
+            filing), and the next steps hold only those findings.
+
+            CHANGED (2026-10-29, next steps): the agent question and the
+            year question used two copies of this code, and the year copy
+            kept the steps that the disk shows as settled. The owner:
+            "doc check doesn't really walk me through what to do next".
+            """
+            nonlocal result
+            waivers = doc_check.load_waivers(waivers_path, doc_dir)
+            named = findings is not None
+            if findings is None:
+                findings = held_findings(result, contracts, waivers)
+            # The agent reads proposed_actions.json; rewrite it from the
+            # current rows first, so it never re-offers an action this
+            # run's loop already executed. The rows in hand can predate
+            # an executed action, so a step the disk already shows as
+            # settled comes off the list before the write.
+            open_plan = [step for step in build_plan(result, contracts,
+                                                     doc_dir, waivers)
+                         if not doc_check.step_stale(step, doc_dir)]
+            numbered = numbered_plan(open_plan)
+            steps = next_steps(numbered,
+                               open_findings(findings, doc_dir, waivers),
+                               named)
+            save_plan_json(out_dir, result, state, open_plan, steps)
+            subprocess.run(_agent_command(out_dir, doc_dir, metadata_dir,
+                                          findings))
+            # The agent can waive, rename, move and convert, so the rows
+            # in hand describe a survey that may no longer exist. Read it
+            # again (cached) before any action is judged against it.
+            result, problem = refresh(result)
+            if problem:
+                doc_check.say_warn("the survey could not be re-read after "
+                                   f"the agent: {problem}")
+
         def offer_agent(again: bool = False,
                         findings: list[dict[str, str]] | None = None
                         ) -> None:
@@ -391,7 +434,7 @@ def run_full(
             the findings that the screen showed before the question.
             ``findings`` names them (a failure line); None means the rows
             that the screen holds."""
-            nonlocal result, agent_ran, first_offer
+            nonlocal agent_ran, first_offer
             if not out_dir:
                 return
             first = doc_check._ASKED[0] == 0 or again
@@ -412,33 +455,17 @@ def run_full(
             if not opened:
                 return
             agent_ran = True
-            if findings is None:
-                findings = held_findings(
-                    result, contracts,
-                    doc_check.load_waivers(waivers_path, doc_dir))
-            # The agent reads proposed_actions.json; rewrite it from the
-            # current rows first, so it never re-offers an action this
-            # run's loop already executed. The rows in hand can predate
-            # an executed action, so a step the disk already shows as
-            # settled comes off the list before the write.
-            save_plan_json(out_dir, result, state,
-                           [s for s in build_plan(
-                               result, contracts, doc_dir,
-                               doc_check.load_waivers(waivers_path, doc_dir))
-                            if not doc_check.step_stale(s, doc_dir)])
-            subprocess.run(_agent_command(out_dir, doc_dir, metadata_dir,
-                                          findings))
-            # The agent can waive, rename, move and convert, so the rows
-            # in hand describe a survey that may no longer exist. Read it
-            # again (cached) before any action is judged against it.
-            result, problem = refresh(result)
-            if problem:
-                doc_check.say_warn("the survey could not be re-read after "
-                                   f"the agent: {problem}")
+            open_agent(findings)
 
         def rebuild_plan() -> list[dict[str, Any]]:
-            return build_plan(result, contracts, doc_dir,
-                              doc_check.load_waivers(waivers_path, doc_dir))
+            plan_now = build_plan(result, contracts, doc_dir,
+                                  doc_check.load_waivers(waivers_path,
+                                                         doc_dir))
+            # An action that came after the screen gets its number now, so
+            # its question in the vertical screen, proposed_actions.json
+            # and the next steps of the agent give it the same number.
+            numbered_plan(plan_now)
+            return plan_now
 
         def refresh_after(what: str) -> None:
             nonlocal result
@@ -857,26 +884,16 @@ def run_full(
                 waived_before = set(doc_check.load_waivers(waivers_path, doc_dir))
 
                 def spawn_for_year(findings: list[dict[str, str]]) -> None:
-                    nonlocal result, agent_ran
+                    nonlocal agent_ran
                     if not out_dir:
                         return
                     if log is not None:
                         log.record("consent", actor="person", outcome="done",
                                    answer="yes", question=doc_check.AGENT_QUESTION)
                     agent_ran = True
-                    # The agent reads proposed_actions.json; rewrite it from the
-                    # current rows first, so it never re-offers an action this
-                    # run's loop already executed.
-                    save_plan_json(out_dir, result, state,
-                                   build_plan(result, contracts, doc_dir,
-                                              doc_check.load_waivers(
-                                                  waivers_path, doc_dir)))
-                    subprocess.run(_agent_command(out_dir, doc_dir,
-                                                  metadata_dir, findings))
-                    result, problem = refresh(result)
-                    if problem:
-                        doc_check.say_warn("the survey could not be re-read after "
-                                           f"the agent: {problem}")
+                    # The next steps hold the one finding of the year
+                    # question.
+                    open_agent(findings)
 
                 year_changed = False
                 if waivers_path and ask_year_questions(
@@ -1620,13 +1637,17 @@ def _agent_command(out_dir: Path | str, doc_dir: Path | str,
     findings that the screen showed before the agent question. Each one
     goes to the chat as --context (context_args). With no findings, the
     command is as before.
+
+    CHANGED (2026-10-29, next steps): the command gives --next-steps. The
+    chat prints the next steps that open_agent wrote into
+    proposed_actions.json, and the agent starts with the first one.
     """
     readiness = Path(__file__).resolve().parents[1] / "readiness"
     command = [sys.executable, str(readiness / "readiness_chat.py"),
                "--docs", str(out_dir),
                "--doc-dir", str(Path(doc_dir).resolve()),
                "--survey", str(Path(doc_dir).resolve().parent),
-               "--provider", "company"]
+               "--provider", "company", "--next-steps"]
     metadata = (Path(metadata_dir) if metadata_dir
                 else Path(out_dir).parent / "metadata")
     if metadata.is_dir():
@@ -1684,6 +1705,91 @@ def held_findings(result: Any, contracts: Any,
     held.sort(key=lambda row: (order[actions[row["original_filename"]]],
                                row["original_filename"]))
     return [row_finding(row) for row in held]
+
+
+def numbered_plan(plan: list[dict[str, Any]]
+                  ) -> list[tuple[int, dict[str, Any]]]:
+    """Each action of the plan with its number in this run
+    (doc_check.action_number)."""
+    return [(doc_check.action_number(step), step) for step in plan]
+
+
+# The finding words of a failed action or a failed filing. A next step for
+# one of them says to find out why, and not to decide on the file.
+FAILED_FINDINGS = frozenset(FAILED_WORDS.values()) | {
+    "the action failed", "the filing failed"}
+
+
+def open_findings(findings: list[dict[str, str]], doc_dir: Path | str,
+                  waivers: dict[str, str]) -> list[dict[str, str]]:
+    """The findings that the disk does not show as settled: the file is
+    not waived, and it is still in Doc."""
+    return [item for item in findings
+            if item.get("file") and item["file"] not in waivers
+            and doc_check.intake_file(doc_dir, item["file"]) is not None]
+
+
+def finding_step(finding: dict[str, str]) -> str:
+    """The words of one next step for a finding: the file, the finding,
+    the first sentence of its reason, and what the person can do."""
+    name = finding["file"]
+    words = str(finding.get("finding") or "").rstrip(".")
+    if words in FAILED_FINDINGS:
+        text = f"Find out why {words} for {name}."
+    elif words in ("", "a person has to decide"):
+        text = f"Decide on {name}."
+    else:
+        text = f"Decide on {name}: {words}."
+    reason = doc_check._first_sentence(str(finding.get("reason") or ""))
+    if reason:
+        reason = reason[0].upper() + reason[1:]
+        text += f" {reason}" + ("" if reason.endswith(".") else ".")
+    if YEAR_MISMATCH_CODE.replace("_", " ") in words:
+        text += " Waive it, archive it, or ask me to read it."
+    return text
+
+
+def finding_step_number(finding: dict[str, str]) -> int:
+    """The step number of one finding in this run (doc_check.finding_number).
+    The next steps and the archive question of the year conversation both
+    use it, so the file has one number on the screen."""
+    return doc_check.finding_number(
+        finding["file"], str(finding.get("finding") or "").rstrip("."))
+
+
+def next_steps(numbered: list[tuple[int, dict[str, Any]]],
+               findings: list[dict[str, str]], named: bool
+               ) -> list[dict[str, Any]]:
+    """The next steps that the doc agent shows when it opens.
+
+    Without ``named``: each open action, with its number and the sentence
+    of its question, and then each finding whose file is on no action. With
+    ``named``: only the findings, because the agent opens for them. A
+    finding takes its number from doc_check.finding_number, the same list
+    as the numbers of the actions. It keeps that number for the rest of
+    the run, and an action that comes later gets a number after it. Added
+    2026-10-29 (next steps).
+    """
+    steps: list[dict[str, Any]] = []
+    covered: set[str] = set()
+    if not named:
+        for number, step in numbered:
+            steps.append({"step": number, "action": number,
+                          "text": str(step.get("sentence") or "")})
+            covered.add(str(step.get("file") or ""))
+            if step.get("kind") == "archive_duplicate":
+                # The kept copy of an archive is settled by that archive.
+                covered.add(Path(str(step.get("duplicate_of") or "")).name)
+    for finding in findings:
+        if finding["file"] in covered:
+            continue
+        number = finding_step_number(finding)
+        steps.append({"step": number, "file": finding["file"],
+                      "text": finding_step(finding)})
+    # An action that came after an earlier opening of the agent has a
+    # number after the findings of that opening. The list goes by number,
+    # so the person reads the steps in order.
+    return sorted(steps, key=lambda item: item["step"])
 
 
 def context_args(findings: list[dict[str, Any]]) -> list[str]:
@@ -1875,13 +1981,16 @@ def ask_year_questions(rows_of: Any, doc_dir: Path | str,
                            "flag says that the file changed.")
         return True
 
-    def archive(name: str) -> bool:
+    def archive(name: str, finding: dict[str, str]) -> bool:
         # A file at the top of Doc has no known folder, so it goes to the
         # default archive, Doc/Technical/Archive (the owner chose
         # "Doc/Technical/Archive", 2026-10-04). CHANGED (2026-10-27, check
         # audit): a file that the intake took from Doc/Questionnaires or
         # Doc/Technical goes to the Archive of its own folder, and the step
-        # names its place.
+        # names its place. CHANGED (2026-10-30, next steps): the short
+        # question of the vertical screen has the step number that the
+        # agent showed for the file. Before, it asked "Archive 1?", and 1
+        # was the number of another action.
         found = doc_check.intake_file(doc_dir, name)
         step: dict[str, Any] = {"kind": "archive_file", "file": name}
         home = doc_check.DEFAULT_ARCHIVE_HOME
@@ -1899,7 +2008,8 @@ def ask_year_questions(rows_of: Any, doc_dir: Path | str,
             "sentence": (f"{shown} moves to "
                          f"{doc_check.archive_shown(home)}: the "
                          "document's year does not match the survey.")})
-        if not doc_check.ask_action(step, 1, 1, confirm):
+        if not doc_check.ask_action(step, 1, 1, confirm,
+                                    number=finding_step_number(finding)):
             decline(name)
             return False
         outcome = doc_check.execute_plan([step], doc_dir, log)
@@ -1944,7 +2054,7 @@ def ask_year_questions(rows_of: Any, doc_dir: Path | str,
                             continue
                         return bool(outcome)
                     if closing in ("a", "archive"):
-                        return archive(name)
+                        return archive(name, finding)
                     decline(name)
                     return False
             decline(name)
@@ -2022,23 +2132,38 @@ def build_plan(result: Any, contracts: Any, doc_dir: Path | str,
 
 
 def save_plan_json(out_dir: Path | str | None, result: Any, state: str,
-                   plan: list[dict[str, Any]]) -> None:
+                   plan: list[dict[str, Any]],
+                   steps: list[dict[str, Any]] | None = None) -> None:
     """proposed_actions.json: the numbered offers, for the agent.
 
     Rewritten by the final screen too, so a settled action leaves the
     list instead of standing as last week's stale offer.
+
+    CHANGED (2026-10-29, next steps): n is the number of the action in
+    this run (doc_check.action_number), the number that the person saw. It
+    was the place in this list, so a list without a settled action gave
+    the next action the number of another one. ``steps`` are the next
+    steps of the doc agent, written only just before the agent opens.
     """
     if not out_dir:
         return
-    atomic_json(Path(out_dir) / "proposed_actions.json", {
+    blob: dict[str, Any] = {
         "what": "the actions this run proposes, numbered as the person "
                 "sees them; 'do proposed action N' means the action "
                 "with n=N in THIS file",
         "survey": result.manifest.survey_id,
         "state": state,
         "actions": [{"n": number, **step}
-                    for number, step in enumerate(plan, 1)],
-    })
+                    for number, step in numbered_plan(plan)],
+    }
+    if steps is not None:
+        blob["what"] += ("; next_steps is the list that the doc agent "
+                         "showed when it opened: a step with an action is "
+                         "the action with n equal to the step number, and "
+                         "a step with a file is a finding with no proposed "
+                         "action")
+        blob["next_steps"] = steps
+    atomic_json(Path(out_dir) / "proposed_actions.json", blob)
 
 
 def screen_and_ask(result: Any, contracts: Any, doc_dir: Path | str,

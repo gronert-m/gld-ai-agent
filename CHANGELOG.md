@@ -20,6 +20,58 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The doc agent starts with the next steps (hash: pending)
+
+What changed:
+
+- When doc-review opens the doc agent, the chat first prints the **next
+  steps**: "Next steps for <survey> (<n> open):" and one numbered line for
+  each open step. Code makes the list from the same proposed actions and
+  findings that the questions of doc-review use, so the list costs nothing.
+  The list holds each open proposed action with the words of its question,
+  and then each file that the screen holds for a person with no proposed
+  action, with what the person must decide. A step that the disk already
+  shows as settled is not on the list.
+- Then the agent starts by itself. The chat sends one first message with
+  no typing: the findings of the screen, the steps, and the request to go
+  through the steps one at a time from the first one. The agent says what
+  the step is and why, what it will do, and asks for your yes. After each
+  step it goes to the next one. You can type a step number or a question
+  at any time. The first message is a normal request: it shows the live
+  line, it writes its token line and it counts in the session usage.
+- At the year question ("a" to open the agent), and after a failed action
+  or a failed filing, the list holds only that one finding.
+- When nothing is open, the chat prints "Nothing is left to do for
+  <survey>. You can ask about the documents." It sends nothing, so no
+  request is spent.
+- One step number means one thing for the whole run. A proposed action
+  keeps the number that the screen showed. The next steps,
+  `proposed_actions.json`, `doc_check_screen.json` and the short questions
+  of the vertical screen (`File 2? (y/n):`) all use that number. Before,
+  the file numbered its actions again each time it was written, so after
+  an action was done, "action 2" in the chat could be another action than
+  the 2 on the screen. A finding on the list takes the next free number,
+  and it keeps that number. An action that comes later takes a number
+  after it, for example the rename of a file that the agent converted. So
+  at the year question the one step can be number 4 when the screen showed
+  actions 1 to 3. The list goes in the order of the numbers.
+- At the year question, after the agent, the answer "a" asks to archive
+  the file. On the vertical screen this short question now has the number
+  of the step that the agent showed for the file (`Archive 4? (y/n):`).
+  Before, it asked `Archive 1?`, and 1 was the number of another action.
+- After the chat closes, doc-review goes on as before. It asks only the
+  actions that are still open.
+
+Why: the owner said "doc check doesn't really walk me through what to do
+next". The agent opened and waited, and the person had to find the first
+thing to ask.
+
+What you will see differently: the doc agent opens with a numbered list
+and a first reply about the first step on the list, for one model
+request. The data agent and
+the prep agent did not change. The model instructions did not change: the
+request to go through the steps is in the first message only.
+
 ## The evaluation counts the tokens of each request (hash: pending)
 
 What changed:
