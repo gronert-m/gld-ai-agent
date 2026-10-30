@@ -58,7 +58,11 @@ keeps the long screens of before.
    then prints its result in the block, the numbered actions, the doc agent
    question, and one short question for each action (`File 1? (y/n):`).
    Each outcome prints on the spot. A folder whose documents are all filed
-   runs doc-review free, with no question.
+   runs doc-review free, with no question. A yes to the doc agent opens the
+   chat with `--next-steps` (2026-10-29). The chat prints the numbered next
+   steps before any request. Then the agent starts with the first step,
+   for one model request. With no open step it prints one line and sends
+   nothing. The numbers are the numbers of the actions in the block.
 5. **DOC MAP** (2026-10-06): when doc-review ran this run, code saves the
    free outline of each questionnaire PDF. When a document has no
    **document map**, one billable box gives the estimate of the input and
