@@ -884,6 +884,45 @@ behind its own typed yes; when it exits, the survey is read again (the
 answers come from the cache) so the actions are judged against what is
 there now. A no goes on to the actions.
 
+The agent opens with its **next steps** (added 2026-10-29). Before any
+model request, the chat prints one numbered list: each open proposed
+action with the sentence of its question, and then each file that the
+screen holds for a person with no proposed action. Code makes the list
+for free, and doc-review writes it into `proposed_actions.json` as
+`next_steps` just before the agent opens. An action keeps the number of
+the screen. A finding takes the next free number, and it keeps that
+number for the run. An action that comes later, for example the rename of
+a file that the agent converted, takes a number after it. The list goes in
+the order of the numbers, and `doc_check_screen.json` numbers the actions
+the same way. A step that the disk already shows as settled is not on the
+list.
+At the year question, and after a failed action or filing, the list holds
+only that finding. When the person then answers "a" to archive the year
+file, the short question of the vertical screen has the number of that
+step (`Archive 4? (y/n):`).
+
+```
+Next steps for THA_2003_LFS-Q1 (3 open):
+  1. Convert recode education.doc into recode education.docx. The
+     original moves to Doc/Technical/Archive; the new file is classified
+     this session after its own billable yes, and otherwise waits for the
+     next run.
+  2. Rename Layout-Q1-46.xls to THA_2003_LFS-Q1_DataLayout-Provincial.xls
+     and file it into Doc/Questionnaires.
+  3. Decide on report_2001.pdf: document year mismatch. The cover says
+     2001. Waive it, archive it, or ask me to read it.
+```
+
+The chat then sends one first message by itself, with the findings of
+the screen and the steps, and the agent starts with the first step: what the
+step is, why, what it will do, and a request for the person's yes. It
+goes on to the next step until the list is done, and the person can type
+a step number or a question at any time. This first message costs one
+model request. When no step is open, the chat prints one line ("Nothing
+is left to do for <survey>. You can ask about the documents.") and sends
+nothing. After the chat closes, doc-review asks only the actions that are
+still open.
+
 Each action is then its own question:
 
 ```

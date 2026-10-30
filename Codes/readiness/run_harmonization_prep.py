@@ -1779,8 +1779,8 @@ def assembly_plan(*, enabled: bool, explicit: bool, backend: str | None,
         "call and no transport retry, so nothing multiplies that number.",
         "",
         "The plan itself is built in code from the classification and the "
-        "joins. A U dataset with no join makes the plan incomplete, and "
-        "Stata does not run it. Then Stata runs assembly.do automatically. "
+        "joins. A U dataset with no join is left out, and Stata assembles "
+        "the others. Then Stata runs assembly.do automatically. "
         "You choose which merge records to keep before the final save. "
         "The Stata runs spend nothing.",
     ]
@@ -1808,22 +1808,55 @@ def duplicate_plan(*, enabled: bool, explicit: bool, backend: str | None,
 
 def duplicates_row(result: dict) -> tuple[str, str] | None:
     """The board row for the duplicate step, or None when no dataset kept
-    duplicates."""
+    duplicates.
+
+    It names the datasets the agent's rules resolved, the exact copies the
+    code dropped with no model call, the keys the code left out of the
+    merge, and the datasets that keep duplicates. Rows left out of the
+    merge, and duplicates kept, ask for a review.
+    """
     found = result.get("duplicates") or {}
     records = found.get("datasets") or []
     if not records:
         return None
-    resolved = [r for r in records if r.get("status") == "resolved"]
+
+    def left_out(record: dict) -> tuple[int, int]:
+        # The sums over every leave_out_repeated rule of the record.
+        keys = rows = 0
+        for step, rule in zip(record.get("steps") or [],
+                              record.get("rules") or []):
+            if rule.get("rule") == "leave_out_repeated":
+                keys += int(step.get("keys_dropped") or 0)
+                rows += int(step.get("rows_dropped") or 0)
+        return keys, rows
+
+    agent = [r for r in records if r.get("status") == "resolved"
+             and not r.get("by_code")]
+    copies = [r for r in records if r.get("by_code")
+              and r.get("copies_dropped")]
+    out = [r for r in records if r.get("status") == "resolved"
+           and left_out(r)[1]]
+    kept = [r for r in records if r.get("status") != "resolved"]
     finding = (f"{len(records)} dataset(s) with duplicates; "
-               f"{len(resolved)} resolved by rules")
-    if resolved:
+               f"{len(agent)} resolved by rules")
+    if agent:
         finding += ": " + "; ".join(
             str(r["dataset"]) + " " + "+".join(
                 str(rule.get("rule")) for rule in r.get("rules") or [])
-            for r in resolved)
-    if len(resolved) < len(records):
+            for r in agent)
+    if copies:
+        dropped = sum(int(r["copies_dropped"]) for r in copies)
+        finding += (f"; the code dropped {dropped} exact "
+                    + ("copy" if dropped == 1 else "copies")
+                    + " with no model call: "
+                    + ", ".join(str(r["dataset"]) for r in copies))
+    if out:
+        finding += "; the code left out of the merge " + "; ".join(
+            f"{left_out(r)[0]} key(s), {left_out(r)[1]} row(s), of "
+            f"{r['dataset']}" for r in out)
+    if kept:
         finding += "; " + str(found.get("stop_reason") or "not resolved")
-    return ("ok" if len(resolved) == len(records) else "review"), finding
+    return ("review" if kept or out else "ok"), finding
 
 
 def duplicate_callback(module, args: argparse.Namespace,
@@ -1880,14 +1913,32 @@ def duplicate_callback(module, args: argparse.Namespace,
 
 
 def uniqueness_row(result: dict) -> tuple[str, str]:
-    """The board row for the key findings shown before assembly."""
+    """The board row for the key findings shown before assembly.
+
+    The row is ok when every key is unique, or when the duplicate rules
+    resolved every duplicate it leaves: the agent's rules or the code's
+    drop of the exact copies. The text keeps the raw count. Rows left out
+    of the merge do not resolve a duplicate.
+    """
     keys = result.get("keys") or []
     confirmed = sum(bool(record.get("unique")) for record in keys)
     duplicates = sum(int(record.get("duplicates") or 0) for record in keys)
     finding = (f"{len(keys)} dataset(s); {confirmed} unique ID(s) confirmed; "
                f"{duplicates} duplicate case(s)")
-    return ("ok" if keys and confirmed == len(keys) and duplicates == 0
-            else "review"), finding
+
+    def resolved(record: dict) -> bool:
+        found = record.get("duplicate_resolution") or {}
+        return bool(found.get("status") == "resolved" and found.get("rules")
+                    and not int(found.get("duplicates_after") or 0)
+                    and not any(rule.get("rule") == "leave_out_repeated"
+                                for rule in found.get("rules") or []))
+
+    open_keys = [record for record in keys if not record.get("unique")
+                 and not (int(record.get("duplicates") or 0)
+                          and resolved(record))]
+    if duplicates and not open_keys:
+        finding += ", all resolved by the duplicate rules"
+    return ("ok" if keys and not open_keys else "review"), finding
 
 
 def assembly_row(result: dict) -> tuple[str, str]:
@@ -1898,14 +1949,6 @@ def assembly_row(result: dict) -> tuple[str, str]:
     if status == "no_classification":
         return "skip", "no classification, so no master"
     reason = result.get("review_reason") or ""
-    if status == "incomplete":
-        # A U dataset with no join. Stata did not start, and the board
-        # names the count; the screen and assembly-plan.md name each one.
-        count = len(result.get("no_join") or [])
-        finding = f"incomplete: {count} relevant dataset(s) have no join"
-        rest = "; ".join(part for part in reason.split("; ")
-                         if part and not part.startswith("incomplete:"))
-        return "review", (finding + "; " + rest) if rest else finding
     if status == "no_plan":
         # The plan is empty, so the board is the only place the
         # uniqueness work can still reach: it says which dataset keeps
@@ -1914,9 +1957,11 @@ def assembly_row(result: dict) -> tuple[str, str]:
         return "review", (finding + "; " + reason) if reason else finding
     steps = len(result.get("steps") or [])
     # A master and no step is a one-dataset plan: the statuses that stop
-    # a plan returned above.
+    # a plan returned above. With datasets left out, it is the master
+    # alone, and the review reason names them.
     finding = (f"one dataset, nothing to merge: master {result.get('master')}"
-               if not steps and result.get("master") else
+               if not steps and result.get("master")
+               and not result.get("no_join") else
                f"{steps} step(s), master {result.get('master')}")
     stata = result.get("stata") or {}
     if status == "planned":
@@ -2135,9 +2180,7 @@ def assemble_the_datasets(survey: Path, stata_dir: Path | None,
         board_row(found[0], "duplicates", found[1])
     for error in ([] if view is not None else result.get("errors") or []):
         print(f"   {error}")
-    if stata is None and (result.get("steps")
-                          or module.one_dataset(result)) \
-            and view is None and result.get("status") != "incomplete":
+    if stata is None and module.saves_a_dataset(result) and view is None:
         print(f"   Stata was not found on this machine, so {module.DO_NAME} "
               "was written and not run. Set STATA_EXE with "
               "harmonization-readiness --configure.")

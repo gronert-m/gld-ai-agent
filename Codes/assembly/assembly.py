@@ -36,10 +36,13 @@ The step runs in four parts.
      step is decided against the RUNNING master, which is the dataset
      the earlier steps leave behind. A U dataset with no accepted join,
      or with a join that would be m:m against the running master, is in
-     ``no_join`` with its measured reason, and the plan is INCOMPLETE:
-     Stata does not run it, and every screen and report names it. No U
-     dataset is left out. Each merge carries the _merge counts that
-     ``key_tools.measure_link`` expects, measured with counts only.
+     ``no_join`` with its measured reason. It is LEFT OUT: Stata
+     assembles the others, and every screen and report names it. A U
+     dataset whose join columns still repeat after its duplicate rules,
+     and that is not at a finer level, has those rows left out of its
+     merge, so each row of the master stays once. Each merge carries the
+     _merge counts that ``key_tools.measure_link`` expects, measured with
+     counts only.
   3. THE DO-FILE. ``assembly.do`` holds every step, in plan order, with
      the type and leading-zero fixes and the renames. After each merge it
      writes the three _merge counts and the rows to the log on GLD_STEP
@@ -541,6 +544,73 @@ def no_key_reason(record: dict | None) -> str:
             "column(s)")
 
 
+def finer_level(record: dict | None, columns: list[str]) -> bool:
+    """Whether a dataset sits at a finer level than its join columns.
+
+    It does when its key is unique, and when that key without ``dup_seq``
+    is longer than the join columns. A job file keyed on hhid pid quarter
+    jobno that joins on hhid pid quarter is one: its merge repeats the
+    master's rows on purpose, one row per job. ``record`` is the key
+    record as the plan reads it (``key_agent.effective_record``): after
+    the code's drop of the exact copies and after the accepted duplicate
+    rules. One exact copy, or one job row that the rules resolved, does
+    not move a job file to the level of its join. A ``dup_seq`` that
+    ``add_sequence`` added only numbers rows that share a key, so it does
+    not count. A person module keyed on hhid pid quarter dup_seq is at the
+    level of its join, and a job file keyed on hhid pid quarter jobno
+    dup_seq is still at the level of its jobs.
+    """
+    record = record or {}
+    key = [str(c) for c in record.get("key") or []
+           if str(c) != duplicate_agent.DUP_SEQ]
+    return bool(record.get("unique")) and len(key) > len(columns or [])
+
+
+def counted_after_leave_out(reader, name: str, join: dict,
+                            left_out: set[str]) -> dict:
+    """One join, counted again after the plan left repeated keys out.
+
+    ``left_out`` holds the datasets whose repeated keys the plan leaves
+    out of their merge, and ``reader`` reads the data after that rule. A
+    join that reads none of them comes back unchanged. Any other join
+    gets the counts of ``key_tools.measure_link`` on the data after the
+    rule, in ``measured``. Its counts before the rule stay in
+    ``measured_before``, and ``left_out_first`` names the datasets that
+    the rule cut. When the code cannot count the join again,
+    ``recounted`` is False and the counts stay as they were, with the
+    using side unique, as the rule makes it.
+    """
+    before = dict(join.get("measured") or {})
+    files = [str(f) for f in join.get("master_side")
+             or before.get("files_a") or [before.get("file_a")] if f]
+    whose = sorted((set(files) | {name}) & set(left_out))
+    if not whose:
+        return join
+    try:
+        again = key_agent._join_counts(key_tools.measure_link(
+            reader, files if len(files) > 1 else files[0],
+            list(join.get("master_columns") or []), name,
+            list(join.get("columns") or [])))
+    except (KeyError, ValueError, IndexError):
+        again = None
+    if again is None:
+        now = dict(before, unique_b=True) if name in left_out else before
+    else:
+        now = again
+    return dict(join, measured=now, measured_before=before,
+                left_out_first=whose, recounted=again is not None)
+
+
+def left_out_first_phrase(join: dict) -> str:
+    """``the code left out the repeated keys of p_labor.dta``, or ""."""
+    whose = [str(name) for name in join.get("left_out_first") or []]
+    if not whose:
+        return ""
+    said = (whose[0] if len(whose) == 1
+            else ", ".join(whose[:-1]) + " and " + whose[-1])
+    return "the code left out the repeated keys of " + said
+
+
 def no_join_entry(name: str, record: dict | None) -> dict:
     """One U dataset with no accepted join, with the measured reason.
 
@@ -591,12 +661,18 @@ def no_join_entry(name: str, record: dict | None) -> dict:
 
 
 def step_join(join: dict) -> dict:
-    """The join a step carries: the submitted join and its measurement."""
+    """The join a step carries: the submitted join and its measurement.
+
+    After the plan leaves repeated keys out, ``measured`` holds the counts
+    after that rule, and ``measured_before``, ``left_out_first`` and
+    ``recounted`` say so (``counted_after_leave_out``).
+    """
     return {name: (list(join[name]) if isinstance(join.get(name), list)
                    else join.get(name))
             for name in ("from_dataset", "master_side", "master_columns",
                          "columns", "cardinality", "reason", "measured",
-                         "flags", "suggested_by")
+                         "flags", "suggested_by", "measured_before",
+                         "left_out_first", "recounted")
             if name in join}
 
 
@@ -797,9 +873,14 @@ def build_plan(classification: dict, keys: list[dict], records: list[dict],
     from another U dataset comes after it, and each join gets the
     cardinality it has at its place. A U dataset with no accepted join,
     or with a join that does not fit the running master, is in
-    ``no_join`` with its measured reason, and the plan is INCOMPLETE.
-    Nothing is read from a model here: the master comes from the
-    classification step's own rule and every join from a measurement.
+    ``no_join`` with its measured reason: it is LEFT OUT, and Stata
+    assembles the others. A U dataset that still repeats its join columns
+    after its rules, and that is not at a finer level (``finer_level``),
+    gets the code's rule ``duplicate_agent.LEAVE_OUT`` on those columns:
+    every row of a repeated value stays out of its merge, so each row of
+    the master stays once. Nothing is read from a model here: the master
+    comes from the classification step's own rule and every join from a
+    measurement.
     """
     plan: dict[str, Any] = {
         "master": "", "master_key": [], "master_level": "",
@@ -817,6 +898,9 @@ def build_plan(classification: dict, keys: list[dict], records: list[dict],
     resolved = {str(record["dataset"]): record["duplicate_resolution"]
                 for record in keys
                 if key_agent.resolution_of(record)}
+    # The key records before the rules give the reason of a dataset that
+    # has no join when the code set its rules (no_join_entry).
+    raw = {str(record["dataset"]): record for record in keys}
     keys = [key_agent.effective_record(record) for record in keys]
     by_key = {record["dataset"]: record for record in keys}
     master = str(classification.get("master") or "")
@@ -907,9 +991,52 @@ def build_plan(classification: dict, keys: list[dict], records: list[dict],
         found = by_key.get(name)
         join = (found or {}).get("join")
         if not join:
-            plan["no_join"].append(no_join_entry(name, found))
+            # The rules the code set say nothing of the key step, so the
+            # reason reads the key record as the key step left it.
+            code = (key_agent.resolution_of(raw.get(name)) or {}).get(
+                "by_code")
+            plan["no_join"].append(no_join_entry(
+                name, raw.get(name) if code else found))
             continue
         joins[name] = join
+    # A U dataset that still repeats its join columns after its rules,
+    # and that is not at a finer level, would repeat rows of the master.
+    # The code leaves every row of each repeated value out of its merge,
+    # so each row of the master stays once. The rule joins the dataset's
+    # duplicate rules, and the plan reads the dataset after it.
+    added: dict[str, dict] = {}
+    for name, join in list(joins.items()):
+        right = [str(c) for c in join.get("columns") or []]
+        # Only a join measured 1:m repeats rows of a master that holds its
+        # key once. The key agent refuses an m:m join.
+        # The level is read after the drop of the exact copies and the
+        # accepted rules, as the plan reads the dataset.
+        if not right or join.get("cardinality") != ONE_TO_MANY \
+                or finer_level(by_key.get(name), right):
+            continue
+        try:
+            frame = reader.frame(name)
+            if not duplicate_agent.leaves_rows(frame, right):
+                continue
+        except Exception:  # noqa: BLE001 - Stata reports a file it cannot read
+            continue
+        added[name] = duplicate_agent.with_leave_out(
+            duplicate_agent.plan_entry(resolved[name])
+            if name in resolved else None, name, frame, right,
+            set(duplicate_agent.text_columns(reader, name, frame)))
+        resolved[name] = added[name]
+    if added:
+        reader = duplicate_agent.ResolvedReader(reader, {
+            name: {"dataset": name, "key": list(entry["rules"][-1]["columns"]),
+                   "rules": [entry["rules"][-1]]}
+            for name, entry in added.items()})
+        # The joins were measured before these rules. Each join that reads
+        # a dataset with such a rule is counted again on the data after it,
+        # so the plan and assembly.do give the counts of the merge that
+        # runs.
+        for name, join in list(joins.items()):
+            joins[name] = counted_after_leave_out(reader, name, join,
+                                                  set(added))
     stack = [master] + [member["file"] for member in ordered[1:]]
     columns: dict[str, list[str]] = {}
     for name in stack + list(joins):
@@ -1420,6 +1547,7 @@ def do_file_text(plan: dict, stata_dir: Path, save_dir: Path,
         "* and first creates that folder when it is missing.",
         "* " + "=" * 68,
         "",
+        *_left_out_head(plan),
         *section,
         "",
         template_locals.HEAD_13,
@@ -1461,21 +1589,8 @@ def do_file_text(plan: dict, stata_dir: Path, save_dir: Path,
         lines += _comment_lines(left_out_sentence(gone))
     if plan.get("left_out"):
         lines.append("")
-    for gone in plan.get("no_join") or []:
-        lines += _comment_lines("NO JOIN. " + no_join_sentence(gone))
-    if plan.get("no_join"):
-        lines.append("")
     lines += not_relevant_lines(plan)
-    if plan.get("no_join"):
-        # An assembled dataset that leaves a relevant dataset out would
-        # read as the whole survey. The file saves nothing until every U
-        # dataset has a join.
-        lines += [f"* The plan is incomplete: {incomplete_text(plan)}. This "
-                  "file saves nothing",
-                  "* until every relevant dataset has a join. Set the joins "
-                  "in the prep chat first.", ""]
-        return "\n".join(lines)
-    if not steps and not one_dataset(plan):
+    if not saves_a_dataset(plan):
         # Saving the master under another name would look like an
         # assembled dataset that nothing was assembled into.
         lines += ["* The plan holds no step, so there is nothing to assemble "
@@ -1548,7 +1663,7 @@ def compact_assembly(plan: dict) -> str:
         if not entry.get("key") or not entry.get("resolved_key") \
                 or not entry.get("rules"):
             raise ValueError("The assembly plan has incomplete duplicate rules.")
-        if any(rule.get("rule") not in duplicate_agent.RULES
+        if any(rule.get("rule") not in duplicate_agent.ALL_RULES
                for rule in entry["rules"]):
             raise ValueError("The assembly plan has an unknown duplicate rule.")
 
@@ -1632,8 +1747,11 @@ def link_sentence(step: dict) -> str:
     if link.get("evidence"):
         said += f" The evidence: {link['evidence']}."
     measured = link.get("measured") or {}
+    cut = left_out_first_phrase(step.get("join") or {})
+    when = (f"Counted after {cut}" if cut and (step.get("join") or {}).get(
+        "recounted") else "Measured before the plan")
     if measured:
-        said += (f" Measured before the plan, {measured['distinct_shared']} "
+        said += (f" {when}, {measured['distinct_shared']} "
                  f"distinct value(s) are on both sides: "
                  f"{measured['matched_rows_a']} of {measured['rows_a']} "
                  f"row(s) of {where} and {measured['matched_rows_b']} of "
@@ -1767,13 +1885,28 @@ def join_step_sentence(step: dict) -> str:
         said += (f". {renamed[0].upper()}{renamed[1:]}, so this step joins "
                  f"on {key_agent.join_pairs(left, right)}")
     said += f". It is {step.get('expected')} at this step"
-    if join.get("cardinality") and join.get("cardinality") \
-            != step.get("expected"):
+    # The plan can leave repeated keys out after the join was measured.
+    # The counts then say whether they were taken before or after that.
+    cut = left_out_first_phrase(join)
+    differs = bool(join.get("cardinality")) and join.get("cardinality") \
+        != step.get("expected")
+    if differs:
         said += f", and it was measured {join['cardinality']}"
+        if cut:
+            said += f" before {cut}"
     counts = key_agent.join_counts_sentence(
         step["input"], str(join.get("from_dataset") or ""),
         join.get("master_side"), measured)
-    said += ". " + counts[0].upper() + counts[1:]
+    if cut and join.get("recounted"):
+        said += (". After that, " if differs else f". After {cut}, ") \
+            + counts
+    elif cut:
+        said += (". The counts are from before that, because the code "
+                 "could not count the join again: " if differs else
+                 f". The counts are from before {cut}, because the code "
+                 "could not count the join again: ") + counts
+    else:
+        said += ". " + counts[0].upper() + counts[1:]
     reason = str(join.get("reason") or "").strip().rstrip(".")
     if reason:
         said += f" The model's reason: {reason}."
@@ -1781,15 +1914,31 @@ def join_step_sentence(step: dict) -> str:
 
 
 def incomplete_text(plan: dict) -> str:
-    """``2 relevant dataset(s) have no join``, for the plan's own words."""
-    count = len(plan.get("no_join") or [])
-    return f"{count} relevant dataset(s) have no join"
+    """``2 dataset(s) left out with no join: a.dta, b.dta``, for the plan's
+    own words."""
+    gone = [str(entry.get("dataset")) for entry in plan.get("no_join") or []]
+    return (f"{len(gone)} dataset(s) left out with no join"
+            + (": " + ", ".join(gone) if gone else ""))
 
 
 # The words of a plan that assembles one dataset. The pilot screen of
 # the prep (Codes/readiness/prep_screen.py) finds the panel of such a
 # plan by these words, so both read this one constant.
 ONE_DATASET = "One dataset: nothing to merge."
+
+
+def _left_out_head(plan: dict) -> list[str]:
+    """The comment at the top of assembly.do that names each dataset left
+    out with no join, with its measured reason, then a blank line."""
+    gone = plan.get("no_join") or []
+    if not gone:
+        return []
+    lines = _comment_lines(
+        f"This file leaves {len(gone)} dataset(s) out, because each has no "
+        "join to the master. The assembled dataset holds the others.")
+    for entry in gone:
+        lines += _comment_lines(no_join_sentence(entry))
+    return lines + [""]
 
 
 def one_dataset(plan: dict) -> bool:
@@ -1805,6 +1954,18 @@ def one_dataset(plan: dict) -> bool:
     return bool(plan.get("master") and plan.get("master_key")
                 and not plan.get("steps") and not plan.get("no_join")
                 and not plan.get("left_out") and not plan.get("reason"))
+
+
+def saves_a_dataset(plan: dict) -> bool:
+    """Whether Stata can save an assembled dataset from the plan.
+
+    It can when the master has a key and the plan has a step, is a
+    one-dataset plan, or leaves every U dataset out with no join. In the
+    last case Stata saves the master after its appends and its rules.
+    """
+    return bool(plan.get("steps") or one_dataset(plan)
+                or (plan.get("master") and plan.get("master_key")
+                    and plan.get("no_join") and not plan.get("reason")))
 
 
 def one_dataset_sentence(plan: dict) -> str:
@@ -1826,12 +1987,13 @@ def no_join_sentence(gone: dict) -> str:
     One text, for the note under the table, the do-file and the plan.
     """
     reason = " ".join(str(gone.get("reason") or "").split()).rstrip(".")
-    return (f"{gone['dataset']} has no join to the master, status "
-            f"{gone.get('status') or key_agent.NO_JOIN}: {reason}. The plan "
-            "is incomplete, so Stata does not run it. Set the join in the "
-            "prep chat: measure it with measure_link, then give it with "
-            "set_assembly_step restore, key (the master's columns) and "
-            "using_key (the columns of " + str(gone["dataset"]) + ").")
+    return (f"{gone['dataset']} is left out: it has no join to the master, "
+            f"status {gone.get('status') or key_agent.NO_JOIN}: {reason}. "
+            "Stata assembles the other datasets without it. To put it back, "
+            "set the join in the prep chat: measure it with measure_link, "
+            "then give it with set_assembly_step restore, key (the master's "
+            "columns) and using_key (the columns of "
+            + str(gone["dataset"]) + ").")
 
 
 def _rename_command(renamed: list[tuple[str, str]]) -> str:
@@ -2334,6 +2496,65 @@ def differs_from_expected(plan: dict, outcome: dict | None) -> list[int]:
             if expected_sentence(plan, step, outcome)]
 
 
+def extra_rows(plan: dict, outcome: dict | None) -> dict | None:
+    """The rows the final run saved beyond the master after its appends,
+    or None when it saved no more.
+
+    The counts are the ones Stata wrote to the log: the master's rows, the
+    rows after the last append, each merge's _merge counts and the final
+    rows. A merge repeats rows of the master when its _merge == 1 and 3
+    rows are more than the rows before it. A keep rule that keeps
+    _merge == 2 adds the rows only the using file holds. A flag only.
+    """
+    if not outcome or not outcome.get("ok") or not outcome.get("saves"):
+        return None
+    final = (outcome.get("final") or {}).get("rows")
+    base = outcome.get("master_rows")
+    steps = plan.get("steps") or []
+    appends = [step for step in steps if step.get("operation") == "append"]
+    if appends:
+        base = run_counts(outcome, appends[-1]["n"]).get("rows", base)
+    if final is None or base is None or int(final) <= int(base):
+        return None
+    keeps = _keeps_used(outcome)
+    before = int(base)
+    repeating: list[tuple[dict, int]] = []
+    adding: list[tuple[dict, int]] = []
+    for step in steps:
+        counts = run_counts(outcome, step["n"])
+        if step.get("operation") != "merge":
+            continue
+        if not all(name in counts for name in ("merge1", "merge2", "merge3")):
+            continue
+        kept = int(counts["merge1"]) + int(counts["merge3"])
+        if kept > before:
+            repeating.append((step, kept - before))
+        keep = keeps.get(step["n"])
+        if counts["merge2"] and (keep is None or 2 in keep):
+            adding.append((step, int(counts["merge2"])))
+        before = int(counts.get("kept", counts.get("rows", before)))
+    return {"rows": int(final), "master": int(base),
+            "extra": int(final) - int(base), "repeating": repeating,
+            "adding": adding}
+
+
+def extra_rows_sentence(plan: dict, outcome: dict | None) -> str:
+    """``assembled.dta has X rows, Y more than the master after the
+    appends. Step N (file) repeats rows of the master.``, or ""."""
+    found = extra_rows(plan, outcome)
+    if not found:
+        return ""
+    said = (f"{DATA_NAME} has {found['rows']} rows, {found['extra']} more "
+            "than the master after the appends.")
+    for step, _ in found["repeating"]:
+        said += (f" Step {step['n']} ({step['input']}) repeats rows of the "
+                 "master.")
+    for step, count in found["adding"]:
+        said += (f" Step {step['n']} ({step['input']}) adds {count} row(s) "
+                 f"that only {step['input']} holds, by its keep rule.")
+    return said
+
+
 # ---------------------------------------------------------------------------
 # the screen, by exception
 # ---------------------------------------------------------------------------
@@ -2380,7 +2601,17 @@ def kept_duplicates_sentence(who: str, record: dict) -> str:
     if reason:
         text += f" Of those, {reason}."
     found = key_agent.resolution_of(record)
-    if found:
+    if found and found.get("by_code"):
+        # The rows a leave-out rule takes out get a sentence of their own
+        # (duplicate_agent.repeated_keys_sentence).
+        copies = int(found.get("copies_dropped") or 0)
+        if copies:
+            text += " " + duplicate_agent.copies_sentence(copies)
+        left = int(found.get("duplicates_after") or 0)
+        if left:
+            text += (f" {left} duplicate row(s) remain on "
+                     + " ".join(found.get("resolved_key") or []) + ".")
+    elif found:
         text += (" The duplicate step found: "
                  + str(found.get("nature") or "a nature it did not name")
                  + ". Its rules run in Stata before the dataset is used: "
@@ -2412,6 +2643,11 @@ def _step_sentences(plan: dict, step: dict, outcome: dict | None,
         said.append(fix_sentence(fix) + " " + _fix_outcome(step, fix, counts))
     if key_record and key_record.get("duplicates"):
         said.append(kept_duplicates_sentence(step["input"], key_record))
+    left = duplicate_agent.left_out_of(
+        duplicate_agent.entry_of(plan, step["input"]))
+    if left:
+        said.append(duplicate_agent.repeated_keys_sentence(step["input"],
+                                                           left))
     if key_record and key_record.get("rows_with_a_missing_key_value"):
         said.append(f"{key_record['rows_with_a_missing_key_value']} row(s) of "
                     f"{step['input']} have a missing value in a key column.")
@@ -2483,6 +2719,10 @@ def screen(plan: dict, outcome: dict | None,
     # By exception: a duplicate rule whose Stata count differs from the
     # tool's, or a resolved key that still repeats in Stata.
     master_said += duplicate_agent.stata_differences(plan, outcome)
+    # The final run saved more rows than the master after its appends.
+    extra = extra_rows_sentence(plan, outcome)
+    if extra:
+        master_said.append(extra)
     if not plan.get("steps"):
         # No step carries a note here, so the uniqueness work has to
         # speak for itself. Angelo asked for the duplicates that remain
@@ -2568,9 +2808,9 @@ def screen(plan: dict, outcome: dict | None,
     for gone in plan.get("no_join") or []:
         notes.append(no_join_sentence(gone))
         rows.append({
-            "step": "-", "operation": "no join", "input": gone["dataset"],
+            "step": "-", "operation": "left out", "input": gone["dataset"],
             "key": "", "merge1": "", "merge2": "", "merge3": "",
-            "rows_after": "not joined", "keep": "", "note": len(notes),
+            "rows_after": "no join", "keep": "", "note": len(notes),
         })
     for gone in plan.get("not_relevant") or []:
         notes.append(not_relevant_sentence(gone))
@@ -2635,10 +2875,6 @@ def stata_lines(result: dict) -> list[str]:
             "no_stata": "Stata was not found, so assembly.do was written "
                         "and not run.",
             "declined": "Stata did not run: the run was not confirmed.",
-            "not_run_incomplete": "Stata did not run: the plan is "
-                                  "incomplete, "
-                                  + incomplete_text(_plan_view(result))
-                                  + ".",
         }.get(stata.get("status"), "Stata has not run assembly.do yet.")
         return [said]
     kind = "the final run" if outcome.get("saves") else "the check run"
@@ -2763,10 +2999,17 @@ def _markdown(result: dict) -> str:
     if one_dataset(result):
         lines += [cell(one_dataset_sentence(result)), ""]
     if result.get("no_join"):
-        lines += [f"**The plan is incomplete: {incomplete_text(result)}.** "
-                  "Stata does not run it until every relevant dataset has a "
-                  "join. The datasets with no join are named below with the "
+        lines += [f"**{cell(incomplete_text(result))}.** Stata assembles the "
+                  "other datasets without them. Each is named below with the "
                   "measured reason.", ""]
+    for entry in duplicate_agent.read_by_plan(_plan_view(result)):
+        left = duplicate_agent.left_out_of(entry)
+        if left:
+            lines += ["**" + cell(duplicate_agent.repeated_keys_sentence(
+                str(entry["dataset"]), left)) + "**", ""]
+    extra = extra_rows_sentence(_plan_view(result), outcome)
+    if extra:
+        lines += [f"**{cell(extra)}**", ""]
     rows = result.get("rows") or []
     notes = result.get("notes") or []
     if not rows:
@@ -2825,11 +3068,17 @@ def join_table_lines(result: dict) -> list[str]:
     def cell(text: Any) -> str:
         return " ".join(str(text).split()).replace("|", "\\|")
 
+    recounted = [str(step["input"]) for step in steps
+                 if step["join"].get("left_out_first")
+                 and step["join"].get("recounted")]
     lines = ["## Joins", "",
              "Every U dataset joins the master on the join the key agent "
              "submitted and the code measured with counts. \"master side\" "
              "is where the master's columns come from. The rows with a "
-             "partner are the master side's, then the dataset's.", "",
+             "partner are the master side's, then the dataset's."
+             + (" The code counted the join of " + ", ".join(recounted)
+                + " again, after it left out the repeated keys."
+                if recounted else ""), "",
              "| step | dataset | join | master side | cardinality | "
              "rows with a partner | the model's reason |",
              "|---:|---|---|---|---|---|---|"]
@@ -2850,8 +3099,8 @@ def join_table_lines(result: dict) -> list[str]:
             f" of {measured.get('rows_b', '')} "
             f"| {cell(join.get('reason') or '')} |")
     for gone in missing:
-        lines.append(f"| - | `{cell(gone['dataset'])}` | **NO JOIN** | | "
-                     f"| | {cell(gone.get('reason') or '')} |")
+        lines.append(f"| - | `{cell(gone['dataset'])}` | **NO JOIN, left "
+                     f"out** | | | | {cell(gone.get('reason') or '')} |")
     lines.append("")
     return lines
 
@@ -3015,11 +3264,15 @@ UNIQUE_ID_COLUMNS = ["dataset name", "duplicate cases", "unique ID",
 JOIN_PENDING = "after the duplicate step"
 
 
-def join_cell(record: dict) -> str:
+def join_cell(record: dict, plan: dict | None = None) -> str:
     """The join of one key record in a few words, for the tables.
 
     "master", "appended", "hhid pid = hhid line (1:1)", or "NO JOIN".
-    An empty text for a record of a session that knew no master.
+    An empty text for a record of a session that knew no master. With the
+    ``plan``, the cardinality is the merge type assembly.do runs. When it
+    is not the measured one, the cell gives both and why, for example
+    "hhid pid quarter (m:1, measured 1:1, because step 2 repeats rows of
+    the master)".
     """
     position = record.get("position")
     if position == key_agent.MASTER_POSITION:
@@ -3031,18 +3284,63 @@ def join_cell(record: dict) -> str:
     if record.get("join_pending"):
         return JOIN_PENDING
     join = record.get("join")
-    if not join or record.get("join_problem"):
+    # The plan is the last word: a join the session's trial placement
+    # refused can fit the plan once the code leaves repeated keys out.
+    name = str(record.get("dataset"))
+    step = _merge_step(plan, name)
+    left_out = any(gone.get("dataset") == name
+                   for gone in (plan or {}).get("no_join") or [])
+    if not join or left_out or (record.get("join_problem") and not step):
         return "NO JOIN"
-    return (key_agent.join_pairs(join.get("master_columns"),
+    pairs = key_agent.join_pairs(join.get("master_columns"),
                                  join.get("columns"))
-            + f" ({join.get('cardinality')})")
+    measured = str(join.get("cardinality") or "")
+    runs = str((step or {}).get("expected") or measured)
+    if not step or runs == measured:
+        return f"{pairs} ({measured})"
+    return (f"{pairs} ({runs}, measured {measured}, because "
+            + _type_reason(plan or {}, step, measured) + ")")
 
 
-def no_join_reason(record: dict) -> str:
-    """Why one U key record has no join that fits, or ""."""
+def _merge_step(plan: dict | None, name: str) -> dict | None:
+    """The merge step of one dataset in the plan, or None."""
+    return next((step for step in (plan or {}).get("steps") or []
+                 if step.get("operation") == "merge"
+                 and step.get("input") == name), None)
+
+
+def _type_reason(plan: dict, step: dict, measured: str) -> str:
+    """Why a merge runs as another type than its join was measured."""
+    why = []
+    name = str(step.get("input"))
+    left = duplicate_agent.left_out_of(duplicate_agent.entry_of(plan, name))
+    if left and measured in (ONE_TO_MANY, "m:m"):
+        why.append(f"the repeated keys of {name} are left out of the "
+                   "merge")
+    earlier = [other for other in plan.get("steps") or []
+               if other.get("operation") == "merge"
+               and other.get("expected") == ONE_TO_MANY
+               and int(other.get("n") or 0) < int(step.get("n") or 0)]
+    if earlier and str(step.get("expected")) in (MANY_TO_ONE, "m:m"):
+        why.append(f"step {earlier[-1]['n']} repeats rows of the master")
+    return " and ".join(why) or "of its place in the plan"
+
+
+def no_join_reason(record: dict, plan: dict | None = None) -> str:
+    """Why one U key record has no join that fits, or "".
+
+    With the ``plan``, a dataset the plan merges has no such reason, and
+    a dataset the plan leaves out has the plan's own reason.
+    """
     if record.get("position") != key_agent.USED \
             or record.get("join_pending"):
         return ""
+    name = str(record.get("dataset"))
+    if _merge_step(plan, name):
+        return ""
+    for gone in (plan or {}).get("no_join") or []:
+        if gone.get("dataset") == name and gone.get("reason"):
+            return str(gone["reason"])
     if record.get("join_problem"):
         return str(record["join_problem"])
     if record.get("join"):
@@ -3079,12 +3377,12 @@ def unique_id_findings(result: dict) -> dict:
             "dataset": record.get("dataset"),
             "candidate_key": key,
             "position": record.get("position") or "",
-            "join_to_the_master": join_cell(record),
+            "join_to_the_master": join_cell(record, result),
             "join": ({name: join.get(name) for name in (
                 "from_dataset", "master_side", "master_columns", "columns",
                 "cardinality", "measured", "reason", "flags")}
                 if join else None),
-            "join_problem": no_join_reason(record),
+            "join_problem": no_join_reason(record, result),
             "join_attempts": [dict(attempt) for attempt in
                               record.get("join_attempts") or []],
             "status": key_agent.key_status(record),
@@ -3149,7 +3447,9 @@ def render_joins(result: dict, ui: Any = None) -> None:
 
     The joins are measured on the data after the duplicate rules. A U
     dataset with no join that fits is NO JOIN in yellow, and a line under
-    the table gives the measured reason.
+    the table gives the measured reason: it is left out. When the plan is
+    in ``result``, each join shows the merge type assembly.do runs, with
+    the measured type when the two differ (``join_cell``).
     """
     ui = ui or _ui()
     rows = []
@@ -3157,14 +3457,14 @@ def render_joins(result: dict, ui: Any = None) -> None:
     for record in result.get("keys") or []:
         if record.get("position") != key_agent.USED:
             continue
-        cell = join_cell(record)
+        cell = join_cell(record, result)
         style = "yellow" if cell == "NO JOIN" else "green"
         rows.append([(str(record.get("dataset") or ""), style),
                      (cell, style)])
-        why = no_join_reason(record)
+        why = no_join_reason(record, result)
         if why:
             reasons.append(f"{record.get('dataset')} has no join to the "
-                           f"master: {why}.")
+                           f"master, so it is left out: {why}.")
     if rows:
         ui.flat_table(JOIN_COLUMNS, rows)
     for line in reasons:
@@ -3211,8 +3511,64 @@ def duplicate_step(survey_id: str, reader, records: list[dict],
     else:
         found = duplicate_agent.run_duplicate_agent(session, runner,
                                                     survey_id)
+    code_rules(found, reader, records)
     duplicate_agent.render(found, shown)
     return found
+
+
+def code_rules(found: dict, reader, records: list[dict]) -> dict:
+    """The rules the code sets with no model call, after the duplicate
+    step. Changes ``found`` in place and returns it.
+
+    First the code drops the exact copies of every dataset whose best key
+    still has duplicates (``duplicate_agent.code_rules``). Then, in each U
+    dataset, it leaves every row of a key that two or more different rows
+    share out of the merge, so each row of the master stays once. It does
+    that only when the running master after the appends holds its key
+    once (``master_holds_its_key``). When the master repeats its own key,
+    a U dataset cut to one row per key would still meet several master
+    rows, so the join stays as the measurement finds it.
+    """
+    duplicate_agent.code_rules(found, reader)
+    used = {str(record.get("dataset")) for record in records
+            if record.get("position") == key_agent.USED}
+    still = [str(record.get("dataset")) for record
+             in found.get("datasets") or []
+             if record.get("status") != duplicate_agent.RESOLVED
+             and str(record.get("dataset")) in used]
+    if still and master_holds_its_key(found, reader, records):
+        duplicate_agent.code_rules(found, reader, leave_out=still)
+    return found
+
+
+def master_holds_its_key(found: dict, reader, records: list[dict]) -> bool:
+    """Whether the running master after the appends holds each value of its
+    key once, after the duplicate rules of the master and its slices.
+
+    The same rule as the plan's start (``appended_start``), on the data
+    after the rules.
+    """
+    stack = ([str(r.get("dataset")) for r in records
+              if r.get("position") == key_agent.MASTER_POSITION]
+             + [str(r.get("dataset")) for r in records
+                if r.get("position") == key_agent.APPENDED])
+    if not stack:
+        return False
+    rules = duplicate_agent.resolutions(found)
+    work = (duplicate_agent.ResolvedReader(reader, {
+        name: duplicate_agent.plan_entry(record)
+        for name, record in rules.items()}) if rules else reader)
+    effective = {}
+    for record in records:
+        name = str(record.get("dataset"))
+        effective[name] = key_agent.effective_record(
+            dict(record, duplicate_resolution=rules[name])
+            if name in rules else record)
+    master = effective.get(stack[0]) or {}
+    if not master.get("key"):
+        return False
+    return bool(appended_start([{"file": name} for name in stack], work,
+                               master, effective)["unique"])
 
 
 def write_unique_id_reports(result: dict, out_dir: Path) -> dict[str, Path]:
@@ -3554,6 +3910,9 @@ def stata_run_lines(plan: dict, do_path: Path, do_text: str, *,
                      f"on {key_cell(step)} ({step['expected']})"
                      + (f", keep {keep_text(keep)}"
                         if step["operation"] == "merge" and keep else ""))
+    for gone in plan.get("no_join") or []:
+        lines.append(f"  -  {gone['dataset']} is left out: it has no join "
+                     "to the master.")
     rules = duplicate_agent.panel_lines(plan)
     if rules:
         lines += [""] + rules
@@ -3891,9 +4250,9 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
 
     The key agent learns the master and the period slices appended to it
     before it starts, so it knows which datasets are U and must submit a
-    join. When a U dataset has no join that fits, the status is
-    "incomplete", Stata does not start, and the reports name the dataset
-    with the measured reason.
+    join. When a U dataset has no join that fits, it is left out: Stata
+    assembles the others, and the reports name the dataset with the
+    measured reason.
 
     The order of the work is the owner's: the keys (the key agent's
     universes and keys, ``key_agent.PHASE_KEYS``), then the uniqueness
@@ -4058,18 +4417,10 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
     result["agent"] = {k: v for k, v in agent.items() if k != "datasets"}
     result["keys"] = agent["datasets"]
     result["errors"] = list(agent.get("errors") or [])
-    if session.join_datasets():
-        if hasattr(shown, "step"):
-            shown.step("joins")
-        else:
-            shown.styled("=== joins ===", "bold cyan")
-        render_joins(result, shown)
-    if hasattr(shown, "step"):
-        shown.step("assembly")
-    else:
-        shown.styled("=== assembly ===", "bold cyan")
 
-    # 5. The plan and assembly.do, on the data after the rules.
+    # 5. The plan and assembly.do, on the data after the rules. The plan
+    # comes before the joins section, so that section shows the merge
+    # type assembly.do runs.
     reader = work
     order = [record["dataset"] for record
              in sorted(agent["datasets"], key=_merge_order)]
@@ -4083,6 +4434,16 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
     plan = build_plan(classification, agent["datasets"], records, reader,
                       vocabulary, links=links)
     _copy_plan(plan, result)
+    if session.join_datasets():
+        if hasattr(shown, "step"):
+            shown.step("joins")
+        else:
+            shown.styled("=== joins ===", "bold cyan")
+        render_joins(result, shown)
+    if hasattr(shown, "step"):
+        shown.step("assembly")
+    else:
+        shown.styled("=== assembly ===", "bold cyan")
 
     if save_dir is None:
         # Without a survey folder, the prep folder itself holds the
@@ -4103,14 +4464,11 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
     result["do_file"] = durable_text(do_path)
 
     outcome = None
-    if plan.get("no_join"):
-        # Every U dataset joins the master, or Stata does not start: an
-        # assembled dataset that left one out would read as the survey.
-        result["status"] = "incomplete"
-        result["stata"]["status"] = "not_run_incomplete"
-    elif not plan["steps"] and not one_dataset(plan):
-        # A plan with one dataset and a key runs in Stata like any plan.
-        # Only a plan that cannot save a dataset stops here.
+    if not saves_a_dataset(plan):
+        # A plan with one dataset and a key runs in Stata like any plan,
+        # and so does a plan whose U datasets are all left out with no
+        # join: Stata saves the master. Only a plan that cannot save a
+        # dataset stops here.
         result["status"] = "no_plan"
         if not result["reason"]:
             result["reason"] = ("no dataset could be joined onto the master"
@@ -4200,7 +4558,15 @@ def needs_review(result: dict) -> str:
     if result.get("reason") == dc.NO_RELEVANT_SENTENCE:
         problems.append(dc.NO_RELEVANT_SENTENCE)
     if result.get("no_join"):
-        problems.append("incomplete: " + incomplete_text(result))
+        problems.append(incomplete_text(result))
+    for entry in duplicate_agent.read_by_plan(_plan_view(result)):
+        left = duplicate_agent.left_out_of(entry)
+        if left:
+            problems.append(
+                f"{left['keys']} key(s) of {entry['dataset']} left out of "
+                f"the merge, {left['rows']} row(s) that share a key and "
+                "differ: resolve them with the duplicate step or with "
+                "set_duplicate_rules")
     if result.get("left_out"):
         problems.append(f"{len(result['left_out'])} dataset(s) left out of "
                         "the plan")
@@ -4212,8 +4578,12 @@ def needs_review(result: dict) -> str:
     if renamed:
         problems.append(f"{len(renamed)} step(s) joined on key columns "
                         "that carry another name in the using file")
+    # A dataset whose rules leave duplicates is still duplicated: the
+    # code's drop of the exact copies can leave some in the master.
     duplicated = [k for k in result.get("keys") or [] if k.get("duplicates")
-                  and not key_agent.resolution_of(k)]
+                  and (not key_agent.resolution_of(k)
+                       or int(key_agent.resolution_of(k).get(
+                           "duplicates_after") or 0))]
     if duplicated:
         problems.append(f"{len(duplicated)} dataset(s) still duplicated "
                         "after the best key")
@@ -4223,6 +4593,11 @@ def needs_review(result: dict) -> str:
         number = outcome.get("last_step")
         problems.append("Stata stopped" + (f" at step {number}"
                                            if number else ""))
+    found = extra_rows(plan, outcome)
+    if found:
+        problems.append(f"{DATA_NAME} has {found['rows']} rows, "
+                        f"{found['extra']} more than the master after the "
+                        "appends")
     if outcome is not None:
         unmatched = sum(1 for entry in outcome.get("steps") or []
                         if entry.get("merge1") or entry.get("merge2"))
