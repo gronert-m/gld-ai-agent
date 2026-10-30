@@ -453,10 +453,13 @@ vertical screen too.
    and time, so one hard dataset cannot starve the others, and the
    question states the caps and the worst case of sends. The code
    measures each join with counts and accepts only 1:1, m:1 or 1:m. When
-   a `U` dataset has no join, the plan is incomplete: Stata does not
-   run, the screens and `assembly-plan.md` name the dataset with the
-   measured reason, and the board row says "incomplete: N relevant
-   dataset(s) have no join". Set the join in the agent (step 8).
+   a `U` dataset has no join, it is left out: Stata assembles the other
+   datasets and saves `assembled.dta`. The screens and
+   `assembly-plan.md` name the dataset with the measured reason, and the
+   board row asks for a review with "N dataset(s) left out with no join:
+   names". The harmonization run uses that `assembled.dta`, and its start
+   names the datasets left out in one flag line. To put a dataset back,
+   set its join in the agent (step 8).
    `assembly.do` opens with the GLD template's section 1.1 and section
    1.2, with the survey's own folders in the template's locals, and every
    raw file is read as `"`path_in_stata'/<file>.dta"`.

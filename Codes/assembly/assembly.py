@@ -858,7 +858,7 @@ def build_plan(classification: dict, keys: list[dict], records: list[dict],
     """The ordered steps, in code, from the classification and the joins.
 
     Returns ``{"master", "master_key", "append_key", "steps", "no_join",
-    "incomplete", "not_relevant", ...}``. A dataset the classification
+    "not_relevant", ...}``. A dataset the classification
     marked X is in ``not_relevant`` with the model's reason, and nowhere
     else: it is not an append slice and not a step. ``left_out`` stays
     empty: a U dataset is never left out.
@@ -885,7 +885,6 @@ def build_plan(classification: dict, keys: list[dict], records: list[dict],
     plan: dict[str, Any] = {
         "master": "", "master_key": [], "master_level": "",
         "append_key": [], "steps": [], "left_out": [], "no_join": [],
-        "incomplete": False,
         "period_order_read": True, "shared_period_column": "",
         "reason": "", "not_relevant": dc.not_relevant(classification),
     }
@@ -1155,7 +1154,6 @@ def build_plan(classification: dict, keys: list[dict], records: list[dict],
                          (by_key.get(name) or {}).get("join_attempts") or []]})
     order = {record["file"]: index for index, record in enumerate(records)}
     plan["no_join"].sort(key=lambda gone: order.get(gone["dataset"], 0))
-    plan["incomplete"] = bool(plan["no_join"])
 
     _carry_fixes(plan["steps"], reader)
     if resolved:
@@ -1584,7 +1582,8 @@ def do_file_text(plan: dict, stata_dir: Path, save_dir: Path,
             lines += ["* After the appends the key of the master is "
                       + " ".join(plan.get("append_key") or []) + ".", ""]
         lines += _do_step(step, duplicate_agent.entry_of(plan,
-                                                         step["input"]))
+                                                         step["input"]),
+                          plan=plan)
     for gone in plan.get("left_out") or []:
         lines += _comment_lines(left_out_sentence(gone))
     if plan.get("left_out"):
@@ -1621,6 +1620,13 @@ def compact_assembly(plan: dict) -> str:
     A bare ``build_plan`` result is accepted, but a result carrying a
     status must be assembled. Invalid plans raise ``ValueError``.
 
+    A plan that leaves datasets out with no join is accepted: prep saved
+    ``assembled.dta`` without them, and the body opens with one comment
+    line that names them (``no_join_names``). ``left_out`` and ``reason``
+    still refuse the plan. ``reason`` says that there is no plan at all,
+    and ``left_out`` is the field of the plans before 2026-09-19, which
+    the plan no longer writes.
+
     Transformations come from the same step and duplicate renderers as
     the diagnostic prep do-file. Temporary saves remain where a using
     dataset needs preparation; prep reports and the assembled save do
@@ -1632,9 +1638,9 @@ def compact_assembly(plan: dict) -> str:
         raise ValueError("The assembly plan has not been assembled.")
     if not plan.get("master") or not plan.get("master_key"):
         raise ValueError("The assembly plan needs a master and its key.")
-    if any(plan.get(name) for name in
-           ("incomplete", "no_join", "left_out", "reason")):
+    if any(plan.get(name) for name in ("left_out", "reason")):
         raise ValueError("The assembly plan is incomplete.")
+    gone = no_join_names(plan)
     steps = plan.get("steps") or []
     if not isinstance(steps, list):
         raise ValueError("The assembly steps must be a list.")
@@ -1668,8 +1674,9 @@ def compact_assembly(plan: dict) -> str:
             raise ValueError("The assembly plan has an unknown duplicate rule.")
 
     master = plan["master"]
-    lines = [f"* Load the master dataset, {master}.",
-             f'use "`path_in_stata\'/{master}", clear']
+    lines = _comment_lines(no_join_comment(gone))
+    lines += [f"* Load the master dataset, {master}.",
+              f'use "`path_in_stata\'/{master}", clear']
     rules = duplicate_agent.entry_of(plan, master)
     if rules:
         lines += duplicate_agent.do_lines(rules, diagnostics=False)
@@ -1678,6 +1685,78 @@ def compact_assembly(plan: dict) -> str:
         lines += _do_step(step, duplicate_agent.entry_of(plan, step["input"]),
                           diagnostics=False)
     return "\n".join(lines)
+
+
+def no_join_names(plan: dict) -> list[str]:
+    """The datasets that a saved plan leaves out of assembled.dta with no
+    join to the master, in plan order.
+
+    Since 2026-10-29 Stata runs such a plan and saves the other datasets,
+    so the harmonization reads that assembled.dta. Raises ``ValueError``
+    when ``no_join`` holds an entry that is not such a dataset: no name,
+    a status other than no_join or join_does_not_fit, a name twice, or
+    the master or the input of a step. The plans of 2026-10-29 also carry
+    ``incomplete``, which then only repeats that ``no_join`` has an
+    entry. An ``incomplete`` with no entry in ``no_join`` raises.
+    """
+    taken = {str(plan.get("master") or "")} | {
+        str(step.get("input")) for step in plan.get("steps") or []
+        if isinstance(step, dict)}
+    names: list[str] = []
+    for gone in plan.get("no_join") or []:
+        name = str(gone.get("dataset") or "") if isinstance(gone, dict) \
+            else ""
+        status = gone.get("status") if isinstance(gone, dict) else None
+        if not name or name in taken or name in names \
+                or status not in (key_agent.NO_JOIN,
+                                  key_agent.JOIN_DOES_NOT_FIT):
+            raise ValueError("The assembly plan leaves out a dataset for a "
+                             "reason other than a missing join.")
+        names.append(name)
+    if plan.get("incomplete") and not names:
+        raise ValueError("The assembly plan is incomplete.")
+    return names
+
+
+def _names_said(names: list[str]) -> str:
+    """``a.dta``, ``a.dta and b.dta``, ``a.dta, b.dta and c.dta``."""
+    return (names[0] if len(names) == 1
+            else ", ".join(names[:-1]) + " and " + names[-1])
+
+
+def no_join_comment(names: list[str]) -> str:
+    """The comment of the exported do-file that names the datasets left
+    out with no join, or "". ``p_educ.dta and p_labor.dta have no join to
+    the master, so this file does not merge them. Their variables are not
+    in the data.``"""
+    if not names:
+        return ""
+    if len(names) == 1:
+        return (f"{names[0]} has no join to the master, so this file does "
+                "not merge it. Its variables are not in the data.")
+    return (f"{_names_said(names)} have no join to the master, so this "
+            "file does not merge them. Their variables are not in the data.")
+
+
+def no_join_flag(plan: dict) -> str:
+    """The one flag line at the start of a harmonization run on a plan
+    that leaves datasets out with no join, or "".
+
+    ``assembled.dta leaves out 3 datasets with no join to the master:
+    p_educ.dta, p_labor.dta, p_health.dta. Their variables are not in the
+    data.`` A plan that ``no_join_names`` refuses gives "": the payload
+    then stops with its own reason.
+    """
+    try:
+        names = no_join_names(plan)
+    except ValueError:
+        return ""
+    if not names:
+        return ""
+    count = "1 dataset" if len(names) == 1 else f"{len(names)} datasets"
+    their = "Its variables are" if len(names) == 1 else "Their variables are"
+    return (f"{DATA_NAME} leaves out {count} with no join to the master: "
+            f"{', '.join(names)}. {their} not in the data.")
 
 
 def fix_sentence(fix: dict) -> str:
@@ -1862,7 +1941,7 @@ def renamed_by_sentence(step: dict, lead: str = "") -> str:
             + " ".join(held for _, held in pairs))
 
 
-def join_step_sentence(step: dict) -> str:
+def join_step_sentence(step: dict, plan: dict | None = None) -> str:
     """The join of one merge step, for the do-file and the plan.
 
     The master's columns = the using file's columns, where the master side
@@ -1870,7 +1949,10 @@ def join_step_sentence(step: dict) -> str:
     key agent's join was measured with, and the model's reason. When the
     key agent named the columns of another U dataset that its own merge
     renamed, the sentence gives the submitted join, then the rename and
-    the columns the step joins on.
+    the columns the step joins on. With the ``plan``, a step that runs as
+    another type than its join was measured says why, in the words of the
+    joins section (``_type_reason``): "It is m:1 at this step, and it was
+    measured 1:1, because step 6 repeats rows of the master."
     """
     join = step.get("join") or {}
     left, right = step_keys(step)
@@ -1894,6 +1976,9 @@ def join_step_sentence(step: dict) -> str:
         said += f", and it was measured {join['cardinality']}"
         if cut:
             said += f" before {cut}"
+        elif plan is not None:
+            said += ", because " + _type_reason(
+                plan, step, str(join["cardinality"]))
     counts = key_agent.join_counts_sentence(
         step["input"], str(join.get("from_dataset") or ""),
         join.get("master_side"), measured)
@@ -1907,6 +1992,12 @@ def join_step_sentence(step: dict) -> str:
                  "could not count the join again: ") + counts
     else:
         said += ". " + counts[0].upper() + counts[1:]
+    earlier = _repeats_before(plan, step) if plan is not None else ""
+    if cut and differs and earlier:
+        # The leave-out explains the measured type. An earlier 1:m step
+        # can also make this step run as m:1.
+        said += (f" It is {step.get('expected')} at this step because "
+                 f"{earlier}.")
     reason = str(join.get("reason") or "").strip().rstrip(".")
     if reason:
         said += f" The model's reason: {reason}."
@@ -2006,14 +2097,16 @@ def _rename_command(renamed: list[tuple[str, str]]) -> str:
 
 
 def _do_step(step: dict, rules: dict | None = None, *,
-             diagnostics: bool = True) -> list[str]:
+             diagnostics: bool = True, plan: dict | None = None) -> list[str]:
     """One step's comment and its Stata code, with its count lines.
 
     ``rules`` is the input's duplicate rules (``duplicate_agent.
     entry_of``). A dataset with rules is prepared into a tempfile: it is
     loaded, its rules run, and then it is appended or merged. With
     ``diagnostics=False`` the same transformations run without the prep
-    counts and report commentary.
+    counts and report commentary. With the ``plan``, the comment of a
+    merge that runs as another type than its join was measured says why
+    (``join_step_sentence``).
     """
     left_key, _ = step_keys(step)
     keys = " ".join(left_key)
@@ -2035,7 +2128,7 @@ def _do_step(step: dict, rules: dict | None = None, *,
                 or []] if step["operation"] == "merge" else []
     if step["operation"] == "merge" and step.get("join"):
         if diagnostics:
-            lines += _comment_lines(join_step_sentence(step), "*   ")
+            lines += _comment_lines(join_step_sentence(step, plan), "*   ")
         if renamed:
             names = ", ".join(f"{r} becomes {l}" for r, l in renamed)
             lines.append("*   The using file's key is renamed before the "
@@ -2917,7 +3010,7 @@ def _plan_view(result: dict) -> dict:
     return {name: result.get(name) for name in (
         "master", "master_key", "append_key", "steps", "left_out", "reason",
         "shared_period_column", "period_order_read", "not_relevant",
-        "no_join", "incomplete", "duplicate_rules")}
+        "no_join", "duplicate_rules")}
 
 
 def last_outcome(result: dict) -> dict | None:
@@ -3317,13 +3410,22 @@ def _type_reason(plan: dict, step: dict, measured: str) -> str:
     if left and measured in (ONE_TO_MANY, "m:m"):
         why.append(f"the repeated keys of {name} are left out of the "
                    "merge")
+    earlier = _repeats_before(plan, step)
+    if earlier:
+        why.append(earlier)
+    return " and ".join(why) or "of its place in the plan"
+
+
+def _repeats_before(plan: dict, step: dict) -> str:
+    """``step 6 repeats rows of the master``, when an earlier 1:m merge
+    makes this step run as m:1, or ""."""
     earlier = [other for other in plan.get("steps") or []
                if other.get("operation") == "merge"
                and other.get("expected") == ONE_TO_MANY
                and int(other.get("n") or 0) < int(step.get("n") or 0)]
     if earlier and str(step.get("expected")) in (MANY_TO_ONE, "m:m"):
-        why.append(f"step {earlier[-1]['n']} repeats rows of the master")
-    return " and ".join(why) or "of its place in the plan"
+        return f"step {earlier[-1]['n']} repeats rows of the master"
+    return ""
 
 
 def no_join_reason(record: dict, plan: dict | None = None) -> str:
@@ -3447,9 +3549,13 @@ def render_joins(result: dict, ui: Any = None) -> None:
 
     The joins are measured on the data after the duplicate rules. A U
     dataset with no join that fits is NO JOIN in yellow, and a line under
-    the table gives the measured reason: it is left out. When the plan is
-    in ``result``, each join shows the merge type assembly.do runs, with
-    the measured type when the two differ (``join_cell``).
+    the table gives the measured reason and says that it is left out. When
+    the plan is in ``result``, each join shows the merge type assembly.do
+    runs, with the measured type when the two differ (``join_cell``).
+
+    The line starts "X has no join to the master: ". The pilot screen
+    shows one short flag for each such dataset and skips the line by that
+    start (prep_screen._NO_JOIN), so the start must stay.
     """
     ui = ui or _ui()
     rows = []
@@ -3464,7 +3570,7 @@ def render_joins(result: dict, ui: Any = None) -> None:
         why = no_join_reason(record, result)
         if why:
             reasons.append(f"{record.get('dataset')} has no join to the "
-                           f"master, so it is left out: {why}.")
+                           f"master: {why.rstrip('.')}. It is left out.")
     if rows:
         ui.flat_table(JOIN_COLUMNS, rows)
     for line in reasons:
@@ -4276,7 +4382,7 @@ def run(survey_id: str, stata_dir: Path, out_dir: Path, classification: dict,
         "assembled_at_utc": datetime.now(timezone.utc).isoformat(),
         "status": "no_datasets",
         "master": "", "master_key": [], "append_key": [],
-        "steps": [], "left_out": [], "no_join": [], "incomplete": False,
+        "steps": [], "left_out": [], "no_join": [],
         "keys": [], "rows": [], "notes": [],
         "links": [], "mapping_evidence": [], "dataset_roles": {},
         "stata": {"status": "not_run", "check_run": None, "final_run": None},
@@ -4541,7 +4647,6 @@ def _copy_plan(plan: dict, result: dict) -> None:
     result["steps"] = plan["steps"]
     result["left_out"] = plan["left_out"]
     result["no_join"] = plan.get("no_join") or []
-    result["incomplete"] = bool(plan.get("no_join"))
     result["not_relevant"] = plan.get("not_relevant") or []
     result["reason"] = plan["reason"]
     result["shared_period_column"] = plan["shared_period_column"]

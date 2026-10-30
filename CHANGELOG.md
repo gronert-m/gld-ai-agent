@@ -20,7 +20,55 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## The assembly keeps one row per master key, and a dataset with no join no longer stops it (hash: pending)
+## The harmonization runs on a plan that leaves a dataset out (hash: pending)
+
+What changed:
+
+- **The board asks for a review while keys are left out.** The board
+  reads the duplicate rules of the plan. When the plan leaves keys out of
+  a merge after the agent's rules, for example after `add_sequence`, the
+  uniqueness row and the duplicates row say review, and the duplicates
+  row names the dataset, the keys and the rows: "the code left out of the
+  merge 10 key(s), 20 row(s), of p_labor.dta". A run where nothing is
+  left out keeps its board rows.
+- **The harmonization runs on a plan that leaves datasets out with no
+  join.** The payload and the exported do-file accept such a plan. The
+  start of the harmonization run names the datasets in one flag line, for
+  example "assembled.dta leaves out 3 datasets with no join to the
+  master: p_educ.dta, p_labor.dta, p_health.dta. Their variables are not
+  in the data." The assembly body of the exported do-file opens with one
+  comment line that names them. The plan no longer has the field
+  `incomplete`. Every other check of the export stays: the plan must be
+  assembled, with a final run that saved, the same plan fingerprint and
+  the same dataset.
+- **The do-file comments read as a harmonizer writes them.** A rule the
+  code set says what it does, for example "* p_labor.dta: drop the rows
+  that are exact copies." When the plan leaves keys out after the agent's
+  rules, the comment says what the agent found, for example "different
+  people share the key", and what the code does with the rows. A merge
+  that runs as another type than its join was measured gives the reason,
+  for example "It is m:1 at this step, and it was measured 1:1, because
+  step 6 repeats rows of the master."
+- **One flag line for each dataset with no join on the pilot screen.**
+  The joins section writes "X has no join to the master: <reason>. It is
+  left out." The pilot screen shows the short flag and leaves the reason
+  in `unique-id-findings.md`, as at rc17. No text says any longer that a
+  dataset with no join stops Stata.
+
+Why it changed: rc18 saved `assembled.dta` when a dataset had no join,
+but the harmonization still refused that plan. The check of the rc18 fix
+also found that the pilot screen showed a dataset with no join twice,
+that some texts still said such a dataset stops Stata, that the board
+said ok while `add_sequence` keys were left out, and that some do-file
+comments did not read as if a person wrote them.
+
+What you will see differently: `harmonize` runs on a survey with a
+dataset left out with no join, and its start names that dataset. The
+pilot screen shows one flag line for each such dataset. The board says
+review while keys are left out. The data in `assembled.dta` does not
+change.
+
+## The assembly keeps one row per master key, and a dataset with no join no longer stops it (hash: cb1e38db)
 
 What changed:
 
@@ -92,7 +140,7 @@ duplicates that the duplicate step resolves with `drop_exact` or
 harmonization export still refuses a plan with a dataset left out with no
 join.
 
-## The doc agent starts with the next steps (hash: pending)
+## The doc agent starts with the next steps (hash: f9c44a4d)
 
 What changed:
 
