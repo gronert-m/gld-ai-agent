@@ -9052,8 +9052,13 @@ def unresolved_logic(proposal: Mapping[str, Any],
     # assessed variable names the reuse assessment (reuse_cards
     # NO_SOURCE_LOGIC), because no Find ran. A no_source card of a Find has
     # no logic field, so it keeps the text of before.
+    # CHANGED (2026-10-30, card issue): the issue card of section_run (origin
+    # fill_failed) names its logic too ("there is an issue"), because its
+    # fill gave a proposal. A fill_failed card with no logic field keeps the
+    # text of before.
     logic = task.get("logic")
-    if origin == "no_source" and isinstance(logic, str) and logic.strip():
+    if origin in ("no_source", "fill_failed") and isinstance(logic, str) \
+            and logic.strip():
         return _terminal_text(logic).strip(), False
     if origin in _UNRESOLVED_LOGIC:
         return _UNRESOLVED_LOGIC[origin], False

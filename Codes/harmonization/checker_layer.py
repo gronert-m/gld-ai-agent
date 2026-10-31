@@ -1311,7 +1311,17 @@ class Run:
             self.values = held
 
     def add(self, check, status, message, **metrics):
-        self.findings.append({'check': check, 'status': status, 'message': message, 'metrics': metrics})
+        # CHANGED (2026-10-30, card issue): every finding keeps plain Python
+        # values (_plain), also inside a list, a tuple or a dict. The
+        # fingerprint of the report (proposal_runtime._canonical_revision)
+        # uses json.dumps, which refuses a numpy integer. An integer weight
+        # column gave weight_summary a numpy int64 sum, the run stopped the
+        # agent, and the weight card never showed. A numpy float and every
+        # Python value keep their JSON text, so a report that had a
+        # fingerprint keeps the same fingerprint. Owner, 2026-10-30: "Yes,
+        # general fix".
+        self.findings.append({'check': _plain(check), 'status': _plain(status),
+                              'message': _plain(message), 'metrics': _plain(metrics)})
 
     def count(self, check, bad, message, *, review=False, **metrics):
         self.add(check, ('review' if review else 'fail') if bad else 'pass', message,
@@ -1532,6 +1542,24 @@ def _python_scalar(value: Any) -> Any:
     if type(value).__module__ == 'numpy' and callable(getattr(value, 'item', None)):
         return value.item()
     return value
+
+
+def _plain(value: Any) -> Any:
+    """``value`` with each numpy scalar as its Python value
+    (_python_scalar), also inside a list, a tuple and a dict, its keys
+    included. A numpy array becomes a list (``tolist``), because ``item``
+    takes one element only. A list stays a list, a tuple stays a tuple, and
+    a dict of another class becomes a plain dict with the same items in
+    the same order. Added (2026-10-30, card issue)."""
+    if isinstance(value, dict):
+        return {_plain(key): _plain(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_plain(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_plain(item) for item in value)
+    if type(value).__module__ == 'numpy' and getattr(value, 'ndim', 0):
+        return _plain(value.tolist())
+    return _python_scalar(value)
 
 
 # CHANGED (2026-10-02, domain flag): the storage kind of a contract value.
@@ -2682,7 +2710,11 @@ def _report(run):
     # the checks that ran, in their order. The checks that the proposal line
     # covers are in the metric ``covers`` of that line.
     ran = list(dict.fromkeys(f['check'] for f in run.findings))
-    return {'checker_version': 1, 'variable': run.variable, 'scope': run.rule['scope'],
+    # CHANGED (2026-10-30, card issue): the variable is a plain str too. Each
+    # other field is a literal, a count or a finding of Run.add, so no field
+    # holds a numpy value.
+    return {'checker_version': 1, 'variable': _python_scalar(run.variable),
+            'scope': run.rule['scope'],
             'status': status, 'approved': False, 'rows': run.n,
             'summary': dict(counts), 'findings': run.findings, 'checks_ran': ran,
             'limits': 'These are deterministic checks of supplied inputs and outputs, not proof of semantic equivalence or human approval.'}
