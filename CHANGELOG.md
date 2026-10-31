@@ -20,7 +20,49 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## wba asks which sign-in to use (hash: pending)
+## A variable with an issue keeps its card (hash: pending)
+
+What changed:
+
+- **The card of the variable shows.** An error in the check or the card of
+  one variable no longer stops its agent. The variable gets an unresolved
+  card at its normal place. The card says "There is an issue:" and the
+  message of the error. One flag line says the same before the card, and
+  the "Saved work:" line names the saved folder, as before. Then the agent
+  goes on with its next variable. This holds in the whole run, where the
+  cards come at the end, and in a `--section` run. When that card itself
+  cannot show, one line says so, and the agent goes on.
+- **[s] can fix it.** [s] on that card opens the card agent with the whole
+  message, so the agent can look at the problem and give a new proposal in
+  the same talk.
+- **The saved work stays.** An error after your decision on a card (for
+  example after [a]) keeps the decision. The flag line and the "Saved
+  work:" line show, and the next run uses the decision again. An error
+  before a decision gives the card with the issue. The next run then
+  shows the card of the saved proposal again, with no model request, and
+  [a] can approve it. If the error comes back, the card with the issue shows
+  again. A card with the issue that you set to missing stays as it is.
+- **Whole-number weights pass the checks.** The checks now keep every
+  number as a plain number. Before, a weight column of whole numbers gave a
+  sum that the run could not save in the check record, so the agent
+  stopped.
+- A gateway error, Ctrl-C, Escape and the stop answer of the resume
+  question still stop the run, as before.
+
+Why it changed: on the owner's laptop (IND_1987_EUS), the check of the
+weight stopped the SUR agent with "Validated proposal cannot be
+fingerprinted as JSON". The weight card never showed, and the run went on
+to the DEM agent. The owner, 2026-10-30: "it should not move to the next or
+skip the variable card. it should just say there is an issue..." He chose
+the card agent ([s]) as the fixer and a general fix of the checks.
+
+What you will see differently: a weight of whole numbers gets its normal
+card. Another error of one variable shows the card of that variable with
+"There is an issue" and [s], and the other cards of the agent follow. A
+weight that an earlier run saved after this error gets its card on the
+next run.
+
+## wba asks which sign-in to use (hash: 3c86b611)
 
 What changed: at each launch, `wba` asks "Choose the sign-in to the
 gateway: [a] App or [d] Desktop.", the same question that
@@ -35,7 +77,7 @@ setting said App.
 
 What you will see differently: one question when `wba` starts.
 
-## The harmonization checks assembled.dta only (hash: pending)
+## The harmonization checks assembled.dta only (hash: 10d86931)
 
 What changed:
 
@@ -64,7 +106,7 @@ What you will see differently: `harmonize` starts on any `assembled.dta`
 that prep, the prep agent or your own Stata run saved. The export passes on
 an edited assembly and opens the saved file.
 
-## The harmonization runs on a plan that leaves a dataset out (hash: pending)
+## The harmonization runs on a plan that leaves a dataset out (hash: cc44cf15)
 
 What changed:
 

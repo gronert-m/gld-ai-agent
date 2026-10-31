@@ -1275,6 +1275,10 @@ class RunState:
         # saved work of every later stale agent of the run, with no new
         # question.
         self.midrun_yes = False
+        # CHANGED (2026-10-30, card issue): the issue cards that this run
+        # wrote (run_agent, issue_card). The free retry of a later run
+        # (retry_issue_cards) leaves them as they are.
+        self.issue_cards: set[str] = set()
 
 
 def draft_step(survey: Path, payload: Any, section: str, *, state: RunState,
@@ -1449,9 +1453,15 @@ def _unresolved_attempt(
     model_attempt: str | None = None,
     sources: list[Mapping[str, Any]] | None = None,
     logic: str | None = None,
+    issue_limit: int | None = 300,
 ) -> Path:
     """Write an unresolved proposal from code in a new attempt, with its
     task.json and the moved current.json, as a model attempt has them.
+
+    CHANGED (2026-10-30, card issue): ``issue_limit`` is the most characters
+    of the reason, 300 as before. None keeps the whole reason: the issue
+    card (ISSUE_REASON) keeps the whole safe message, which holds at most
+    500 characters, so [s] gives the card agent all of it.
 
     The execute step writes acceptance.json through the recovery path. The
     checker gives ``blocked`` for the mapping of an unresolved proposal, so
@@ -1477,7 +1487,8 @@ def _unresolved_attempt(
     schema = task["output"]["schema"]
     version = ((schema.get("properties") or {}).get("schema_version") or {}).get(
         "const", schema_catalog.PROPOSAL_SCHEMA_VERSION)
-    issue = " ".join(str(reason or "").split())[:300] or _FAILED_FILL
+    issue = " ".join(str(reason or "").split())
+    issue = (issue[:issue_limit] if issue_limit is not None else issue) or _FAILED_FILL
     proposal = {
         "schema_version": version,
         "variable": variable,
@@ -2842,6 +2853,32 @@ AGENT_STOPPED_NO_CARD = ("The {code} agent stopped before its payload was built,
 # Added (2026-10-28, the section run): the words that the line of the last
 # group of a --section run leaves out.
 NEXT_AGENT = " with the next agent"
+# CHANGED (2026-10-30, card issue): the texts of an error of one variable
+# after the payload of its agent exists. The variable gets an unresolved
+# card fill_failed with ISSUE_REASON, the card shows at its place, and the
+# agent goes on with its next variable (run_agent, issue_card). The message
+# is the safe line of run_common._safe_error, which the FAIL line showed
+# before. [s] on the card gives it to the card agent, which can fix the
+# proposal. Owner, 2026-10-30: "it should not move to the next or skip the
+# variable card. it should just say there is an issue..."
+ISSUE_REASON = "There is an issue: {message}"
+ISSUE_LINE = "There is an issue with {variable}: {message}"
+# The LOGIC line of the issue card (proposal_review.unresolved_logic).
+ISSUE_LOGIC = "there is an issue"
+# The issue cards of one variable in a row. After the last one, the agent
+# goes on with its next variable, and the issue card stays for the next run.
+ISSUE_LIMIT = 3
+ISSUE_LAST = ("The {variable} card has the issue again. The run keeps its issue "
+              "card, and the {code} agent goes on with the next variable.")
+
+
+def stops_run(error: BaseException) -> bool:
+    """True for an error of one variable that still stops the agent or the
+    run, as before: a gateway fault, the answer stop of the resume question
+    (RebuildNotConfirmed) and Escape (escape_keys.Escaped). A Ctrl-C is no
+    Exception, so it goes up too. Added (2026-10-30, card issue)."""
+    return isinstance(error, (RebuildNotConfirmed, escape_keys.Escaped)) \
+        or section_session.gateway_fault(error) is not None
 
 
 def error_name(error: BaseException) -> str:
@@ -3895,6 +3932,132 @@ def run_agent(
                                       reason=reason, **fields)
         remember_reuse(variable, attempt)
         return attempt
+
+    def current_attempt(variable: str) -> Path | None:
+        """The current attempt of the variable, or None when there is none
+        or its pointer cannot be read (Added 2026-10-30, card issue)."""
+        try:
+            return run_common._current_attempt(survey, payload_of(variable),
+                                               variable=variable)
+        except Exception:  # noqa: BLE001 - an unreadable pointer names no attempt
+            return None
+
+    def saved_decision(attempt: Path) -> bool:
+        """True when the attempt holds a decision of the person (Added
+        2026-10-30, card issue, check round 1). An unreadable state counts
+        as no decision."""
+        try:
+            return inspect_attempt(attempt).decision is not None
+        except Exception:  # noqa: BLE001 - an unreadable state holds no decision
+            return False
+
+    def is_issue(attempt: Path) -> bool:
+        """True for an issue card (issue_card). Added (2026-10-30, card
+        issue, check round 1)."""
+        task = proposal_review._task_record(attempt)
+        return task.get("origin") == "fill_failed" and task.get("logic") == ISSUE_LOGIC
+
+    def issue_link(attempt: Path) -> Path | None:
+        """The attempt that an issue card names in model_attempt, or None
+        for another card, a name that is not an attempt id and a folder
+        that is gone. Added (2026-10-30, card issue, check round 1)."""
+        if not is_issue(attempt):
+            return None
+        name = proposal_review._task_record(attempt).get("model_attempt")
+        if not isinstance(name, str) or ".." in name \
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", name):
+            return None
+        linked = attempt.parent / name
+        return linked if linked.is_dir() else None
+
+    def retry_issue_cards() -> None:
+        """The free retry of the issue cards of an earlier run (Added
+        2026-10-30, card issue, check round 1).
+
+        An issue card of an earlier run with no decision, or with a skip,
+        gives its place back to the card that hit the error: current.json
+        names that attempt again (_point_current). Its card then shows as
+        it did before the error, with no model call, and [a] can approve
+        it. If the error comes back, the variable gets a new issue card.
+        The retry runs only when that attempt holds its proposal, is of the
+        same payload revision and is no issue card. Any other issue card,
+        an issue card of this run and an issue card with [m] stay as they
+        are. Before, the issue card stayed, and only a paid [s] could give
+        the card back."""
+        for variable in variables:
+            if variable in store:
+                continue
+            attempt = current_attempt(variable)
+            if attempt is None or attempt.name in state.issue_cards:
+                continue
+            linked = issue_link(attempt)
+            if linked is None or is_issue(linked) \
+                    or not (linked / "proposal.json").is_file() \
+                    or proposal_review._task_record(linked).get("payload_revision") \
+                    != payload_of(variable).revision:
+                continue
+            try:
+                if inspect_attempt(attempt).decision not in (None, "skip"):
+                    continue
+                _point_current(survey, payload_of(variable), variable, linked)
+            except (run_common.RunError, proposal_review.ProposalReviewError,
+                    section_session.SectionSessionError, OSError, ValueError):
+                continue
+
+    def issue_card(variable: str, error: BaseException,
+                   attempt: Path | None = None) -> Path | None:
+        """The issue card of an error of one variable after the payload of
+        the agent exists. It returns the attempt of the card. Added
+        (2026-10-30, card issue).
+
+        The card is an unresolved card fill_failed with the reason
+        ISSUE_REASON and the safe message of the error, whole. One flag line
+        (ISSUE_LINE) and the "Saved work" line show first. The "Saved work"
+        line names ``attempt``, else the current attempt of the variable,
+        else the open card. The attempt folder stays as it is. The caller
+        then shows the card at its place and goes on with the next
+        variable. None when the card cannot be written; the caller then
+        raises the error, and the agent stops as before (agent_failed). The
+        caller checks stops_run first.
+
+        CHANGED (2026-10-30, card issue, check round 1): an attempt with a
+        saved decision (an approval, [m], the note of [s] or a skip) keeps
+        it. The two lines show, no issue card is written, and the function
+        returns that attempt, so the next run uses the decision again.
+        Before, the issue card took its place, and a short error (for
+        example a file that another program holds) lost an approval. The
+        issue card names the attempt that hit the error in model_attempt,
+        so the next run shows that card again for free
+        (retry_issue_cards)."""
+        message = run_common._safe_error(error, run=section)
+        source = attempt or current_attempt(variable)
+        saved = source or state.attempt
+        written = source if source is not None and saved_decision(source) else None
+        if written is None:
+            # The link of an issue card goes to the card behind it, so a
+            # retry never shows an issue card in place of that card.
+            linked = issue_link(source) if source is not None else None
+            if linked is None and source is not None and not is_issue(source):
+                linked = source
+            try:
+                written = unresolved(variable, "fill_failed",
+                                     ISSUE_REASON.format(message=message),
+                                     logic=ISSUE_LOGIC, issue_limit=None,
+                                     model_attempt=linked.name if linked else None)
+            except Exception:  # noqa: BLE001 - the agent then stops as before
+                return None
+            state.issue_cards.add(written.name)
+        live.close()
+        if screen.asking:
+            screen.end_prompt_line()
+        screen.asking = False
+        screen.mark("flag", ISSUE_LINE.format(variable=variable, message=message),
+                    whole=True)
+        if saved is not None:
+            screen.dim(f"Saved work: {run_common._durable(saved)}")
+        state.attempt = None
+        state.paid_step = None
+        return written
 
     def waits(variable: str, names: Sequence[str],
               attempt: Path | None = None) -> None:
@@ -5609,6 +5772,14 @@ def run_agent(
                         proposal_runtime.ProposalConstructionError) as error:
                     persist_failed_attempt(attempt, stage="execution", error=error)
                     continue
+                except Exception as error:  # noqa: BLE001 - the member shows the issue
+                    # CHANGED (2026-10-30, card issue): another error of the
+                    # check gives the member its issue card, which shows in
+                    # the_card after the group card. Before, it stopped the
+                    # agent.
+                    if stops_run(error) or issue_card(name, error, attempt) is None:
+                        raise
+                    continue
                 attempt, record = state_of(name)
             if record is not None and record.next_action == "review" \
                     and record.decision is None:
@@ -6063,12 +6234,63 @@ def run_agent(
                 proposal_review.ProposalReviewError, OSError, ValueError):
             pass
 
+    def card_or_issue(variable: str) -> str:
+        """the_card of one variable, with the issue card of an error.
+
+        Added (2026-10-30, card issue). An error in the card of one variable
+        (the check, the fingerprint of the result, the card, the talk or the
+        fill of [s]) gives the variable its issue card (issue_card). The
+        issue card then shows at once, at the place of the card, and the
+        agent goes on with its next variable. This covers the cards of the
+        run (card_pass) and the cards that the end review shows again
+        (card_loop). An error while the issue card is still the current
+        attempt means that the issue card itself cannot show, so no new
+        issue card is written. That, or ISSUE_LIMIT issue cards of the
+        variable in a row (for example [s] gives a new proposal and its
+        check fails again), gives one dim line, the agent goes on, and the
+        issue card stays for the next run. A current attempt with a saved
+        decision gets no issue card: it keeps the decision (issue_card), and
+        the agent goes on. An error of stops_run, and an
+        issue card that cannot be written, go up as before. Owner,
+        2026-10-30: "it should not move to the next or skip the variable
+        card. it should just say there is an issue..."."""
+        issues = 0
+        written: Path | None = None
+        while True:
+            try:
+                return the_card(variable)
+            except Exception as error:  # noqa: BLE001 - the card shows the issue
+                if stops_run(error):
+                    raise
+                current = current_attempt(variable)
+                if issues == ISSUE_LIMIT or (written is not None and current is not None
+                                             and current.name == written.name):
+                    break
+                written = issue_card(variable, error)
+                if written is None:
+                    raise
+                if current is not None and written.name == current.name:
+                    # CHANGED (2026-10-30, card issue, check round 1): the
+                    # current attempt holds a decision, and it stays for the
+                    # next run (issue_card). The agent goes on.
+                    return "done"
+                issues += 1
+        live.close()
+        for piece in textwrap.wrap(ISSUE_LAST.format(variable=variable, code=section),
+                                   plan_page.LINE_LIMIT - 4):
+            screen.dim(piece)
+        state.attempt = None
+        return "done"
+
     def card_loop(variable: str) -> str:
         """The card loop of one variable and the automatic cards after it:
-        "done" or "paused"."""
-        outcome = the_card(variable)
+        "done" or "paused".
+
+        CHANGED (2026-10-30, card issue): the card of the variable comes
+        from card_or_issue, so an error gives its issue card."""
+        outcome = card_or_issue(variable)
         while outcome == "reordered":
-            outcome = the_card(variable)
+            outcome = card_or_issue(variable)
         if outcome == "paused":
             return "paused"
         for child in schema_catalog.AUTOMATIC_AFTER.get(variable, ()):
@@ -6343,7 +6565,10 @@ def run_agent(
                     shown.add(members)
                     if group_step(members) == "paused":
                         return "paused"
-            outcome = the_card(variable)
+            # CHANGED (2026-10-30, card issue): an error of the card gives the
+            # issue card of the variable here, and the pass goes on with the
+            # next variable (card_or_issue). Before, it stopped the agent.
+            outcome = card_or_issue(variable)
             if outcome == "paused":
                 return "paused"
             if outcome == "reordered":
@@ -6444,6 +6669,10 @@ def run_agent(
         # agent, so a card of another run mode is carried too.
         if state.carry:
             carry_saved()
+        # CHANGED (2026-10-30, card issue, check round 1): an issue card of
+        # an earlier run gives its place back to the card that hit the
+        # error, before the replay and the pre-pass (free).
+        retry_issue_cards()
 
         # The approvals of an earlier pass, in card order (free).
         # CHANGED (2026-10-01, B4a item 1): one "replaying, free" line per
@@ -6630,7 +6859,15 @@ def run_agent(
                             # the next fill or agent (look_after).
                             look_after(looked, found, noted)
                 for variable, note in small:
-                    fill_and_mark([variable], note, found)
+                    # CHANGED (2026-10-30, card issue): an error of the fill of
+                    # one variable with a note gives its issue card, which
+                    # shows at its place in the cards, and the next fill
+                    # runs. Before, it stopped the agent.
+                    try:
+                        fill_and_mark([variable], note, found)
+                    except Exception as error:  # noqa: BLE001 - the card shows the issue
+                        if stops_run(error) or issue_card(variable, error) is None:
+                            raise
         if phase == FILLS:
             # CHANGED (2026-10-26, cards at the end): the open variables
             # of this agent are open for the later agents, because their
