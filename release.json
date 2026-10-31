@@ -1,14 +1,15 @@
 {
   "format": 1,
-  "version": "0.1.0-rc21",
-  "source_commit": "f34ce9a858b003012f0f28f715ff20bebe024e63",
+  "version": "0.1.0-rc22",
+  "source_commit": "4957693df97e72a6715569d51ae220652e820595",
   "notes": [
-    "wba now asks which sign-in to use, App or Desktop, at each launch, as harmonization-prep does. --sign-in app or --sign-in desktop answers with no prompt."
+    "An error on one variable no longer stops its agent. The variable keeps its card, which says \"There is an issue:\" and the message. [s] on that card gives the card agent the whole message. The other cards of the agent follow.",
+    "A weight column of whole numbers now passes the checks. Before, it stopped the SUR agent with \"Validated proposal cannot be fingerprinted as JSON\"."
   ],
   "files": {
     ".gitattributes": "0616ecc131b493d501af4ee912cd15597b33b36d575cb9b3a6c05e6a728e6e22",
     ".github/workflows/release-integrity.yml": "b2a6b8fe99c49df36174797f6e65f7aff6599468594acf8af62578a65be5fe97",
-    "CHANGELOG.md": "e4e96af3803b36a21bec9f6924a56be54bae0e6d307cb7b550a3dc630a528b9a",
+    "CHANGELOG.md": "f5e156bc0c0c5845448f3898ff24077a8d31a09d70cae4f70302ceb1b856c21b",
     "Codes/Summarized Data/README.md": "ee40f30093a04e8b08026d64f0997c7a5f899cc47cde2693bd76816115cb4074",
     "Codes/Summarized Data/do/00_config.do": "73da7cc289b115b371aec54f1bd6cde1ee61b1567b0524e85d23f28f4294e639",
     "Codes/Summarized Data/do/RUN_ME.do": "b9b598af5c57e8168bd7e17c7d18dbab5496be0106a3ef7479aabf26b247885a",
@@ -116,7 +117,7 @@
     "Codes/harmonization/benchmark_tools.py": "bcc965e153b39cf7f8992328738c26ec09eedbe3ff147b579276bdc6be20c620",
     "Codes/harmonization/card_conversation.py": "abad75e6ede3373fca23d9241fe37daa986f5fa93c4f62a69df681bcc47275e8",
     "Codes/harmonization/card_log.py": "7d697d690d9481d97a16d9281bcf0b2ea557147bfce40a5d0f55a3697ed528a5",
-    "Codes/harmonization/checker_layer.py": "baac9a982755f09cc3503f04cb59348968a03a40315dcd93c44623d682388495",
+    "Codes/harmonization/checker_layer.py": "78ae598464e82b64e7ae8f0e690f4218688f4501daf482f070b6b22b3f7ed4e4",
     "Codes/harmonization/code_built.py": "688e456ea8979622e6c3d088f36d26d5fc9e668c81f3ef4995fc888d22b1d70f",
     "Codes/harmonization/code_cards.py": "732baee1b58ad0b6f85219703a62724a856400aa0131953543929fe57538ca09",
     "Codes/harmonization/code_name.py": "286b575c6b7a4397ddff9ffe0ac0979d5b9e2e0fa3b697623e783fbcb584bd23",
@@ -173,7 +174,7 @@
     "Codes/harmonization/prompts/variable-specialist.md": "28e523b5d1609abd11dcb0573cac4374a488870a5d70d2450258d6fad1038ac1",
     "Codes/harmonization/proposal-runtime.md": "d3460e7738e84be6398d848d54d0ba2d4a4af2eedc18eb44273a4522464efb73",
     "Codes/harmonization/proposal_executor.py": "2e469a9310df00fe21e552670ecd3c213b43faa424fbb459578f9fb8dca7ef94",
-    "Codes/harmonization/proposal_review.py": "6b56ed0e8e76167e2812d38276ae83f86a820756ab40008ee3767dbccd2044bd",
+    "Codes/harmonization/proposal_review.py": "ca3e71140fee493b448244f4e4108a84e9e5bf2fae290cd23ed330cb7f344412",
     "Codes/harmonization/proposal_runtime.py": "add25e4396baf8a39370ec029d576de66440d0c3f956e3c6809d0e7c241b06cb",
     "Codes/harmonization/proposal_transport.py": "a133467e28ed1d7983d32cc858dd61e3ac2c19401dc5bcadec1662e4f147f704",
     "Codes/harmonization/questionnaire_extract.py": "02c376a330f2482a1c30ea8bf6f5e0bd371db9ec47269ca1589b6894ef0176f5",
@@ -191,7 +192,7 @@
     "Codes/harmonization/schemas/card_event.schema.json": "1bb06cddc5a05b903fcb1c4b84ddfc2ca360edd9a0792e52663a46348a552aa6",
     "Codes/harmonization/schemas/reuse-assessment.schema.json": "29155eeebadce085645fe236d921f672e107e7160eb4f8d0d0bf6ce1acf65006",
     "Codes/harmonization/second_look.py": "08e34f8757bcad6061086634f6323c16a185a870aac2c8f5c857820c177e195c",
-    "Codes/harmonization/section_run.py": "8a605e056b7afce0621675dc39ef842837667eea3619ec3886062a1fa6f483a9",
+    "Codes/harmonization/section_run.py": "4cf1d8bba64e030d6b779bed517f6985a5c9edb8c04fff91b7930234a4d899c5",
     "Codes/harmonization/section_session.py": "5daec67921c7d619023d30950d8570cd9f010183fbf8eb5282a54dcee2be681e",
     "Codes/harmonization/session_limits.py": "78e40713a51888a5ca3fd611a97f656a32877299ed0e8f92f5ca90e9a87ac9e0",
     "Codes/harmonization/source_labels.py": "896d8efa31949cdb8739bd9ca47fec9dd3414b02e483bbdfa4b2e13331f00ed6",
