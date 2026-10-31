@@ -98,10 +98,18 @@ class TheTextsTests(unittest.TestCase):
         self.assertEqual(("not looked at: the fill stopped", False),
                          review.unresolved_logic(proposal,
                                                  {"origin": "fill_stopped"}))
-        # The other direction: fill_failed keeps its line.
-        self.assertEqual(("the fill gave no valid proposal", False),
+        # CHANGED (2026-10-30, card issue): fill_failed shows its logic text
+        # too. The issue card of an error after the fill (section_run
+        # issue_card) writes "there is an issue", because its fill gave a
+        # proposal. The test asserted that a fill_failed card ignores a logic
+        # text ("ignored"); no fill_failed card wrote one before. Owner,
+        # 2026-10-30: "it should just say there is an issue...". The other
+        # direction stays: with no logic text, fill_failed keeps its line.
+        self.assertEqual(("there is an issue", False),
                          review.unresolved_logic(proposal, {"origin": "fill_failed",
-                                                            "logic": "ignored"}))
+                                                            "logic": "there is an issue"}))
+        self.assertEqual(("the fill gave no valid proposal", False),
+                         review.unresolved_logic(proposal, {"origin": "fill_failed"}))
 
 
 class StoppedFillTests(fill_tests.SectionFillCase):
