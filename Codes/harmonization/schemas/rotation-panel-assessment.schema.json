@@ -1,0 +1,744 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gld-ai-agent.local/schemas/rotation-panel-assessment.schema.json",
+  "title": "rotation-panel-assessment",
+  "description": "The record of the rotation panel assessment of one survey, at Work/harmonization/rotation-panel.json. Code writes it before the key proposals of hhid and pid. It reads only the confirmed key of prep, the prep role of each part, and counts of assembled.dta. It holds column names, roles, counts and shares. It holds no data value.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "record",
+    "survey",
+    "made_on",
+    "inputs",
+    "confirmed_key",
+    "columns",
+    "household_parts",
+    "time_parts",
+    "person_line",
+    "person_lines",
+    "rotation_group",
+    "measures",
+    "code_verdict",
+    "verdict",
+    "reason",
+    "decider",
+    "time_part_in_ids",
+    "hhid_parts",
+    "pid_parts",
+    "record_key",
+    "household_grain",
+    "flags",
+    "override"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "record": {
+      "const": "rotation-panel-assessment"
+    },
+    "survey": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The survey id, for example the folder name of the survey."
+    },
+    "made_on": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "findings",
+        "data"
+      ],
+      "description": "The two files that the rule read. A changed hash makes code run the rule again and say so on the card.",
+      "properties": {
+        "findings": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "sha256",
+            "dataset",
+            "status",
+            "resolved_by_duplicate_step"
+          ],
+          "properties": {
+            "path": {
+              "const": "Work/harmonization-prep/unique-id-findings.json"
+            },
+            "sha256": {
+              "$ref": "#/$defs/hash"
+            },
+            "dataset": {
+              "type": "string"
+            },
+            "status": {
+              "const": "unique_primary_key_found"
+            },
+            "resolved_by_duplicate_step": {
+              "type": "boolean"
+            }
+          }
+        },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "sha256",
+            "rows"
+          ],
+          "properties": {
+            "path": {
+              "const": "Work/harmonization-prep/assembly/assembled.dta"
+            },
+            "sha256": {
+              "$ref": "#/$defs/hash"
+            },
+            "rows": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "confirmed_key": {
+      "$ref": "#/$defs/column_list",
+      "minItems": 1,
+      "description": "The confirmed key of the master record, in key order."
+    },
+    "columns": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/column"
+      },
+      "description": "Every column that the rule used, with its prep role and how code found it."
+    },
+    "household_parts": {
+      "$ref": "#/$defs/column_list"
+    },
+    "time_parts": {
+      "$ref": "#/$defs/column_list",
+      "description": "The key parts with the prep role period or visit. For a rotation_panel, also the fewest columns that prep listed outside the key with one of these roles that keep the record key as unique as all of them; these come first. For every other verdict, a listed column is not a time part."
+    },
+    "person_line": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "The one person-line part of the key, or null when the key has none or more than one."
+    },
+    "person_lines": {
+      "$ref": "#/$defs/column_list",
+      "description": "Every part of the confirmed key with the prep role person line. The counts read all of them. With more than one (the household_plan path of code_built), code builds hhid only, and pid gets its own card, as before."
+    },
+    "rotation_group": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "A rotation group column, only when the person named one. The rule does not need it."
+    },
+    "measures": {
+      "$ref": "#/$defs/measures"
+    },
+    "code_verdict": {
+      "$ref": "#/$defs/verdict"
+    },
+    "verdict": {
+      "$ref": "#/$defs/verdict",
+      "description": "The verdict in force: the verdict of code, or the verdict of the person after his override."
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 10,
+      "maxLength": 240,
+      "description": "One plain sentence that gives the reason of the verdict of code."
+    },
+    "decider": {
+      "enum": [
+        "code",
+        "person"
+      ],
+      "description": "code: the rule decided. person: the person changed the verdict or the time part. The rule makes no model call, so the record never names a model."
+    },
+    "time_part_in_ids": {
+      "enum": [
+        "leave_out",
+        "keep"
+      ],
+      "description": "leave_out: hhid and pid hold no time part (the rule). keep: hhid and pid keep the time part (only by the person's override)."
+    },
+    "hhid_parts": {
+      "$ref": "#/$defs/column_list"
+    },
+    "pid_parts": {
+      "$ref": "#/$defs/column_list"
+    },
+    "record_key": {
+      "type": "array",
+      "minItems": 1,
+      "prefixItems": [
+        {
+          "enum": [
+            "pid",
+            "hhid"
+          ]
+        }
+      ],
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "The columns that identify one row: pid (or hhid for a household file), then the time parts when the verdict is rotation_panel and the time part is left out. It starts with pid whenever the key has a person-line part, also when code builds no pid. Code counts it on every row that has the key without its time parts. A blank time value counts as one value."
+    },
+    "household_grain": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "const": "hhid"
+        }
+      ],
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "What hsize, the head rule, household-heads.csv and the household checks group by. [\"hhid\"]: they group by the approved hhid. [\"hhid\", time parts]: only for a rotation_panel; each consumer derives the household of one period from the approved hhid and the raw time parts, each padded to its width (constructions.household_period_key). No helper column enters the approved store. In a rotation_panel whose key has no household part, hhid comes from its own card, and the grain still adds the time parts, also when time_part_in_ids is keep. Empty when code cannot build hhid and the file is not a rotation_panel."
+    },
+    "flags": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/flag"
+      }
+    },
+    "override": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/override"
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "decider": {
+            "const": "person"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "override": {
+            "$ref": "#/$defs/override"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "override": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "code_verdict": {
+            "const": "no_time_part"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "time_parts": {
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "verdict": {
+            "const": "rotation_panel"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "time_parts": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "verdict": {
+            "const": "rotation_panel"
+          },
+          "time_part_in_ids": {
+            "const": "leave_out"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "record_key": {
+            "minItems": 2
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "record_key": {
+            "maxItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "code_verdict": {
+            "const": "rotation_panel"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "measures": {
+            "properties": {
+              "periods": {
+                "minimum": 2
+              }
+            },
+            "anyOf": [
+              {
+                "properties": {
+                  "person_keys_in_more_than_one_period": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "households_in_more_than_one_period": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "code_verdict": {
+            "const": "time_part_not_needed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "measures": {
+            "properties": {
+              "periods": {
+                "minimum": 2
+              },
+              "person_keys_in_more_than_one_period": {
+                "enum": [
+                  0,
+                  null
+                ]
+              },
+              "households_in_more_than_one_period": {
+                "enum": [
+                  0,
+                  null
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "code_verdict": {
+            "const": "single_period"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "measures": {
+            "properties": {
+              "periods": {
+                "maximum": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "verdict": {
+            "const": "rotation_panel"
+          },
+          "time_part_in_ids": {
+            "const": "leave_out"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "household_grain": {
+            "minItems": 2
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "measures": {
+            "properties": {
+              "record_key_duplicate_rows": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "record_key_duplicate_rows"
+            ]
+          }
+        },
+        "required": [
+          "measures"
+        ]
+      },
+      "then": {
+        "properties": {
+          "flags": {
+            "contains": {
+              "properties": {
+                "code": {
+                  "const": "record_key_not_unique"
+                }
+              },
+              "required": [
+                "code"
+              ]
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "hash": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "column_list": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "verdict": {
+      "enum": [
+        "rotation_panel",
+        "time_part_not_needed",
+        "single_period",
+        "no_time_part"
+      ],
+      "description": "rotation_panel: the key without its time parts (pid, or hhid for a household file) occurs in more than one period of the time columns, in the key or listed outside it; or the key holds a time part, and a household occurs in more than one value of it. time_part_not_needed: the time columns have two or more values, but nothing repeats across them. single_period: the time part has one value. no_time_part: prep gave no key column a time role and listed no time column."
+    },
+    "column": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "column",
+        "prep_role",
+        "part",
+        "in_confirmed_key",
+        "found_by",
+        "width"
+      ],
+      "properties": {
+        "column": {
+          "type": "string",
+          "minLength": 1
+        },
+        "prep_role": {
+          "description": "The role that prep gave the column (Codes/assembly/key_columns.py), or null when prep gave none.",
+          "enum": [
+            "sampling unit",
+            "stratum",
+            "area type",
+            "geography",
+            "household",
+            "interview",
+            "visit",
+            "period",
+            "person line",
+            null
+          ]
+        },
+        "part": {
+          "enum": [
+            "household",
+            "time",
+            "person_line",
+            "other_time",
+            "rotation_group"
+          ]
+        },
+        "in_confirmed_key": {
+          "type": "boolean"
+        },
+        "found_by": {
+          "enum": [
+            "prep_key_role",
+            "prep_listed_role",
+            "person"
+          ],
+          "description": "prep_key_role: a part of the confirmed key, with the role that prep gave it. prep_listed_role: a column that prep listed outside the key with a time role. person: the person named it."
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The widest text of the column in the form of concatenate_padded, 0 when it holds no value. The household key of a rotation panel pads each time part to this width."
+        }
+      }
+    },
+    "count": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "share": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 1
+    },
+    "measures": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rows",
+        "blank_key_rows",
+        "blank_time_rows",
+        "periods",
+        "key_duplicate_rows",
+        "key_without_time_duplicate_rows",
+        "person_keys",
+        "person_keys_in_more_than_one_period",
+        "person_share_in_more_than_one_period",
+        "households",
+        "households_in_more_than_one_period",
+        "household_share_in_more_than_one_period",
+        "most_periods_for_one_household",
+        "record_key_duplicate_rows",
+        "time_columns"
+      ],
+      "description": "Counts of assembled.dta, in the text form of concatenate_padded. A row with a blank household part or a blank person line has no pid, and the counts of the person keys leave it out. periods, the household counts and the distinct and blank_rows counts of time_columns read every row that has the household parts, also with a blank person line. With no household part in the key, they read the rows with a person key. A blank time value counts as one value, as prep counts it.",
+      "properties": {
+        "rows": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "blank_key_rows": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "blank_time_rows": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "periods": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "key_duplicate_rows": {
+          "$ref": "#/$defs/count"
+        },
+        "key_without_time_duplicate_rows": {
+          "$ref": "#/$defs/count"
+        },
+        "person_keys": {
+          "$ref": "#/$defs/count"
+        },
+        "person_keys_in_more_than_one_period": {
+          "$ref": "#/$defs/count"
+        },
+        "person_share_in_more_than_one_period": {
+          "$ref": "#/$defs/share"
+        },
+        "households": {
+          "$ref": "#/$defs/count"
+        },
+        "households_in_more_than_one_period": {
+          "$ref": "#/$defs/count"
+        },
+        "household_share_in_more_than_one_period": {
+          "$ref": "#/$defs/share"
+        },
+        "most_periods_for_one_household": {
+          "$ref": "#/$defs/count"
+        },
+        "record_key_duplicate_rows": {
+          "$ref": "#/$defs/count"
+        },
+        "time_columns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "column",
+              "prep_role",
+              "in_confirmed_key",
+              "time_part",
+              "distinct",
+              "blank_rows",
+              "key_duplicate_rows_with_it"
+            ],
+            "properties": {
+              "column": {
+                "type": "string",
+                "minLength": 1
+              },
+              "prep_role": {
+                "enum": [
+                  "period",
+                  "visit"
+                ]
+              },
+              "in_confirmed_key": {
+                "type": "boolean"
+              },
+              "time_part": {
+                "type": "boolean"
+              },
+              "distinct": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "blank_rows": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "key_duplicate_rows_with_it": {
+                "$ref": "#/$defs/count"
+              }
+            }
+          }
+        }
+      }
+    },
+    "flag": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "text"
+      ],
+      "properties": {
+        "code": {
+          "enum": [
+            "time_part_outside_key",
+            "two_time_parts",
+            "time_part_role_visit",
+            "time_column_repeats_pid",
+            "record_key_not_unique",
+            "no_household_part",
+            "no_person_line",
+            "person_line_not_clear",
+            "blank_key_rows",
+            "blank_time_part",
+            "inputs_changed",
+            "time_column_not_usable",
+            "override_not_used"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 240
+        },
+        "columns": {
+          "$ref": "#/$defs/column_list"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "override": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "by",
+        "time_part_in_ids",
+        "made_on"
+      ],
+      "properties": {
+        "by": {
+          "const": "person"
+        },
+        "verdict": {
+          "$ref": "#/$defs/verdict"
+        },
+        "time_part_in_ids": {
+          "enum": [
+            "leave_out",
+            "keep"
+          ]
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "made_on": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

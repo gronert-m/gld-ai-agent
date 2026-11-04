@@ -166,9 +166,13 @@ class WholeRunB2Tests(rf.RunCase):
             "occup_isco": occupation_codes,
         })
 
-    def run_all(self):
+    def run_all(self, press=None):
+        """CHANGED (2026-11-04, rotation panel, check round 3 of the build):
+        ``press`` maps a card name to a key that the helper types once at
+        that card, before its usual answer."""
         lines: list[str] = []
         asked: list[str] = []
+        pressed = dict(press or {})
 
         def ask(prompt):
             # CHANGED (2026-10-01, B4b item 15): the helper answered
@@ -186,8 +190,11 @@ class WholeRunB2Tests(rf.RunCase):
                 answer = ""
             else:
                 name = prompt.rstrip().rsplit(" ", 1)[0]
-                answer = "a" if name in APPROVE and name not in asked else "k"
-                asked.append(name)
+                if name in pressed:
+                    answer = pressed.pop(name)
+                else:
+                    answer = "a" if name in APPROVE and name not in asked else "k"
+                    asked.append(name)
             lines.append(prompt + answer)
             if len(lines) > 2000:
                 raise AssertionError("The run asked too many questions.")
@@ -231,12 +238,19 @@ class WholeRunB2Tests(rf.RunCase):
         # Added (2026-10-02, card titles): the keys card shows the places 7
         # and 8 of SUR and both names.
         self.assertTrue(card.startswith("Survey & ID (SUR) 7-8/14 - hhid, pid\n"), card)
-        self.assertIn("hhid = hhid-quarter", card)
-        self.assertIn("pid  = hhid-quarter-pid", card)
+        # CHANGED (2026-11-04, rotation panel): the household 1 is in two
+        # quarters, so the file is a rotation panel. hhid and pid leave out
+        # the quarter (the owner's rule of 2026-11-03), and pid and the
+        # quarter identify a row. The card said "hhid = hhid-quarter" and
+        # "pid  = hhid-quarter-pid".
+        self.assertIn("hhid = hhid\n", card)
+        self.assertIn("pid  = hhid-pid\n", card)
+        self.assertIn("record key = pid, quarter", card)
         self.assertRegex(card, r"people \(distinct pid\) +4  of 4 rows")
-        # Added (2026-10-04, build D2a): the hsize card. hhid holds the
-        # quarter, so each of the 4 people is a household of one in its
-        # quarter (the household-period grain). Owner, 2026-10-04: "1 2 6 7... I think pretty much they are all
+        # Added (2026-10-04, build D2a): the hsize card. Each of the 4
+        # people is a household of one in its quarter (the household-period
+        # grain). CHANGED (2026-11-04, rotation panel): hhid has no quarter
+        # now; hsize counts hhid and the quarter, and the sizes stay 1. Owner, 2026-10-04: "1 2 6 7... I think pretty much they are all
         # important".
         card = self.card(text, "hsize")
         self.assertIn("household_count: hsize = the people with the same approved "
@@ -334,6 +348,42 @@ class WholeRunB2Tests(rf.RunCase):
                       text)
         self.assertNotIn("build B2", text)
         self.assertNotIn("waiting for build", text)
+
+    def test_t_keeps_the_quarter_in_the_keys_of_the_whole_run(self):
+        """Added (2026-11-04, rotation panel, check round 3 of the build). The
+        person presses [t] once on the keys card of the whole run, then
+        approves. hhid and pid keep the quarter, the household key is hhid,
+        the blocks have no household key and no isid line, and hsize keeps
+        the sizes of before: each person is a household of one in its
+        quarter. The other direction is test_the_whole_run_shows_the_new_cards,
+        where hhid and pid leave out the quarter."""
+        code, text, _asked = self.run_all(press={"hhid and pid": "t"})
+        self.assertEqual(0, code, text)
+        self.assertIn("ok    hhid and pid keep quarter.", text)
+        record = json.loads((self.work / "rotation-panel.json").read_text())
+        self.assertEqual(("rotation_panel", "person", "keep", ["hhid", "quarter"],
+                          ["hhid", "quarter", "pid"], ["pid"], ["hhid"]),
+                         tuple(record[name] for name in (
+                             "verdict", "decider", "time_part_in_ids", "hhid_parts",
+                             "pid_parts", "record_key", "household_grain")))
+        for variable, parts in (("hhid", ["hhid", "quarter"]),
+                                ("pid", ["hhid", "quarter", "pid"])):
+            with self.subTest(variable=variable):
+                found = [part["source_id"] for part in
+                         self.proposal(variable)["construction"]["parts"]]
+                self.assertEqual(parts, found)
+        for variable in ("hhid", "pid", "hsize"):
+            with self.subTest(block=variable):
+                pointer = json.loads((self.work / "variables" / variable
+                                      / "current.json").read_text())
+                block = (self.work / pointer["attempt_ref"] / "rendered-block.do")
+                self.assertTrue(block.is_file(), variable)
+                rendered = block.read_text()
+                self.assertNotIn("_hh_period", rendered)
+                self.assertNotIn("isid", rendered)
+        card = self.card(text, "hsize")
+        self.assertRegex(card, r"\n +1 +4 +4\n")
+        self.assertRegex(card, r"\n +households +4\n")
 
     def test_the_weight_card_gives_the_ratio_with_a_population(self):
         (self.work / "benchmarks.json").parent.mkdir(parents=True, exist_ok=True)

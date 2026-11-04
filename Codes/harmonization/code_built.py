@@ -46,7 +46,9 @@ gives every row the youngest approved age with an answer in that column.
 from __future__ import annotations
 
 import copy
-from dataclasses import dataclass
+from collections import OrderedDict
+import json
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
@@ -70,6 +72,7 @@ import proposal_executor  # noqa: E402
 import proposal_review  # noqa: E402
 import proposal_runtime  # noqa: E402
 import questionnaire_extract  # noqa: E402
+import rotation_panel  # noqa: E402
 import schema_catalog  # noqa: E402
 import section_session  # noqa: E402
 
@@ -99,6 +102,10 @@ UNIQUE_KEY = "unique_primary_key_found"
 HOUSEHOLD_ROLES = ("household", "sampling unit", "stratum", "area type",
                    "geography", "interview")
 PERIOD_ROLE = "period"
+# CHANGED (2026-11-04, rotation panel): the prep roles of a time part. A
+# visit is a time part too (owner, 2026-11-03: "month or wave or some time
+# component").
+TIME_ROLES = ("period", "visit")
 PERSON_ROLE = "person line"
 SEPARATOR = "-"
 
@@ -366,7 +373,11 @@ def constant_proposal(payload: Any, variable: str, value: Any, basis: str, *,
 class KeyPart:
     """One part of the confirmed key: its column, its role in hhid and pid
     (household, period or person line), the role that prep gave it, and the
-    width of its widest text in the data."""
+    width of its widest text in the data.
+
+    CHANGED (2026-11-04, rotation panel): a time part has the role period,
+    and its prep role is period or visit. A time part with the prep role
+    visit was refused before."""
 
     column: str
     role: str
@@ -377,30 +388,76 @@ class KeyPart:
 @dataclass(frozen=True)
 class KeyPlan:
     """The parts of hhid and pid, in order: the household parts in the order
-    of the confirmed key, then the period part, then the person-line part."""
+    of the confirmed key, then the time parts, then the person-line part.
+
+    CHANGED (2026-11-04, rotation panel): ``parts`` keeps the time parts, so
+    the weight rule and the other readers of the period still work. hhid and
+    pid leave the time parts out, unless the person keeps them with the key
+    [t] (``keep_time``). Owner, 2026-11-03: "if rotation panel, we need to
+    code hhid and pid without the time component." The lead's decision 1
+    applies the same form to a file that is not a panel.
+
+    - ``household_period``: the time parts and their widths that hsize, the
+      head rule and the household checks add to hhid in a rotation panel,
+      else empty.
+    - ``record_key``: the columns that identify one row, for example
+      ("pid", "QuarterNo") in a rotation panel.
+    - ``has_household``: False when the key has no part with the role
+      household. Code then builds pid only, and hhid gets its own card (the
+      lead's decision 10).
+    - ``assessment``: the record of rotation_panel.assess."""
 
     parts: tuple[KeyPart, ...]
+    household_period: tuple[tuple[str, int], ...] = ()
+    record_key: tuple[str, ...] = ("pid",)
+    keep_time: bool = False
+    has_household: bool = True
+    assessment: Mapping[str, Any] | None = field(default=None, compare=False, repr=False)
+
+    @property
+    def time_parts(self) -> tuple[KeyPart, ...]:
+        return tuple(part for part in self.parts if part.role == PERIOD_ROLE)
 
     @property
     def hhid_parts(self) -> tuple[KeyPart, ...]:
-        return tuple(part for part in self.parts if part.role != PERSON_ROLE)
+        if not self.has_household:
+            return ()
+        return tuple(part for part in self.parts if part.role != PERSON_ROLE
+                     and (self.keep_time or part.role != PERIOD_ROLE))
 
     @property
     def pid_parts(self) -> tuple[KeyPart, ...]:
-        return self.parts
+        if not any(part.role == PERSON_ROLE for part in self.parts):
+            return ()
+        return tuple(part for part in self.parts
+                     if self.keep_time or part.role != PERIOD_ROLE)
 
     @property
     def household_keys(self) -> list[str]:
-        """The hhid parts: the household parts and the period part (C6)."""
+        """The hhid parts (C6). CHANGED (2026-11-04): the time parts stay
+        out, as in hhid."""
         return [part.column for part in self.hhid_parts]
 
     @property
     def period_keys(self) -> list[str]:
-        return [part.column for part in self.parts if part.role == PERIOD_ROLE]
+        """The time parts with the prep role period. The weight rule reads
+        them, so it never reads a visit."""
+        return [part.column for part in self.time_parts if part.prep_role == PERIOD_ROLE]
+
+    @property
+    def time_keys(self) -> list[str]:
+        """Every time part, with the prep role period or visit (Added
+        2026-11-04). The key checks get them under the context key
+        period_keys."""
+        return [part.column for part in self.time_parts]
 
     @property
     def person_keys(self) -> list[str]:
         return [part.column for part in self.parts]
+
+    @property
+    def verdict(self) -> str | None:
+        return (self.assessment or {}).get("verdict")
 
 
 def findings_masters(survey: Path) -> list[Mapping[str, Any]] | None:
@@ -419,54 +476,49 @@ def findings_masters(survey: Path) -> list[Mapping[str, Any]] | None:
 
 def _part_width(column: str, values: Sequence[Any], kind: str | None) -> int | str:
     """The width of the widest text of one key part, or the reason that
-    makes the key unclear. A number must be whole, from 0 to 2**53 - 1."""
-    widest = 0
-    bad = (f"the key part {column} holds a number that is not a whole number "
-           "from 0 to 2^53 - 1")
-    for value in values:
-        number = isinstance(value, (int, float)) and not isinstance(value, bool)
-        if kind == "numeric" and isinstance(value, str) and value != "":
-            return bad
-        try:
-            text = constructions.key_part_text(value, column)
-        except constructions.OperationError:
-            return bad
-        if text is None:
-            continue
-        if number and text.startswith("-"):
-            return bad
-        widest = max(widest, len(text))
-    if not widest:
-        return f"the key part {column} holds no value"
-    if widest > constructions.MAX_KEY_WIDTH:
-        return (f"the key part {column} is wider than "
-                f"{constructions.MAX_KEY_WIDTH} characters")
-    return widest
+    makes the key unclear. A number must be whole, from 0 to 2**53 - 1.
+
+    CHANGED (2026-11-04, rotation panel): the rule moved to
+    rotation_panel.value_width, so a time column that prep listed outside
+    the key gets the same check. The rule does not change."""
+    return rotation_panel.value_width(column, values, kind)
 
 
 def key_plan(masters: list[Mapping[str, Any]] | None,
              before: Mapping[str, Sequence[Any]],
              column_types: Mapping[str, str] | None = None, *,
-             person_part: bool = True) -> KeyPlan | str:
+             person_part: bool = True,
+             override: Mapping[str, Any] | None = None,
+             survey: str = "survey") -> KeyPlan | str:
     """The parts of hhid and pid from the confirmed key of prep, or the
     reason that the key is not clear.
 
     The key is clear when (B2 plan, section 3.2): prep confirmed a unique
     key of exactly one master dataset; exactly one candidate is selected,
-    and it is the confirmed key; at least one part has the role household;
-    at most one part has the role period; exactly one part has the role
-    person line; every other part has a household role (decision B2-D26);
+    and it is the confirmed key; exactly one part has the role person line;
+    every other part has a household role (decision B2-D26) or a time role;
     every part is an assembled column; and every number in a part is whole,
     from 0 to 2**53 - 1. The reason holds column names and roles only.
 
     CHANGED (2026-10-27, check audit): with ``person_part`` False, the plan
-    holds the household parts and the period part only. The rule of the
-    person-line part is not checked, and the person-line columns are not
-    read. This is the plan of hhid when only the person-line part is not
-    clear (household_plan), so code builds hhid and only pid gets the card
-    keys_unclear. Before, both got that card. The hhid contract does not
-    need a person part; VAR-pid forbids a pid from row order only. Owner,
-    2026-10-26: "Stop being so anal"."""
+    holds the household parts and the time parts only. The rule of the
+    person-line part is not checked. This is the plan of hhid when only the
+    person-line part is not clear (household_plan), so code builds hhid and
+    only pid gets the card keys_unclear. Owner, 2026-10-26: "Stop being so
+    anal".
+
+    CHANGED (2026-11-04, rotation panel): the plan runs the rotation panel
+    assessment (rotation_panel.assess) with the full master record in both
+    modes. A time part with the prep role visit is a time part now, and the
+    key may hold two time parts. For a rotation panel, the time columns
+    that prep listed outside the key and that the rule took join the parts.
+    hhid and pid leave the time parts out (KeyPlan). ``override`` is the
+    person's choice of the key [t] of the keys card. A key with a person
+    line and no part with the role household is clear for pid; hhid then
+    gets its own card (the lead's decision 10). The owner, 2026-11-03: "if
+    rotation panel, we need to code hhid and pid without the time
+    component."
+    """
     if masters is None:
         return f"prep wrote no readable {FINDINGS}"
     if not masters:
@@ -494,17 +546,20 @@ def key_plan(masters: list[Mapping[str, Any]] | None,
             roles.setdefault(item["variable"], str(item.get("role") or "").strip())
     for column in key:
         role = roles.get(column, "")
-        if role not in (*HOUSEHOLD_ROLES, PERIOD_ROLE, PERSON_ROLE):
+        if role not in (*HOUSEHOLD_ROLES, *TIME_ROLES, PERSON_ROLE):
             return (f"prep gave the key part {column} the role {role}" if role
                     else f"prep gave the key part {column} no role")
-    if not any(roles[column] == "household" for column in key):
-        return "prep found no household part in the confirmed key"
-    period = [column for column in key if roles[column] == PERIOD_ROLE]
     person = [column for column in key if roles[column] == PERSON_ROLE]
-    if len(period) > 1:
-        return "prep found more than one period part in the confirmed key"
+    has_household = any(roles[column] == "household" for column in key)
+    # CHANGED (2026-11-04, rotation panel): a key of a person id and time
+    # parts only (no part with a household role) builds pid, and hhid gets
+    # its own card (the lead's decision 10). A key with another household
+    # role and no part with the role household stays unclear, as before.
+    if not has_household and (len(person) != 1 or any(
+            roles[column] in HOUSEHOLD_ROLES for column in key)):
+        return "prep found no household part in the confirmed key"
     if not person_part:
-        person = []
+        pass
     elif len(person) != 1:
         return ("prep found more than one person-line part in the confirmed key"
                 if person else "prep found no person-line part in the confirmed key")
@@ -515,32 +570,209 @@ def key_plan(masters: list[Mapping[str, Any]] | None,
             continue
         if column not in before:
             return f"the key part {column} is not an assembled column"
-        width = _part_width(column, before[column], types.get(column))
+        width = rotation_panel.value_width(column, before[column], types.get(column),
+                                           allow_empty=roles[column] in TIME_ROLES)
         if isinstance(width, str):
             return width
         widths[column] = width
+    try:
+        assessment = rotation_panel.cached_assess(record, before, column_types=types,
+                                                  override=override, survey=survey)
+    except rotation_panel.KeyNotClear as error:
+        if person_part:
+            return str(error)
+        # The household plan of before, with the period part in hhid, when
+        # the rule cannot count the key (a person-line part that is not an
+        # assembled column).
+        assessment = None
     household = [KeyPart(column, "household", roles[column], widths[column])
                  for column in key if roles[column] in HOUSEHOLD_ROLES]
-    return KeyPlan(tuple([
-        *household,
-        *(KeyPart(column, PERIOD_ROLE, PERIOD_ROLE, widths[column]) for column in period),
-        *(KeyPart(column, PERSON_ROLE, PERSON_ROLE, widths[column]) for column in person),
-    ]))
+    if assessment is None:
+        period = [column for column in key if roles[column] in TIME_ROLES]
+        return KeyPlan(tuple([
+            *household,
+            *(KeyPart(column, PERIOD_ROLE, roles[column], max(widths[column], 1))
+              for column in period)]), keep_time=True, has_household=has_household,
+            record_key=("hhid",))
+    time_widths = {entry["column"]: entry["width"] for entry in assessment["columns"]}
+    time = [KeyPart(column, PERIOD_ROLE, roles[column], max(int(time_widths[column]), 1))
+            for column in assessment["time_parts"]]
+    lines = [KeyPart(column, PERSON_ROLE, PERSON_ROLE, widths[column])
+             for column in (person if person_part else [])]
+    return KeyPlan(tuple([*household, *time, *lines]),
+                   household_period=rotation_panel.household_period(assessment),
+                   record_key=tuple(assessment["record_key"]),
+                   keep_time=assessment["time_part_in_ids"] == rotation_panel.KEEP,
+                   has_household=has_household, assessment=assessment)
 
 
 def household_plan(masters: list[Mapping[str, Any]] | None,
                    before: Mapping[str, Sequence[Any]],
-                   column_types: Mapping[str, str] | None = None
-                   ) -> KeyPlan | None:
+                   column_types: Mapping[str, str] | None = None, *,
+                   override: Mapping[str, Any] | None = None,
+                   survey: str = "survey") -> KeyPlan | None:
     """The plan of hhid alone when the full key plan is not clear only
     because of its person-line part, else None (Added 2026-10-27, check
-    audit). The plan holds the household parts and the period part
-    (key_plan with ``person_part`` False)."""
-    full = key_plan(masters, before, column_types)
+    audit). The plan holds the household parts and the time parts
+    (key_plan with ``person_part`` False).
+
+    CHANGED (2026-11-04, rotation panel): the rotation panel rule reads the
+    full key, every person-line part too, and hhid leaves the time parts
+    out."""
+    full = key_plan(masters, before, column_types, override=override, survey=survey)
     if isinstance(full, KeyPlan) or full not in PERSON_PROBLEMS:
         return None
-    found = key_plan(masters, before, column_types, person_part=False)
-    return found if isinstance(found, KeyPlan) else None
+    found = key_plan(masters, before, column_types, person_part=False,
+                     override=override, survey=survey)
+    return found if isinstance(found, KeyPlan) and found.has_household else None
+
+
+def survey_key_plan(survey: Path, before: Mapping[str, Sequence[Any]],
+                    column_types: Mapping[str, str] | None = None, *,
+                    household: bool = True) -> KeyPlan | str:
+    """The key plan of a survey, with the person's choice of the saved
+    rotation panel record (Added 2026-11-04, rotation panel). With
+    ``household``, a key that is not clear only because of its person-line
+    part gives the plan of hhid (household_plan). Every reader of the plan
+    in a run calls this function, so all of them read the same parts."""
+    masters = findings_masters(survey)
+    master = masters[0] if masters and len(masters) == 1 else None
+    override, _dropped = rotation_panel.read_choice(survey, master)
+    # The run reads the plan for many variables, and the plan reads every
+    # value of the key columns. One plan for each set of inputs is kept
+    # (_PLANS). The key holds the identity of each column, and the entry
+    # keeps the columns, so an identity cannot be reused while it lives.
+    # CHANGED (2026-11-04, check round 1 of the build): the key also holds
+    # a hash of the values (rotation_panel.column_fingerprint), so a column
+    # that a caller changes in place gives a new plan.
+    names = list((master or {}).get("candidate_key") or [])
+    names += [str(item.get("variable")) for item in (master or {}).get("variables") or []
+              if isinstance(item, Mapping)
+              and str(item.get("role") or "").strip() in TIME_ROLES]
+    held = [(name, before[name]) for name in dict.fromkeys(names) if name in before]
+    try:
+        cache_key = (str(Path(survey)), household,
+                     json.dumps(masters, sort_keys=True, default=str),
+                     json.dumps(override, sort_keys=True, default=str),
+                     json.dumps(dict(column_types or {}), sort_keys=True),
+                     tuple(rotation_panel.column_fingerprint(name, values)
+                           for name, values in held))
+    except TypeError:
+        cache_key = None
+    if cache_key is not None and cache_key in _PLANS:
+        _PLANS.move_to_end(cache_key)
+        return _PLANS[cache_key][1]
+    plan = key_plan(masters, before, column_types, override=override,
+                    survey=Path(survey).name)
+    if not isinstance(plan, KeyPlan) and household:
+        house = household_plan(masters, before, column_types, override=override,
+                               survey=Path(survey).name)
+        plan = house if house is not None else plan
+    if cache_key is not None:
+        _PLANS[cache_key] = ([values for _name, values in held], plan)
+        while len(_PLANS) > 8:
+            _PLANS.popitem(last=False)
+    return plan
+
+
+# The last plans of survey_key_plan (Added 2026-11-04, rotation panel).
+_PLANS: "OrderedDict[tuple, tuple[list, KeyPlan | str]]" = OrderedDict()
+
+
+def write_panel_record(survey: Path, payload: Any, plan: KeyPlan) -> str | None:
+    """Write the rotation panel record of ``plan`` to Work/harmonization, or
+    give the reason that code wrote none (Added 2026-11-04, rotation panel).
+
+    The record holds the sha256 of the findings file and of assembled.dta,
+    so it follows the files (owner rule, 2026-10-17). A choice of the person
+    that code dropped, because the confirmed key changed, gives a flag. A
+    record that fails the schema or the parts rule is a fault of the
+    program: the caller gives the keys the card of the reason, and the run
+    goes on."""
+    if plan.assessment is None:
+        return None
+    record = copy.deepcopy(dict(plan.assessment))
+    record["survey"] = Path(survey).name
+    findings = record["inputs"]["findings"]
+    data = record["inputs"]["data"]
+    try:
+        import prep_paths  # noqa: PLC0415
+
+        prep = (payload_builder._harmonization_output_root(Path(survey)).parent
+                / prep_paths.PREP_DIRNAME)
+        path = prep / FINDINGS
+        findings["sha256"] = run_common._sha256(path) if path.is_file() else None
+    except (ImportError, OSError, ValueError, AttributeError):
+        findings["sha256"] = None
+    revision = getattr(payload, "input_revision", None)
+    dataset = revision.get("assembled_dataset") if isinstance(revision, Mapping) else None
+    sha = dataset.get("sha256") if isinstance(dataset, Mapping) else None
+    data["sha256"] = sha if isinstance(sha, str) and len(sha) == 64 else None
+    masters = findings_masters(survey)
+    _choice, dropped = rotation_panel.read_choice(
+        survey, masters[0] if masters and len(masters) == 1 else None)
+    if dropped and not any(flag.get("code") == "inputs_changed" for flag in record["flags"]):
+        record["flags"].append({"code": "inputs_changed", "text": dropped})
+    try:
+        rotation_panel.write_record(survey, record)
+    except (rotation_panel.RotationPanelError, OSError, ValueError) as error:
+        text = " ".join(str(error).split()).rstrip(".")
+        return text[:1].lower() + text[1:] if text else "the rotation panel record failed"
+    return None
+
+
+# The GLD variables that group by the household of one period in a rotation
+# panel (Added 2026-11-04, rotation panel): hsize counts it, and the head
+# rule of relationharm gives it one head. The pid block checks its record
+# key with the same time parts.
+HOUSEHOLD_PERIOD_VARIABLES = ("hsize", "relationharm")
+
+
+def household_period_for(survey: Path, variable: str,
+                         before: Mapping[str, Sequence[Any]],
+                         column_types: Mapping[str, str] | None = None
+                         ) -> tuple[tuple[str, int], ...]:
+    """The time parts and widths that ``variable`` adds to the approved hhid,
+    or () (Added 2026-11-04, rotation panel).
+
+    Only hsize and relationharm get them, and only in a rotation panel whose
+    hhid leaves the time parts out. Every path that executes these two
+    variables reads this one function: the run, the replay of the approved
+    columns, the drafts and the second look. A key that is not clear gives
+    (), so a model-built hhid groups as before."""
+    if variable not in HOUSEHOLD_PERIOD_VARIABLES:
+        return ()
+    try:
+        plan = survey_key_plan(survey, before, column_types)
+    except (OSError, ValueError, rotation_panel.RotationPanelError):
+        return ()
+    if not isinstance(plan, KeyPlan):
+        return ()
+    if any(column not in before for column, _width in plan.household_period):
+        return ()
+    return plan.household_period
+
+
+def render_period_for(survey: Path, variable: str,
+                      before: Mapping[str, Sequence[Any]],
+                      column_types: Mapping[str, str] | None = None
+                      ) -> tuple[tuple[str, int], ...]:
+    """The time parts that the Stata block of ``variable`` reads, or ()
+    (Added 2026-11-04, rotation panel): the household of one period of hsize
+    and of the head rule, and the check line "isid pid <time parts>" of the
+    pid block."""
+    if variable == "pid":
+        # CHANGED (2026-11-04, check round 2 of the build): the check line
+        # reads the time parts of the record key only. After [t] keep on a
+        # key with no household part, hsize still groups by the time part,
+        # but pid holds it, so the record key is pid alone.
+        period = household_period_for(survey, "hsize", before, column_types)
+        if not period:
+            return ()
+        plan = survey_key_plan(survey, before, column_types)
+        keys = set(plan.record_key[1:]) if isinstance(plan, KeyPlan) else set()
+        return tuple(item for item in period if item[0] in keys)
+    return household_period_for(survey, variable, before, column_types)
 
 
 # The reasons of key_plan that come from the person-line part only.
@@ -560,13 +792,24 @@ def key_proposals(plan: KeyPlan, payload: Any, *, section: str,
                   ) -> dict[str, dict[str, Any] | None]:
     """The code-built proposals of hhid and pid (spec S2).
 
-    hhid is the household parts, then the period part, each padded on the
-    left to its widest value and joined with "-". pid is the same parts and
-    then the person-line part, built from the raw parts and not from hhid
-    (decision B2-D6). A proposal is None when code must build nothing
-    (decision B2-D24: <name>_src is also a column)."""
+    hhid is the household parts, each padded on the left to its widest
+    value and joined with "-". pid is the same parts and then the
+    person-line part, built from the raw parts and not from hhid (decision
+    B2-D6). A proposal is None when code must build nothing (decision
+    B2-D24: <name>_src is also a column).
+
+    CHANGED (2026-11-04, rotation panel): hhid and pid leave out the time
+    parts of the key, unless the person keeps them (KeyPlan.keep_time).
+    Owner, 2026-11-03: "if rotation panel, we need to code hhid and pid
+    without the time component."
+    """
     found: dict[str, dict[str, Any] | None] = {}
     for variable, parts in (("hhid", plan.hhid_parts), ("pid", plan.pid_parts)):
+        # CHANGED (2026-11-04, rotation panel): a key with no household
+        # part gives no hhid, and a plan with no person-line part gives no
+        # pid. The caller gives that key its own card (keys_unclear).
+        if not parts:
+            continue
         proposal = proposal_frame(payload, variable, section=section)
         proposal["sources"] = [{"id": part.column, "kind": "raw_answer",
                                 "missing_codes": []} for part in parts]
@@ -592,8 +835,53 @@ def key_basis(plan: KeyPlan, variable: str) -> str:
 
 def key_fields(plan: KeyPlan) -> dict[str, Any]:
     """The task.json fields of a key attempt: the role that prep gave each
-    part, for the keys card."""
-    return {"prep_roles": {part.column: part.prep_role for part in plan.parts}}
+    part, for the keys card.
+
+    CHANGED (2026-11-04, rotation panel): the field rotation_panel holds the
+    verdict, the record key and the counts of the assessment, for the PANEL
+    block of the keys card (panel_fields). Names, roles, widths and counts
+    only."""
+    fields: dict[str, Any] = {
+        "prep_roles": {part.column: part.prep_role for part in plan.parts}}
+    if plan.assessment is not None:
+        fields["rotation_panel"] = panel_fields(plan.assessment)
+    return fields
+
+
+def panel_fields(record: Mapping[str, Any]) -> dict[str, Any]:
+    """The part of the rotation panel record that the keys card shows
+    (Added 2026-11-04, rotation panel)."""
+    measures = record.get("measures") or {}
+    roles = {entry["column"]: entry["prep_role"] for entry in record.get("columns") or []}
+    widths = {entry["column"]: entry["width"] for entry in record.get("columns") or []}
+    key = list(record.get("confirmed_key") or [])
+    return {
+        "verdict": record.get("verdict"),
+        "code_verdict": record.get("code_verdict"),
+        "decider": record.get("decider"),
+        "reason": record.get("reason"),
+        "time_part_in_ids": record.get("time_part_in_ids"),
+        "time_parts": [{"column": column, "prep_role": roles.get(column),
+                        "width": widths.get(column), "in_key": column in key}
+                       for column in record.get("time_parts") or []],
+        "key_has_time_part": any(roles.get(column) in TIME_ROLES for column in key),
+        # Added (2026-11-04, check round 2 of the build): with no household
+        # part, hhid comes from its own card, so [t] changes pid only.
+        "key_has_household_part": bool(record.get("household_parts")),
+        "hhid_parts": list(record.get("hhid_parts") or []),
+        "pid_parts": list(record.get("pid_parts") or []),
+        "record_key": list(record.get("record_key") or []),
+        "household_grain": list(record.get("household_grain") or []),
+        "measures": {name: measures.get(name) for name in (
+            "rows", "periods", "person_keys", "person_keys_in_more_than_one_period",
+            "person_share_in_more_than_one_period", "households",
+            "households_in_more_than_one_period",
+            "household_share_in_more_than_one_period", "record_key_duplicate_rows")},
+        "time_columns": [str(entry.get("column")) for entry
+                         in measures.get("time_columns") or [] if isinstance(entry, Mapping)],
+        "flags": [str(flag.get("text")) for flag in record.get("flags") or []
+                  if flag.get("code") not in ("no_person_line",)],
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1336,11 +1624,11 @@ def weight_facts(survey: Path, shared: Mapping[str, Any],
     types = run_common._column_types(shared)
     if types.get(source) != "numeric":
         return None
-    plan = key_plan(findings_masters(survey), before, types)
     # CHANGED (2026-10-27, check audit): the period part of the plan of hhid
     # alone counts too, when only the person-line part is not clear.
-    if not isinstance(plan, KeyPlan):
-        plan = household_plan(findings_masters(survey), before, types)
+    # CHANGED (2026-11-04, rotation panel): survey_key_plan reads the
+    # person's choice too, so every reader of the plan reads the same parts.
+    plan = survey_key_plan(survey, before, types)
     period = None
     if isinstance(plan, KeyPlan) and len(plan.period_keys) == 1 \
             and plan.period_keys[0] in before:

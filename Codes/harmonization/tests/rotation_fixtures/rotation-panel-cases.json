@@ -1,0 +1,6959 @@
+{
+ "cases": [
+  {
+   "columns": {
+    "HH": [
+     "A01",
+     "A01",
+     "A01",
+     "A01",
+     "A02",
+     "A02",
+     "A02",
+     "A02",
+     "A03",
+     "A03",
+     "A03",
+     "A03",
+     "A04",
+     "A04",
+     "A04",
+     "A04",
+     "A05",
+     "A05",
+     "A06",
+     "A06"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2
+    ],
+    "QTR": [
+     1,
+     1,
+     2,
+     2,
+     2,
+     2,
+     3,
+     3,
+     3,
+     3,
+     4,
+     4,
+     1,
+     1,
+     4,
+     4,
+     1,
+     1,
+     4,
+     4
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "clean_2_2_2",
+   "no_flags": [],
+   "note": "each household in two quarters, in the 2-2-2 pattern",
+   "origin": "design",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "P01": [
+     1,
+     2,
+     3,
+     1,
+     2,
+     3,
+     1,
+     2,
+     3,
+     1,
+     2,
+     3,
+     1,
+     2,
+     3,
+     1,
+     2,
+     3,
+     1,
+     2,
+     3,
+     1,
+     2,
+     3,
+     1,
+     2,
+     3,
+     1,
+     2,
+     3,
+     1,
+     2,
+     3,
+     1,
+     2,
+     3,
+     1,
+     2,
+     3,
+     1,
+     2,
+     3,
+     1,
+     2,
+     3,
+     1,
+     2,
+     3
+    ],
+    "PSU": [
+     11,
+     11,
+     11,
+     11,
+     11,
+     11,
+     11,
+     11,
+     11,
+     11,
+     11,
+     11,
+     11,
+     11,
+     11,
+     11,
+     11,
+     11,
+     11,
+     11,
+     11,
+     11,
+     11,
+     11,
+     12,
+     12,
+     12,
+     12,
+     12,
+     12,
+     12,
+     12,
+     12,
+     12,
+     12,
+     12,
+     12,
+     12,
+     12,
+     12,
+     12,
+     12,
+     12,
+     12,
+     12,
+     12,
+     12,
+     12
+    ],
+    "QUARTER": [
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     3,
+     3,
+     3,
+     4,
+     4,
+     4,
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     3,
+     3,
+     3,
+     4,
+     4,
+     4,
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     3,
+     3,
+     3,
+     4,
+     4,
+     4,
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     3,
+     3,
+     3,
+     4,
+     4,
+     4
+    ],
+    "SSU": [
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "PSU",
+    "SSU"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "PSU",
+       "SSU",
+       "QUARTER",
+       "P01"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "PSU",
+     "SSU",
+     "QUARTER",
+     "P01"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "sampling unit",
+      "variable": "PSU"
+     },
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "SSU"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QUARTER"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "P01"
+     }
+    ]
+   },
+   "name": "full_four_quarters",
+   "no_flags": [],
+   "note": "every household stays four quarters",
+   "origin": "design",
+   "override": null,
+   "pid": [
+    "PSU",
+    "SSU",
+    "P01"
+   ],
+   "record_key": [
+    "pid",
+    "QUARTER"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "B01",
+     "B01",
+     "B01",
+     "B01",
+     "B02",
+     "B02",
+     "B02",
+     "B02",
+     "B03",
+     "B03",
+     "B04",
+     "B04",
+     "B05",
+     "B05",
+     "B06",
+     "B06",
+     "B07",
+     "B07",
+     "B08",
+     "B08",
+     "B09",
+     "B09",
+     "B10",
+     "B10",
+     "B11",
+     "B11",
+     "B12",
+     "B12",
+     "B13",
+     "B13",
+     "B14",
+     "B14",
+     "B15",
+     "B15",
+     "B16",
+     "B16",
+     "B17",
+     "B17",
+     "B18",
+     "B18"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2
+    ],
+    "QTR": [
+     1,
+     1,
+     2,
+     2,
+     1,
+     1,
+     2,
+     2,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2,
+     2
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "partial_overlap",
+   "no_flags": [],
+   "note": "2 of 18 households in two quarters",
+   "origin": "design",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "MONTH": [
+     1,
+     2,
+     3,
+     1,
+     2,
+     3,
+     3
+    ],
+    "PERSONID": [
+     "P1",
+     "P1",
+     "P1",
+     "P2",
+     "P3",
+     "P3",
+     "P4"
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "PERSONID",
+       "MONTH"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "PERSONID",
+     "MONTH"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "PERSONID"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "MONTH"
+     }
+    ]
+   },
+   "name": "one_person_id_no_household",
+   "no_flags": [],
+   "note": "a file-wide person id over three months",
+   "origin": "design",
+   "override": null,
+   "pid": [
+    "PERSONID"
+   ],
+   "record_key": [
+    "pid",
+    "MONTH"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "C1",
+     "C1",
+     "C1",
+     "C1",
+     "C1",
+     "C1",
+     "C2",
+     "C2",
+     "C2",
+     "C2",
+     "C2",
+     "C2",
+     "C3",
+     "C3",
+     "C3",
+     "C3",
+     "C3",
+     "C3",
+     "C4",
+     "C4",
+     "C4",
+     "C4",
+     "C4",
+     "C4",
+     "C5",
+     "C5",
+     "C5",
+     "C5",
+     "C5",
+     "C5",
+     "C6",
+     "C6",
+     "C6",
+     "C6",
+     "C6",
+     "C6",
+     "C7",
+     "C7",
+     "C7",
+     "C7",
+     "C7",
+     "C7",
+     "C8",
+     "C8",
+     "C8",
+     "C8",
+     "C8",
+     "C8",
+     "C9",
+     "C9",
+     "C9",
+     "C9",
+     "C9",
+     "C9",
+     "C10",
+     "C10",
+     "C10",
+     "C10",
+     "C10",
+     "C10"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2
+    ],
+    "MONTH": [
+     1,
+     1,
+     2,
+     2,
+     3,
+     3,
+     2,
+     2,
+     3,
+     3,
+     4,
+     4,
+     3,
+     3,
+     4,
+     4,
+     5,
+     5,
+     4,
+     4,
+     5,
+     5,
+     6,
+     6,
+     5,
+     5,
+     6,
+     6,
+     7,
+     7,
+     6,
+     6,
+     7,
+     7,
+     8,
+     8,
+     7,
+     7,
+     8,
+     8,
+     9,
+     9,
+     8,
+     8,
+     9,
+     9,
+     10,
+     10,
+     9,
+     9,
+     10,
+     10,
+     11,
+     11,
+     10,
+     10,
+     11,
+     11,
+     12,
+     12
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "MONTH",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "MONTH",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "MONTH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "monthly_periods",
+   "no_flags": [],
+   "note": "each household in three consecutive months",
+   "origin": "design",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "MONTH"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "D1",
+     "D1",
+     "D2",
+     "D2",
+     "D3",
+     "D3",
+     "D4",
+     "D4",
+     "D5",
+     "D5"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2
+    ],
+    "QTR": [
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3,
+     3
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "one_period_value",
+   "no_flags": [],
+   "note": "the quarter is the same on every row",
+   "origin": "design",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid"
+   ],
+   "verdict": "single_period"
+  },
+  {
+   "columns": {
+    "HH": [
+     "E1",
+     "E1",
+     "E1",
+     "E1",
+     "E1",
+     "E2",
+     "E2"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     3,
+     1,
+     1
+    ],
+    "QTR": [
+     1,
+     1,
+     2,
+     2,
+     2,
+     1,
+     2
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "new_members_later",
+   "no_flags": [],
+   "note": "a third member joins in the second quarter",
+   "origin": "design",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     1,
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     2,
+     3,
+     3,
+     3,
+     3,
+     1,
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     2,
+     3,
+     3,
+     3,
+     3
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2
+    ],
+    "PSU": [
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     5,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6,
+     6
+    ],
+    "QTR": [
+     1,
+     1,
+     2,
+     2,
+     1,
+     1,
+     2,
+     2,
+     1,
+     1,
+     2,
+     2,
+     1,
+     1,
+     2,
+     2,
+     1,
+     1,
+     2,
+     2,
+     1,
+     1,
+     2,
+     2
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "PSU",
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "PSU",
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "PSU",
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "sampling unit",
+      "variable": "PSU"
+     },
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "household_unique_within_psu",
+   "no_flags": [],
+   "note": "household numbers 1 to 3 repeat in each PSU",
+   "origin": "design",
+   "override": null,
+   "pid": [
+    "PSU",
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "F1",
+     "F1",
+     "F1",
+     "F1",
+     "F2",
+     "F2",
+     "F2",
+     "F2",
+     "F3",
+     "F3",
+     "F3",
+     "F3"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2
+    ],
+    "QTR": [
+     1,
+     1,
+     2,
+     2,
+     2,
+     2,
+     3,
+     3,
+     3,
+     3,
+     4,
+     4
+    ],
+    "ROTGRP": [
+     1,
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     2,
+     3,
+     3,
+     3,
+     3
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     },
+     {
+      "in_selected_id": false,
+      "role": "sampling unit",
+      "variable": "ROTGRP"
+     }
+    ]
+   },
+   "name": "rotation_group_column",
+   "no_flags": [],
+   "note": "prep listed ROTGRP as a sampling unit outside the key",
+   "origin": "design",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "G1",
+     "G1",
+     "G1",
+     "G1",
+     "G2",
+     "G2",
+     "G2",
+     "G2",
+     "G3",
+     "G3",
+     "G4",
+     "G4"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2
+    ],
+    "YEAR": [
+     2017,
+     2017,
+     2018,
+     2018,
+     2018,
+     2018,
+     2019,
+     2019,
+     2017,
+     2017,
+     2019,
+     2019
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "YEAR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "YEAR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "YEAR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "pooled_year",
+   "no_flags": [],
+   "note": "half of the households come back the next year",
+   "origin": "design",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "YEAR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H2",
+     "H2",
+     "H2",
+     "H2",
+     "H3",
+     "H3"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2
+    ],
+    "VISIT": [
+     1,
+     1,
+     2,
+     2,
+     1,
+     1,
+     2,
+     2,
+     1,
+     1
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "VISIT",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "VISIT",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "visit",
+      "variable": "VISIT"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "first_visit_and_revisit",
+   "no_flags": [],
+   "note": "prep gave the visit column the role visit",
+   "origin": "design",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "VISIT"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "J1",
+     "J1",
+     "J2",
+     "J2",
+     "J3",
+     "J3",
+     "J4",
+     "J4"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2
+    ],
+    "QTR": [
+     1,
+     1,
+     2,
+     2,
+     3,
+     3,
+     4,
+     4
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "unique_across_file",
+   "no_flags": [],
+   "note": "each household sits in one quarter",
+   "origin": "design",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid"
+   ],
+   "verdict": "time_part_not_needed"
+  },
+  {
+   "columns": {
+    "HH": [
+     "K1",
+     "K1",
+     "K1",
+     "K1",
+     "K2",
+     "K2",
+     "K2",
+     "K2",
+     "K3",
+     "K3"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2
+    ],
+    "QTR": [
+     1,
+     1,
+     2,
+     2,
+     1,
+     1,
+     2,
+     2,
+     2,
+     2
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "QTR"
+     }
+    ]
+   },
+   "name": "time_part_outside_key",
+   "no_flags": [],
+   "note": "the key has no quarter, prep listed QTR as a period",
+   "origin": "design",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "L1",
+     "L1",
+     "L1",
+     "L1",
+     "L2",
+     "L2",
+     "L2",
+     "L2"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2
+    ],
+    "MONTH": [
+     2,
+     2,
+     5,
+     5,
+     5,
+     5,
+     8,
+     8
+    ],
+    "QTR": [
+     1,
+     1,
+     2,
+     2,
+     2,
+     2,
+     3,
+     3
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "MONTH",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "MONTH",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "MONTH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "two_time_columns",
+   "no_flags": [],
+   "note": "the key holds QTR and MONTH, both with the role period",
+   "origin": "design",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "QTR",
+    "MONTH"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "M1",
+     "M1",
+     "M1",
+     "M1",
+     "M1",
+     "M1",
+     "M2",
+     "M2",
+     "M2",
+     "M2",
+     "M2",
+     "M2",
+     "M3",
+     "M3"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2
+    ],
+    "MONTH": [
+     1,
+     1,
+     2,
+     2,
+     3,
+     3,
+     2,
+     2,
+     3,
+     3,
+     4,
+     4,
+     4,
+     4
+    ],
+    "QTR": [
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     2
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "MONTH",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "MONTH",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "MONTH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "QTR"
+     }
+    ]
+   },
+   "name": "twice_in_one_period",
+   "no_flags": [],
+   "note": "monthly visits inside one quarter",
+   "origin": "design",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "MONTH"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "N1",
+     "N1",
+     "N2",
+     "N2"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "no_time_part",
+   "no_flags": [],
+   "note": "a cross-section with no time column",
+   "origin": "design",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid"
+   ],
+   "verdict": "no_time_part"
+  },
+  {
+   "columns": {
+    "HH": [
+     "A01",
+     "A01",
+     "A01",
+     "A01",
+     "A02",
+     "A02",
+     "A02",
+     "A02",
+     "A03",
+     "A03",
+     "A03",
+     "A03",
+     "A04",
+     "A04",
+     "A04",
+     "A04"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2
+    ],
+    "QTR": [
+     1,
+     1,
+     2,
+     2,
+     2,
+     2,
+     3,
+     3,
+     3,
+     3,
+     4,
+     4,
+     1,
+     1,
+     4,
+     4
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH",
+    "QTR"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "person_keeps_time_part",
+   "no_flags": [],
+   "note": "case 1 data, the person pressed the key to keep QTR",
+   "origin": "design",
+   "override": {
+    "by": "person",
+    "made_on": "2026-11-03T12:00:00Z",
+    "note": "Keep the quarter in hhid, as the team do-file does.",
+    "time_part_in_ids": "keep"
+   },
+   "pid": [
+    "HH",
+    "QTR",
+    "LINE"
+   ],
+   "record_key": [
+    "pid"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "Q1",
+     "Q1",
+     "Q1",
+     "Q1",
+     "Q2",
+     "Q2",
+     "Q3"
+    ],
+    "MONTH": [
+     1,
+     2,
+     3,
+     4,
+     2,
+     3,
+     5
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "MONTH"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "MONTH"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "MONTH"
+     }
+    ]
+   },
+   "name": "household_file",
+   "no_flags": [],
+   "note": "a household file with monthly visits",
+   "origin": "design",
+   "override": null,
+   "pid": [],
+   "record_key": [
+    "hhid",
+    "MONTH"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "R1",
+     "R1",
+     "R1",
+     "R1",
+     "R2"
+    ],
+    "LINE": [
+     1,
+     2,
+     3,
+     4,
+     1
+    ],
+    "QTR": [
+     1,
+     1,
+     2,
+     2,
+     1
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "dwelling_new_family",
+   "no_flags": [],
+   "note": "household R1 has lines 1-2 in Q1 and lines 3-4 in Q2",
+   "origin": "design",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "P01": [
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1
+    ],
+    "PSU": [
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1
+    ],
+    "QUARTER": [
+     1,
+     1,
+     2,
+     2,
+     1,
+     1,
+     2,
+     2,
+     1
+    ],
+    "SSU": [
+     1,
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     2,
+     1
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "PSU",
+    "SSU"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "PSU",
+       "SSU",
+       "QUARTER",
+       "P01"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "PSU",
+     "SSU",
+     "QUARTER",
+     "P01"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "sampling unit",
+      "variable": "PSU"
+     },
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "SSU"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QUARTER"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "P01"
+     }
+    ]
+   },
+   "name": "key_not_unique_in_data",
+   "no_flags": [],
+   "note": "one row repeats inside one quarter",
+   "origin": "design",
+   "override": null,
+   "pid": [
+    "PSU",
+    "SSU",
+    "P01"
+   ],
+   "record_key": [
+    "pid",
+    "QUARTER"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2
+    ],
+    "QTR": [
+     1,
+     1,
+     2,
+     2,
+     2,
+     2,
+     3,
+     3
+    ],
+    "UID": [
+     "S1q1",
+     "S1q1",
+     "S1q2",
+     "S1q2",
+     "S2q2",
+     "S2q2",
+     "S2q3",
+     "S2q3"
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "UID"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "UID",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "UID",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "UID"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "QTR"
+     }
+    ]
+   },
+   "name": "per_period_household_id",
+   "no_flags": [],
+   "note": "prep confirmed UID, an id of the household in one quarter",
+   "origin": "design",
+   "override": null,
+   "pid": [
+    "UID",
+    "LINE"
+   ],
+   "record_key": [
+    "pid"
+   ],
+   "verdict": "time_part_not_needed"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H2",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1,
+     1
+    ],
+    "MONTH": [
+     1,
+     1,
+     4,
+     4,
+     2,
+     5
+    ],
+    "VISIT": [
+     1,
+     1,
+     2,
+     2,
+     1,
+     2
+    ]
+   },
+   "declared": "New in round 2. MONTH and VISIT each keep pid unique. Code takes the role period, because a period feeds wave and the weight rule.",
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "MONTH"
+     },
+     {
+      "in_selected_id": false,
+      "role": "visit",
+      "variable": "VISIT"
+     }
+    ]
+   },
+   "name": "listed_period_before_visit",
+   "no_flags": [],
+   "note": "key (HH, LINE); MONTH and VISIT listed; each keeps pid unique",
+   "origin": "design",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "MONTH"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H101",
+     "H101",
+     "H201",
+     "H201",
+     "H102",
+     "H202",
+     "H103"
+    ],
+    "PID": [
+     "P1",
+     "P2",
+     "P1",
+     "P2",
+     "P3",
+     "P3",
+     "P4"
+    ],
+    "QTR": [
+     1,
+     1,
+     2,
+     2,
+     1,
+     2,
+     1
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "PID"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "PID"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "PID"
+     }
+    ]
+   },
+   "name": "A1_household_id_changes_person_id_stays",
+   "no_flags": [],
+   "note": "HH is new each quarter, PID is stable; key (HH, QTR, PID)",
+   "origin": "check round 1",
+   "override": null,
+   "pid": [
+    "HH",
+    "PID"
+   ],
+   "record_key": [
+    "pid"
+   ],
+   "verdict": "time_part_not_needed"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H101",
+     "H101",
+     "H201",
+     "H201",
+     "H102",
+     "H202",
+     "H103"
+    ],
+    "PID": [
+     "P1",
+     "P2",
+     "P1",
+     "P2",
+     "P3",
+     "P3",
+     "P4"
+    ],
+    "QTR": [
+     1,
+     1,
+     2,
+     2,
+     1,
+     2,
+     1
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "PID",
+       "QTR"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "PID",
+     "QTR"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "PID"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": false,
+      "role": "household",
+      "variable": "HH"
+     }
+    ]
+   },
+   "name": "A1b_stable_person_id_no_household_in_key",
+   "no_flags": [],
+   "note": "key (PID, QTR); HH is listed with the role household outside the key",
+   "origin": "check round 1",
+   "override": null,
+   "pid": [
+    "PID"
+   ],
+   "record_key": [
+    "pid",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H2",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     2,
+     3,
+     1,
+     2,
+     3,
+     1,
+     2
+    ],
+    "MONTH": [
+     1,
+     2,
+     2,
+     4,
+     4,
+     4,
+     1,
+     1
+    ],
+    "VISITQ": [
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     1,
+     1
+    ]
+   },
+   "declared": "Known limit, equal to today. The key holds MONTH, so the household of one period is the household of one month, as in today's hhid.",
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "MONTH",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "MONTH",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "MONTH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "A2_month_in_key_quarter_is_the_visit",
+   "no_flags": [],
+   "note": "key (HH, MONTH, LINE); one household visit spans two months",
+   "origin": "check round 1",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "MONTH"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H2",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     2,
+     3,
+     1,
+     2,
+     3,
+     1,
+     1
+    ],
+    "MONTH": [
+     1,
+     2,
+     2,
+     4,
+     4,
+     4,
+     1,
+     5
+    ],
+    "QTR": [
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     1,
+     2
+    ]
+   },
+   "declared": "Fixed. Code takes the fewest listed time columns that keep the record key unique (QTR), so the record key no longer holds MONTH.",
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "MONTH"
+     }
+    ]
+   },
+   "name": "A3_two_listed_time_columns_visit_spans_months",
+   "no_flags": [],
+   "note": "key (HH, LINE); QTR and MONTH listed as period; one visit spans two months",
+   "origin": "check round 1",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1
+    ],
+    "QTR": [
+     1,
+     1,
+     2,
+     2,
+     1
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH",
+    "QTR"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "A4_time_column_with_role_household",
+   "no_flags": [],
+   "note": "key (HH, QTR, LINE); prep gave QTR the role household",
+   "origin": "check round 1",
+   "override": null,
+   "pid": [
+    "HH",
+    "QTR",
+    "LINE"
+   ],
+   "record_key": [
+    "pid"
+   ],
+   "verdict": "no_time_part"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H2",
+     "H3"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     1
+    ],
+    "MONTH": [
+     1,
+     2,
+     2,
+     4
+    ],
+    "QTR": [
+     1,
+     1,
+     1,
+     2
+    ]
+   },
+   "declared": "Fixed. No pid repeats across MONTH, so the file is not a rotation panel. It was rotation_panel in round 1.",
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH",
+    "QTR"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "MONTH"
+     }
+    ]
+   },
+   "name": "A4b_quarter_role_household_month_listed",
+   "no_flags": [],
+   "note": "key (HH, QTR, LINE), QTR role household; MONTH listed; one visit spans two months",
+   "origin": "check round 1",
+   "override": null,
+   "pid": [
+    "HH",
+    "QTR",
+    "LINE"
+   ],
+   "record_key": [
+    "pid"
+   ],
+   "verdict": "time_part_not_needed"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H2",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1,
+     1
+    ],
+    "QTR": [
+     "1",
+     "01",
+     "2",
+     "2",
+     "1",
+     "2"
+    ],
+    "QTRN": [
+     1,
+     1,
+     2,
+     2,
+     1,
+     2
+    ]
+   },
+   "declared": "Fixed. The counts and hhid_period use the padded text of QTR.",
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "A5_text_quarter_mixed_widths_in_key",
+   "no_flags": [],
+   "note": "key (HH, QTR, LINE); QTR is text, \"1\" and \"01\" in one household visit",
+   "origin": "check round 1",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H2",
+     "H3"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     1
+    ],
+    "QTR": [
+     "1",
+     "01",
+     "1",
+     "01"
+    ]
+   },
+   "declared": "Fixed. \"1\" and \"01\" are one padded value, and no pid repeats. It was rotation_panel in round 1.",
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "QTR"
+     }
+    ]
+   },
+   "name": "A5b_cross_section_text_quarter_mixed_widths_listed",
+   "no_flags": [],
+   "note": "key (HH, LINE) unique; QTR listed, \"1\" and \"01\" inside one household",
+   "origin": "check round 1",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid"
+   ],
+   "verdict": "single_period"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1"
+    ],
+    "LINE": [
+     1
+    ],
+    "QTR": [
+     1
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "A6a_one_row",
+   "no_flags": [],
+   "note": "one row",
+   "origin": "check round 1",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid"
+   ],
+   "verdict": "single_period"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1"
+    ],
+    "LINE": [
+     1,
+     1
+    ],
+    "QTR": [
+     1,
+     2
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "A6b_one_person_two_quarters",
+   "no_flags": [],
+   "note": "one person in two quarters",
+   "origin": "check round 1",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [],
+    "LINE": [],
+    "QTR": []
+   },
+   "declared": "Changed on 2026-11-04: an empty household part gives the reason of key_plan, as before the rotation panel rule.",
+   "error": "the key part HH holds no value",
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "A6c_empty_file",
+   "no_flags": [],
+   "note": "no rows",
+   "origin": "check round 1",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid"
+   ],
+   "verdict": null
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1"
+    ],
+    "LINE": [
+     1,
+     2
+    ],
+    "QTR": [
+     1,
+     2
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "A6d_two_people_household_only_repeat",
+   "no_flags": [],
+   "note": "one household, line 1 in Q1 and line 2 in Q2",
+   "origin": "check round 1",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1
+    ],
+    "QTR": [
+     1.0,
+     1.0,
+     null,
+     null,
+     1.0
+    ]
+   },
+   "declared": "New expected verdict. A blank QTR counts as one value, as prep counts it. pid repeats across QTR, so the record key keeps QTR. Round 1 said single_period and hid 2 repeated rows.",
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "A7a_blank_quarter_single_period",
+   "no_flags": [],
+   "note": "QTR is 1 or blank; the blank rows repeat a person of quarter 1",
+   "origin": "check round 1",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H2",
+     "H1"
+    ],
+    "LINE": [
+     1,
+     1,
+     1
+    ],
+    "QTR": [
+     1.0,
+     2.0,
+     null
+    ]
+   },
+   "declared": "New expected verdict, for the reason of A7a. Round 1 said time_part_not_needed and hid 1 repeated row.",
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "A7b_blank_quarter_time_part_not_needed",
+   "no_flags": [],
+   "note": "no complete key repeats, but a blank-quarter row repeats a person",
+   "origin": "check round 1",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "QTR": [
+     1.0,
+     2.0,
+     null,
+     1.0
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "A7c_blank_quarter_rotation_panel",
+   "no_flags": [],
+   "note": "a rotation panel with one blank-quarter row",
+   "origin": "check round 1",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H2",
+     "H2",
+     "H3"
+    ],
+    "LINE": [
+     1,
+     2,
+     3,
+     1,
+     2,
+     1
+    ],
+    "MONTH": [
+     1,
+     2,
+     2,
+     1,
+     1,
+     3
+    ]
+   },
+   "declared": "Fixed. With no time part in the key, only a pid that repeats makes a rotation panel. It was rotation_panel in round 1.",
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "MONTH"
+     }
+    ]
+   },
+   "name": "A8_cross_section_household_spans_two_months",
+   "no_flags": [],
+   "note": "key (HH, LINE) unique; MONTH listed as period; one household spans two months",
+   "origin": "check round 1",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid"
+   ],
+   "verdict": "time_part_not_needed"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     1,
+     1
+    ],
+    "QTR": [
+     1,
+     2,
+     1
+    ]
+   },
+   "declared": "The person's verdict is the final word. The household grain is hhid, so his two quarters count as one household. The record key flag shows the repeat.",
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "A9_person_overrides_panel_to_single_period",
+   "no_flags": [],
+   "note": "the person sets the verdict single_period on a panel",
+   "origin": "check round 1",
+   "override": {
+    "by": "person",
+    "made_on": "2026-11-03T12:00:00Z",
+    "time_part_in_ids": "leave_out",
+    "verdict": "single_period"
+   },
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid"
+   ],
+   "verdict": "single_period"
+  },
+  {
+   "columns": {
+    "HH": [
+     1,
+     1,
+     2,
+     1,
+     2,
+     2,
+     2
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     1,
+     1,
+     2,
+     3
+    ],
+    "QTR": [
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     2
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "A10_household_number_restarts_each_quarter",
+   "no_flags": [],
+   "note": "independent samples; HH restarts at 1 in each quarter",
+   "origin": "check round 1",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H2",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     1,
+     1,
+     1
+    ],
+    "QTR": [
+     1,
+     1,
+     1,
+     2
+    ],
+    "VISIT": [
+     "V1",
+     "V2",
+     "V1",
+     "V3"
+    ]
+   },
+   "declared": "Changed record key. VISIT alone keeps pid unique, so code leaves QTR out. Round 1 gave (pid, QTR, VISIT). The household grain still gives the true sizes.",
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": false,
+      "role": "visit",
+      "variable": "VISIT"
+     }
+    ]
+   },
+   "name": "A11_visit_and_quarter_listed_outside_key",
+   "no_flags": [],
+   "note": "key (HH, LINE); QTR (period) and VISIT (visit) listed; two visits in one quarter",
+   "origin": "check round 1",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "VISIT"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     1,
+     1
+    ],
+    "QTR": [
+     1,
+     2,
+     1
+    ],
+    "YEAR": [
+     2024,
+     2024,
+     2024
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "YEAR",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "YEAR",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "YEAR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "A12_constant_year_and_quarter_in_key",
+   "no_flags": [],
+   "note": "key (HH, YEAR, QTR, LINE); YEAR has one value",
+   "origin": "check round 1",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "YEAR",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "FAM": [
+     "A",
+     "A",
+     "B",
+     "B",
+     "C",
+     "C"
+    ],
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H2",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1,
+     1
+    ],
+    "QTR": [
+     1,
+     1,
+     2,
+     2,
+     1,
+     2
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "N1_owner_dwelling_key_same_lines_new_family",
+   "no_flags": [],
+   "note": "H1: lines 1-2 in Q1 (family A), lines 1-2 in Q2 (family B, same line numbers)",
+   "origin": "check round 2",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H2",
+     "H2",
+     "H2",
+     "H2",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     2,
+     3,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     3
+    ],
+    "QTR": [
+     1,
+     1,
+     1,
+     2,
+     2,
+     1,
+     1,
+     2,
+     2,
+     2
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "N2_person_moves_to_another_household",
+   "no_flags": [],
+   "note": "H1 lines 1-3 in Q1; line 3 leaves; H2 gets line 3 in Q2",
+   "origin": "check round 2",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H2",
+     "H2",
+     "H3"
+    ],
+    "LINE": [
+     1,
+     2,
+     3,
+     1,
+     2,
+     1
+    ],
+    "MONTH": [
+     1,
+     2,
+     2,
+     1,
+     1,
+     3
+    ]
+   },
+   "declared": "Known limit, equal to today. The key holds MONTH, so the household of one period is the household of one month, as in today's hhid. The owner's rule reads only the key, and the checker did not report this case.",
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "MONTH",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "MONTH",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "MONTH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "N3_cross_section_month_in_key_visit_spans_two_months",
+   "no_flags": [],
+   "note": "key (HH, MONTH, LINE); no household comes back; H1 answers in months 1 and 2",
+   "origin": "check round 2",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "MONTH"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "DAY": [
+     11,
+     12,
+     11,
+     12,
+     10,
+     10,
+     10,
+     10
+    ],
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H2",
+     "H2",
+     "H3",
+     "H3"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2
+    ],
+    "MONTH": [
+     3,
+     3,
+     6,
+     6,
+     3,
+     3,
+     6,
+     6
+    ],
+    "QTR": [
+     1,
+     1,
+     2,
+     2,
+     1,
+     1,
+     2,
+     2
+    ],
+    "ROUND": [
+     1,
+     1,
+     2,
+     2,
+     1,
+     1,
+     2,
+     2
+    ],
+    "VISIT": [
+     1,
+     1,
+     2,
+     2,
+     1,
+     1,
+     2,
+     2
+    ],
+    "WEEK": [
+     12,
+     12,
+     24,
+     24,
+     12,
+     12,
+     24,
+     24
+    ],
+    "YEAR": [
+     2024,
+     2024,
+     2024,
+     2024,
+     2024,
+     2024,
+     2024,
+     2024
+    ]
+   },
+   "declared": "Fixed. The search tries one column, then two, and stops at the first size that reaches the target, so it has no cap of 6. QTR alone reaches it.",
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "YEAR"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "MONTH"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "WEEK"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "DAY"
+     },
+     {
+      "in_selected_id": false,
+      "role": "visit",
+      "variable": "VISIT"
+     },
+     {
+      "in_selected_id": false,
+      "role": "visit",
+      "variable": "ROUND"
+     }
+    ]
+   },
+   "name": "N4_seven_listed_time_columns",
+   "no_flags": [],
+   "note": "key (HH, LINE); YEAR QTR MONTH WEEK DAY (period), VISIT ROUND (visit) listed",
+   "origin": "check round 2",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H2",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     1,
+     1,
+     1,
+     1
+    ],
+    "QTR": [
+     1,
+     1,
+     2,
+     1,
+     1
+    ],
+    "VISIT": [
+     1,
+     2,
+     3,
+     1,
+     2
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": false,
+      "role": "visit",
+      "variable": "VISIT"
+     }
+    ]
+   },
+   "name": "N5_listed_visit_only_time_part",
+   "no_flags": [],
+   "note": "key (HH, LINE); QTR (period) and VISIT (visit) listed; two visits in Q1",
+   "origin": "check round 2",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "VISIT"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1
+    ],
+    "QTR": [
+     1,
+     1,
+     1,
+     1,
+     2
+    ],
+    "YEAR": [
+     2023,
+     2023,
+     2024,
+     2024,
+     2023
+    ]
+   },
+   "declared": "hsize differs from today. Today's hhid has no time part, so it merges the two years. The new household key gives the true sizes.",
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH",
+    "QTR"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "YEAR"
+     }
+    ]
+   },
+   "name": "N6_quarter_role_household_year_listed_pid_repeats",
+   "no_flags": [],
+   "note": "key (HH, QTR, LINE) with QTR as household; YEAR listed; H1 back in the next year",
+   "origin": "check round 2",
+   "override": null,
+   "pid": [
+    "HH",
+    "QTR",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "YEAR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     2,
+     1
+    ],
+    "QTR": [
+     null,
+     null,
+     null
+    ]
+   },
+   "declared": "hsize differs from today. Today's hhid holds the blank QTR, so it is blank on every row and hsize is blank. The new hhid has no time part.",
+   "error": null,
+   "flags": [
+    "blank_time_part"
+   ],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "N7_every_time_value_blank",
+   "no_flags": [],
+   "note": "key (HH, QTR, LINE); QTR blank everywhere",
+   "origin": "check round 2",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid"
+   ],
+   "verdict": "single_period"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H2",
+     "H2",
+     "H2",
+     "H2",
+     "H2",
+     "H2",
+     "H2",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2
+    ],
+    "QTR": [
+     1,
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     2,
+     1,
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     2
+    ],
+    "VISIT": [
+     1,
+     1,
+     2,
+     2,
+     1,
+     1,
+     2,
+     2,
+     1,
+     1,
+     2,
+     2,
+     1,
+     1,
+     2,
+     2
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [
+    "two_time_parts",
+    "time_part_role_visit",
+    "time_column_repeats_pid"
+   ],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "VISIT",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "VISIT",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "visit",
+      "variable": "VISIT"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "N8_period_and_visit_both_in_key",
+   "no_flags": [],
+   "note": "key (HH, QTR, VISIT, LINE); two visits in each quarter",
+   "origin": "check round 2",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "QTR",
+    "VISIT"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "1",
+     "1",
+     "01",
+     "1",
+     "1"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     1,
+     2
+    ],
+    "QTR": [
+     1,
+     1,
+     1,
+     2,
+     2
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [
+    "record_key_not_unique"
+   ],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "N9_text_household_ids_collide_after_padding",
+   "no_flags": [],
+   "note": "HH text \"1\" and \"01\" are two households in Q1; \"1\" comes back in Q2",
+   "origin": "check round 2",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     2,
+     1
+    ],
+    "MONTH": [
+     1,
+     2,
+     1
+    ],
+    "VISIT": [
+     1,
+     1,
+     1
+    ]
+   },
+   "declared": "Changed on 2026-11-04: the lead's decision after check round 3 prefers the listed column that keeps each household visit whole.",
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "MONTH"
+     },
+     {
+      "in_selected_id": false,
+      "role": "visit",
+      "variable": "VISIT"
+     }
+    ]
+   },
+   "name": "N10_person_sets_panel_on_cross_section_two_listed",
+   "no_flags": [],
+   "note": "key (HH, LINE); MONTH (period), VISIT (visit) listed; no pid repeats; person says panel",
+   "origin": "check round 2",
+   "override": {
+    "by": "person",
+    "made_on": "2026-11-03T12:00:00Z",
+    "time_part_in_ids": "leave_out",
+    "verdict": "rotation_panel"
+   },
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "VISIT"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     1
+    ],
+    "QTR": [
+     1,
+     2
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "N11_two_rows_two_quarters_no_repeat",
+   "no_flags": [],
+   "note": "H1 in Q1, H2 in Q2",
+   "origin": "check round 2",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid"
+   ],
+   "verdict": "time_part_not_needed"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     null,
+     null,
+     "H2"
+    ],
+    "LINE": [
+     1,
+     1,
+     1,
+     1,
+     1
+    ],
+    "QTR": [
+     1,
+     2,
+     1,
+     2,
+     1
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [
+    "blank_key_rows"
+   ],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "N12_panel_with_blank_household_part",
+   "no_flags": [],
+   "note": "H1 in Q1 and Q2; two rows have a blank HH",
+   "origin": "check round 2",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H2",
+     "H2",
+     "H2",
+     "H2",
+     "H2",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     1
+    ],
+    "QTR": [
+     1,
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     2,
+     1,
+     1,
+     1,
+     1,
+     2,
+     2
+    ],
+    "VISIT": [
+     1,
+     1,
+     2,
+     2,
+     1,
+     1,
+     2,
+     2,
+     1,
+     1,
+     2,
+     2,
+     1,
+     2
+    ]
+   },
+   "declared": "Fixed. The record key (pid, VISIT) repeats, so code adds the fewest listed columns that keep it unique (QTR). The added column comes first. hsize differs from today, because today's hhid merges the two quarters.",
+   "error": null,
+   "flags": [
+    "time_part_outside_key",
+    "two_time_parts",
+    "time_part_role_visit"
+   ],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "VISIT",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "VISIT",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "visit",
+      "variable": "VISIT"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "QTR"
+     }
+    ]
+   },
+   "name": "N13_visit_in_key_quarter_listed_slices",
+   "no_flags": [
+    "record_key_not_unique"
+   ],
+   "note": "slice key (HH, VISIT, LINE); QTR listed; VISIT restarts each quarter",
+   "origin": "check round 2",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "QTR",
+    "VISIT"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H2",
+     "H2",
+     "H2",
+     "H2",
+     "H2",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     2,
+     1,
+     1
+    ],
+    "MONTH": [
+     1,
+     1,
+     4,
+     4,
+     1,
+     1,
+     4,
+     4,
+     1,
+     1,
+     4,
+     4,
+     1,
+     4
+    ],
+    "YEAR": [
+     2023,
+     2023,
+     2023,
+     2023,
+     2024,
+     2024,
+     2024,
+     2024,
+     2023,
+     2023,
+     2023,
+     2023,
+     2024,
+     2024
+    ]
+   },
+   "declared": "Fixed, for the reason of N13.",
+   "error": null,
+   "flags": [
+    "time_part_outside_key",
+    "two_time_parts"
+   ],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "MONTH",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "MONTH",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "MONTH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "YEAR"
+     }
+    ]
+   },
+   "name": "N14_month_in_key_year_listed_slices",
+   "no_flags": [
+    "record_key_not_unique"
+   ],
+   "note": "slice key (HH, MONTH, LINE); YEAR listed; MONTH numbers come back each year",
+   "origin": "check round 2",
+   "override": null,
+   "pid": [
+    "HH",
+    "LINE"
+   ],
+   "record_key": [
+    "pid",
+    "YEAR",
+    "MONTH"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H2",
+     "H2",
+     "H3"
+    ],
+    "L1": [
+     1,
+     1,
+     2,
+     1,
+     1,
+     1
+    ],
+    "L2": [
+     1,
+     2,
+     1,
+     1,
+     2,
+     1
+    ],
+    "MONTH": [
+     1,
+     2,
+     2,
+     1,
+     1,
+     3
+    ]
+   },
+   "declared": "Fixed. The counts read both person-line parts, so no pid repeats and the file is not a panel. The checker gave the prototype the key without its person-line parts; the design now reads the full key in this path.",
+   "error": null,
+   "flags": [
+    "person_line_not_clear"
+   ],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "L1",
+       "L2"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "L1",
+     "L2"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "L1"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "L2"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "MONTH"
+     }
+    ]
+   },
+   "name": "N15_household_plan_listed_month_cross_section",
+   "no_flags": [
+    "record_key_not_unique",
+    "no_person_line"
+   ],
+   "note": "key (HH, L1, L2), two person-line parts; MONTH listed; H1 spans two months",
+   "origin": "check round 2",
+   "override": null,
+   "pid": [],
+   "record_key": [
+    "pid"
+   ],
+   "verdict": "time_part_not_needed"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H2"
+    ],
+    "L1": [
+     1,
+     1,
+     1
+    ],
+    "L2": [
+     1,
+     2,
+     1
+    ],
+    "QTR": [
+     1,
+     1,
+     2
+    ]
+   },
+   "declared": "Fixed. The record key is counted on HH, L1 and L2, so the false flag record_key_not_unique is gone.",
+   "error": null,
+   "flags": [
+    "person_line_not_clear"
+   ],
+   "hhid": [
+    "HH"
+   ],
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "L1",
+       "L2"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "L1",
+     "L2"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "L1"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "L2"
+     }
+    ]
+   },
+   "name": "N16_household_plan_quarter_in_key_cross_section",
+   "no_flags": [
+    "record_key_not_unique"
+   ],
+   "note": "key (HH, QTR, L1, L2), two person-line parts; each household in one quarter",
+   "origin": "check round 2",
+   "override": null,
+   "pid": [],
+   "record_key": [
+    "pid"
+   ],
+   "verdict": "time_part_not_needed"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H2"
+    ],
+    "L1": [
+     1,
+     1,
+     1
+    ],
+    "QTR": [
+     1,
+     2,
+     1
+    ]
+   },
+   "declared": "New. The rule cannot count a key part that the data does not hold.",
+   "error": "the key part L2 is not an assembled column",
+   "flags": [],
+   "hhid": null,
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "L1",
+       "L2"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "L1",
+     "L2"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "L1"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "L2"
+     }
+    ]
+   },
+   "name": "N17_person_line_not_assembled",
+   "no_flags": [],
+   "note": "key (HH, QTR, L1, L2); L2 is not an assembled column",
+   "origin": "round 3",
+   "override": null,
+   "pid": null,
+   "record_key": null,
+   "verdict": null
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H2",
+     "H2"
+    ],
+    "LINE": [
+     1.0,
+     2.0,
+     null,
+     1.0,
+     2.0
+    ],
+    "QTR": [
+     1,
+     1,
+     2,
+     2,
+     2
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": null,
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "R1_blank_person_line_hides_household_return",
+   "no_flags": [],
+   "note": "key (HH, QTR, LINE); H1 in Q1 with lines 1-2, H1 in Q2 with one blank LINE",
+   "origin": "check round 3",
+   "override": null,
+   "pid": null,
+   "record_key": [
+    "pid",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H2",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     2,
+     3,
+     1,
+     2,
+     3,
+     1,
+     1
+    ],
+    "MONTH": [
+     1,
+     2,
+     2,
+     4,
+     4,
+     4,
+     1,
+     4
+    ],
+    "VISIT": [
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     1,
+     2
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": null,
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "MONTH"
+     },
+     {
+      "in_selected_id": false,
+      "role": "visit",
+      "variable": "VISIT"
+     }
+    ]
+   },
+   "name": "R2_listed_month_beats_visit_household_spans_two_months",
+   "no_flags": [],
+   "note": "key (HH, LINE); MONTH (period) and VISIT (visit) listed; H1 visit 1 spans months 1-2",
+   "origin": "check round 3",
+   "override": null,
+   "pid": null,
+   "record_key": [
+    "pid",
+    "VISIT"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H2",
+     "H2"
+    ],
+    "IDATE": [
+     20240110,
+     20240111,
+     20240410,
+     20240410,
+     20240110,
+     20240410
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1,
+     1
+    ],
+    "VISITQ": [
+     1,
+     1,
+     2,
+     2,
+     1,
+     2
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": null,
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "IDATE",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "IDATE",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "resolved_by_duplicate_step": true,
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "visit",
+      "variable": "IDATE"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "R3_duplicate_step_date_with_role_visit_in_key",
+   "no_flags": [],
+   "note": "key (HH, IDATE, LINE), IDATE role visit (duplicate step); H1 visit 1 spans two days",
+   "origin": "check round 3",
+   "override": null,
+   "pid": null,
+   "record_key": [
+    "pid",
+    "IDATE"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H2",
+     "H2",
+     "H3"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1,
+     1,
+     1
+    ],
+    "QTR": [
+     4,
+     4,
+     1,
+     1,
+     4,
+     4,
+     1
+    ],
+    "YEAR": [
+     2019,
+     2019,
+     2020,
+     2020,
+     2019,
+     2020,
+     2020
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": null,
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "YEAR",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "YEAR",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "YEAR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "R4_year_and_quarter_in_key_across_year_boundary",
+   "no_flags": [],
+   "note": "key (HH, YEAR, QTR, LINE); QTR restarts each year",
+   "origin": "check round 3",
+   "override": null,
+   "pid": null,
+   "record_key": [
+    "pid",
+    "YEAR",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H2",
+     "H2",
+     "H3"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1,
+     1,
+     1
+    ],
+    "WAVE": [
+     "1",
+     "1",
+     "11",
+     "11",
+     "2",
+     "12",
+     "1"
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": null,
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "WAVE",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "WAVE",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "WAVE"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "R5_text_wave_mixed_widths_one_and_two_digits",
+   "no_flags": [],
+   "note": "key (HH, WAVE, LINE); WAVE text '1'..'12'",
+   "origin": "check round 3",
+   "override": null,
+   "pid": null,
+   "record_key": [
+    "pid",
+    "WAVE"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1"
+    ],
+    "LINE": [
+     1,
+     1
+    ],
+    "QTR": [
+     1.0,
+     null
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": null,
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "QTR",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "QTR",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "period",
+      "variable": "QTR"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     }
+    ]
+   },
+   "name": "R6_two_rows_one_person_quarter_blank",
+   "no_flags": [],
+   "note": "key (HH, QTR, LINE); H1 line 1 in Q1 and in a blank quarter",
+   "origin": "check round 3",
+   "override": null,
+   "pid": null,
+   "record_key": [
+    "pid",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     2,
+     1,
+     2,
+     1
+    ],
+    "QTR": [
+     1,
+     1,
+     2,
+     2,
+     1
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": null,
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "QTR"
+     }
+    ]
+   },
+   "name": "R7_person_keeps_listed_time_part",
+   "no_flags": [],
+   "note": "key (HH, LINE); QTR listed; panel; the person keeps QTR in hhid and pid",
+   "origin": "check round 3",
+   "override": {
+    "by": "person",
+    "made_on": "2026-11-03T12:00:00Z",
+    "time_part_in_ids": "keep",
+    "verdict": "rotation_panel"
+   },
+   "pid": null,
+   "record_key": [
+    "pid"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H2",
+     "H2",
+     "H2",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     2,
+     3,
+     4,
+     1,
+     2,
+     1,
+     2
+    ],
+    "QTR": [
+     1,
+     1,
+     2,
+     2,
+     1,
+     1,
+     2,
+     2
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": null,
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "QTR"
+     }
+    ]
+   },
+   "name": "R8_slices_new_family_continuous_lines_with_one_panel_household",
+   "no_flags": [],
+   "note": "key (HH, LINE); QTR listed; H1 lines 1-2 in Q1, 3-4 in Q2; H2 lines 1-2 in both",
+   "origin": "check round 3",
+   "override": null,
+   "pid": null,
+   "record_key": [
+    "pid",
+    "QTR"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H2",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     2,
+     3,
+     4,
+     1,
+     2
+    ],
+    "QTR": [
+     1,
+     1,
+     2,
+     2,
+     1,
+     1
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": null,
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "QTR"
+     }
+    ]
+   },
+   "name": "R9_slices_new_family_continuous_lines_no_pid_repeat",
+   "no_flags": [],
+   "note": "key (HH, LINE); QTR listed; H1 lines 1-2 in Q1, 3-4 in Q2; no pid repeats",
+   "origin": "check round 3",
+   "override": null,
+   "pid": null,
+   "record_key": [
+    "pid"
+   ],
+   "verdict": "time_part_not_needed"
+  },
+  {
+   "columns": {
+    "HH": [
+     "H1",
+     "H1",
+     "H1",
+     "H1",
+     "H2",
+     "H2",
+     "H2",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     2,
+     3,
+     4,
+     1,
+     2,
+     1,
+     2
+    ],
+    "QTR": [
+     1,
+     1,
+     2,
+     2,
+     1,
+     1,
+     1,
+     1
+    ],
+    "VISIT": [
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     2,
+     2
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [],
+   "hhid": null,
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "VISIT",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "VISIT",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "visit",
+      "variable": "VISIT"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "QTR"
+     }
+    ]
+   },
+   "name": "R10_visit_restarts_household_reused_new_lines",
+   "no_flags": [],
+   "note": "key (HH, VISIT, LINE); QTR listed; H1 Q1V1 lines 1-2, Q2V1 lines 3-4; H2 Q1 V1 and V2",
+   "origin": "check round 3",
+   "override": null,
+   "pid": null,
+   "record_key": [
+    "pid",
+    "VISIT"
+   ],
+   "verdict": "rotation_panel"
+  },
+  {
+   "columns": {
+    "HALFQ": [
+     1.5,
+     2.5,
+     1.5
+    ],
+    "HH": [
+     "H1",
+     "H1",
+     "H2"
+    ],
+    "LINE": [
+     1,
+     1,
+     1
+    ]
+   },
+   "declared": null,
+   "error": null,
+   "flags": [
+    "time_column_not_usable"
+   ],
+   "hhid": null,
+   "master": {
+    "candidate_combinations": [
+     {
+      "key": [
+       "HH",
+       "LINE"
+      ],
+      "selected": true
+     }
+    ],
+    "candidate_key": [
+     "HH",
+     "LINE"
+    ],
+    "dataset": "persons.dta",
+    "position": "M",
+    "status": "unique_primary_key_found",
+    "variables": [
+     {
+      "in_selected_id": true,
+      "role": "household",
+      "variable": "HH"
+     },
+     {
+      "in_selected_id": true,
+      "role": "person line",
+      "variable": "LINE"
+     },
+     {
+      "in_selected_id": false,
+      "role": "period",
+      "variable": "HALFQ"
+     }
+    ]
+   },
+   "name": "R11_listed_period_with_a_fraction",
+   "no_flags": [],
+   "note": "key (HH, LINE); listed HALFQ (period) holds 1.5 and 2.5",
+   "origin": "check round 3",
+   "override": null,
+   "pid": null,
+   "record_key": [
+    "pid"
+   ],
+   "verdict": "no_time_part"
+  }
+ ],
+ "note": "Every column name and value in this file is invented. The cases come from the design of the rotation panel rule (2026-11-03) and its check rounds."
+}

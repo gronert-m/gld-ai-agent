@@ -330,6 +330,40 @@ once in a dataset. It is what identifies a row. Nothing in a file says
 which columns those are, so the assembly step measures the candidates of
 the **identification universe** and keeps the counts.
 
+**Time part.** A key column with the prep role period or visit. It can be
+a part of the confirmed key or a column that prep listed outside the key.
+Examples are a month, a quarter, a wave, a round, a year and a visit.
+
+**Rotation panel.** A file where the same household or person comes back in
+a later period. Code decides it with one rule and no model call. The file
+is a rotation panel when a pid occurs in two or more periods. It is also a
+rotation panel when the key holds a **time part** and a household occurs
+in two or more of its values. One repeat is enough. Then `hhid` and `pid`
+leave out the time part, and pid with the time part identifies one row.
+
+The rule also leaves the time part out of `hhid` and `pid` when the file
+is not a panel. The keys card shows the verdict, the counts and the share
+in its PANEL block. The key [t] of the keys card keeps the time part in
+`hhid` and `pid` for one survey, and your choice is final.
+
+> Added on 2026-11-04 (rotation panel). The owner ruled on 2026-11-03: "if
+> the unique key includes month or wave or some time component in its
+> concatenation process, then its a rotation panel ... if rotation panel,
+> we need to code hhid and pid without the time component."
+
+**Record key.** The columns that identify one row of the harmonized file.
+It is `pid`, and in a **rotation panel** also the time parts, for example
+`pid, QuarterNo`. The pid block of the do-file checks it with `capture noisily
+isid pid QuarterNo, missok`. The check prints its result and never stops
+the do-file.
+
+**Rotation panel record.** The file `Work/harmonization/rotation-panel.json`.
+Code writes it once in the run, before the key cards. On a survey in
+progress, code also writes it after a yes to the **resume question** keeps
+the approved keys. It holds the verdict, the parts of `hhid` and `pid` and
+the record key. It also holds the time parts with their widths, the counts
+of the rule and your choice of [t]. It holds names and counts only.
+
 **Best key.** The key a dataset keeps when no key the key agent measured
 is unique: the one with the fewest duplicate rows, then the fewest
 columns. The uniqueness table shows it yellow and FLAGGED, with its
@@ -2437,6 +2471,37 @@ CHANGED (2026-10-27, do-file notes): the do-file gets no line for such a
 part. The term "Reviewer note" is gone with the line "Coded by the
 reviewer". Owner, 2026-10-27: "Not say or log that it was done by me."
 
+**Override.** The yes of the person to the **override question** for one
+change in a **card conversation** (2026-11-04). Code adds one limitation to
+the proposal for each rule that the person overrode. Every later check
+reads it and allows the strategy of the change. These checks are the checks
+after the run, the template, the later fills and the export. The card shows
+the limitation in NOTES as "override: <note>". The do-file writes the note
+as a "* Note:" line with no name of a person. Only code writes such a
+limitation. An override covers only the rule that the person answered. The
+answer goes to `override.json` of the new attempt, and `acceptance.json`
+lists each override. A later message on the same card keeps the override
+only for the same strategy and the same value of the **person-directed
+part**. A new rule on the same value gets a new question. A fill and a
+second look never keep an override with no question. Owner, 2026-11-03:
+"if you say yes, then it will continue giving the proposal based on what
+you said to the agent."
+
+**Override question.** The question that the card asks when a contract
+rule stops a change that the person directed in a **card conversation**
+(2026-11-04). The text is "Do you want to override this
+rule? We do not recommend it. [y/N]". Code asks it, never the agent. The
+card first names each rule in plain words. One question covers all the
+rules of one change. Only two kinds of rule take an **override**. The first
+is the list of the strategies in the contract of the variable. The second
+is a contract rule that asks for one strategy in a case. An example is the
+crosswalk rule of industrycat_isic and occup_isco when the crosswalk is
+available. A stop that the program cannot pass gets no question. Such a
+stop is a value that Stata cannot write, a copy of a column of another
+kind, or a form that the card cannot run. y or yes is yes; n, no or Enter
+is no; other text gets one more ask. A no keeps the rule for the rest of
+the message.
+
 **Do-file note.** A caveat that the person asks for in the **card
 conversation**, in any words, for the block of one variable in the do-file
 (2026-10-27). The agent writes it with the person's meaning and close to
@@ -3673,10 +3738,12 @@ fill changes values, and the check changes nothing.
 
 **Household key.** The columns that group the rows of a **household
 check** into households. The key is the approved `hhid` of the run. When
-`hhid` is not approved yet, the key is the household parts and the period
-part of the prep key in `unique-id-findings.json`: the parts of `hhid`. A
-row with a blank key part joins no household. With neither key, the check
-refuses in one line.
+`hhid` is not approved yet, the key is the household parts of the prep key
+in `unique-id-findings.json`: the parts of `hhid`. In a **rotation panel**,
+the key adds the time part to `hhid`, so each household counts in each
+period. hsize, the head rule of relationharm and the household checks also
+group by this key (changed on 2026-11-04). A row with a blank key part
+joins no household. With neither key, the check refuses in one line.
 
 > Added on 2026-09-30 (household fill and universe rule). The owner
 > ruled: "As for subnatid and urban, you are right that it should be

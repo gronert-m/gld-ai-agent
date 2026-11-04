@@ -17,10 +17,25 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import schema_catalog as catalog  # noqa: E402
 
-STATEMENT = ('For a file that pools periods, add the period to hhid: hhid is the '
-             'household parts, then the period part, each padded on the left to '
-             'its widest value and joined with "-". Keep wave as its own variable.')
+# CHANGED (2026-11-04, rotation panel): the owner's decision of 2026-11-03
+# replaces the decision of 2026-09-30 ("Yes it should go for now for hhid").
+# hhid and pid leave out the time part of a rotation panel. The test held the
+# text "For a file that pools periods, add the period to hhid". The lead's
+# decision 9 puts the owner's words in the text. CHANGED (2026-11-04, check
+# round 1 of the build): short sentences. The text no longer says that a
+# time part in the key alone makes a rotation panel.
+STATEMENT = ('hhid is the household parts of the confirmed key of prep, each padded '
+             'on the left to its widest value and joined with "-". hhid and pid leave '
+             'out the time part of the key, such as a month, a quarter, a wave or a '
+             'visit. In a rotation panel, a household or a pid comes back in another '
+             'period. Then pid and the time part identify one row. Keep wave as its own '
+             'variable. Owner, '
+             '2026-11-03: "if the unique key includes month or wave or some time '
+             'component ... then its a rotation panel ... if rotation panel, we need '
+             'to code hhid and pid without the time component."')
 OLD = "rather than appending wave to hhid"
+# The words of the rule of 2026-09-30, which no schema file holds now.
+REPLACED = "add the period to hhid"
 
 
 def rule(requirements):
@@ -28,7 +43,7 @@ def rule(requirements):
 
 
 class TheHhidRuleTests(unittest.TestCase):
-    def test_the_policy_names_the_period_as_a_user_decision(self):
+    def test_the_policy_names_the_rotation_panel_rule_as_a_user_decision(self):
         policies = json.loads((catalog.ROOT / "schema-policies.json").read_text())
         found = rule(policies["hhid"]["requirements"])
         self.assertEqual({"id": "panel_identity", "statement": STATEMENT,
@@ -43,6 +58,7 @@ class TheHhidRuleTests(unittest.TestCase):
         self.assertIn("User decision record current session overrides",
                       contract["x-gld"]["policy_precedence"])
         self.assertNotIn(OLD, json.dumps(contract))
+        self.assertNotIn(REPLACED, json.dumps(contract))
 
     def test_no_other_schema_file_changed_its_rule(self):
         # The other direction: pid keeps its own panel_identity rule, and no
@@ -53,7 +69,8 @@ class TheHhidRuleTests(unittest.TestCase):
                 if path.name == "contract_hhid.json":
                     continue
                 with self.subTest(file=path.name):
-                    self.assertNotIn("add the period to hhid", path.read_text())
+                    self.assertNotIn("we need to code hhid and pid without the time "
+                                     "component", path.read_text())
         pid = json.loads((catalog.ROOT / "contract schema" / "contract_pid.json").read_text())
         self.assertNotEqual(STATEMENT, rule(pid["x-gld"]["semantic_requirements"])["statement"])
         output = (catalog.ROOT / "output schema" / "output_hhid.json").read_text()

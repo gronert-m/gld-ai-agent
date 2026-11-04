@@ -76,17 +76,30 @@ def run_operation(proposal, before):
 
 class TheKeyPlanTests(unittest.TestCase):
 
-    def test_the_geo_key_gives_diary_quarter_and_hhid_member(self):
+    # CHANGED (2026-11-04, rotation panel): the test was
+    # test_the_geo_key_gives_diary_quarter_and_hhid_member, and it asserted
+    # hhid = DiaryID-QuarterNo with the values "10001-1". The owner's rule of
+    # 2026-11-03 leaves the time part out of hhid and pid ("if rotation
+    # panel, we need to code hhid and pid without the time component"), and
+    # the lead's decision 1 gives the same form to a file that is not a
+    # panel. This invented fixture is not a panel (each diary sits in one
+    # quarter). The period keys, the person keys and the fault direction of
+    # a wrong row do not change.
+    def test_the_geo_key_gives_diary_and_diary_member(self):
         plan = code_built.key_plan([master()], GEO_COLUMNS, NUMERIC)
         self.assertIsInstance(plan, code_built.KeyPlan)
-        self.assertEqual([("DiaryID", "household", 5), ("QuarterNo", "period", 1)],
+        self.assertEqual([("DiaryID", "household", 5)],
                          [(p.column, p.role, p.width) for p in plan.hhid_parts])
-        self.assertEqual([("DiaryID", 5), ("QuarterNo", 1), ("MemberNo", 2)],
+        self.assertEqual([("DiaryID", 5), ("MemberNo", 2)],
                          [(p.column, p.width) for p in plan.pid_parts])
-        self.assertEqual(["DiaryID", "QuarterNo"], plan.household_keys)
+        self.assertEqual(["DiaryID"], plan.household_keys)
         self.assertEqual(["QuarterNo"], plan.period_keys)
+        self.assertEqual(["QuarterNo"], plan.time_keys)
         self.assertEqual(["DiaryID", "QuarterNo", "MemberNo"], plan.person_keys)
-        self.assertEqual("hhid = DiaryID-QuarterNo, from the confirmed key in "
+        self.assertEqual("time_part_not_needed", plan.verdict)
+        self.assertEqual(("pid",), plan.record_key)
+        self.assertEqual((), plan.household_period)
+        self.assertEqual("hhid = DiaryID, from the confirmed key in "
                          "unique-id-findings.json", code_built.key_basis(plan, "hhid"))
         frame = {"schema_version": "3.4", "variable": None,
                  "preserve_and_compare": {"provided_source_ids": [],
@@ -96,25 +109,29 @@ class TheKeyPlanTests(unittest.TestCase):
                                    **copy.deepcopy(frame), "variable": variable}):
             proposals = code_built.key_proposals(plan, None, section="SUR",
                                                  columns=set(GEO_COLUMNS))
-        self.assertEqual(["10001-1", "10001-1", "20002-2", "00003-4"],
+        self.assertEqual(["10001", "10001", "20002", "00003"],
                          run_operation(proposals["hhid"], GEO_COLUMNS))
-        self.assertEqual(["10001-1-01", "10001-1-02", "20002-2-01", "00003-4-10"],
+        self.assertEqual(["10001-01", "10001-02", "20002-01", "00003-10"],
                          run_operation(proposals["pid"], GEO_COLUMNS))
         self.assertEqual("-", proposals["pid"]["construction"]["separator"])
 
     def test_every_household_role_is_a_part_in_key_order(self):
         # B2 plan, C5: a sampling-unit part, a household part, a period part
         # and a person-line part give hhid PSU-HH-QTR.
+        # CHANGED (2026-11-04, rotation panel): hhid is PSU-HH, and QTR is a
+        # time part of the plan (the owner's rule of 2026-11-03). The key
+        # order of the household parts stays.
         key = ["PSU", "HH", "QTR", "LINE"]
         roles = {"PSU": "sampling unit", "HH": "household", "QTR": "period",
                  "LINE": "person line"}
         before = {"PSU": [7, 12], "HH": [3, 4], "QTR": [1, 1], "LINE": [1, 1]}
         plan = code_built.key_plan([master(key, roles)], before)
-        self.assertEqual(["PSU", "HH", "QTR"], plan.household_keys)
+        self.assertEqual(["PSU", "HH"], plan.household_keys)
         self.assertEqual([("PSU", "household", "sampling unit"),
-                          ("HH", "household", "household"),
-                          ("QTR", "period", "period")],
+                          ("HH", "household", "household")],
                          [(p.column, p.role, p.prep_role) for p in plan.hhid_parts])
+        self.assertEqual(["QTR"], plan.time_keys)
+        self.assertEqual(["PSU", "HH", "QTR", "LINE"], plan.person_keys)
         # A key with no period part gives hhid of the household parts only.
         plan = code_built.key_plan([master(["HH", "LINE"], {"HH": "household",
                                                             "LINE": "person line"})],
@@ -140,8 +157,11 @@ class TheKeyPlanTests(unittest.TestCase):
                                  "confirmed key"),
             "no person line": ([master(roles={**GEO_ROLES, "MemberNo": "household"})],
                                "prep found no person-line part in the confirmed key"),
-            "a visit": ([master(roles={**GEO_ROLES, "QuarterNo": "visit"})],
-                        "prep gave the key part QuarterNo the role visit"),
+            # CHANGED (2026-11-04, rotation panel): the row "a visit" moved
+            # to test_a_visit_is_a_time_part, because a visit is a time part
+            # now (owner, 2026-11-03: "month or wave or some time component").
+            "another role": ([master(roles={**GEO_ROLES, "QuarterNo": "industry code"})],
+                             "prep gave the key part QuarterNo the role industry code"),
             "no role": ([master(roles={"DiaryID": "household", "MemberNo": "person line"})],
                         "prep gave the key part QuarterNo no role"),
         }
@@ -149,6 +169,26 @@ class TheKeyPlanTests(unittest.TestCase):
             with self.subTest(case=name):
                 self.assertEqual(reason, code_built.key_plan(masters, GEO_COLUMNS,
                                                              NUMERIC))
+
+    def test_a_visit_is_a_time_part(self):
+        # Added (2026-11-04, rotation panel): a time part with the prep role
+        # visit is clear now. It is a time key of the checks, and it never
+        # enters the period keys of the weight rule.
+        plan = code_built.key_plan([master(roles={**GEO_ROLES, "QuarterNo": "visit"})],
+                                   GEO_COLUMNS, NUMERIC)
+        self.assertIsInstance(plan, code_built.KeyPlan)
+        self.assertEqual(["QuarterNo"], plan.time_keys)
+        self.assertEqual([], plan.period_keys)
+        self.assertEqual(["DiaryID"], plan.household_keys)
+        # A person id with time parts and no household part builds pid, and
+        # hhid gets its own card (the lead's decision 10).
+        plan = code_built.key_plan(
+            [master(["MemberNo", "QuarterNo"], {"MemberNo": "person line",
+                                                "QuarterNo": "period"})],
+            GEO_COLUMNS, NUMERIC)
+        self.assertEqual(((), ["MemberNo"]),
+                         (plan.hhid_parts, [p.column for p in plan.pid_parts]))
+        self.assertFalse(plan.has_household)
 
     def test_the_household_plan_when_only_the_person_part_is_not_clear(self):
         # Added (2026-10-27, check audit): the plan of hhid alone. The full
@@ -166,7 +206,9 @@ class TheKeyPlanTests(unittest.TestCase):
                                      for part in house.parts))
         house = code_built.household_plan(
             [master(roles={**GEO_ROLES, "MemberNo": "household"})], GEO_COLUMNS, NUMERIC)
-        self.assertEqual(["DiaryID", "MemberNo", "QuarterNo"], house.household_keys)
+        # CHANGED (2026-11-04, rotation panel): hhid leaves out QuarterNo,
+        # which stays in the plan as a time part (the period keys).
+        self.assertEqual(["DiaryID", "MemberNo"], house.household_keys)
         self.assertEqual(["QuarterNo"], house.period_keys)
         # The other direction: a clear key and a key with another problem
         # give no plan of hhid alone.
@@ -189,9 +231,16 @@ class TheKeyPlanTests(unittest.TestCase):
             with self.subTest(values=values):
                 before = {**GEO_COLUMNS, "DiaryID": values}
                 self.assertEqual(bad, code_built.key_plan([master()], before, NUMERIC))
-        empty = {**GEO_COLUMNS, "QuarterNo": [None] * 4}
-        self.assertEqual("the key part QuarterNo holds no value",
+        # CHANGED (2026-11-04, rotation panel): a household part with no
+        # value keeps its reason. A time part with no value is allowed now,
+        # because prep counts a blank as one value: the file holds one
+        # period (invented case N7 of the design).
+        empty = {**GEO_COLUMNS, "DiaryID": [None] * 4}
+        self.assertEqual("the key part DiaryID holds no value",
                          code_built.key_plan([master()], empty, NUMERIC))
+        blank = code_built.key_plan([master()], {**GEO_COLUMNS, "QuarterNo": [None] * 4},
+                                    NUMERIC)
+        self.assertEqual("single_period", blank.verdict)
         wide = {**GEO_COLUMNS, "DiaryID": ["x" * 33] * 4}
         self.assertEqual("the key part DiaryID is wider than 32 characters",
                          code_built.key_plan([master()], wide,
@@ -263,23 +312,23 @@ class TheKeyCheckTests(unittest.TestCase):
         self.assertEqual(("review", 3), (shared["hhid_household"]["status"],
                                        shared["hhid_household"]["metrics"]["affected_rows"]))
 
+    # CHANGED (2026-11-04, rotation panel): household_keys follow the hhid
+    # parts, which leave out the time part now (the owner's rule of
+    # 2026-11-03). So one diary in two quarters has one hhid, and it passes.
+    # The test gave the diary two hhid values with the period in
+    # household_keys. The fault direction stays: two diaries with one hhid
+    # give the review with its count.
     def test_a_household_in_two_quarters_passes(self):
-        # B2 plan, C6: household_keys holds the period part, so one diary in
-        # two quarters is two households with two hhid values.
         columns = {"DiaryID": [5.0, 5.0, 5.0, 6.0], "MemberNo": [1.0, 1.0, 2.0, 1.0],
                    "QuarterNo": [1.0, 2.0, 2.0, 1.0]}
-        found = self.find("hhid", ["00005-1", "00005-2", "00005-2", "00006-1"],
-                          columns=columns)
-        self.assertEqual("pass", found["hhid_household"]["status"])
-        # The other direction: without the period part in household_keys
-        # the same diary gets the review with its count. CHANGED (2026-10-27,
-        # check audit): it was "fail" (item CF-10, owner: "checks flag,
-        # never block").
         ctx = {**self.context("hhid"), "household_keys": ["DiaryID"]}
-        found = self.find("hhid", ["00005-1", "00005-2", "00005-2", "00006-1"],
+        found = self.find("hhid", ["00005", "00005", "00005", "00006"],
+                          columns=columns, ctx=ctx)
+        self.assertEqual("pass", found["hhid_household"]["status"])
+        found = self.find("hhid", ["00005", "00005", "00005", "00005"],
                           columns=columns, ctx=ctx)
         self.assertEqual("review", found["hhid_household"]["status"])
-        self.assertEqual(3, found["hhid_household"]["metrics"]["affected_rows"])
+        self.assertEqual(4, found["hhid_household"]["metrics"]["affected_rows"])
 
     def test_without_the_key_plan_the_new_checks_do_not_run(self):
         found = self.find("hhid", ["a", "", "c", "d"], ctx={})
@@ -357,20 +406,34 @@ class TheKeysCardTests(KeysRunCase):
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         card = self.card(lines)
-        self.assertRegex(card, r"hhid +household +1  hhid, pid")
-        self.assertRegex(card, r"quarter +period +1  hhid, pid")
+        # CHANGED (2026-11-04, rotation panel): the household 1 is in the
+        # quarters 1 and 2, so the file is a rotation panel. hhid and pid
+        # leave out the quarter (the owner's rule of 2026-11-03), pid and
+        # the quarter identify a row, and the card shows the PANEL block,
+        # the record key, the household key and [t]. The card said
+        # "hhid = hhid-quarter", "pid  = hhid-quarter-pid", 4 households and
+        # "pid is unique".
+        self.assertRegex(card, r"hhid +household +1  hhid, pid, household key")
+        self.assertRegex(card, r"quarter +period +1  record key, household key")
         self.assertRegex(card, r"pid +person line +1  pid")
-        self.assertIn("hhid = hhid-quarter", card)
-        self.assertIn("pid  = hhid-quarter-pid", card)
+        self.assertIn("hhid = hhid\n", card)
+        self.assertIn("pid  = hhid-pid\n", card)
+        self.assertIn("record key = pid, quarter", card)
+        self.assertIn("household key = hhid-quarter (for hsize and the head)", card)
+        self.assertIn("PANEL      The file is a rotation panel.", card)
+        self.assertRegex(card, r"households in more than one period +2 of 2 \(100\.0%\)")
+        self.assertIn("hhid and pid leave out quarter. pid and quarter identify one row.",
+                      card)
         self.assertIn('joined with "-"', card)
-        self.assertRegex(card, r"households \(distinct hhid\) +4")
+        self.assertRegex(card, r"households \(distinct hhid\) +2")
         self.assertRegex(card, r"people \(distinct pid\) +4  of 4 rows")
         self.assertRegex(card, r"blank hhid +0")
-        self.assertIn("pid is unique", card)
+        self.assertIn("pid and quarter are unique", card)
         # CHANGED (2026-10-26, set to missing): [m] follows [k]. Owner,
         # 2026-10-26: "a s k c and m for missing".
         self.assertIn("[a] approve all   [k] skip   [m] set to missing   "
-                      "[c] show the harmonization code", text)
+                      "[t] keep quarter in hhid and pid", text)
+        self.assertIn("[c] show the harmonization code", text)
         self.assertNotIn("spawn", card)
         # Added (2026-10-02, card cuts): "computed by code" on a line of its
         # own, with no "proposal: proposed". Owner, 2026-10-02: "Yes to the
@@ -384,6 +447,9 @@ class TheKeysCardTests(KeysRunCase):
                 task = json.loads((attempt / "task.json").read_text())
                 self.assertEqual(("code_built", ROLES), (task["origin"],
                                                          task["prep_roles"]))
+                self.assertEqual(("rotation_panel", ["pid", "quarter"]),
+                                 (task["rotation_panel"]["verdict"],
+                                  task["rotation_panel"]["record_key"]))
                 proposal = json.loads((attempt / "proposal.json").read_text())
                 # Decision B2-D24: the assembled column stays as <name>_src.
                 self.assertEqual([{"source_id": variable, "name": f"{variable}_src"}],
@@ -396,6 +462,101 @@ class TheKeysCardTests(KeysRunCase):
                 self.assertEqual("pass", found["person_key"])
                 self.assertEqual("pass", found["hhid_household" if variable == "hhid"
                                                else "pid_unique"])
+
+    def test_the_time_key_keeps_the_quarter_for_this_survey(self):
+        """Added (2026-11-04, rotation panel). The lead's decision 3: [t] of
+        the keys card keeps or leaves out the time part for this survey,
+        and the person's word is final. Code saves the choice in the record
+        and writes new attempts of hhid and pid. The other direction: [t]
+        again leaves the quarter out."""
+        self.findings(master(KEY, ROLES))
+        code, lines = self.sur("a", "k", "t", "a", *AFTER)
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertIn("hhid and pid keep quarter.", text)
+        self.assertIn("[t] leave out quarter from hhid and pid", text)
+        self.assertIn("hhid = hhid-quarter\n", text)
+        for variable in ("hhid", "pid"):
+            with self.subTest(variable=variable):
+                attempt = self.attempt(variable)
+                self.assertEqual("approved", review.outcome(attempt))
+                proposal = json.loads((attempt / "proposal.json").read_text())
+                self.assertIn("quarter", [part["source_id"] for part in
+                                          proposal["construction"]["parts"]])
+        record = json.loads((self.work / "rotation-panel.json").read_text())
+        self.assertEqual(("keep", "person", ["pid"]),
+                         (record["time_part_in_ids"], record["decider"],
+                          record["record_key"]))
+
+    def test_the_record_of_the_assessment_is_written_once(self):
+        # Added (2026-11-04, rotation panel): the record follows its schema,
+        # and it holds names and counts only.
+        self.findings(master(KEY, ROLES))
+        code, lines = self.sur("a", "k", "a", *AFTER)
+        self.assertEqual(0, code, "\n".join(lines))
+        record = json.loads((self.work / "rotation-panel.json").read_text())
+        import rotation_panel  # noqa: PLC0415
+        self.assertEqual([], rotation_panel.problems_of(record))
+        self.assertEqual(("rotation_panel", "code", ["hhid"], ["pid", "quarter"]),
+                         (record["verdict"], record["decider"], record["hhid_parts"],
+                          record["record_key"]))
+
+    def test_an_attempt_of_an_earlier_run_keeps_its_form_with_a_note(self):
+        """Added (2026-11-04, rotation panel). The lead's decision 4: a
+        survey in progress keeps the form of its hhid, and the keys card
+        shows one note. The attempt of an earlier run has no rotation_panel
+        field in task.json, so the card reads the record. It shows no [t].
+        The other direction: an attempt of this rule shows no note."""
+        self.findings(master(KEY, ROLES))
+        code, lines = self.sur("a", "k", "k", *AFTER)
+        self.assertEqual(0, code, "\n".join(lines))
+        records = code_cards._group_records([self.attempt("hhid"), self.attempt("pid")])
+        # CHANGED (2026-11-04, check round 3 of the build): both keys get the
+        # form of an earlier run (the quarter after the household part), and
+        # the card gives one line for both. It gave one line for each key.
+        old = []
+        for name, root, proposal, result, checker in records:
+            proposal = copy.deepcopy(proposal)
+            proposal["construction"]["parts"].insert(
+                1, {"source_id": "quarter", "role": "period", "width": 1})
+            old.append((name, root, proposal, result, checker))
+        real = review._task_record
+        # CHANGED (2026-11-04, check round 4 of the build): the card reads
+        # the line from the field flag of task.json, which the carry writes
+        # (section_run, earlier_keys_line). Before, the card made the line
+        # from the record, and a reopen never showed it. The text of the line
+        # comes from the same function as before (earlier_form_text).
+        line = code_cards.earlier_form_text([
+            (name, [part["source_id"] for part in proposal["construction"]["parts"]],
+             [part["source_id"] for part in original["construction"]["parts"]])
+            for (name, _root, proposal, *_rest), (_n, _r, original, *_more)
+            in zip(old, records)])
+
+        def earlier(root):
+            return {**{key: value for key, value in real(root).items()
+                       if key != "rotation_panel"}, "flag": line}
+
+        shown: list[str] = []
+        with mock.patch.object(review, "_task_record", side_effect=earlier):
+            code_cards.render_keys_card(plan_page.Screen(say=shown.append), old)
+            # The card reads the record, so review_group shows no [t].
+            self.assertTrue(code_cards.panel_info(old)[1])
+        text = " ".join(" ".join(shown).split())
+        self.assertIn("flag hhid and pid keep the form of an earlier run, with quarter. "
+                      "The rotation panel rule now leaves out quarter. Code keeps this "
+                      "form.", text)
+        self.assertEqual(1, text.count("form of an earlier run"))
+        # The PANEL block leaves out the line of the new form.
+        self.assertNotIn("hhid and pid leave out quarter", text)
+        # Added (2026-11-04, check round 4 of the build): pid holds the
+        # quarter, so NOTES leave out the line about the links of pid.
+        self.assertNotIn(code_cards.PANEL_NOTES[0], text)
+        self.assertFalse(code_cards.panel_info(records)[1])
+        shown = []
+        code_cards.render_keys_card(plan_page.Screen(say=shown.append), records)
+        self.assertNotIn("form of an earlier run", " ".join(shown))
+        self.assertIn("hhid and pid leave out quarter", " ".join(" ".join(shown).split()))
+        self.assertIn(code_cards.PANEL_NOTES[0], " ".join(" ".join(shown).split()))
 
     def test_a_blank_key_count_shows_in_one_place(self):
         """Added (2026-10-28, one place for each count). The keys card
@@ -474,7 +635,9 @@ class TheKeysCardTests(KeysRunCase):
         hhid = json.loads((self.attempt("hhid") / "task.json").read_text())
         self.assertEqual("code_built", hhid["origin"])
         proposal = json.loads((self.attempt("hhid") / "proposal.json").read_text())
-        self.assertEqual(["hhid", "pid", "quarter"],
+        # CHANGED (2026-11-04, rotation panel): hhid leaves out the quarter
+        # (the owner's rule of 2026-11-03). It was hhid-pid-quarter.
+        self.assertEqual(["hhid", "pid"],
                          [part["source_id"] for part in proposal["construction"]["parts"]])
         pid = json.loads((self.attempt("pid") / "task.json").read_text())
         self.assertEqual(("keys_unclear",
@@ -502,7 +665,19 @@ class TheKeysCardTests(KeysRunCase):
             with self.subTest(variable=variable):
                 self.assertEqual(["quarter"], context(variable)["period_keys"])
         self.assertEqual(["hhid", "quarter", "pid"], context("pid")["person_keys"])
-        self.assertEqual(["hhid", "quarter"], context("hhid")["household_keys"])
+        # CHANGED (2026-11-04, rotation panel): household_keys follow hhid,
+        # which leaves out the quarter. pid gets the record key, and hsize
+        # and relationharm get the household of one period. The fixture is
+        # a rotation panel (household 1 is in two quarters).
+        self.assertEqual(["hhid"], context("hhid")["household_keys"])
+        self.assertEqual(["pid", "quarter"], context("pid")["record_key"])
+        before = section_run.run_common._load_columns(payload)
+        for variable in ("hsize", "relationharm"):
+            with self.subTest(household_period=variable):
+                self.assertEqual([{"column": "quarter", "width": 1}],
+                                 section_run._b2_context(self.survey, variable, before,
+                                                         shared)["household_period"])
+        self.assertNotIn("household_period", context("hhid"))
         self.assertTrue(context("pid")["unique_pid"])
         self.assertNotIn("unique_pid", context("hhid"))
         self.assertNotIn("household_keys", context("weight"))
@@ -515,8 +690,15 @@ class TheKeysCardTests(KeysRunCase):
         # household_keys.
         self.assertEqual(["quarter"], context("wave")["period_keys"])
         self.assertNotIn("household_keys", context("wave"))
-        # With no clear key every variable keeps the B1 keys.
+        # CHANGED (2026-11-04, rotation panel): a quarter with the prep role
+        # visit is a time key of the key checks now, and the weight rule
+        # never reads it. It was the example of an unclear key.
         self.findings(master(KEY, {**ROLES, "quarter": "visit"}))
+        self.assertEqual(["quarter"], context("hhid")["period_keys"])
+        self.assertEqual([], context("weight")["period_keys"])
+        # With no clear key every variable keeps the B1 keys. CHANGED
+        # (2026-11-04): the unclear key is a part with no role.
+        self.findings(master(KEY, {"hhid": "household", "pid": "person line"}))
         for variable in ("hhid", "pid", "weight", "wave"):
             with self.subTest(unclear=variable):
                 found = context(variable)

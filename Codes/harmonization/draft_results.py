@@ -515,11 +515,17 @@ def _draft_one(survey: Path, payload: Any, variable: str, *, drafts: DraftStore,
             expected_input_revision=payload.input_revision)
     before = proposal_executor.columns_for_block(
         columns(), chosen.approved_columns, dependency_columns=chosen.dependency_columns)
+    # CHANGED (2026-11-04, rotation panel): hsize and the head rule of
+    # relationharm get the time parts of a rotation panel, as in the run
+    # (code_built.household_period_for).
+    import code_built  # noqa: PLC0415 - it imports modules that import this one
+
     execution = proposal_executor.execute_variable(
         execution_proposal, before, dependency_columns=chosen.dependency_columns,
         dependency_revisions=chosen.dependency_revisions, copy_inputs=False,
         column_types=types, categorical_profiles=categorical,
-        approved_columns=chosen.approved_columns, column_formats=formats)
+        approved_columns=chosen.approved_columns, column_formats=formats,
+        household_period=code_built.household_period_for(survey, variable, columns(), types))
     drafts.add(variable, attempt.name, execution.result.after[variable],
                execution.result.result_revision)
     return {**base, "status": DRAFT}, proposal

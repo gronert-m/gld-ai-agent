@@ -650,8 +650,13 @@ class _Compiler:
                  template_order: Mapping[str, int],
                  approved_dependency_revisions: Mapping[str, str],
                  column_types: Mapping[str, str] | None = None,
-                 crosswalks: Mapping[str, list[dict]] | None = None):
+                 crosswalks: Mapping[str, list[dict]] | None = None,
+                 household_period: Iterable[Any] | None = None):
         self.proposal = proposal
+        # CHANGED (2026-11-04, rotation panel): the trusted time parts
+        # (column, width) of a rotation panel. hsize and the head rule group
+        # by hhid and these parts, and the pid block checks pid with them.
+        self.household_period = _period_parts(household_period)
         self.variable = _name(proposal["variable"])
         self.kind = _value_kind(self.variable)
         self.sources = {s["id"]: s for s in proposal["sources"]}
@@ -1121,6 +1126,16 @@ class _Compiler:
         # "Avoid ai sounding comments or prose."
         self.lines.extend(head_comments(other))
         order = self.temp("hh_row", "long", "_n")
+        # CHANGED (2026-11-04, rotation panel): in a rotation panel the rule
+        # ranks the people of the household of one period (hhid and the time
+        # parts), as checker_layer.household_head does with the same key.
+        house = "hhid"
+        if self.household_period:
+            self.serial += 1
+            name = f"gld_head_household{self.serial}"
+            self.lines.extend(_operations().period_key_lines(
+                self, self.household_period, name, "hhid"))
+            house = f"`{name}'"
         names = {}
         for purpose in ("member", "known", "heads", "spouses", "candidate",
                         "sex", "older", "nopid", "first", "incomplete"):
@@ -1129,11 +1144,11 @@ class _Compiler:
         t = {purpose: f"`{name}'" for purpose, name in names.items()}
         self.lines.extend([
             "tempvar " + " ".join(names.values()),
-            f"generate byte {t['member']} = ({guard}) & !missing(hhid)",
-            f"bysort hhid: egen {t['known']} = total({t['member']} & "
+            f"generate byte {t['member']} = ({guard}) & !missing({house})",
+            f"bysort {house}: egen {t['known']} = total({t['member']} & "
             f"!missing({target}))",
-            f"by hhid: egen {t['heads']} = total({t['member']} & {target} == {head})",
-            f"by hhid: egen {t['spouses']} = total({t['member']} & "
+            f"by {house}: egen {t['heads']} = total({t['member']} & {target} == {head})",
+            f"by {house}: egen {t['spouses']} = total({t['member']} & "
             f"{target} == {spouse})",
             f"generate byte {t['candidate']} = {t['member']} & {t['known']} > 0 "
             f"& {t['heads']} != 1",
@@ -1145,9 +1160,9 @@ class _Compiler:
             f"generate double {t['older']} = -age",
             f"generate byte {t['incomplete']} = {t['sex']} == 2 | missing(age)",
             f"generate byte {t['nopid']} = missing(pid)",
-            f"sort hhid {t['candidate']} {t['incomplete']} {t['sex']} {t['older']} "
+            f"sort {house} {t['candidate']} {t['incomplete']} {t['sex']} {t['older']} "
             f"{t['nopid']} pid {order}",
-            f"by hhid {t['candidate']}: generate byte {t['first']} = _n == 1 & "
+            f"by {house} {t['candidate']}: generate byte {t['first']} = _n == 1 & "
             f"{t['candidate']}",
             f"replace {target} = {other} if {t['candidate']} & !{t['first']} & "
             f"{t['heads']} > 1",
@@ -2952,11 +2967,48 @@ class _Plain:
         # size: people with the same <key>". It had two lines, the second a
         # rule about a blank key.
         # Owner, 2026-10-28: "Avoid ai sounding comments or prose."
-        return [f"* Household size: people with the same {key}",
-                *self.start(), *self.row_lines(),
+        # CHANGED (2026-11-04, rotation panel): in a rotation panel the count
+        # groups by hhid and the time parts, in the helper _hh_period.
+        comment = f"* Household size: people with the same {key}"
+        period: list[str] = []
+        if self.compiler.household_period:
+            columns = [column for column, _width in self.compiler.household_period]
+            comment += " and " + " and ".join(columns)
+            period, key = self.period_key(key)
+        return [comment, *self.start(), *period, *self.row_lines(),
                 *self.line(f"bysort {key}: gen double {self.target} = _N",
                               self.atom(f"!missing({key})")),
                 f"sort {self.row}", *self.universe_clear()]
+
+    def period_key(self, hhid: str = "hhid") -> tuple[list[str], str]:
+        """The lines of the household of one period in the helper
+        _hh_period, and its name (Added 2026-11-04, rotation panel). The
+        same rule as constructions.period_key_lines, with helper names."""
+        zeros = "0" * _operations().MAX_KEY_WIDTH
+        lines: list[str] = []
+        names: list[str] = []
+        for column, width in self.compiler.household_period:
+            source = column
+            name = self.helper("_hh_part")
+            names.append(name)
+            lines += [
+                f"capture confirm string variable {source}",
+                "if _rc == 0 {",
+                f"    gen strL {name} = {source}",
+                "}",
+                "else {",
+                f'    gen strL {name} = strtrim(strofreal({source}, "%24.17g")) '
+                f"if !missing({source})",
+                "}",
+                *self.line(f'replace {name} = substr("{zeros[:width]}", 1, '
+                           f'{width} - ustrlen({name})) + {name}',
+                           self.atom(f'{name} != "" & ustrlen({name}) < {width}')),
+            ]
+        key = self.helper("_hh_period")
+        present = " & ".join([f'{hhid} != ""', *(f'{name} != ""' for name in names)])
+        lines += self.line(f"gen strL {key} = " + ' + "-" + '.join([hhid, *names]),
+                           self.atom(present))
+        return lines, key
 
     def youngest(self, name: str) -> list[str]:
         """Write data_minimum (constructions._minimum_lines)."""
@@ -3061,21 +3113,27 @@ class _Plain:
         # as in the compiled form, and no line "* The candidates: ...".
         # Owner, 2026-10-28: "Avoid ai sounding comments or prose."
         lines = [*head_comments(other), *self.row_lines()]
+        # CHANGED (2026-11-04, rotation panel): in a rotation panel the rule
+        # ranks the people of the household of one period (_hh_period).
+        house = "hhid"
+        if self.compiler.household_period:
+            period, house = self.period_key("hhid")
+            lines += period
         names = {purpose: self.helper(name) for purpose, name in (
             ("member", "_member"), ("known", "_known"), ("heads", "_heads"),
             ("spouses", "_spouses"), ("candidate", "_candidate"),
             ("sex", "_sex_rank"), ("older", "_minus_age"),
             ("incomplete", "_incomplete"), ("nopid", "_no_pid"), ("first", "_first"))}
         h = names
-        member = _join([self.scope, self.atom("!missing(hhid)")], "&")
+        member = _join([self.scope, self.atom(f"!missing({house})")], "&")
         _plain_limits(member[0])
         return lines + [
             *self.line(f"gen byte {h['member']} = {member[0]}"),
-            *self.line(f"bysort hhid: egen {h['known']} = total({h['member']} & "
+            *self.line(f"bysort {house}: egen {h['known']} = total({h['member']} & "
                           f"!missing({target}))"),
-            *self.line(f"by hhid: egen {h['heads']} = total({h['member']} & "
+            *self.line(f"by {house}: egen {h['heads']} = total({h['member']} & "
                           f"{target} == {head})"),
-            *self.line(f"by hhid: egen {h['spouses']} = total({h['member']} & "
+            *self.line(f"by {house}: egen {h['spouses']} = total({h['member']} & "
                           f"{target} == {spouse})"),
             *self.line(f"gen byte {h['candidate']} = {h['member']} & "
                           f"{h['known']} > 0 & {h['heads']} != 1"),
@@ -3089,9 +3147,9 @@ class _Plain:
             f"gen double {h['older']} = -age",
             *self.line(f"gen byte {h['incomplete']} = {h['sex']} == 2 | missing(age)"),
             f"gen byte {h['nopid']} = missing(pid)",
-            *self.line(f"sort hhid {h['candidate']} {h['incomplete']} {h['sex']} "
+            *self.line(f"sort {house} {h['candidate']} {h['incomplete']} {h['sex']} "
                           f"{h['older']} {h['nopid']} pid {self.row}"),
-            *self.line(f"by hhid {h['candidate']}: gen byte {h['first']} = "
+            *self.line(f"by {house} {h['candidate']}: gen byte {h['first']} = "
                           f"_n == 1 & {h['candidate']}"),
             *self.line(f"replace {target} = {other}",
                           self.atom(f"{h['candidate']} & !{h['first']} & "
@@ -3159,6 +3217,41 @@ def _operations():
     except ImportError:
         import constructions  # noqa: PLC0415
     return constructions
+
+
+def _period_parts(value: Iterable[Any] | None) -> tuple[tuple[str, int], ...]:
+    """The trusted time parts (column, width) of a rotation panel, or ()
+    (Added 2026-11-04, rotation panel). A malformed part raises
+    UnsupportedConstruction."""
+    if not value:
+        return ()
+    try:
+        return _operations().period_parts(value)
+    except ValueError as error:
+        raise UnsupportedConstruction(str(error)) from None
+
+
+def record_key_lines(compiler: "_Compiler") -> list[str]:
+    """The check of the record key at the end of the pid block of a rotation
+    panel, or [] (Added 2026-11-04, rotation panel).
+
+    The lead's decision 7: "capture noisily isid pid <time column(s)>". It
+    prints the result and never stops the do-file (owner rule, 2026-10-17:
+    checks flag and never block). missok accepts a blank time value, which
+    the rule counts as one value. Each time part is read by the name that
+    holds its raw values. CHANGED (2026-11-04, check round 1 of the build):
+    that is the raw name. The export restores the raw column around the
+    block when an earlier block replaced it (export_do._raw_sources)."""
+    parts = compiler.household_period
+    proposal = compiler.proposal
+    if compiler.variable != "pid" or not parts or proposal.get("status") == "unresolved" \
+            or not isinstance(proposal.get("construction"), Mapping):
+        return []
+    names = [column for column, _width in parts]
+    shown = " and ".join(names) if len(names) < 3 else \
+        ", ".join(names[:-1]) + " and " + names[-1]
+    return [f"* Rotation panel: pid and {shown} identify a row",
+            f"capture noisily isid pid {' '.join(names)}, missok"]
 
 
 def _plain_lines(compiler: "_Compiler") -> list[str] | None:
@@ -3308,7 +3401,8 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
                           approved_dependency_revisions: Mapping[str, str],
                           column_types: Mapping[str, str] | None,
                           crosswalks: Mapping[str, list[dict]] | None,
-                          labor_age_rule: bool = False) -> str:
+                          labor_age_rule: bool = False,
+                          household_period: Iterable[Any] | None = None) -> str:
     if not isinstance(proposal_schema, Mapping):
         raise ValueError("proposal_schema must be the trusted task output schema")
     schema_catalog.validate_proposal(
@@ -3321,7 +3415,8 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
                          template_order=order,
                          approved_dependency_revisions=approved_dependency_revisions,
                          column_types=column_types,
-                         crosswalks=crosswalks)
+                         crosswalks=crosswalks,
+                         household_period=household_period)
     # CHANGED (2026-09-29, card): the compiler runs first, so every
     # validation and every UnsupportedConstruction stays as before. Then a
     # decidable labor-status proposal gets the readable form.
@@ -3357,6 +3452,11 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
     group = group_line(compiler.variable, compiler.kind)
     if group is not None:
         body.append(group)
+    # CHANGED (2026-11-04, rotation panel): the pid block of a rotation panel
+    # ends with the check of the record key. It prints the result and never
+    # stops the do-file (the lead's decision 7). missok accepts a blank time
+    # value, which the rule counts as one value.
+    body += record_key_lines(compiler)
     # CHANGED (2026-10-27, the card agent marks): the code notes come before
     # the code of the block (_note_lines). A proposal with no limitation gets
     # none, so its block keeps its bytes. CHANGED (2026-10-27, do-file
@@ -3413,7 +3513,8 @@ def render_template(proposals: Iterable[dict], *, available_columns: Iterable[st
                     template: Template | None = None,
                     column_types: Mapping[str, str] | None = None,
                     crosswalks: Mapping[str, list[dict]] | None = None,
-                    labor_age_rule: bool = False) -> str:
+                    labor_age_rule: bool = False,
+                    household_period: Iterable[Any] | None = None) -> str:
     """Render proposals into a fresh template; omitted/deferred blocks stay exact.
 
     This returns a template draft, not a runnable completed survey do-file:
@@ -3465,7 +3566,8 @@ def render_template(proposals: Iterable[dict], *, available_columns: Iterable[st
             approved_dependency_revisions=approved,
             column_types=column_types,
             crosswalks=crosswalks,
-            labor_age_rule=labor_age_rule and variable == "lstatus")
+            labor_age_rule=labor_age_rule and variable == "lstatus",
+            household_period=household_period)
         block = template.blocks[variable]
         newline = "\r\n" if "\r\n" in template.text else "\n"
         rendered = "".join(block.indent + line + newline for line in construction.splitlines())
@@ -3485,11 +3587,16 @@ def render_proposal(proposal: dict, *, available_columns: Iterable[str],
                     template: Template | None = None,
                     column_types: Mapping[str, str] | None = None,
                     crosswalks: Mapping[str, list[dict]] | None = None,
-                    labor_age_rule: bool = False) -> str:
+                    labor_age_rule: bool = False,
+                    household_period: Iterable[Any] | None = None) -> str:
     """Return only the target's tagged template block for a validated proposal.
 
     CHANGED (2026-09-30, B1 run loop): ``labor_age_rule`` as in
-    render_template."""
+    render_template.
+
+    CHANGED (2026-11-04, rotation panel): ``household_period`` holds the
+    trusted time parts (column, width) of a rotation panel, for hsize, the
+    head rule of relationharm and the check line of pid."""
     template = template or Template.from_path()
     variable = proposal["variable"]
     rendered = render_template(
@@ -3500,7 +3607,7 @@ def render_proposal(proposal: dict, *, available_columns: Iterable[str],
         expected_shared_payload_sha256=expected_shared_payload_sha256,
         approved_dependencies=approved_dependencies,
         column_types=column_types, crosswalks=crosswalks,
-        labor_age_rule=labor_age_rule)
+        labor_age_rule=labor_age_rule, household_period=household_period)
     block = template.blocks[variable]
     delta = len(rendered) - len(template.text)
     return rendered[block.start:block.end + delta]

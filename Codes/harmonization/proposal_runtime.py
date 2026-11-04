@@ -369,8 +369,13 @@ def prepare_submission(
     allowed_batch_variables: Sequence[str] | set[str] | frozenset[str] | None = None,
     deferred_dependencies: Sequence[str] | set[str] | frozenset[str] | None = None,
     batch_proposals: Mapping[str, Mapping[str, Any]] | None = None,
+    household_period: Sequence[Any] | None = None,
 ) -> PreparedProposal:
     """Validate a tool submission and render its official template block.
+
+    CHANGED (2026-11-04, rotation panel): ``household_period`` holds the
+    trusted time parts (column, width) of a rotation panel. The template
+    adapter reads them for hsize, the head rule and the check line of pid.
 
     With ``render_required=False`` a construction that the template adapter
     cannot write does not stop the run. The block is then one Stata comment,
@@ -418,6 +423,7 @@ def prepare_submission(
             column_types=column_types,
             crosswalks=crosswalks,
             labor_age_rule=labor_age_rule,
+            household_period=household_period,
         )
     except template_adapter.UnsupportedConstruction as error:
         if render_required:
@@ -479,8 +485,12 @@ def run_submission(
     allowed_batch_variables: Sequence[str] | set[str] | frozenset[str] | None = None,
     deferred_dependencies: Sequence[str] | set[str] | frozenset[str] | None = None,
     batch_proposals: Mapping[str, Mapping[str, Any]] | None = None,
+    household_period: Sequence[Any] | None = None,
 ) -> CheckedProposal:
     """Run one submission through the fixed validation-to-check sequence.
+
+    CHANGED (2026-11-04, rotation panel): ``household_period`` goes to
+    prepare_submission.
 
     CHANGED (2026-09-30, B1 run loop): ``labor_age_rule`` goes to
     prepare_submission.
@@ -568,6 +578,7 @@ def run_submission(
         allowed_batch_variables=allowed_batch_variables,
         deferred_dependencies=deferred_dependencies,
         batch_proposals=batch_proposals,
+        household_period=household_period,
     )
     execution = executor(prepared.rendered_block)
     if not isinstance(execution, ExecutionResult):

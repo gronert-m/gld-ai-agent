@@ -295,6 +295,7 @@ def replay(
     )
     before = column_loader() if column_loader is not None \
         else run_common._load_columns(payload)
+    raw = before
     # CHANGED (2026-10-01, B1 run loop, verifier round 1): the replay reads
     # the same columns as the first execution (columns_for_block). Verifier
     # round 2: the declared dependencies too.
@@ -313,6 +314,11 @@ def replay(
         # CHANGED (2026-10-01, B2 new constructions): the replay takes the
         # trusted display formats too, so an approved date operation gives
         # its approved result_revision again (B2 plan, R4).
+        # CHANGED (2026-11-04, rotation panel): hsize and the head rule of
+        # relationharm get the time parts of a rotation panel, as in the
+        # first execution (code_built.household_period_for).
+        import code_built  # noqa: PLC0415 - it imports modules that import this one
+
         execution = proposal_executor.execute_variable(
             execution_proposal, before,
             dependency_columns=chosen.dependency_columns,
@@ -320,7 +326,9 @@ def replay(
             column_types=run_common._column_types(shared),
             categorical_profiles=categorical,
             approved_columns=chosen.approved_columns,
-            column_formats=run_common._column_formats(shared))
+            column_formats=run_common._column_formats(shared),
+            household_period=code_built.household_period_for(
+                survey, variable, raw, run_common._column_types(shared)))
     return list(execution.result.after[variable]), execution.result.result_revision
 
 

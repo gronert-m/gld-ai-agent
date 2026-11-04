@@ -921,11 +921,18 @@ class _Drafter:
             before = proposal_executor.columns_for_block(
                 self.column_loader(), chosen.approved_columns,
                 dependency_columns=chosen.dependency_columns)
+            # CHANGED (2026-11-04, rotation panel): hsize and the head rule
+            # of relationharm get the time parts of a rotation panel, as in
+            # the run (code_built.household_period_for).
+            import code_built  # noqa: PLC0415 - it imports modules that import this one
+
             execution = proposal_executor.execute_variable(
                 execution_proposal, before, dependency_columns=chosen.dependency_columns,
                 dependency_revisions=chosen.dependency_revisions, copy_inputs=False,
                 column_types=self.types, categorical_profiles=self.categorical,
-                approved_columns=chosen.approved_columns, column_formats=self.formats)
+                approved_columns=chosen.approved_columns, column_formats=self.formats,
+                household_period=code_built.household_period_for(
+                    self.survey, variable, self.column_loader(), self.types))
             column = execution.result.after[variable]
             drafts.add(variable, attempt, column, execution.result.result_revision)
         except Exception as error:  # noqa: BLE001 - the reply says so, no stop
