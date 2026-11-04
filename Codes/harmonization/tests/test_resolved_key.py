@@ -70,7 +70,10 @@ class TheResolvedMasterTests(unittest.TestCase):
         self.assertTrue(record[payload_builder.RESOLVED_BY_DUPLICATE_STEP])
         found = code_built.key_plan([record], COLUMNS)
         self.assertIsInstance(found, code_built.KeyPlan, found)
-        self.assertEqual(["hhid", "quarter"], found.household_keys)
+        # CHANGED (2026-11-04, rotation panel): household_keys follow hhid,
+        # which leaves out the quarter (the owner's rule of 2026-11-03). The
+        # quarter stays a period key, so the payload and the checks read it.
+        self.assertEqual(["hhid"], found.household_keys)
         self.assertEqual(["quarter"], found.period_keys)
         self.assertEqual(["hhid", "quarter", "pid"], found.person_keys)
         # The payload reads the same period key from the same record.
@@ -143,8 +146,13 @@ class TheResolvedKeyRunTests(KeysRunCase):
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         card = self.card(lines)
-        self.assertIn("hhid = hhid-quarter", card)
-        self.assertIn("pid  = hhid-quarter-pid", card)
+        # CHANGED (2026-11-04, rotation panel): hhid and pid leave out the
+        # quarter that the duplicate step added (the owner's rule of
+        # 2026-11-03). pid and the quarter identify a row. The card said
+        # "hhid = hhid-quarter" and "pid  = hhid-quarter-pid".
+        self.assertIn("hhid = hhid\n", card)
+        self.assertIn("pid  = hhid-pid\n", card)
+        self.assertIn("record key = pid, quarter", card)
         for variable in ("hhid", "pid"):
             with self.subTest(variable=variable):
                 attempt = self.attempt(variable)

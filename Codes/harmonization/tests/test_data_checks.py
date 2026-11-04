@@ -741,6 +741,35 @@ class TheHouseholdTests(_HouseholdCase):
         # Household (1, 1) has the months 3 and 4.
         self.assertEqual(1, constant["differ"]["households"])
 
+    def test_the_approved_hhid_and_the_time_part_of_a_rotation_panel(self):
+        """Added (2026-11-04, rotation panel). In a rotation panel hhid has
+        no time part, so the tool groups by the approved hhid and the time
+        part of the record of the run, as hsize counts the households. It
+        still reads no prep file. The other direction: with no record, it
+        groups by the approved hhid alone. Every value is invented."""
+        import rotation_panel  # noqa: PLC0415
+
+        columns, profiles = household_profiles()
+        data = {"hh_part": [1, 1, 1, 2, 2, 1, 1], "qtr": [1, 1, 1, 1, 1, 2, 2],
+                "line": [1, 2, 3, 1, 2, 1, 2], "rel_cs": [N] * 7,
+                "age_src": [N] * 7, "month": [3, 3, 4, 5, 5, 6, 6], "note": [""] * 7}
+        hhid = ["1", "1", "1", "2", "2", "1", "1"]
+        checks = self.tools(data, profiles, columns, store=store_of({"hhid": hhid}),
+                            row_keys=("hh_part", "line"))
+        record = {"verdict": "rotation_panel", "time_part_in_ids": "leave_out",
+                  "household_grain": ["hhid", "qtr"],
+                  "columns": [{"column": "qtr", "width": 1}]}
+        with mock.patch.object(rotation_panel, "read_record", return_value=record), \
+                mock.patch.object(code_built, "findings_masters",
+                                  side_effect=AssertionError("prep was read")):
+            answer, key = checks.household({"kind": "size"})
+        self.assertEqual(("the approved hhid and qtr", 3, 7),
+                         (answer["key"], answer["households"], answer["people"]))
+        self.assertEqual("qtr", key[2][-1])
+        with mock.patch.object(rotation_panel, "read_record", return_value=None):
+            answer, _key = checks.household({"kind": "size"})
+        self.assertEqual(("the approved hhid", 2), (answer["key"], answer["households"]))
+
     def test_the_refusal_without_a_key(self):
         # No binding: the session knows no prep key, and no data is read.
         checks = self.households(bind=False)

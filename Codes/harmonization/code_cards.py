@@ -719,6 +719,13 @@ CONSTANTS_NOTE = ("A wrong value means a wrong folder name. Rename the folder "
                   "and run again.")
 KEYS_WHAT = ("The household and person keys, by code from the confirmed key "
              "of harmonization-prep. No model call.")
+# CHANGED (2026-11-04, rotation panel): the answer of review_group when the
+# person presses [t] on the keys card. section_run saves the choice and
+# writes new attempts of hhid and pid.
+TIME_PART = "time_part"
+# The NOTES lines of a rotation panel (ROTATION-PANEL.md, section c.4).
+PANEL_NOTES = ("pid links the periods only through the key of the NSO.",
+               "A person who moves to another household gets a new pid.")
 _STATUS_ORDER = ("pass", "review", "blocked", "fail")
 
 
@@ -900,11 +907,189 @@ def _blank_flagged(checker: Mapping[str, Any]) -> bool:
     return found is not None and proposal_review.content_review_text(found, {}) is not None
 
 
+def panel_info(records: Sequence[tuple[str, Path, dict, dict, dict]]
+               ) -> tuple[dict[str, Any] | None, bool]:
+    """The rotation panel part of the keys card, and True when it comes from
+    the saved record and not from the attempt (Added 2026-11-04, rotation
+    panel). An attempt of an earlier run has no such field in its task.json;
+    the card then reads Work/harmonization/rotation-panel.json."""
+    for _name, root, *_rest in records:
+        found = proposal_review._task_record(root).get("rotation_panel")
+        if isinstance(found, Mapping):
+            return dict(found), False
+    for _name, root, *_rest in records:
+        try:
+            path = Path(root).parents[3] / code_built.rotation_panel.RECORD_FILE
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, IndexError):
+            continue
+        if isinstance(record, Mapping) \
+                and record.get("record") == code_built.rotation_panel.RECORD_NAME:
+            return code_built.panel_fields(record), True
+    return None, False
+
+
+def built_parts(root: Path | str) -> list[str]:
+    """The parts of the key proposal of an attempt, in order, or [] when it
+    has none (Added 2026-11-04, rotation panel, check round 3 of the
+    build)."""
+    try:
+        proposal = json.loads((Path(root) / "proposal.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    construction = proposal.get("construction") if isinstance(proposal, Mapping) else None
+    parts = construction.get("parts") if isinstance(construction, Mapping) else None
+    return [str(part.get("source_id")) for part in parts or []
+            if isinstance(part, Mapping)]
+
+
+def earlier_form_text(forms: Sequence[tuple[str, Sequence[str], Sequence[str]]]
+                      ) -> str | None:
+    """One flag line when a key keeps the form of an earlier run, or None
+    (Added 2026-11-04, rotation panel, check round 3 of the build).
+
+    ``forms`` holds (name, parts of the approved key, parts of the rule of
+    now). The lead's decision 4: a survey in progress keeps the approved form
+    of hhid and pid and shows one flag line. Before, the card gave one line
+    for each key. Names only."""
+    differ = [(str(name), list(built), list(want)) for name, built, want in forms
+              if built and want and list(built) != list(want)]
+    if not differ:
+        return None
+    names = " and ".join(name for name, _built, _want in differ)
+    verb = "keeps" if len(differ) == 1 else "keep"
+    extra = list(dict.fromkeys(part for _name, built, want in differ
+                               for part in built if part not in want))
+    added = [part for _name, built, want in differ for part in want if part not in built]
+    if extra and not added:
+        words = code_built.rotation_panel.names_text(extra)
+        return (f"{names} {verb} the form of an earlier run, with {words}. The "
+                f"rotation panel rule now leaves out {words}. Code keeps this form.")
+    old = ", ".join(f"{name} = {code_built.SEPARATOR.join(built)}"
+                    for name, built, _want in differ)
+    new = ", ".join(f"{name} = {code_built.SEPARATOR.join(want)}"
+                    for name, _built, want in differ)
+    return (f"{names} {verb} the form of an earlier run: {old}. The rotation panel "
+            f"rule now gives {new}. Code keeps this form.")
+
+
+def earlier_flags(records: Sequence[tuple[str, Path, dict, dict, dict]]) -> list[str]:
+    """The flag lines that the carry wrote in task.json (the field flag) of
+    the members of the keys card, each line once (Added 2026-11-04, check
+    round 4 of the build). The carry writes the line of earlier_form_text
+    there, and the single card of proposal_review shows the same field."""
+    found: list[str] = []
+    for _name, root, *_rest in records:
+        text = proposal_review._terminal_text(
+            proposal_review._task_record(root).get("flag")).strip()
+        if text and text not in found:
+            found.append(text)
+    return found
+
+
+def _share(numbers: Mapping[str, Any], count: str, total: str, share: str) -> str | None:
+    found, whole = numbers.get(count), numbers.get(total)
+    if not isinstance(found, int) or not isinstance(whole, int):
+        return None
+    part = numbers.get(share)
+    tail = f" ({part * 100:.1f}%)" if isinstance(part, (int, float)) else ""
+    return f"{found:,} of {whole:,}{tail}"
+
+
+def panel_lines(screen: plan_page.Screen, info: Mapping[str, Any], *,
+                earlier: bool = False) -> list[str]:
+    """The PANEL block of the keys card: the verdict in plain words, the
+    counts of the rule and its flags (Added 2026-11-04, rotation panel).
+    The lead's decision 6: any repeat counts, and the card shows the
+    share.
+
+    CHANGED (2026-11-04, check round 3 of the build): with ``earlier``, the
+    keys keep the form of an earlier run, so the block leaves out the line
+    "hhid and pid leave out ...". The flag line of the earlier form says
+    what the keys hold."""
+    verdict = info.get("verdict")
+    times = [str(item.get("column")) for item in info.get("time_parts") or []
+             if isinstance(item, Mapping)]
+    named = code_built.rotation_panel.names_text(times) or "the time column"
+    columns = [str(name) for name in info.get("time_columns") or []]
+    listed = code_built.rotation_panel.names_text(columns) or "the time column"
+    keep = info.get("time_part_in_ids") == code_built.rotation_panel.KEEP
+    numbers = info.get("measures") or {}
+    fold = proposal_review._fold
+    lines: list[str] = []
+    # CHANGED (2026-11-04, check round 2 of the build): with no household
+    # part in the key, [t] keeps the time part in pid only (key_ids_words).
+    ids = key_ids_words(info)
+    if verdict == code_built.rotation_panel.ROTATION_PANEL:
+        lines += fold("The file is a rotation panel. You kept "
+                      f"{named} in {ids}." if keep else
+                      "The file is a rotation panel. The same household or person "
+                      "key comes back in a later period.")
+        lines.append(f"{'periods (' + named + ')':<44}{numbers.get('periods') or 0:>10,}")
+        for label, count, total, share in (
+                ("person keys in more than one period", "person_keys_in_more_than_one_period",
+                 "person_keys", "person_share_in_more_than_one_period"),
+                ("households in more than one period", "households_in_more_than_one_period",
+                 "households", "household_share_in_more_than_one_period")):
+            text = _share(numbers, count, total, share)
+            if text is not None:
+                lines.append(f"{label:<38}{text:>26}")
+        if not keep and not earlier:
+            record_key = code_built.rotation_panel.names_text(info.get("record_key") or [])
+            lines += fold(f"hhid and pid leave out {named}. {record_key} identify one row.")
+        # CHANGED (2026-11-04, check round 2 of the build): the line shows
+        # whenever hsize and the head group by hhid and the time part, also
+        # after [t] keep on a key with no household part.
+        if len(info.get("household_grain") or []) > 1:
+            lines += fold("One hhid in two periods can be another family in the same "
+                          "dwelling. So code counts hsize and the head of the household "
+                          "in each period.")
+    elif keep:
+        lines += fold(f"You kept {named} in {ids}.")
+    elif verdict == code_built.rotation_panel.TIME_PART_NOT_NEEDED:
+        # CHANGED (2026-11-04, check round 1 of the build): the verb and the
+        # pronoun agree with the number of time parts.
+        one = len(times) < 2
+        lines += fold(f"{named} {'is' if one else 'are'} not needed: no household or "
+                      "person key comes back in another period. hhid and pid leave "
+                      f"{'it' if one else 'them'} out."
+                      if info.get("key_has_time_part") else
+                      f"{listed} {'is' if len(columns) < 2 else 'are'} not in the key, "
+                      f"and no pid comes back in another period of {listed}. hhid and "
+                      "pid are as before.")
+    elif verdict == code_built.rotation_panel.SINGLE_PERIOD:
+        # CHANGED (2026-11-04, check round 1 of the build): a time column
+        # outside the key was never in hhid and pid, so they stay as before.
+        shown = named if times else listed
+        one = len(times if times else columns) < 2
+        lines += fold("The data has no row with a complete key, so code cannot count "
+                      "the periods." if not numbers.get("periods") else
+                      f"{shown} {'has' if one else 'have'} one value, so the file holds "
+                      "one period. "
+                      + (f"hhid and pid leave {'it' if one else 'them'} out."
+                         if info.get("key_has_time_part") else "hhid and pid are as before."))
+    else:
+        lines += fold("The key has no part with a time role, so hhid and pid are as "
+                      "before. The SOURCE block shows the role of each part.")
+    for text in info.get("flags") or []:
+        lines += proposal_review.flag_fold(
+            screen, "flag", str(text),
+            proposal_review.LINE_LIMIT - proposal_review.CARD_LABEL - 8)
+    return lines
+
+
 def render_keys_card(screen: plan_page.Screen,
                      records: Sequence[tuple[str, Path, dict, dict, dict]]) -> None:
     """The keys card: the parts with their prep roles and widths, the
     separator, the household count, the uniqueness of pid and the blank
-    keys (spec S2). Names, roles, widths and counts only."""
+    keys (spec S2). Names, roles, widths and counts only.
+
+    CHANGED (2026-11-04, rotation panel): the PANEL block gives the verdict
+    of the rotation panel rule and its counts (panel_lines). SOURCE lists
+    the time parts with what they key, and LOGIC gives the record key and
+    the household key. Owner, 2026-11-03: "if rotation panel, we need to
+    code hhid and pid without the time component." An attempt of an earlier
+    run keeps its form, and one flag line says so (the lead's decision 4)."""
     # CHANGED (2026-10-02, card titles): "Survey & ID (SUR) 7-8/14 · hhid,
     # pid".
     proposal_review.card_box(screen, records[0][2].get("survey_id") or "survey",
@@ -914,6 +1099,21 @@ def render_keys_card(screen: plan_page.Screen,
     proposal_review._block(screen, "WHAT", proposal_review._fold(KEYS_WHAT)
                            + proposal_review.proposal_lines(
                                {"status": "proposed"}, by_code=True))
+    info, _from_record = panel_info(records)
+    # CHANGED (2026-11-04, rotation panel): an attempt of an earlier run
+    # keeps its form (the lead's decision 4), and one flag line says so.
+    # CHANGED (2026-11-04, check round 4 of the build): the line comes from
+    # the field flag of task.json, which the carry writes (earlier_flags).
+    # The single card of a reopen reads the same field. Before, only this
+    # card made the line, and a reopen never reached it.
+    earlier = earlier_flags(records)
+    if info is not None:
+        lines = panel_lines(screen, info, earlier=bool(earlier))
+        for line in earlier:
+            lines += proposal_review.flag_fold(
+                screen, "flag", line,
+                proposal_review.LINE_LIMIT - proposal_review.CARD_LABEL - 8)
+        proposal_review._block(screen, "PANEL", lines)
     parts: dict[str, dict[str, Any]] = {}
     joins = []
     for name, root, proposal, _result, _checker in records:
@@ -928,6 +1128,21 @@ def render_keys_card(screen: plan_page.Screen,
                 "width": part.get("width"), "in": []})
             entry["in"].append(name)
         joins.append(f"{name:<5}= {code_built.SEPARATOR.join(names)}")
+    # CHANGED (2026-11-04, rotation panel): the time parts that hhid and pid
+    # leave out still key the rows and the households of one period.
+    panel = info is not None and info.get("verdict") == code_built.rotation_panel.ROTATION_PANEL \
+        and info.get("time_part_in_ids") != code_built.rotation_panel.KEEP
+    if info is not None:
+        for item in info.get("time_parts") or []:
+            if not isinstance(item, Mapping) or str(item.get("column")) in parts:
+                continue
+            parts[str(item.get("column"))] = {
+                "role": str(item.get("prep_role")), "width": item.get("width"),
+                "in": ["record key", "household key"] if panel else ["prep key"]}
+        if panel:
+            for column, entry in parts.items():
+                if "hhid" in entry["in"] and "household key" not in entry["in"]:
+                    entry["in"].append("household key")
     width = max([len("part"), *(len(column) for column in parts)]) + 2
     # CHANGED (2026-10-27, card no cuts): a long prep role wraps inside its
     # column (proposal_review._cell). It was cut with "..." at 15 columns.
@@ -939,8 +1154,18 @@ def render_keys_card(screen: plan_page.Screen,
               (proposal_review._cell(column, width - 1), width),
               (proposal_review._cell(entry["role"], 15), 16),
               ([f"{entry['width']!s:>5}  {', '.join(entry['in'])}"], None)]))])
+    logic = list(joins)
+    if info is not None and info.get("record_key"):
+        logic.append(f"record key = {', '.join(info.get('record_key') or [])}")
+        grain = list(info.get("household_grain") or [])
+        if len(grain) > 1:
+            logic += proposal_review._fold(
+                f"household key = {code_built.SEPARATOR.join(grain)} (for hsize "
+                "and the head)")
+        elif grain:
+            logic.append("household key = hhid")
     proposal_review._block(screen, "LOGIC", [
-        *joins, f'each part padded on the left with 0 to its width, joined with '
+        *logic, f'each part padded on the left with 0 to its width, joined with '
         f'"{code_built.SEPARATOR}"'])
     # CHANGED (2026-10-01, B3 short fixes, F5): a count of one says "1 row".
     numbers = []
@@ -964,17 +1189,25 @@ def render_keys_card(screen: plan_page.Screen,
                        f"  of {proposal_review._rows(rows)}")
         if not _blank_flagged(by_name["pid"][1]):
             numbers.append(f"{'blank pid':<34}{blank:>10,}")
+        # CHANGED (2026-11-04, rotation panel): in a rotation panel the line
+        # names the record key, for example "pid and QuarterNo are unique".
+        record_key = [str(name) for name in (info or {}).get("record_key") or []]
+        subject, verb = ("pid", "is")
+        if len(record_key) > 1 and record_key[0] == "pid" and panel:
+            subject = code_built.rotation_panel.names_text(record_key)
+            verb = "are"
         if found is None:
             numbers.append(proposal_review._flagged(
-                screen, "flag", "pid uniqueness: not checked"))
+                screen, "flag", f"{subject} uniqueness: not checked"))
         elif repeated:
             # CHANGED (2026-10-27, check audit): pid_unique gives review, so
             # the line has the flag mark. A saved fail keeps the fail mark.
             numbers.append(proposal_review._flagged(
                 screen, "fail" if found.get("status") == "fail" else "flag",
-                f"pid is not unique: {proposal_review._rows(repeated, 'repeated')}"))
+                f"{subject} {verb} not unique: "
+                f"{proposal_review._rows(repeated, 'repeated')}"))
         else:
-            numbers.append("pid is unique")
+            numbers.append(f"{subject} {verb} unique")
     # CHANGED (2026-10-27, check audit): the flag lines of the key checks
     # that give review now (identifier_blank, hhid_household, person_key).
     # The line of pid_unique is above.
@@ -986,6 +1219,15 @@ def render_keys_card(screen: plan_page.Screen,
             proposal_review._task_record(root).get("basis")).strip()
         if basis:
             notes.append("basis: " + basis)
+    # CHANGED (2026-11-04, rotation panel): the NOTES of a rotation panel say
+    # what pid can link.
+    # CHANGED (2026-11-04, check round 4 of the build): a pid that keeps the
+    # form of an earlier run holds the time part, so these notes do not
+    # apply. With no PANEL block, the line of the earlier form goes here.
+    if panel and not earlier:
+        notes += list(PANEL_NOTES)
+    if info is None:
+        notes += [proposal_review.FlagNote(line) for line in earlier]
     # CHANGED (2026-10-26, screen layout): one bullet for each note.
     if notes:
         proposal_review._block(screen, "NOTES", proposal_review.notes_lines(screen, notes))
@@ -997,13 +1239,46 @@ def render_keys_card(screen: plan_page.Screen,
         blocking=_group_blocking_lines(screen, records))
 
 
-def _group_key_row(screen: plan_page.Screen, *, approvable: bool) -> str:
+def time_key_words(info: Mapping[str, Any] | None) -> str | None:
+    """The words of [t] on the keys card, or None when the card has no [t]
+    (Added 2026-11-04, rotation panel). [t] shows only when the key holds a
+    time part or the verdict is rotation_panel."""
+    if not isinstance(info, Mapping):
+        return None
+    times = [str(item.get("column")) for item in info.get("time_parts") or []
+             if isinstance(item, Mapping)]
+    if not times or not (info.get("key_has_time_part")
+                         or info.get("verdict") == code_built.rotation_panel.ROTATION_PANEL):
+        return None
+    named = code_built.rotation_panel.names_text(times)
+    ids = key_ids_words(info)
+    if info.get("time_part_in_ids") == code_built.rotation_panel.KEEP:
+        return f"leave out {named} from {ids}"
+    return f"keep {named} in {ids}"
+
+
+def key_ids_words(info: Mapping[str, Any] | None) -> str:
+    """"hhid and pid", or "pid" when the key has no household part (Added
+    2026-11-04, check round 2 of the build). hhid then comes from its own
+    card, so [t] keeps or leaves out the time part of pid only."""
+    if isinstance(info, Mapping) and info.get("key_has_household_part") is False:
+        return "pid"
+    return "hhid and pid"
+
+
+def _group_key_row(screen: plan_page.Screen, *, approvable: bool,
+                   time_words: str | None = None) -> str:
     """[a] approve all (when every member can be approved), [k] skip and
-    [c] show the harmonization code. No [s] (decision B2-D14)."""
+    [c] show the harmonization code. No [s] (decision B2-D14).
+
+    CHANGED (2026-11-04, rotation panel): the keys card adds [t], which keeps
+    or leaves out the time part of hhid and pid (``time_words``)."""
     keys = [("a", "approve all")] if approvable else []
     # CHANGED (2026-10-26, set to missing): [m] follows [k], as on every card.
-    keys += [("k", "skip"), ("m", "set to missing"),
-             ("c", "show the harmonization code")]
+    keys += [("k", "skip"), ("m", "set to missing")]
+    if time_words:
+        keys.append(("t", time_words))
+    keys.append(("c", "show the harmonization code"))
     return proposal_review.key_lines(
         screen, [screen.c("b", f"[{key}]") + " " + words for key, words in keys])
 
@@ -1029,7 +1304,11 @@ def review_group(roots: Sequence[Path], *, screen: plan_page.Screen) -> str:
         render_constants_card(screen, records)
     statuses = [checker["status"] for *_rest, checker in records]
     approvable = all(status in {"pass", "review"} for status in statuses)
-    row = _group_key_row(screen, approvable=approvable)
+    # CHANGED (2026-11-04, rotation panel): [t] on the keys card. An attempt
+    # of an earlier run (the saved record, not its task.json) has no [t].
+    info, from_record = panel_info(records) if keys_card else (None, False)
+    time_words = None if from_record else time_key_words(info)
+    row = _group_key_row(screen, approvable=approvable, time_words=time_words)
     prompt = proposal_review._key_prompt(screen, KEYS_TITLE if keys_card
                                          else CONSTANTS_TITLE)
     while True:
@@ -1048,6 +1327,8 @@ def review_group(roots: Sequence[Path], *, screen: plan_page.Screen) -> str:
         if folded in {"s", "spawn"}:
             screen.mark("fail", proposal_review.CODE_BUILT_NO_SPAWN, whole=True)
             continue
+        if time_words and folded in {"t", "time"}:
+            return TIME_PART
         if folded in {"k", "skip", "skip for now"}:
             for name, root, *_rest in records:
                 proposal_review.save_skip(root)

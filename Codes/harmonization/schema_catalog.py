@@ -537,8 +537,13 @@ CODE_DERIVED = ('isic_version', 'isco_version')
 # Every person record counts: VAR-hsize.md says "Household size must equal
 # the number of person records in each household", and VAR-relationharm.md
 # calls the people of code 6 "unrelated household members", so relationharm
-# leaves no one out. The approved hhid holds the period part of the key of
-# prep, so the count is at the household-period grain of a pooled file.
+# leaves no one out.
+# CHANGED (2026-11-04, rotation panel): hhid holds no time part now. In a
+# rotation panel the executor counts the people with the same approved hhid
+# and the same time part (constructions.household_period_key), from the
+# trusted time parts of the key plan. So the count stays at the
+# household-period grain. Owner, 2026-11-03: "if rotation panel, we need to
+# code hhid and pid without the time component."
 CODE_COUNTED = {'hsize': 'hhid'}
 
 # CHANGED (2026-10-01, B2 new constructions): the automatic variables, after

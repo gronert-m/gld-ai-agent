@@ -87,7 +87,13 @@ def case_text(cases=CASES, *, wrong=False) -> list[str]:
                 values = list(values)
                 index = next(row for row, value in enumerate(values) if value)
                 values[index] = values[index] + "X"
-            block = render(proposal, column_types=types, available_columns=set(columns))
+            # CHANGED (2026-11-04, rotation panel): the pid block of a
+            # rotation panel ends with the check line of the record key, so
+            # the render gets the time parts of the plan.
+            plan = code_built.key_plan([master(key, roles)], columns, types)
+            block = render(proposal, column_types=types, available_columns=set(columns),
+                           household_period=list(plan.household_period)
+                           if variable == "pid" else None)
             text += [f"* case: {name}, {variable}",
                      *setup_lines(columns, types), block.rstrip("\n"),
                      *assertion_lines(variable, values)]
@@ -102,8 +108,13 @@ class KeysStataParityTests(unittest.TestCase):
     def test_python_and_stata_give_the_same_rows(self):
         # The Python rows, so the test proves real values and not blanks.
         found = proposals(*CASES[0][1:])
-        self.assertEqual(["10001-1-01", "10001-1-02", "20002-2-01", "00003-4-10",
-                          "00003-3-01"],
+        # CHANGED (2026-11-04, rotation panel): pid leaves out the quarter
+        # (the owner's rule of 2026-11-03). The invented diary 00003 is in
+        # the quarters 3 and 4, so the file is a rotation panel, and pid and
+        # the quarter identify a row. The values held the quarter:
+        # "10001-1-01", "10001-1-02", "20002-2-01", "00003-4-10", "00003-3-01".
+        self.assertEqual(["10001-01", "10001-02", "20002-01", "00003-10",
+                          "00003-01"],
                          executor.execute_variable(found["pid"], CASES[0][3],
                                                    column_types=CASES[0][4])
                          .result.after["pid"])
