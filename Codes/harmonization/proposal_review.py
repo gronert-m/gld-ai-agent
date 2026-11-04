@@ -8682,8 +8682,10 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     # one line. Owner, 2026-10-02: "it should just do what i told it to do".
     # CHANGED (2026-10-15, reply style): the message folds on as many lines
     # as it needs (_note). It was cut to one line with "...".
-    asked = (_terminal_text(task.get("human_review_feedback")).strip()
-             if task.get("agent") == CONVERSATION_AGENT else "")
+    # CHANGED (2026-11-04, the override question, text fixes): the message
+    # comes from conversation_note, which names no message after a no to
+    # the override question.
+    asked = conversation_note(task)
     if asked:
         notes = [SET_BY_YOU + asked] + notes
     # CHANGED (2026-10-01, B2 new constructions, stage 3): a flag that code
@@ -8980,6 +8982,22 @@ def _task_record(root: Path) -> dict[str, Any]:
         return {}
 
 
+def conversation_note(task: Mapping[str, Any]) -> str:
+    """The message of the person that the card conversation followed, for
+    the NOTES line SET_BY_YOU, or "" when the card names no message.
+
+    Added (2026-11-04, the override question, text fixes): both cards
+    (_render_variable_review and the lstatus card) read it here. A revision
+    after a no to the override question (override_rules.DECLINED_FIELD)
+    names no message, because the card does not hold the change that the
+    message asked for. Before, NOTES said "set by you in the conversation"
+    with the words of the declined change."""
+    if task.get("agent") != CONVERSATION_AGENT \
+            or task.get(override_rules.DECLINED_FIELD) is True:
+        return ""
+    return _terminal_text(task.get("human_review_feedback")).strip()
+
+
 def stopped_by_person(attempt_root: Path | str) -> bool:
     """True when the attempt is the card of a variable that the person
     stopped during the fill (task.json origin PERSON_STOPPED). Any read
@@ -9247,9 +9265,10 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str,
     # has the same line).
     # CHANGED (2026-10-15, reply style): the message folds on as many lines
     # as it needs (_note). It was cut to one line with "...".
+    # CHANGED (2026-11-04, the override question, text fixes): the message
+    # comes from conversation_note, as on the card of another variable.
     task = _task_record(root)
-    asked = (_terminal_text(task.get("human_review_feedback")).strip()
-             if task.get("agent") == CONVERSATION_AGENT else "")
+    asked = conversation_note(task)
     if asked:
         notes = [SET_BY_YOU + asked] + notes
     # CHANGED (2026-10-27, check audit): the flag of the free copy of a

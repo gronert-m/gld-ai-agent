@@ -471,6 +471,74 @@ class TheTalkTests(agent.AgentCase):
         self.assertNotIn(ASK_LINE.strip(), text)
         self.assertNotIn(card_conversation.REVISED, text)
 
+    # Added (2026-11-04, the override question, text fixes): NOTES names the
+    # message of the person only when the card holds its change.
+
+    def test_after_a_yes_notes_name_the_message_of_the_change(self):
+        # (W) A yes applies the change of the message, so the card after
+        # "Applying the change..." names the message in NOTES.
+        script = agent.AgentScript({FIXED: [(None, [submit(fixed_region())])]})
+        code, lines, text = self.run_geo(script, "yes", "s", FIXED, "y", "a", "a")
+        self.assertEqual(0, code, text)
+        after = flat(text[text.index(card_conversation.REVISED):])
+        self.assertIn(flat(proposal_review.SET_BY_YOU + FIXED), after)
+        self.assertIn(override_rules.CARD_TAG.strip(), after)
+        task = json.loads((self.case.current("subnatid1") / "task.json").read_text())
+        self.assertNotIn(override_rules.DECLINED_FIELD, task)
+
+    def test_after_a_no_notes_do_not_name_the_declined_change(self):
+        # (C) A no keeps the rule, and the agent sends the recode. The card
+        # does not hold the fixed value, so NOTES does not name the message
+        # as set by the person. The task and the card log keep the message
+        # that the person typed.
+        script = agent.AgentScript({FIXED: [(None, [submit(fixed_region())]),
+                                            (None, [submit(marked_recode())])]})
+        code, lines, text = self.run_geo(script, "yes", "s", FIXED, "", "a", "a")
+        self.assertEqual(0, code, text)
+        self.assertIn(card_conversation.REVISED, text)
+        self.assertNotIn(proposal_review.SET_BY_YOU.strip(), text)
+        task = json.loads((self.case.current("subnatid1") / "task.json").read_text())
+        self.assertIs(True, task[override_rules.DECLINED_FIELD])
+        self.assertEqual(FIXED, task["human_review_feedback"])
+        self.assertIn(FIXED, [event["payload"].get("text")
+                              for event in self.events("person_message")])
+
+    def test_after_a_no_the_card_keeps_the_override_that_it_holds(self):
+        # (W) The first talk overrides the rule for one region. In a second
+        # talk the person asks for another region and says no. The agent
+        # sends the region that the card holds, and code adds the held
+        # override back with no question. NOTES keeps the override line of
+        # the change that the card holds, and it does not name the declined
+        # message.
+        south = "INVENTED: Set subnatid1 to 2 - South for every row."
+        script = agent.AgentScript({
+            FIXED: [(None, [submit(fixed_region(), reason_for_change="INVENTED reason.")])],
+            south: [(None, [submit(fixed_region("2 - South"))]),
+                    (None, [submit(fixed_region())])]})
+        code, lines, text = self.run_geo(script, "yes", "s", FIXED, "y",
+                                         "s", south, "", "a", "a")
+        self.assertEqual(0, code, text)
+        self.assertEqual(2, text.count(ASK_LINE.strip()), text)
+        statuses = [reply["status"] for talk in agent.talks(script)
+                    for reply in talk["replies"]]
+        self.assertEqual(["accepted", override_rules.DECLINED_STATUS, "accepted"],
+                         statuses, text)
+        # The card of the first talk names its message.
+        first = flat(text[:text.index(override_rules.NO_ONE)])
+        self.assertIn(flat(proposal_review.SET_BY_YOU + FIXED), first)
+        # The card after the no keeps the override line and names no message.
+        last = flat(text[text.rindex(card_conversation.REVISED):])
+        self.assertIn(flat(override_rules.CARD_TAG + FIXED_NOTE), last)
+        self.assertNotIn(proposal_review.SET_BY_YOU.strip(), last)
+        self.assertNotIn("2 - South", last)
+        current = self.case.current("subnatid1")
+        proposal = json.loads((current / "proposal.json").read_text())
+        self.assertEqual([FIXED_NOTE], [item["issue"] for item in
+                                        override_rules.override_limitations(proposal)])
+        task = json.loads((current / "task.json").read_text())
+        self.assertIs(True, task[override_rules.DECLINED_FIELD])
+        self.assertIn("subnatid1 approved", text)
+
 
 # ---------------------------------------------------------------------------
 # the transport and the record
@@ -1166,6 +1234,187 @@ class TheRecordTests(unittest.TestCase):
             override_rules.answer_record(answer=answer, typed=typed, **common)))
         self.assertEqual([], override_rules.validate_record(
             override_rules.answer_record(answer="no", typed=["y" * 500, "n"], **common)))
+
+
+# ---------------------------------------------------------------------------
+# the text fixes of the last check of 2026-11-04
+# ---------------------------------------------------------------------------
+
+
+def arithmetic_draft(variable: str) -> dict:
+    """INVENTED: the person asks for a calculation with the operation
+    arithmetic, and the agent marks the whole construction."""
+    proposal = mark(base(variable))
+    proposal["construction"] = {
+        "strategy": "calculation_or_derivation", "operation": "arithmetic",
+        "formula": {"multiply": [{"source_id": "raw_value", "unit": "hours",
+                                  "if_blank": "blank"}, {"number": 2}]},
+        "evidence_refs": ["p1"], "explanation": "INVENTED formula."}
+    return proposal
+
+
+def talk_of(*drafts) -> object:
+    """A card talk with one slot for each draft session, as kept_rules
+    reads it."""
+    from types import SimpleNamespace
+    return SimpleNamespace(slots={f"slot{number}": SimpleNamespace(draft=draft)
+                                  for number, draft in enumerate(drafts)})
+
+
+class TheTextFixTests(unittest.TestCase):
+    """Added (2026-11-04, the override question, text fixes). Each fix is
+    tested in both directions. Every message, value and code is INVENTED."""
+
+    NUMBER_TEXT = ("The operation arithmetic is set up for each GLD variable that "
+                   "takes a number. It is not set up for subnatid1. Ask the person "
+                   "which form that runs keeps the meaning.")
+
+    # NOTES after a no
+
+    def test_the_card_names_the_message_only_when_it_holds_the_change(self):
+        task = {"agent": proposal_review.CONVERSATION_AGENT,
+                "human_review_feedback": FIXED}
+        self.assertEqual(FIXED, proposal_review.conversation_note(task))
+        declined = dict(task, **{override_rules.DECLINED_FIELD: True})
+        self.assertEqual("", proposal_review.conversation_note(declined))
+        # (C) A fill names no message, as before.
+        self.assertEqual("", proposal_review.conversation_note(dict(task, agent="fill")))
+
+    def test_a_yes_after_a_no_in_one_message_holds_the_change(self):
+        # (W) A no to the contract list, then a recode that breaks only the
+        # crosswalk rule, and a yes: the card holds the change of the yes.
+        both = draft_session("industrycat_isic", answers=Answers("no", "yes"))
+        with self.assertRaises(proposal_transport.OverrideDeclined):
+            both.submit({"variable": "industrycat_isic", "proposal": isic_fixed("not_needed")})
+        both.submit({"variable": "industrycat_isic", "proposal": isic_recode()})
+        self.assertEqual(2, len(both.override_ask.requests))
+        self.assertFalse(card_conversation.kept_rules(talk_of(both)))
+        # (C) A no, then a recode that breaks no rule: the card does not
+        # hold the change of the message.
+        kept = draft_session("industrycat_isic", answers=Answers("no"))
+        with self.assertRaises(proposal_transport.OverrideDeclined):
+            kept.submit({"variable": "industrycat_isic", "proposal": isic_fixed("not_needed")})
+        kept.submit({"variable": "industrycat_isic", "proposal": isic_recode("not_needed")})
+        self.assertEqual(1, len(kept.override_ask.requests))
+        self.assertTrue(card_conversation.kept_rules(talk_of(kept)))
+        # (C) A change with no question.
+        quiet = draft_session("industrycat_isic", answers=Answers())
+        quiet.submit({"variable": "industrycat_isic", "proposal": isic_recode("not_needed")})
+        self.assertFalse(card_conversation.kept_rules(talk_of(quiet)))
+
+    # the arithmetic stop
+
+    def test_the_arithmetic_stop_names_the_variables_that_take_a_number(self):
+        gate = override_rules.run_gate(arithmetic_draft("subnatid1"), runtime_strategies=None)
+        self.assertEqual("number_operation", gate["rule_id"])
+        text = override_rules.gate_text(gate, "subnatid1")
+        self.assertEqual(self.NUMBER_TEXT, text)
+        self.assertNotIn("no variable", text)
+        # In a talk the agent gets the text, and no question comes.
+        answers = Answers("yes")
+        session = draft_session("subnatid1", answers=answers)
+        with self.assertRaises(proposal_transport.ProposalRepairRequired) as caught:
+            session.submit({"variable": "subnatid1", "proposal": arithmetic_draft("subnatid1")})
+        self.assertIn(self.NUMBER_TEXT, flat(str(caught.exception)))
+        self.assertEqual([], answers.requests)
+        # (C) A variable that takes a number passes the gate.
+        for variable in ("whours", "wage_no_compen"):
+            with self.subTest(variable=variable):
+                self.assertIsNone(override_rules.run_gate(arithmetic_draft(variable),
+                                                          runtime_strategies=None))
+        # (C) An operation with a variable list keeps its text with the names.
+        listed = mark(base("subnatid1"))
+        listed["construction"] = {"strategy": "recode_or_standardize",
+                                  "operation": "pad_full", "source_id": "raw_value",
+                                  "evidence_refs": ["p1"], "explanation": "INVENTED"}
+        gate = override_rules.run_gate(listed, runtime_strategies=None)
+        self.assertEqual("operation_list", gate["rule_id"])
+        self.assertIn("The operation pad_full is set up for industrycat_isic and "
+                      "occup_isco. It is not set up for subnatid1.",
+                      override_rules.gate_text(gate, "subnatid1"))
+
+    # the words of the card log and of the note
+
+    def test_the_override_note_of_the_routes_reads_as_a_sentence(self):
+        routes = fixed_age()
+        routes["construction"]["strategy"] = "multi_question_construction"
+        (fault,) = override_rules.strategy_rule_faults(output_schema("age"), routes)
+        self.assertEqual(override_rules.CONTRACT_LIST, fault["rule_id"])
+        self.assertEqual("age is built from routes here, although the GLD contract "
+                         "of age does not list routes.",
+                         override_rules.fault_note(fault, "age"))
+        condition = {"rule_id": override_rules.CONTRACT_CONDITION,
+                     "strategy": "multi_question_construction",
+                     "required": ["classification_crosswalk"], "path": "INVENTED"}
+        self.assertTrue(override_rules.fault_note(condition, "age").startswith(
+            "age is built from routes here, although"))
+        # (C) The other strategies keep their words, each with an article.
+        for strategy in override_rules.STRATEGY_WORDS:
+            with self.subTest(strategy=strategy):
+                note = override_rules.fault_note(
+                    {"rule_id": override_rules.CONTRACT_LIST, "strategy": strategy}, "age")
+                self.assertNotIn("is routes", note)
+                self.assertRegex(note, r"^age is (a |an |the |built from )")
+        (fixed,) = override_rules.strategy_rule_faults(output_schema("subnatid1"),
+                                                      fixed_region())
+        self.assertEqual(FIXED_NOTE, override_rules.fault_note(fixed, "subnatid1"))
+
+    def test_the_card_log_says_these_rules_when_the_person_kept_more_than_one(self):
+        import tempfile
+
+        def events(survey, proposal, answer):
+            answers = Answers("no")
+            session = draft_session("industrycat_isic", answers=answers)
+            with self.assertRaises(proposal_transport.OverrideDeclined):
+                session.submit({"variable": "industrycat_isic", "proposal": proposal})
+            (request,) = answers.requests
+            card = {"survey_id": survey.name, "variable": "industrycat_isic",
+                    "attempt_id": "a-1", "place": "card_talk"}
+            asked = override_rules.request_record(
+                request_id=request["request_id"], card=card, message_number=1,
+                faults=request["faults"], texts=request["texts"], notes=request["notes"],
+                question=override_rules.question_lines(request["texts"]),
+                held_sha256=request["held_draft_sha256"])
+            answered = override_rules.answer_record(
+                request_id=request["request_id"], card=card, message_number=1,
+                answer=answer, typed=[""] if answer == "no" else [],
+                faults=request["faults"], notes=request["notes"],
+                person_words="INVENTED message.", reason=None, new_attempt_id=None)
+            common = dict(survey_id=survey.name, run_id="INVENTED-run", agent="card",
+                          variable="industrycat_isic", attempt_id="a-1")
+            return [card_log.make_event(event="override_asked", actor="code",
+                                        payload=asked, at="2026-11-04T10:00:00Z", **common),
+                    card_log.make_event(event="override_answered", actor="person",
+                                        payload=answered, at="2026-11-04T10:00:05Z",
+                                        **common)]
+
+        cases = [(isic_fixed("available"), "no", "Code asked you whether to override "
+                  "2 rules of the GLD contract.", "You kept these rules."),
+                 (isic_fixed("available"), "none", None,
+                  "You gave no answer, so these rules stayed."),
+                 (isic_fixed("not_needed"), "no", "Code asked you whether to override "
+                  "a rule of the GLD contract.", "You kept the rule."),
+                 (isic_fixed("not_needed"), "none", None,
+                  "You gave no answer, so the rule stayed.")]
+        for proposal, answer, asked_line, answered_line in cases:
+            with self.subTest(answer=answer, line=answered_line), \
+                    tempfile.TemporaryDirectory() as folder:
+                survey = Path(folder) / "INV_2024_LFS"
+                survey.mkdir()
+                card_log.harmonization_root(survey).mkdir(parents=True)
+                for event in events(survey, proposal, answer):
+                    self.assertEqual([], card_log.validate(event))
+                    self.assertTrue(card_log.append_event(survey, event))
+                lines, _flags = card_log.history_lines(survey, "industrycat_isic")
+                self.assertTrue(any(line.endswith(answered_line) for line in lines), lines)
+                if asked_line is not None:
+                    self.assertTrue(any(line.endswith(asked_line) for line in lines), lines)
+                for wrong in ("You kept the rule.", "You kept these rules."):
+                    if wrong != answered_line:
+                        self.assertFalse(any(line.endswith(wrong) for line in lines), lines)
+        # (C) With no count, a no keeps the words of one rule.
+        self.assertEqual(["You kept the rule."], card_log._entry(
+            {"event": "override_answered", "payload": {"answer": "no"}}))
 
 
 if __name__ == "__main__":

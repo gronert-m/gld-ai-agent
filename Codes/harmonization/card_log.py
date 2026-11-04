@@ -1970,10 +1970,14 @@ def _words(value: Any) -> str:
     return str(value).replace("_", " ") if _text(value) else ""
 
 
-def _entry(event: Mapping[str, Any]) -> list[str] | None:
+def _entry(event: Mapping[str, Any], *, rules: int | None = None) -> list[str] | None:
     """The plain words of one event: the first line, then the more lines
     (each one a separate entry under the indent). None for an event that
-    the view leaves out (revision_submitted, card_shown)."""
+    the view leaves out (revision_submitted, card_shown).
+
+    CHANGED (2026-11-04, the override question, text fixes): ``rules`` is
+    the number of rules of the override question of an override_answered
+    event (history_lines gives it), or None when it is not known."""
     kind = event.get("event")
     payload = event.get("payload")
     payload = payload if isinstance(payload, Mapping) else {}
@@ -2013,18 +2017,28 @@ def _entry(event: Mapping[str, Any]) -> list[str] | None:
         return ["The agent asked for a change session."]
     if kind == "override_asked":
         # Added (2026-11-04, the override question).
-        rules = [_text(item.get("text")) for item in payload.get("blocks") or []
+        # CHANGED (2026-11-04, the override question, text fixes): a
+        # question with more than one rule names the count. It said "a
+        # rule" for any count.
+        texts = [_text(item.get("text")) for item in payload.get("blocks") or []
                  if isinstance(item, Mapping) and _text(item.get("text"))]
-        return ["Code asked you whether to override a rule of the GLD contract."] \
-            + [f"Rule: {text}" for text in rules]
+        what = "a rule" if len(texts) < 2 else f"{len(texts)} rules"
+        return [f"Code asked you whether to override {what} of the GLD contract."] \
+            + [f"Rule: {text}" for text in texts]
     if kind == "override_answered":
         count = len([item for item in payload.get("overridden") or []
                      if isinstance(item, Mapping)])
         if payload.get("answer") == "yes":
             return [f"You overrode {count} rule{'' if count == 1 else 's'}."]
+        # CHANGED (2026-11-04, the override question, text fixes): a no or
+        # no answer says "these rules" when the question had more than one
+        # rule (``rules``, from the override_asked event of the same
+        # request). It said "the rule" for any count.
+        many = (rules or 1) > 1
         if payload.get("answer") == "none":
-            return ["You gave no answer, so the rule stayed."]
-        return ["You kept the rule."]
+            return ["You gave no answer, so these rules stayed." if many
+                    else "You gave no answer, so the rule stayed."]
+        return ["You kept these rules." if many else "You kept the rule."]
     if kind == "revision_accepted":
         lines = ["The agent revised the proposal."]
         reason = _text(payload.get(REASON_FIELD))
@@ -2116,6 +2130,12 @@ def total_cost(events: Iterable[Mapping[str, Any]]) -> dict[str, int]:
     return total
 
 
+def _count_rules(payload: Mapping[str, Any]) -> int:
+    """The number of rules of one override question (its blocks). Added
+    (2026-11-04, the override question, text fixes)."""
+    return len([item for item in payload.get("blocks") or [] if isinstance(item, Mapping)])
+
+
 def history_lines(survey: Path | str, variable: str) -> tuple[list[str], list[str]]:
     """The plain history of the card of ``variable`` and the flag lines.
 
@@ -2131,9 +2151,18 @@ def history_lines(survey: Path | str, variable: str) -> tuple[list[str], list[st
     lines = [f"{variable}, {survey_id(survey)} (times in UTC)", ""]
     if not events:
         return lines + ["No card event names this variable."], flags
+    # CHANGED (2026-11-04, the override question, text fixes): the number of
+    # rules of each override question, by its request id, for the words of
+    # its answer (_entry).
+    asked = {_text(event["payload"].get("request_id")): _count_rules(event["payload"])
+             for event in events
+             if event.get("event") == "override_asked"
+             and isinstance(event.get("payload"), Mapping)}
     day = None
     for event in events:
-        entry = _entry(event)
+        payload = event.get("payload")
+        request = _text(payload.get("request_id")) if isinstance(payload, Mapping) else ""
+        entry = _entry(event, rules=asked.get(request) if request else None)
         if entry is None:
             continue
         moment = parse_time(event.get("at"))

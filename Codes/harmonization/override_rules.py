@@ -98,6 +98,13 @@ STRATEGY_WORDS = {
     "classification_crosswalk": "a crosswalk",
     "fixed_value_or_metadata": "a fixed value",
 }
+# Added (2026-11-04, the override question, text fixes): the words of a
+# strategy after "<variable> is" in an override note, when the words of
+# STRATEGY_WORDS do not fit there. "routes" is a plural noun, so the note
+# says "built from routes".
+NOTE_WORDS = {
+    "multi_question_construction": "built from routes",
+}
 
 # ---------------------------------------------------------------------------
 # the texts of the card and of the agent
@@ -130,6 +137,12 @@ NO_ANSWERS = frozenset({"", "n", "no"})
 
 # The answer of the submit to the agent after a no.
 DECLINED_STATUS = "override_declined"
+# Added (2026-11-04, the override question, text fixes): the field of
+# task.json of a talk revision whose message got a no and no later yes.
+# The card then does not name the message as a change that the person set
+# (proposal_review.conversation_note), because the card does not hold
+# that change.
+DECLINED_FIELD = "override_declined"
 DECLINED_DETAIL = ("The person kept these rules. Send the closest form that "
                    "keeps them, or keep the proposal and say why in one line.")
 # The repair lines of a rule that a yes can set aside.
@@ -159,6 +172,14 @@ GATE_TEXTS = {
     "operation_list": ("The operation {operation} is set up for {variables}. It "
                        "is not set up for {variable}. Ask the person which "
                        "form that runs keeps the meaning."),
+    # Added (2026-11-04, the override question, text fixes): arithmetic has
+    # no variable list. It serves each GLD variable that takes a number
+    # (schema_catalog.operation_supports). The text of operation_list said
+    # "set up for no variable".
+    "number_operation": ("The operation {operation} is set up for each GLD "
+                         "variable that takes a number. It is not set up for "
+                         "{variable}. Ask the person which form that runs "
+                         "keeps the meaning."),
     "code_only_operation": ("Code builds the operation {operation} only on its "
                             "own cards. " + MARK_LINE),
     "not_a_date": ("The operation {operation} reads a date, but the column "
@@ -364,16 +385,22 @@ def fault_text(fault: Mapping[str, Any], variable: str) -> str:
 def fault_note(fault: Mapping[str, Any], variable: str) -> str:
     """The do-file note and the card flag of one overridden rule. It names
     what the code does and the rule that it departs from. It names no
-    person (owner rule of 2026-10-27)."""
+    person (owner rule of 2026-10-27).
+
+    CHANGED (2026-11-04, the override question, text fixes): the words
+    after "{variable} is" come from NOTE_WORDS when the strategy has an
+    entry, so the routes give "educat7 is built from routes here". They
+    gave "educat7 is routes here"."""
     strategy = strategy_words(fault.get("strategy"))
+    built = NOTE_WORDS.get(str(fault.get("strategy")), strategy)
     if fault.get("rule_id") == CONTRACT_LIST:
-        return (f"{variable} is {strategy} here, although the GLD contract of "
+        return (f"{variable} is {built} here, although the GLD contract of "
                 f"{variable} does not list {strategy}.")
     row = CONDITION_ROWS.get((variable, fault.get("path")))
     rule = row["rule"] if row is not None else (
         "asks for " + or_list(strategy_words(item)
                               for item in fault.get("required") or []) + " in this case")
-    return f"{variable} is {strategy} here, although the GLD contract of {variable} {rule}."
+    return f"{variable} is {built} here, although the GLD contract of {variable} {rule}."
 
 
 def _override_notes(proposal: Any) -> set[str]:
@@ -605,6 +632,13 @@ def run_gate(proposal: Any, *, runtime_strategies: Iterable[str] | None,
         known = schema_catalog.OPERATIONS.get(operation)
         if known is None:
             return {"rule_id": "unknown_operation", "operation": operation,
+                    "pointer": "/construction/operation"}
+        # CHANGED (2026-11-04, the override question, text fixes): the
+        # arithmetic operation has its own stop, because it has no variable
+        # list. It serves each variable that takes a number.
+        if operation == "arithmetic" \
+                and not schema_catalog.operation_supports(operation, variable):
+            return {"rule_id": "number_operation", "operation": operation,
                     "pointer": "/construction/operation"}
         if not schema_catalog.operation_supports(operation, variable):
             return {"rule_id": "operation_list", "operation": operation,
@@ -1126,6 +1160,7 @@ GATE_ROWS = {
     "strategy_cannot_run": "form",
     "unknown_operation": "form",
     "operation_list": "form",
+    "number_operation": "form",
     "code_only_operation": "rule",
     "not_a_date": "form",
 }

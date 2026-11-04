@@ -45,6 +45,8 @@ What changed:
 - **No keeps the rule.** The agent proposes the closest change that keeps
   the rule. Or it keeps the card and says why in one line. In the same
   message, the card does not ask about that rule again.
+  NOTES then does not show your message as "set by you", because the card
+  does not hold that change.
 - **Some stops take no override.** These stops come before "Applying the
   change...", and no question comes for them. The first is a text that
   Stata cannot write, with a double quote, a backtick, a dollar sign or a

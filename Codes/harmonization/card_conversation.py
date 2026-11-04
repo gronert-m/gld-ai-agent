@@ -2600,6 +2600,14 @@ def talk(
                 numbered = getattr(session, "person_messages", None) or []
                 if numbered and numbered[-1].get("at"):
                     fields[section_session.NOTE_DATE_FIELD] = numbered[-1]["at"]
+                # Added (2026-11-04, the override question, text fixes): the
+                # person kept the rules of the message, so the card does not
+                # hold the change of the message. The card then does not
+                # name the message as set by the person
+                # (proposal_review.conversation_note). The card log keeps
+                # the message.
+                if kept_rules(session):
+                    fields[override_rules.DECLINED_FIELD] = True
             section_session.write_fill_task(
                 held["attempt_root"], held["root"], payload, variable=variable,
                 section=section, batch=session.batch_id,
@@ -2631,6 +2639,21 @@ def talk(
                         whole=True)
         if resolving:
             screen.mark("flag", RESOLVE_KEPT, whole=True)
+
+
+def kept_rules(session: Any) -> bool:
+    """True when the person kept the rules of an override question in the
+    current message, and no later yes of the message overrode a rule.
+
+    Added (2026-11-04, the override question, text fixes). A no keeps the
+    pairs of the rules in ``override_declined`` of the draft for the rest
+    of the message. ``override_granted`` holds the rules of a yes of the
+    last draft. A yes to a later question of the same message applies the
+    change of that draft, so the card holds it."""
+    drafts = [getattr(slot, "draft", None)
+              for slot in (getattr(session, "slots", None) or {}).values()]
+    return (any(getattr(draft, "override_declined", None) for draft in drafts)
+            and not any(getattr(draft, "override_granted", None) for draft in drafts))
 
 
 def _spent(session: Any, name: str) -> dict[str, Any] | None:
