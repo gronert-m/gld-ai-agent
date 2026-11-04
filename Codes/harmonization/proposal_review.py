@@ -6003,6 +6003,12 @@ def _construction_body(screen: plan_page.Screen, proposal: Mapping[str, Any],
         return lines + _fold(operation) + _band_rows(proposal, root)
     if operation is not None and construction.get("operation") == "household_count":
         # CHANGED (2026-10-04, build D2a): the limit of a count of records.
+        # CHANGED (2026-11-04, rotation panel): in a rotation panel, the line
+        # names the time part that the count groups by, for example "and the
+        # same quarter". Every other survey keeps the line of before.
+        times = _household_times(root)
+        if times:
+            operation = f"{operation} and the same {times}"
         return lines + _fold(operation) + _fold(HOUSEHOLD_ROSTER_LINE)
     if operation is not None and construction.get("operation") == "arithmetic":
         # CHANGED (2026-10-08, the arithmetic operation): the formula line,
@@ -6326,6 +6332,11 @@ def _fill_number_lines(screen: plan_page.Screen,
 # head." NUMBERS gives one count a line. The tied households and the
 # households with no relationharm value get a flag when the count is above 0.
 _HEAD_LINES = (
+    # CHANGED (2026-11-04, rotation panel): in a rotation panel the rule
+    # counts each household in each period. CHANGED (2026-11-04, check
+    # round 2 of the build): the label names the time parts only in a
+    # rotation panel (_head_households_label). The label of every other
+    # survey is the label of before.
     ("households", "households (distinct hhid)", False),
     ("no_head_households", "households with no head before the rule", False),
     ("multiple_head_households", "households with two or more heads before", False),
@@ -6358,12 +6369,35 @@ def _head_number_lines(screen: plan_page.Screen,
         return []
     lines = []
     for name, label, flagged in _HEAD_LINES:
+        if name == "households":
+            label = _head_households_label(root)
         count = _count(held.get(name))
         if flagged and count:
             lines.append(_flagged(screen, "flag", f"{label}: {count:,}"))
         else:
             lines.append(f"{label:<{_HEAD_LABEL}}{count:>8,}")
     return lines + _household_list_line(screen, diagnostics, root, result)
+
+
+def _household_times(root: Path | None) -> str:
+    """The time parts that hsize and the head rule add to hhid, for
+    example "QuarterNo", or "" (Added 2026-11-04, rotation panel). The
+    record reader is rotation_panel.card_time_parts."""
+    try:
+        from . import rotation_panel  # noqa: PLC0415
+    except ImportError:  # Direct script/test execution from Codes/harmonization.
+        import rotation_panel  # noqa: PLC0415
+    return rotation_panel.names_text(
+        [_terminal_text(name) for name in rotation_panel.card_time_parts(root)])
+
+
+def _head_households_label(root: Path | None) -> str:
+    """The label of the first head count (Added 2026-11-04, rotation panel).
+    In a rotation panel whose hhid leaves out the time parts, the label
+    names them: "households (hhid and QuarterNo)". Every other survey gets
+    "households (distinct hhid)"."""
+    times = _household_times(root)
+    return f"households (hhid and {times})" if times else _HEAD_LINES[0][1]
 
 
 # CHANGED (2026-10-03, household list): the line of household-heads.csv.
@@ -7240,6 +7274,8 @@ _CONTENT_REVIEW_WORDS = {
         "two households"),
     "identifier_blank": ("affected_rows", "a blank identifier"),
     "pid_unique": ("affected_rows", "a pid that repeats"),
+    # CHANGED (2026-11-04, rotation panel): the flag of the wave card.
+    "wave_panel_key": ("affected_rows", "pid and wave that repeat in a rotation panel"),
     "person_key": ("affected_rows", "a person key that is incomplete or repeats"),
     "metadata_value": ("affected_rows", "differs from the documented value {documented}"),
     "original_industry_zero": (

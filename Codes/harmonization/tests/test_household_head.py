@@ -582,6 +582,9 @@ class TheCardTests(unittest.TestCase):
         root = self.attempt((1.0, 1.0, 3.0, 3.0, 99.0), male=(1, 1, 1, 0, 1),
                             age=(40, 40, 30, 28, 50))
         lines, head = self.numbers(root)
+        # The fixture is no rotation panel, so the first label stays
+        # "households (distinct hhid)". A rotation panel names its time part
+        # (test_rotation_panel.TheHeadLabelTests).
         self.assertEqual([
             "households (distinct hhid)                       3",
             "households with no head before the rule          1",

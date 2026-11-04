@@ -703,7 +703,7 @@
       },
       {
         "id": "panel_identity",
-        "statement": "For a file that pools periods, add the period to hhid: hhid is the household parts, then the period part, each padded on the left to its widest value and joined with \"-\". Keep wave as its own variable.",
+        "statement": "hhid is the household parts of the confirmed key of prep, each padded on the left to its widest value and joined with \"-\". hhid and pid leave out the time part of the key, such as a month, a quarter, a wave or a visit. In a rotation panel, a household or a pid comes back in another period. Then pid and the time part identify one row. Keep wave as its own variable. Owner, 2026-11-03: \"if the unique key includes month or wave or some time component ... then its a rotation panel ... if rotation panel, we need to code hhid and pid without the time component.\"",
         "source_heading": "User decision"
       },
       {
@@ -1053,7 +1053,7 @@
       },
       {
         "id": "count_by_code",
-        "statement": "Code builds hsize with no model call: hsize is the number of person records with the same approved hhid. Every person record counts. relationharm leaves no one out, because its code 6 holds unrelated household members. A record with a blank hhid gets no hsize. The approved hhid holds the period part of the key of prep, so a file that pools periods counts each household in each period. Owner, 2026-10-04: \"1 2 6 7\" (build D, item 2: \"hsize: a count per household\").",
+        "statement": "Code builds hsize with no model call: hsize is the number of person records with the same approved hhid and, in a rotation panel, the same time part. Every person record counts. relationharm leaves no one out, because its code 6 holds unrelated household members. A record with a blank hhid gets no hsize. In a rotation panel hhid has no time part, so code counts each household in each period. Owner, 2026-10-04: \"1 2 6 7\" (build D, item 2: \"hsize: a count per household\").",
         "source_heading": "User decision"
       }
     ],

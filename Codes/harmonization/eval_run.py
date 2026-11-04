@@ -370,6 +370,20 @@ def draft_block(copy: Path, variable: str, attempt: Path, approved: Any,
     render["column_types"] = run_common._column_types(shared)
     record = export_do.ExportRecord(variable, attempt, payload, str(shared["section"]),
                                     proposal, {}, "", "", render=render)
+    # CHANGED (2026-11-04, rotation panel): the drafts of pid, hsize and
+    # relationharm get the time parts of a rotation panel, as the export
+    # gives them (export_do._with_period). Before, the draft of hsize
+    # grouped by hhid alone, and the draft of pid had no check line. Owner,
+    # 2026-11-03: "if rotation panel, we need to code hhid and pid without
+    # the time component." When code cannot read the assembled columns, the
+    # draft has no time part, as before.
+    if variable in export_do.PERIOD_BLOCKS:
+        try:
+            columns = run_common._load_columns(payload)
+        except (OSError, ValueError, run_common.RunError):
+            columns = None
+        if columns is not None:
+            record = export_do._with_period(copy, record, columns)
     parents = RenderParents(approved, {
         "survey_id": render["expected_survey_id"],
         "input_revision": render["expected_input_revision"],
