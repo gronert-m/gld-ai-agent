@@ -115,6 +115,7 @@ import data_checks  # noqa: E402
 import document_text  # noqa: E402
 import escape_keys  # noqa: E402
 import file_retry  # noqa: E402
+import override_rules  # noqa: E402 - Added (2026-11-04, the override question)
 import proposal_transport  # noqa: E402
 import schema_catalog  # noqa: E402
 import readiness_chat  # noqa: E402
@@ -3911,6 +3912,36 @@ class VariableAgentSession:
         return isinstance(error, kind) if kind else False
 
     @staticmethod
+    def _override_declined(error: BaseException) -> bool:
+        """True when the person kept the rules of the override question
+        (Added 2026-11-04, the override question)."""
+        kind = getattr(proposal_transport, "OverrideDeclined", ())
+        return isinstance(error, kind) if kind else False
+
+    def _declined_reply(self, error: BaseException) -> str:
+        """The answer of a submission after a no to the override question:
+        override_declined with the plain texts of the kept rules. A no is
+        progress, so the agent can send the closest form that keeps the
+        rules. Added (2026-11-04, the override question)."""
+        self._made_progress()
+        self._refresh_valid_path()
+        return _canonical_json(error.reply())
+
+    def _accepted_reply(self, validation: Mapping[str, Any]) -> str:
+        """The answer of an accepted submission or repair. CHANGED
+        (2026-11-04, the override question): after a yes it names the
+        overridden rules in ``overridden``, by their notes."""
+        reply = {
+            "status": "accepted", "variable": self.variable,
+            "revision": getattr(self.draft, "revision", None),
+            "schema_valid": bool(validation.get("schema_valid")),
+        }
+        granted = getattr(self.draft, "override_granted", None) or []
+        if granted:
+            reply["overridden"] = [str(entry.get("note")) for entry in granted]
+        return _canonical_json(reply)
+
+    @staticmethod
     def _repair_reply(error: BaseException) -> str:
         response = {
             "status": "repair_required",
@@ -4471,6 +4502,16 @@ class VariableAgentSession:
         # the fill".
         if self._during_notice_request():
             receipt["last_request_notice"] = True
+        # Added (2026-11-04, the override question): the receipt lists each
+        # override of the proposal. A yes in this submission writes the
+        # answer of the person as override.json in this attempt first, and
+        # each entry points to it. An entry that code added back from the
+        # receipt of the card keeps its pointer. A failed write of the
+        # answer leaves the receipt with the entries that code added back
+        # only; the proposal keeps its limitation.
+        overrides = self._override_entries()
+        if overrides:
+            receipt["overrides"] = overrides
         _atomic_json(self.acceptance_path, receipt, root=self.output_root)
         self.accepted_persisted = True
         # CHANGED (2026-10-02, benchmarks): comparison.json of a variable of
@@ -4497,6 +4538,27 @@ class VariableAgentSession:
                              root=self.output_root)
             except Exception:  # noqa: BLE001 - the proposal stays
                 pass
+
+    def _override_entries(self) -> list[dict[str, Any]]:
+        """The override entries of the receipt of this acceptance: the
+        entries of a yes, with the pointer to override.json that this call
+        writes, then the entries that code added back. Added (2026-11-04,
+        the override question)."""
+        draft = self.draft
+        granted = list(getattr(draft, "override_granted", None) or [])
+        kept = [dict(entry) for entry in getattr(draft, "override_kept", None) or []]
+        record = getattr(draft, "override_record", None)
+        entries: list[dict[str, Any]] = []
+        if granted and isinstance(record, Mapping):
+            path = self.proposal_path.parent / override_rules.RECORD_NAME
+            try:
+                _atomic_json(path, record, root=self.output_root)
+                entries = override_rules.with_answer(
+                    granted, attempt_id=self.proposal_path.parent.name,
+                    sha256=_sha256(path))
+            except Exception:  # noqa: BLE001 - the proposal keeps its limitation
+                entries = []
+        return entries + kept
 
     @staticmethod
     def _stopped_reply() -> str:
@@ -4551,6 +4613,11 @@ class VariableAgentSession:
             try:
                 proposal, validation = self.draft.submit(arguments)
             except Exception as error:
+                # Added (2026-11-04, the override question): the person kept
+                # the rules of the question. The agent gets
+                # override_declined, and the answer counts as progress.
+                if self._override_declined(error):
+                    return self._declined_reply(error)
                 if self._repair_required(error):
                     self._note_check_failure(error)
                     # CHANGED (2026-10-27, the card agent): the talk counts
@@ -4571,11 +4638,7 @@ class VariableAgentSession:
             except Exception:
                 self._refresh_valid_path()
                 raise
-            return _canonical_json({
-                "status": "accepted", "variable": self.variable,
-                "revision": getattr(self.draft, "revision", None),
-                "schema_valid": bool(validation.get("schema_valid")),
-            })
+            return self._accepted_reply(validation)
         if name == getattr(proposal_transport, "REPAIR_TOOL_NAME",
                            "repair_variable_proposal"):
             # CHANGED (2026-10-01, B4b item 27): the request log names the
@@ -4606,6 +4669,10 @@ class VariableAgentSession:
             try:
                 proposal, validation = self.draft.repair(arguments)
             except Exception as error:
+                # Added (2026-11-04, the override question), as for a
+                # submission.
+                if self._override_declined(error):
+                    return self._declined_reply(error)
                 if self._repair_required(error):
                     self._note_check_failure(error)
                     # CHANGED (2026-10-27, the card agent): in the talk the
@@ -4627,11 +4694,7 @@ class VariableAgentSession:
             except Exception:
                 self._refresh_valid_path()
                 raise
-            return _canonical_json({
-                "status": "accepted", "variable": self.variable,
-                "revision": getattr(self.draft, "revision", None),
-                "schema_valid": bool(validation.get("schema_valid")),
-            })
+            return self._accepted_reply(validation)
         # CHANGED (2026-10-02, document access): one refusal that names the
         # tools of the session, and no progress.
         self._made_no_progress()

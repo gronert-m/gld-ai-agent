@@ -2914,6 +2914,20 @@ def _validate_references(proposal, available_columns, output_schema, _refuse,
         raise ValueError('Unknown GLD variable')
     schema=(copy.deepcopy(output_schema) if output_schema is not None else
             json.loads((ROOT/'output schema'/('output_'+variable+'.json')).read_text()))
+    # Added (2026-11-04, the override question): a proposal with an override
+    # limitation, which only code writes after a yes of the person, allows
+    # the strategy of its construction against each rule that an override
+    # covers (override_rules.schema_with_override). So the executor, the
+    # template, the checker and the later fills honor the yes. A rule that
+    # no override covers keeps its refusal. A proposal with no override keeps
+    # the schema. Owner,
+    # 2026-11-03: "if you say yes, then it will continue giving the proposal
+    # based on what you said to the agent."
+    try:
+        from . import override_rules
+    except ImportError:
+        import override_rules
+    schema=override_rules.schema_with_override(schema, proposal)
     Draft7Validator.check_schema(schema)
     # CHANGED (2026-10-27, the card agent marks): the schema checks the
     # masked copy (person_masked), so a target that the person directed may

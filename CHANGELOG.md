@@ -112,6 +112,68 @@ people with the same approved hhid" and "households (distinct hhid)". A
 survey with saved SUR or DEM work asks the resume question one time, and a
 yes keeps the approved hhid and pid.
 
+## The card asks before it overrides a rule (hash: pending)
+
+What changed:
+
+- **The card names the rule and asks.** In the card talk (`[s]`), you can
+  ask for a change that the GLD contract of the variable does not allow.
+  For example, you can ask for one fixed value for subnatid1. You can also
+  ask for a recode of industrycat_isic when the contract asks for the
+  crosswalk. Before the agent spends more requests, the card names each
+  rule that stops the change in plain words. Then it asks one question: "Do
+  you want to override this rule? We do not recommend it. [y/N]". With more
+  than one rule, the question says "these rules". Type `y` or `yes` to
+  override. `n`, `no` or Enter keeps the rule. Other text gets one more
+  ask, "Please type y or n.". A second unclear answer keeps the rule.
+- **Yes applies the change as you said.** The agent spends no more
+  requests. The card shows one NOTES line for each overridden rule. An
+  example is "override: subnatid1 is a fixed value here, although the GLD
+  contract of subnatid1 does not list a fixed value." The do-file gets the
+  same text as a "* Note:" line, with no name of a person. [a] stays open.
+  The checks after the run, the do-file and the export all accept the
+  change. The check line that repeats the crosswalk rule becomes a review
+  line, so you can approve the card.
+- **No keeps the rule.** The agent proposes the closest change that keeps
+  the rule. Or it keeps the card and says why in one line. In the same
+  message, the card does not ask about that rule again.
+  NOTES then does not show your message as "set by you", because the card
+  does not hold that change.
+- **Some stops take no override.** These stops come before "Applying the
+  change...", and no question comes for them. The first is a text that
+  Stata cannot write, with a double quote, a backtick, a dollar sign or a
+  line break. The second is a number that Stata stores as missing. The
+  third is a plain copy of a column of another kind, for example text into
+  a number. The last is a form that the app cannot run, for example a fixed
+  value for lstatus. The agent gets the reason in plain words and asks you
+  for a form that runs.
+- **Your marked parts still pass the GLD meaning rules with no
+  question**, as since 2026-10-26. Only a contract rule that still stops a
+  part that you directed gets the question.
+- **The record.** The card log gets two new events, `override_asked` and
+  `override_answered`. On yes, the new attempt holds `override.json` with
+  your answer. `acceptance.json` lists each override. A later message on
+  the same card keeps the override with no new question only for the same
+  value. An override covers only the rule that you answered. A new rule on
+  the same value gets a new question. A later fill or second look never
+  takes an override over.
+
+Why it changed: the owner, 2026-11-03: "if i spawn an agent And the changes
+I want to make for that variable card violate some kind of rule or it's not
+applicable, then I think we should be able to note first during the
+proposal stage that, oh, that is not possible because of this check ...
+And it should be asked somewhere in the variable card, do you want to
+override this rule? This is not recommended, but would you like to override
+this rule? And then if you say yes, then it will continue giving the
+proposal based on what you said to the agent." Before, such a change
+stopped after 3 repairs with no progress. The screen did not say which rule
+stopped it.
+
+What you will see differently: in the card talk, a change that breaks a
+contract rule shows the rule and the question before "Applying the
+change...". After a yes, NOTES has an "override:" line, and the do-file has
+the note. A change with no such rule shows no question.
+
 ## A variable with an issue keeps its card (hash: pending)
 
 What changed:

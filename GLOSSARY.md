@@ -2471,6 +2471,37 @@ CHANGED (2026-10-27, do-file notes): the do-file gets no line for such a
 part. The term "Reviewer note" is gone with the line "Coded by the
 reviewer". Owner, 2026-10-27: "Not say or log that it was done by me."
 
+**Override.** The yes of the person to the **override question** for one
+change in a **card conversation** (2026-11-04). Code adds one limitation to
+the proposal for each rule that the person overrode. Every later check
+reads it and allows the strategy of the change. These checks are the checks
+after the run, the template, the later fills and the export. The card shows
+the limitation in NOTES as "override: <note>". The do-file writes the note
+as a "* Note:" line with no name of a person. Only code writes such a
+limitation. An override covers only the rule that the person answered. The
+answer goes to `override.json` of the new attempt, and `acceptance.json`
+lists each override. A later message on the same card keeps the override
+only for the same strategy and the same value of the **person-directed
+part**. A new rule on the same value gets a new question. A fill and a
+second look never keep an override with no question. Owner, 2026-11-03:
+"if you say yes, then it will continue giving the proposal based on what
+you said to the agent."
+
+**Override question.** The question that the card asks when a contract
+rule stops a change that the person directed in a **card conversation**
+(2026-11-04). The text is "Do you want to override this
+rule? We do not recommend it. [y/N]". Code asks it, never the agent. The
+card first names each rule in plain words. One question covers all the
+rules of one change. Only two kinds of rule take an **override**. The first
+is the list of the strategies in the contract of the variable. The second
+is a contract rule that asks for one strategy in a case. An example is the
+crosswalk rule of industrycat_isic and occup_isco when the crosswalk is
+available. A stop that the program cannot pass gets no question. Such a
+stop is a value that Stata cannot write, a copy of a column of another
+kind, or a form that the card cannot run. y or yes is yes; n, no or Enter
+is no; other text gets one more ask. A no keeps the rule for the rest of
+the message.
+
 **Do-file note.** A caveat that the person asks for in the **card
 conversation**, in any words, for the block of one variable in the do-file
 (2026-10-27). The agent writes it with the person's meaning and close to

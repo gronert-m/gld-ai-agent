@@ -2663,6 +2663,18 @@ def check_result(variable: str, before: Mapping[str, Sequence], after: Mapping[s
     # integrity checks above ran on every row. A mark never makes a content
     # finding worse than the same values with no mark (_content_checks).
     _content_checks(run, check_specialized)
+    # Added (2026-11-04, the override question): a line that repeats a rule
+    # that the person overrode on this card becomes a review line with the
+    # override flag (override_rules.honor_overrides), so [a] stays open.
+    # Before, a yes to the crosswalk rule of industrycat_isic or occup_isco
+    # ended in a blocked classification_crosswalk line, and the person could
+    # not approve the card. Owner, 2026-11-03: "if you say yes, then it will
+    # continue giving the proposal based on what you said to the agent."
+    try:
+        from . import override_rules
+    except ImportError:
+        import override_rules
+    override_rules.honor_overrides(variable, run.proposal, run.findings)
     return _report(run)
 
 
