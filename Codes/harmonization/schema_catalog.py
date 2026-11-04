@@ -537,8 +537,13 @@ CODE_DERIVED = ('isic_version', 'isco_version')
 # Every person record counts: VAR-hsize.md says "Household size must equal
 # the number of person records in each household", and VAR-relationharm.md
 # calls the people of code 6 "unrelated household members", so relationharm
-# leaves no one out. The approved hhid holds the period part of the key of
-# prep, so the count is at the household-period grain of a pooled file.
+# leaves no one out.
+# CHANGED (2026-11-04, rotation panel): hhid holds no time part now. In a
+# rotation panel the executor counts the people with the same approved hhid
+# and the same time part (constructions.household_period_key), from the
+# trusted time parts of the key plan. So the count stays at the
+# household-period grain. Owner, 2026-11-03: "if rotation panel, we need to
+# code hhid and pid without the time component."
 CODE_COUNTED = {'hsize': 'hhid'}
 
 # CHANGED (2026-10-01, B2 new constructions): the automatic variables, after
@@ -2909,6 +2914,20 @@ def _validate_references(proposal, available_columns, output_schema, _refuse,
         raise ValueError('Unknown GLD variable')
     schema=(copy.deepcopy(output_schema) if output_schema is not None else
             json.loads((ROOT/'output schema'/('output_'+variable+'.json')).read_text()))
+    # Added (2026-11-04, the override question): a proposal with an override
+    # limitation, which only code writes after a yes of the person, allows
+    # the strategy of its construction against each rule that an override
+    # covers (override_rules.schema_with_override). So the executor, the
+    # template, the checker and the later fills honor the yes. A rule that
+    # no override covers keeps its refusal. A proposal with no override keeps
+    # the schema. Owner,
+    # 2026-11-03: "if you say yes, then it will continue giving the proposal
+    # based on what you said to the agent."
+    try:
+        from . import override_rules
+    except ImportError:
+        import override_rules
+    schema=override_rules.schema_with_override(schema, proposal)
     Draft7Validator.check_schema(schema)
     # CHANGED (2026-10-27, the card agent marks): the schema checks the
     # masked copy (person_masked), so a target that the person directed may

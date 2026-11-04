@@ -11,12 +11,14 @@ from __future__ import annotations
 import json
 import math
 import re
+import uuid
 from copy import deepcopy
 from typing import Any, Callable, Iterable, Mapping
 
 try:
-    from . import schema_catalog, source_labels
+    from . import override_rules, schema_catalog, source_labels
 except ImportError:  # Direct script/test execution from Codes/harmonization.
+    import override_rules
     import schema_catalog
     import source_labels
 
@@ -88,6 +90,30 @@ class _CandidateValidationError(_SafeProposalTransportError):
         super().__init__(message)
         self.locations = tuple(locations)
         self.error_count = max(int(error_count), 1)
+
+
+class OverrideDeclined(ProposalTransportError):
+    """The person kept the rules of the override question.
+
+    Added (2026-11-04, the override question). ``rules`` holds the plain
+    texts of the rules, which code writes from the rule table. The draft
+    stays in the session, so the agent can repair it or send another one.
+    reply() is the answer of the submit to the agent."""
+
+    def __init__(self, rules: Iterable[str]) -> None:
+        self.rules = tuple(str(text) for text in rules)
+        super().__init__(override_rules.DECLINED_DETAIL)
+
+    def reply(self) -> dict[str, Any]:
+        return override_rules.declined_reply(self.rules)
+
+
+class _OverrideDeclined(_SafeProposalTransportError):
+    """The private form of OverrideDeclined inside the disposable frame."""
+
+    def __init__(self, rules: Iterable[str]) -> None:
+        self.rules = tuple(str(text) for text in rules)
+        super().__init__(override_rules.DECLINED_DETAIL)
 
 
 def tool_schema(variable: str) -> dict[str, Any]:
@@ -457,6 +483,33 @@ class ProposalDraftSession:
         # with the targets that code writes, or a repairable refusal. Owner,
         # 2026-10-05: "ok add it in the next things to do".
         self.code_rule: Callable[[Mapping[str, Any]], tuple[Any, Any]] | None = None
+        # Added (2026-11-04, the override question): the state of the
+        # override question. The card talk sets these after a typed message
+        # of the person (card_conversation.CardConversation._update_slots).
+        # A fill, the second look and the resolve turn keep the defaults, so
+        # they run no dry run and ask no question.
+        # - ``override_ask(request)`` asks the person and gives "yes", "no"
+        #   or "none". None: no question and no dry run.
+        # - ``override_held``: the override entries of the receipt of the
+        #   card (override_rules.receipt_overrides).
+        # - ``override_declined``: the (rule id, strategy) pairs that the
+        #   person kept in the current message.
+        # - ``runtime_strategies``, ``column_types``, ``column_formats``:
+        #   the runtime list of the card and the kind and the display format
+        #   of each assembled column, for the dry run.
+        # - ``override_granted`` and ``override_kept``: the receipt entries
+        #   of the last draft (a yes, and the entries that code added back).
+        #   ``override_record`` is the answer record of a yes, which the card
+        #   talk writes. The slot saves them at acceptance.
+        self.override_ask: Callable[[Mapping[str, Any]], str] | None = None
+        self.override_held: tuple[Mapping[str, Any], ...] = ()
+        self.override_declined: set[tuple[str, str]] = set()
+        self.runtime_strategies: tuple[str, ...] | None = None
+        self.column_types: Mapping[str, str] | None = None
+        self.column_formats: Mapping[str, str] | None = None
+        self.override_granted: list[dict[str, Any]] = []
+        self.override_kept: list[dict[str, Any]] = []
+        self.override_record: dict[str, Any] | None = None
 
     @property
     def revision(self) -> int:
@@ -479,8 +532,13 @@ class ProposalDraftSession:
         safe_locations: tuple[str, ...] = ()
         error_count = 1
         needs_repair = False
+        declined: tuple[str, ...] | None = None
         try:
             return _submit_draft(self, arguments)
+        # Added (2026-11-04, the override question): the person kept the
+        # rules of the question. The texts come from the rule table.
+        except _OverrideDeclined as error:
+            declined = error.rules
         except _CandidateValidationError as error:
             safe_message = str(error)
             safe_locations = error.locations
@@ -495,6 +553,8 @@ class ProposalDraftSession:
             )
 
         del arguments
+        if declined is not None:
+            raise OverrideDeclined(declined)
         if needs_repair:
             raise ProposalRepairRequired(
                 safe_message,
@@ -512,8 +572,12 @@ class ProposalDraftSession:
         safe_locations: tuple[str, ...] = ()
         error_count = 1
         needs_repair = False
+        declined: tuple[str, ...] | None = None
         try:
             return _repair_draft(self, arguments)
+        # Added (2026-11-04, the override question), as in submit().
+        except _OverrideDeclined as error:
+            declined = error.rules
         except _CandidateValidationError as error:
             safe_message = str(error)
             safe_locations = error.locations
@@ -528,6 +592,8 @@ class ProposalDraftSession:
             )
 
         del arguments
+        if declined is not None:
+            raise OverrideDeclined(declined)
         if needs_repair:
             raise ProposalRepairRequired(
                 safe_message,
@@ -572,11 +638,18 @@ def _submit_draft(
     # column with the GLD name, for a construction that the person directed.
     if refusal is None:
         _directed_alias(candidate, session)
+    # Added (2026-11-04, the override question): only code writes an
+    # override limitation (_own_overrides).
+    _own_overrides(session, candidate)
     # A candidate for this task may be retained even when its schema is
     # invalid. It never leaves the session until fully valid.
     session._set_draft(candidate)
     if refusal is not None:
         raise refusal
+    # Added (2026-11-04, the override question): the dry run of a card talk
+    # with a person. A yes adds the override limitations to the draft.
+    if _override_dry_run(session, candidate):
+        session._draft = deepcopy(dict(candidate))
     validation = _validate_candidate(
         candidate,
         available_columns=session._available_columns,
@@ -623,10 +696,14 @@ def _repair_draft(
     refusal = _person_evidence(candidate, session)
     if refusal is None:
         _directed_alias(candidate, session)
+    # Added (2026-11-04, the override question), as in _submit_draft.
+    _own_overrides(session, candidate)
     _check_encoded_size(candidate, "Proposal", session._max_proposal_bytes)
     session._set_draft(candidate)
     if refusal is not None:
         raise refusal
+    if _override_dry_run(session, candidate):
+        session._draft = deepcopy(dict(candidate))
     validation = _validate_candidate(
         candidate,
         available_columns=session._available_columns,
@@ -971,6 +1048,154 @@ def _directed_alias(proposal: dict[str, Any], session: ProposalDraftSession) -> 
                for item in sources):
         sources.append({"id": variable, "kind": "raw_answer", "missing_codes": []})
     preserved.append({"source_id": variable, "name": alias})
+
+
+def _talk_person(session: ProposalDraftSession) -> bool:
+    """True in a card talk with a person: the talk set the override
+    question, and a typed message is the basis of the draft. Added
+    (2026-11-04, the override question)."""
+    return (callable(getattr(session, "override_ask", None))
+            and bool(getattr(session, "person_basis", False))
+            and bool(getattr(session, "person_messages", ())))
+
+
+def _own_overrides(session: ProposalDraftSession, candidate: dict[str, Any]) -> None:
+    """Only code writes an override limitation.
+
+    Added (2026-11-04, the override question). Code removes each override
+    limitation of a model draft, in every session. In a card talk with a
+    person, code adds back each override of the receipt of the card that
+    still applies to the same strategy and the same person-directed value
+    (override_rules.own_overrides). The entries that it added back go into
+    the receipt of the next acceptance. A fill, the second look and the
+    resolve turn never take over an override with no question. An entry
+    covers only its own rule, so a new rule of the same value gets the
+    question (_override_dry_run)."""
+    session.override_granted = []
+    session.override_record = None
+    session.override_kept = override_rules.own_overrides(
+        candidate, getattr(session, "override_held", ()) or (),
+        schema=session._proposal_schema, person=_talk_person(session))
+
+
+def _dry_run_refusal(texts: list[str], pointers: list[str], check: str
+                     ) -> _CandidateValidationError:
+    """One repairable refusal of the dry run with its plain texts. The
+    pointers hold trusted schema names and array indexes only."""
+    shown = list(dict.fromkeys(pointers))[:MAX_REPORTED_LOCATIONS] or ["/construction"]
+    return _CandidateValidationError(
+        " ".join(dict.fromkeys(texts)) + f" ({check} at proposal:" + ",".join(shown) + ")",
+        locations=tuple(shown), error_count=max(len(texts), 1))
+
+
+def _override_dry_run(session: ProposalDraftSession, candidate: dict[str, Any]) -> bool:
+    """The dry run of a draft in a card talk with a person. True after a
+    yes, when code added the override limitations to ``candidate``.
+
+    Added (2026-11-04, the override question). Owner, 2026-11-03: "we should
+    be able to note first during the proposal stage that, oh, that is not
+    possible because of this check". Each step runs only in a card talk
+    with a person, so a fill, the second look and the resolve turn keep the
+    handling of before (the cannot_run card after acceptance):
+
+    1. A form that the program cannot run refuses the draft before the
+       question, with its plain text: a literal that Stata cannot write, a
+       copy of a column of another kind, and a strategy or an operation that
+       the card does not run (override_rules.run_gate).
+    2. A strategy rule of the contract (override_rules.strategy_rule_faults)
+       is the only rule that a yes can set aside. When the draft with the
+       override still fails a check, that refusal comes first, so the agent
+       repairs the form. When the person did not direct the whole
+       construction, the refusal names the rule and the mark. When the
+       person kept one of the rules in this message, the refusal says so,
+       and no second question comes.
+    3. Else code asks one question for all the rules of the change. On yes
+       it adds one override limitation for each rule. On no it raises
+       _OverrideDeclined, and the draft stays for a repair.
+
+    An override that code added back from the receipt covers only its own
+    rule. The question names only the rules that no override of the draft
+    covers (override_rules.uncovered_faults), so a new rule of the same
+    value gets a question, and a covered rule gets none."""
+    if not _talk_person(session):
+        return False
+    variable = session._expected_variable
+    trusted = _schema_property_names(variable)
+    texts: list[str] = []
+    pointers: list[str] = []
+    literals = override_rules.literal_faults(candidate)
+    if literals:
+        texts.append(override_rules.LITERAL_RULE.format(variable=variable))
+        pointers += [_pointer(path, trusted) for path in literals]
+    kind = override_rules.copy_kind_fault(candidate, session._proposal_schema,
+                                          getattr(session, "column_types", None))
+    if kind is not None:
+        texts.append(override_rules.kind_text(kind, variable))
+        pointers.append(kind["pointer"])
+    gate = override_rules.run_gate(
+        candidate, runtime_strategies=getattr(session, "runtime_strategies", None),
+        column_formats=getattr(session, "column_formats", None))
+    if gate is not None:
+        texts.append(override_rules.gate_text(gate, variable))
+        pointers.append(gate["pointer"])
+    if texts:
+        raise _dry_run_refusal(texts, pointers, override_rules.FORM_CHECK)
+    # An override that code added back covers its own rule only. The rules
+    # that no override covers need a yes of the person.
+    faults = override_rules.uncovered_faults(session._proposal_schema, candidate)
+    if not faults:
+        return False
+    rules = [override_rules.fault_text(fault, variable) for fault in faults]
+    notes = [override_rules.fault_note(fault, variable) for fault in faults]
+    where = [pointer for fault in faults for pointer in fault["pointers"]]
+    widened = deepcopy(candidate)
+    widened["limitations"] = [*(widened.get("limitations") or []),
+                              *(override_rules.override_limitation(note) for note in notes)]
+    # The draft with the override must pass every check. Else its refusal
+    # is a form fault that the agent repairs first.
+    _validate_candidate(
+        widened,
+        available_columns=session._available_columns,
+        proposal_schema=session._proposal_schema,
+        require_questionnaire_evidence=session._require_questionnaire_evidence,
+        expected_dependency_revisions=session._expected_dependency_revisions,
+        allowed_batch_variables=session._allowed_batch_variables,
+        deferred_dependencies=session._deferred_dependencies,
+        batch_proposals=session._batch_proposals,
+        semantic_check=session._semantic_check,
+        person_basis=bool(getattr(session, "person_basis", False)),
+        route_rule=getattr(session, "route_rule", None),
+    )
+    if not override_rules.whole_mark(candidate):
+        raise _dry_run_refusal([*rules, override_rules.MARK_LINE], where,
+                               override_rules.RULE_CHECK)
+    declined = getattr(session, "override_declined", set())
+    keys = {(fault["rule_id"], fault["strategy"]) for fault in faults}
+    # A draft that breaks a rule that the person kept in this message gets
+    # no second question, also when it breaks a new rule too. The refusal
+    # names the new rules first, then the kept rules and the kept line.
+    kept = [text for fault, text in zip(faults, rules)
+            if (fault["rule_id"], fault["strategy"]) in declined]
+    if kept:
+        others = [text for text in rules if text not in kept]
+        raise _dry_run_refusal(
+            [*others, *kept,
+             override_rules.KEPT_RULE if len(kept) == 1 else override_rules.KEPT_RULES],
+            where, override_rules.RULE_CHECK)
+    request = {"request_id": str(uuid.uuid4()),
+               "faults": [dict(fault) for fault in faults], "texts": rules,
+               "notes": notes,
+               "held_draft_sha256": override_rules.canonical_sha256(candidate)}
+    answer = session.override_ask(request)
+    if answer == "yes":
+        candidate["limitations"] = [
+            *(candidate.get("limitations") or []),
+            *(override_rules.override_limitation(note) for note in notes)]
+        session.override_granted = override_rules.receipt_entries(
+            faults, notes, proposal=candidate, request_id=request["request_id"])
+        return True
+    session.override_declined = set(declined) | keys
+    raise _OverrideDeclined(rules)
 
 
 def _drop_operation_inputs(proposal: dict[str, Any]) -> None:
@@ -1611,6 +1836,13 @@ def _validate_candidate(
         proposal_schema,
         allow_draft=bool(tuple(deferred_dependencies or ())),
     )
+    # Added (2026-11-04, the override question): a proposal with an override
+    # limitation allows the strategy of its construction against each rule
+    # that an override covers. Only code writes the limitation, after a yes
+    # of the person, so the submit, the later fills and the export
+    # (validate_submission) honor the yes. The checks below read the same
+    # schema.
+    local_schema = override_rules.schema_with_override(local_schema, proposal)
     # CHANGED (2026-10-27, the card agent marks): a target that the person
     # directed passes the schema check by its masked copy, but a target of
     # the wrong JSON type keeps the type refusal, because the do-file cannot

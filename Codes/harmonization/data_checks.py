@@ -697,28 +697,52 @@ class DataChecks:
                        ) -> tuple[str, list[Sequence[Any]], list[str]]:
         """The key of the households: the approved hhid, else the household
         parts of the prep key (code_built.key_plan). The text names the
-        key; the values stay here."""
+        key; the values stay here.
+
+        CHANGED (2026-11-04, rotation panel): in a rotation panel hhid has no
+        time part, so the tool groups by the approved hhid and the time
+        parts of the plan (constructions.household_period_key), as hsize
+        counts the households. With no approved hhid, it groups by the
+        household parts and the time parts of the plan."""
         store = self.store()
+        found = run_of(self.output_root)
+        import code_built  # noqa: PLC0415 - it imports section_session
+        import constructions  # noqa: PLC0415
+        import rotation_panel  # noqa: PLC0415
+        import run_common  # noqa: PLC0415
+
         if store is not None and "hhid" in store:
             revision = self._revision("hhid")
+            # The time parts come from the record of the run, so the approved
+            # hhid still needs no prep file.
+            period = rotation_panel.household_period(
+                rotation_panel.read_record(found.survey)) if found is not None else ()
+            times = [column for column, _width in period]
+            if period and all(column in data() for column in times):
+                return (f"the approved hhid and {_names_text(times)}",
+                        [constructions.household_period_key(
+                            self._approved("hhid"), data(), period)],
+                        [f"hhid@{revision}", *times])
             return "the approved hhid", [self._approved("hhid")], \
                 [f"hhid@{revision}"]
-        found = run_of(self.output_root)
         if found is None:
             raise CheckRefused(KEY_UNKNOWN.format(
                 reason="this session knows no prep key"))
-        import code_built  # noqa: PLC0415 - it imports section_session
-        import run_common  # noqa: PLC0415
-
         try:
             types = run_common._column_types(self.shared)
         except run_common.RunError:
             types = {}
-        plan = code_built.key_plan(code_built.findings_masters(found.survey),
-                                   data(), types)
+        plan = code_built.survey_key_plan(found.survey, data(), types)
         if isinstance(plan, str):
             raise CheckRefused(KEY_UNKNOWN.format(reason=plan))
-        names = list(plan.household_keys)
+        # CHANGED (2026-11-04, check round 1 of the build): a key with no
+        # household part (hhid has its own card) gives no household key
+        # before hhid is approved. The time parts alone are no household.
+        if not plan.has_household:
+            raise CheckRefused(KEY_UNKNOWN.format(
+                reason="prep found no household part in the confirmed key"))
+        times = [column for column, _width in plan.household_period]
+        names = [*plan.household_keys, *times]
         return (f"the prep key ({_names_text(names)})",
                 [list(data()[name]) for name in names], names)
 
@@ -1011,7 +1035,9 @@ def household_schema() -> dict[str, Any]:
         "name": HOUSEHOLD_TOOL,
         "description": (
             "Check the households, with the approved hhid, or with the prep "
-            "key when hhid is not approved yet. kind 'constant': the "
+            "key when hhid is not approved yet. In a rotation panel, the "
+            "tool adds the time part, so each household counts in each "
+            "period. kind 'constant': the "
             "households where 'column' differs among the members (for "
             "example urban, subnatid1, a household weight, int_month or "
             "wave): the households and the people, and how many households "

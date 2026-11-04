@@ -2203,6 +2203,28 @@ def _replayed_mapping(run, states):
 
 
 
+def household_period_parts(run) -> tuple:
+    """The trusted time parts (column, width) of the household of one
+    period, from the context key household_period, or () (Added
+    2026-11-04, rotation panel). A malformed entry gives ()."""
+    found = run.context.get('household_period')
+    if not found or not isinstance(found, (list, tuple)):
+        return ()
+    parts = []
+    for item in found:
+        if isinstance(item, Mapping):
+            column, width = item.get('column'), item.get('width')
+        elif isinstance(item, (list, tuple)) and len(item) == 2:
+            column, width = item
+        else:
+            return ()
+        if not isinstance(column, str) or isinstance(width, bool) \
+                or not isinstance(width, int) or column not in run.before:
+            return ()
+        parts.append((column, width))
+    return tuple(parts)
+
+
 def _compare_with_fixed_rules(run, expected_rows, compared, errors):
     """Apply the fixed template lines to the expected rows and count the
     compared rows that differ from the result, or None after a blocked line.
@@ -2228,9 +2250,20 @@ def _compare_with_fixed_rules(run, expected_rows, compared, errors):
                         'The approved hhid, pid, male and age of the head rule '
                         'are unavailable to the checker.')
                 return None
-            expected_rows, _counts = household_head(
-                expected_rows, {name: trusted[name] for name in HEAD_INPUTS},
-                compared)
+            inputs = {name: trusted[name] for name in HEAD_INPUTS}
+            # CHANGED (2026-11-04, rotation panel): in a rotation panel the
+            # rule ranks the people of the household of one period, as the
+            # executor does. The trusted context key household_period holds
+            # the time parts and their widths.
+            parts = household_period_parts(run)
+            if parts:
+                try:
+                    from . import constructions
+                except ImportError:
+                    import constructions
+                inputs['hhid'] = constructions.household_period_key(
+                    inputs['hhid'], run.before, parts)
+            expected_rows, _counts = household_head(expected_rows, inputs, compared)
         # CHANGED (2026-10-08, the education-age rule): the rules of the
         # do-file after the slot (final_rules), so the replay clears the
         # people below ed_mod_age as the executor does.
@@ -2274,10 +2307,13 @@ def _operation_mapping(run, states):
                 if isinstance(name, str) and name in run.after}
     formats = run.context.get('column_formats')
     try:
+        # CHANGED (2026-11-04, rotation panel): household_count counts the
+        # household of one period in a rotation panel (household_period).
         row_value = constructions.row_function(
             run.proposal, run.before,
             column_formats=formats if isinstance(formats, Mapping) else {},
-            approved_columns=approved)
+            approved_columns=approved,
+            household_period=household_period_parts(run))
     except constructions.OperationError:
         run.add('mapping', 'blocked',
                 'The inputs of the operation are unavailable to the checker.',
@@ -2627,6 +2663,18 @@ def check_result(variable: str, before: Mapping[str, Sequence], after: Mapping[s
     # integrity checks above ran on every row. A mark never makes a content
     # finding worse than the same values with no mark (_content_checks).
     _content_checks(run, check_specialized)
+    # Added (2026-11-04, the override question): a line that repeats a rule
+    # that the person overrode on this card becomes a review line with the
+    # override flag (override_rules.honor_overrides), so [a] stays open.
+    # Before, a yes to the crosswalk rule of industrycat_isic or occup_isco
+    # ended in a blocked classification_crosswalk line, and the person could
+    # not approve the card. Owner, 2026-11-03: "if you say yes, then it will
+    # continue giving the proposal based on what you said to the agent."
+    try:
+        from . import override_rules
+    except ImportError:
+        import override_rules
+    override_rules.honor_overrides(variable, run.proposal, run.findings)
     return _report(run)
 
 

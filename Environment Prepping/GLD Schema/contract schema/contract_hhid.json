@@ -145,7 +145,7 @@
       },
       {
         "id": "panel_identity",
-        "statement": "For a file that pools periods, add the period to hhid: hhid is the household parts, then the period part, each padded on the left to its widest value and joined with \"-\". Keep wave as its own variable.",
+        "statement": "hhid is the household parts of the confirmed key of prep, each padded on the left to its widest value and joined with \"-\". hhid and pid leave out the time part of the key, such as a month, a quarter, a wave or a visit. In a rotation panel, a household or a pid comes back in another period. Then pid and the time part identify one row. Keep wave as its own variable. Owner, 2026-11-03: \"if the unique key includes month or wave or some time component ... then its a rotation panel ... if rotation panel, we need to code hhid and pid without the time component.\"",
         "source_heading": "User decision"
       },
       {
