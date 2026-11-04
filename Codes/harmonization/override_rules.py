@@ -1209,9 +1209,10 @@ CHECKER_LINES = {
     ("specialized_checks.py", "classification_reference", "blocked"): ("context", (), None),
     ("specialized_checks.py", "classification_reference", "fail"): ("rule", (), None),
     ("specialized_checks.py", "household_heads", "blocked"): ("context", (), None),
-    ("specialized_checks.py", "household_period", "blocked"): ("context", (), None),
+    # CHANGED (2026-11-04, merge with the rotation panel): household_period
+    # and panel_time_key give review now, and a review line leaves [a] open.
+    # So the table has no row for them. They had a "blocked" row each.
     ("specialized_checks.py", "paired_interval", "fail"): ("rule", (), None),
-    ("specialized_checks.py", "panel_time_key", "blocked"): ("context", (), None),
     ("specialized_checks.py", "person_key", "blocked"): ("context", (), None),
     ("specialized_checks.py", "second_job_universe", "blocked"): ("not_applicable", (), None),
     ("specialized_checks.py", "second_job_universe", "fail"): ("not_applicable", (), None),

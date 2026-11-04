@@ -1201,6 +1201,19 @@ class TheTableTests(unittest.TestCase):
             {key[1:] for key, (_g, _r, covered) in override_rules.CHECKER_LINES.items()
              if covered == "review"}, set(override_rules.REVIEW_LINES))
 
+    def test_the_rotation_panel_review_lines_have_no_row(self):
+        # From the merge with the rotation panel build: household_period and
+        # panel_time_key changed from blocked to review. A review line leaves
+        # [a] open, so the table must not keep a row for them.
+        source = (HERE.parent / "specialized_checks.py").read_text()
+        lines = checker_lines()
+        for check in ("household_period", "panel_time_key"):
+            with self.subTest(check=check):
+                self.assertIn(f"run.add('{check}', 'review'", source)
+                self.assertEqual(set(), {key for key in lines if key[1] == check})
+                self.assertEqual(set(), {key for key in override_rules.CHECKER_LINES
+                                         if key[1] == check})
+
 
 class TheRecordTests(unittest.TestCase):
     def test_a_no_record_names_no_override_and_a_yes_record_needs_one(self):
