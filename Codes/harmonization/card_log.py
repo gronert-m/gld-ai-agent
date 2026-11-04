@@ -142,7 +142,13 @@ EVENT_TYPES = (
     "proposal_submitted", "proposal_refused", "proposal_accepted",
     "card_shown",
     "person_message", "agent_reply", "change_requested",
-    "revision_submitted", "revision_refused", "revision_accepted",
+    "revision_submitted",
+    # CHANGED (2026-11-04, the override question): the override question of
+    # a draft (actor code) and the answer of the person (actor person),
+    # between the submit and its outcome. Owner, 2026-11-03: "do you want
+    # to override this rule?"
+    "override_asked", "override_answered",
+    "revision_refused", "revision_accepted",
     # CHANGED (2026-10-27, the card agent marks): code_approval, the
     # approval of a reused card by code at the end of the whole run
     # (record_code_approval). It was an approved event of the person.
@@ -174,9 +180,12 @@ _SAME_KEYS = {"schema_version", "variable"}
 # The attempt records that the rebuild reads as JSON. result.json is only
 # hashed, never read.
 # CHANGED (2026-10-26, set to missing): and missing.json, the record of [m].
+# CHANGED (2026-11-04, the override question): and override.json, the
+# answer of the person to the override question, in the attempt that the
+# yes made. The rebuild gives its override_answered event.
 _RECORDS = ("acceptance.json", "failure.json", "local-failure.json",
             "checker.json", "approval.json", "skip.json", "retry.json",
-            "missing.json")
+            "missing.json", "override.json")
 # The payload of the approved event of a missing.json: the decision is final
 # like an approval, and the reason names it (Added 2026-10-26).
 MISSING_REASON = "set to missing by the reviewer"
@@ -305,6 +314,14 @@ def validate(event: Any) -> list[str]:
         place = "/".join(str(part) for part in error.absolute_path) or "(event)"
         problems.append(f"{place}: {error.validator}")
     return sorted(set(problems))
+
+
+def override_event_id(request_id: Any) -> str:
+    """The event id of the override_answered event of one override
+    question, from its request id. The live event and the rebuilt event of
+    override.json share it, so merge() keeps one event. Added (2026-11-04,
+    the override question)."""
+    return str(uuid.uuid5(NAMESPACE, f"override_answered:{request_id}"))
 
 
 def make_event(*, survey_id: str, run_id: str, agent: str, variable: str,
@@ -1546,6 +1563,19 @@ class _Builder:
                                          else f"{sha}:part{number}"),
                           payload=held)
 
+        # CHANGED (2026-11-04, the override question): the answer of the
+        # person to the override question, from override.json of the attempt
+        # that the yes made. It has the id of the live event.
+        answer = records.get("override.json")
+        if answer is not None and _text(answer.get("request_id")):
+            path = folder / "override.json"
+            self.events.append(make_event(
+                event_id=override_event_id(answer.get("request_id")),
+                survey_id=self.survey, run_id=REBUILT_RUN, agent=agent,
+                variable=variable, event="override_answered", actor="person",
+                payload=dict(answer), attempt_id=attempt.id, parent_attempt_id=parent,
+                at=self.reader.when(path, answer.get("at"))))
+
         cost = self.cost(attempt)
         acceptance = records.get("acceptance.json")
         origin = _text(task.get("origin"))
@@ -1981,6 +2011,20 @@ def _entry(event: Mapping[str, Any]) -> list[str] | None:
                 else "The agent replied with no text."]
     if kind == "change_requested":
         return ["The agent asked for a change session."]
+    if kind == "override_asked":
+        # Added (2026-11-04, the override question).
+        rules = [_text(item.get("text")) for item in payload.get("blocks") or []
+                 if isinstance(item, Mapping) and _text(item.get("text"))]
+        return ["Code asked you whether to override a rule of the GLD contract."] \
+            + [f"Rule: {text}" for text in rules]
+    if kind == "override_answered":
+        count = len([item for item in payload.get("overridden") or []
+                     if isinstance(item, Mapping)])
+        if payload.get("answer") == "yes":
+            return [f"You overrode {count} rule{'' if count == 1 else 's'}."]
+        if payload.get("answer") == "none":
+            return ["You gave no answer, so the rule stayed."]
+        return ["You kept the rule."]
     if kind == "revision_accepted":
         lines = ["The agent revised the proposal."]
         reason = _text(payload.get(REASON_FIELD))

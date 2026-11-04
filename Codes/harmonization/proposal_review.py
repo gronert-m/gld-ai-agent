@@ -62,11 +62,12 @@ import textwrap
 from typing import Any, Callable, Mapping, Sequence
 
 try:
-    from . import checker_layer, file_retry, plan_page, proposal_runtime
+    from . import checker_layer, file_retry, override_rules, plan_page, proposal_runtime
     from . import route_chain, schema_catalog, source_labels
 except ImportError:  # Direct script/test execution from Codes/harmonization.
     import checker_layer
     import file_retry
+    import override_rules
     import plan_page
     import proposal_runtime
     import route_chain
@@ -5219,6 +5220,12 @@ def _note_lines(proposal: Mapping[str, Any],
             # flag mark. These were refusals of the fill.
             if issue and item.get("needed_evidence") == schema_catalog.FILL_FLAG_EVIDENCE:
                 lines.append(FlagNote(issue))
+                continue
+            # Added (2026-11-04, the override question): the limitation that
+            # code writes after a yes of the person to the override question
+            # has the tag "override:" and names the overridden rule.
+            if issue and override_rules.is_override(item):
+                lines.append(override_rules.CARD_TAG + issue)
                 continue
             if issue and files \
                     and item.get("needed_evidence") == source_labels.FLAG_EVIDENCE:
