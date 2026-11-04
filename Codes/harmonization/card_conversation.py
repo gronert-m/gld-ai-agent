@@ -270,6 +270,7 @@ from __future__ import annotations
 import contextlib
 import copy
 from datetime import datetime, timezone
+import functools
 import io
 import json
 from pathlib import Path
@@ -288,6 +289,7 @@ for _folder in (HERE, HERE.parent / "readiness"):
 import card_log  # noqa: E402
 import earlier_years  # noqa: E402
 import escape_keys  # noqa: E402
+import override_rules  # noqa: E402 - Added (2026-11-04, the override question)
 import proposal_review  # noqa: E402
 import readiness_chat  # noqa: E402
 import reply_rules  # noqa: E402 - Codes/readiness
@@ -641,6 +643,9 @@ class CardConversation(section_session.SectionFillSession):
                  waits_for: Mapping[str, Any] | None = None,
                  resolve: Mapping[str, Any] | None = None,
                  do_file_notes: Iterable[str] | None = None,
+                 override_ask: Callable[[Mapping[str, Any]], tuple[str, list[str]]]
+                 | None = None,
+                 override_receipt: Iterable[Mapping[str, Any]] | None = None,
                  **fill_options: Any) -> None:
         # CHANGED (2026-10-27, do-file notes): ``do_file_notes`` is the list
         # of the do-file notes of the variable when the card has a variable
@@ -650,6 +655,19 @@ class CardConversation(section_session.SectionFillSession):
         self.do_file_notes: list[str] | None = (
             [str(note) for note in do_file_notes] if do_file_notes is not None
             else None)
+        # Added (2026-11-04, the override question): ``override_ask`` shows
+        # the override question on the card and reads the answer
+        # (override_question), or None: then a rule that a yes can set aside
+        # gets the answer "none". ``override_receipt`` holds the override
+        # entries of the receipt of the card attempt
+        # (override_rules.receipt_overrides). ``override_stopped`` is True
+        # after the end of input at the question: the message then stops.
+        # They exist before the fill __init__, because the slots get them in
+        # _update_slots and should_stop reads the flag.
+        self._override_ask = override_ask
+        self._override_receipt = tuple(dict(entry) for entry in override_receipt or ()
+                                       if isinstance(entry, Mapping))
+        self.override_stopped = False
         # CHECKER K7: the fill __init__ builds the runner and the opening at
         # its end, so the card facts and the message come first.
         # ``readme`` runs the gated write_readme (readme_tool); None offers
@@ -796,6 +814,19 @@ class CardConversation(section_session.SectionFillSession):
         for slot in self.slots.values():
             slot.draft.person_basis = person
             slot.draft.person_messages = references
+            # Added (2026-11-04, the override question): after a typed
+            # message the draft runs the dry run of the talk and can ask the
+            # override question. The resolve turn has no person, so it keeps
+            # the handling of the fill.
+            slot.draft.override_ask = (functools.partial(self._override_question, slot)
+                                       if person else None)
+            slot.draft.override_held = self._override_receipt if person else ()
+            slot.draft.runtime_strategies = (
+                tuple(LSTATUS_STRATEGIES) if list(self.variables) == [LSTATUS]
+                else tuple(section_session.executable_strategies(self.variables)))
+            shared = getattr(self, "shared_payload", None)
+            slot.draft.column_types = override_rules.column_kinds(shared)
+            slot.draft.column_formats = override_rules.column_formats(shared)
 
     def _set_message(self, message: str) -> None:
         """The message of the current turn, with its number and its UTC
@@ -863,6 +894,74 @@ class CardConversation(section_session.SectionFillSession):
         """Whether the person can type yes to a calculation flag (Added
         2026-10-07, calculation tool)."""
         return self._calc_ask is not None
+
+    def _override_card(self, slot: Any) -> dict[str, Any]:
+        """The card of an override record: the survey id, the variable, the
+        card attempt and the place."""
+        survey = str(getattr(slot.draft, "_expected_survey_id", None)
+                     or getattr(self, "survey_id", None) or "unknown")
+        return {"survey_id": survey[:200], "variable": str(self.variables[0]),
+                "attempt_id": self.card_attempt, "place": override_rules.PLACE}
+
+    def _override_question(self, slot: Any, request: Mapping[str, Any]) -> str:
+        """The override question of one draft, asked in the main thread
+        (_main_call). The answer is "yes", "no" or "none".
+
+        Added (2026-11-04, the override question). Owner, 2026-11-03: "do
+        you want to override this rule? This is not recommended, but would
+        you like to override this rule?" The transport calls it when a
+        strategy rule of the contract is the only stop of a draft whose whole
+        construction the person directed. The card names each rule in plain
+        words and asks one question for all of them (override_question).
+        The card log gets override_asked and override_answered. On yes the
+        slot gets the answer record, which it saves as override.json in the
+        new attempt. A worker after the end of its turn never asks: the
+        answer is then "none". At the end of input the message stops
+        (override_stopped)."""
+        texts = [str(text) for text in request.get("texts") or []]
+        notes = [str(note) for note in request.get("notes") or []]
+        faults = [dict(fault) for fault in request.get("faults") or []]
+        variable = str(self.variables[0])
+        request_id = str(request.get("request_id"))
+        card = self._override_card(slot)
+        number = self.message_number or 1
+        lines = override_rules.question_lines(texts)
+        prompt = override_rules.ask_prompt(len(texts))
+        self._log_override("override_asked", "code", override_rules.request_record(
+            request_id=request_id, card=card, message_number=number, faults=faults,
+            texts=texts, notes=notes, question=[*lines, prompt],
+            held_sha256=str(request.get("held_draft_sha256"))))
+        question = {"lines": lines, "prompt": prompt,
+                    "after": override_rules.answer_lines(len(texts), variable)}
+        answer, typed = "none", []
+        if self._override_ask is not None:
+            try:
+                answer, typed = self._main_call(lambda: self._override_ask(question))
+            except escape_keys.CallCancelled:
+                answer, typed = "none", []
+        record = override_rules.answer_record(
+            request_id=request_id, card=card, message_number=number, answer=answer,
+            typed=list(typed), faults=faults, notes=notes,
+            person_words=self.message or "", reason=self.reason_for_change,
+            new_attempt_id=slot.proposal_path.parent.name)
+        self._log_override("override_answered", "person", record)
+        slot.draft.override_record = record if answer == "yes" else None
+        if answer == "none":
+            self.override_stopped = True
+        return answer
+
+    def _log_override(self, event: str, actor: str, record: Mapping[str, Any]) -> None:
+        """One override event of the card log. The event id of the answer
+        comes from its request id, so the rebuilt event of override.json has
+        the same id (card_log.override_event_id)."""
+        log = self._talk_log
+        if log is None:
+            return
+        envelope: dict[str, Any] = {"attempt_id": self.request_logger.attempt_id,
+                                    "parent": self.card_attempt}
+        if event == "override_answered":
+            envelope["event_id"] = card_log.override_event_id(record.get("request_id"))
+        log.write(event, actor, dict(record), **envelope)
 
     def _person_calc_ask(self, lines: list[str]) -> bool | None:
         """The typed yes of a flagged calculation, asked in the main thread
@@ -1420,6 +1519,9 @@ class CardConversation(section_session.SectionFillSession):
                    for slot in self.slots.values())
             or self.stalled
             or self.limit_reached
+            # Added (2026-11-04, the override question): the end of input
+            # at the override question.
+            or getattr(self, "override_stopped", False)
         )
 
     def _rehydrate(self) -> str:
@@ -1455,6 +1557,11 @@ class CardConversation(section_session.SectionFillSession):
             new()
         self._compare_allowed = None
         self.change_reply = None
+        # Added (2026-11-04, the override question): a no holds for one
+        # message, and the end of input at the question stops one message.
+        self.override_stopped = False
+        for slot in self.slots.values():
+            slot.draft.override_declined = set()
         # CHANGED (2026-10-27, the card agent marks): the reason of the last
         # submit call starts again too. Before, the reason of a refused
         # submission of an earlier message showed with a later accepted
@@ -1917,6 +2024,34 @@ def calc_asker(screen: Any, *,
     return ask
 
 
+def override_question(screen: Any, question: Mapping[str, Any]
+                      ) -> tuple[str, list[str]]:
+    """Show the override question on the card and read the answer.
+
+    Added (2026-11-04, the override question). The card names each rule
+    (``question["lines"]``), then asks the question of the owner
+    (``question["prompt"]``). y or yes is yes; n, no or Enter is no. Other
+    text gets one more ask, "Please type y or n.", and a second unclear
+    answer is no (override_rules.read_answer). The lines of the answer
+    (``question["after"]``) follow. The answer is "yes", "no" or "none" at
+    the end of input, with the typed answers."""
+    screen.blank()
+    for line in question.get("lines") or []:
+        screen.line(str(line), 4)
+
+    def ask(prompt: str) -> str | None:
+        return screen.ask(prompt, color=QUESTION_COLOR)
+
+    answer, typed = override_rules.read_answer(ask, str(question.get("prompt")))
+    if answer == "none":
+        screen.end_prompt_line()
+    for line in (question.get("after") or {}).get(answer) or []:
+        for piece in textwrap.wrap(str(line), 76, break_long_words=False,
+                                   break_on_hyphens=False) or [str(line)]:
+            screen.line(piece, 4)
+    return answer, typed
+
+
 def reply_lines(reply: str) -> list[str]:
     """The reply folded at the card width, one paragraph per line of the
     reply, with control characters removed. The transport text of a stopped
@@ -2317,6 +2452,17 @@ def talk(
             if before_turn is not None:
                 before_turn()
 
+    def override_ask(question: Mapping[str, Any]) -> tuple[str, list[str]]:
+        """The override question on the card, with the live line closed
+        (Added 2026-11-04, the override question)."""
+        if after_turn is not None:
+            after_turn()
+        try:
+            return override_question(screen, question)
+        finally:
+            if before_turn is not None:
+                before_turn()
+
     def remember(message: str | None, reply: str) -> None:
         """One answered turn for _RECENT (Added 2026-10-27, the card
         agent)."""
@@ -2383,6 +2529,7 @@ def talk(
                 session = start(message, runner_factory, status=status,
                                 held=held, readme=readme,
                                 calc_ask=calc_ask, compare_ask=compare_ask,
+                                override_ask=override_ask,
                                 prep_started=entered)
             reply = session.ask(message, keys=KEYS())
         except MessageCut:
@@ -2453,6 +2600,14 @@ def talk(
                 numbered = getattr(session, "person_messages", None) or []
                 if numbered and numbered[-1].get("at"):
                     fields[section_session.NOTE_DATE_FIELD] = numbered[-1]["at"]
+                # Added (2026-11-04, the override question, text fixes): the
+                # person kept the rules of the message, so the card does not
+                # hold the change of the message. The card then does not
+                # name the message as set by the person
+                # (proposal_review.conversation_note). The card log keeps
+                # the message.
+                if kept_rules(session):
+                    fields[override_rules.DECLINED_FIELD] = True
             section_session.write_fill_task(
                 held["attempt_root"], held["root"], payload, variable=variable,
                 section=section, batch=session.batch_id,
@@ -2484,6 +2639,21 @@ def talk(
                         whole=True)
         if resolving:
             screen.mark("flag", RESOLVE_KEPT, whole=True)
+
+
+def kept_rules(session: Any) -> bool:
+    """True when the person kept the rules of an override question in the
+    current message, and no later yes of the message overrode a rule.
+
+    Added (2026-11-04, the override question, text fixes). A no keeps the
+    pairs of the rules in ``override_declined`` of the draft for the rest
+    of the message. ``override_granted`` holds the rules of a yes of the
+    last draft. A yes to a later question of the same message applies the
+    change of that draft, so the card holds it."""
+    drafts = [getattr(slot, "draft", None)
+              for slot in (getattr(session, "slots", None) or {}).values()]
+    return (any(getattr(draft, "override_declined", None) for draft in drafts)
+            and not any(getattr(draft, "override_granted", None) for draft in drafts))
 
 
 def _spent(session: Any, name: str) -> dict[str, Any] | None:
@@ -2568,6 +2738,8 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
            talk_log: Any = None,
            waits_for: Mapping[str, Any] | None = None,
            resolve: Mapping[str, Any] | None = None,
+           override_ask: Callable[[Mapping[str, Any]], tuple[str, list[str]]]
+           | None = None,
            ) -> CardConversation:
     """Build the conversation at the first message: the payload checks of
     the fill (section_session.fill_inputs, CHECKER K7), the attempt folder
@@ -2602,7 +2774,11 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
     CHANGED (2026-10-27, the card agent): the parameter ``mode`` is gone with
     the two modes. ``earlier`` holds the turns of the last talk of the card.
     ``message`` is None for the resolve turn, and ``resolve`` then goes to
-    the session."""
+    the session.
+
+    CHANGED (2026-11-04, the override question): ``override_ask`` goes to
+    the session: the override question on the card. The session also gets
+    the override entries of the receipt of the card attempt."""
     if find is not None:
         shortlist = find.get("shortlist") if isinstance(find, Mapping) else None
         if (not isinstance(shortlist, Mapping)
@@ -2646,6 +2822,8 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
         earlier_provider=earlier_provider, calc_ask=calc_ask,
         compare_ask=compare_ask, talk_log=talk_log, waits_for=waits_for,
         resolve=resolve, do_file_notes=_card_notes(card_root),
+        override_ask=override_ask,
+        override_receipt=override_rules.receipt_overrides(card_root),
         shared_payload=inputs.shared, task_payloads=inputs.tasks,
         questionnaire_paths=inputs.questionnaire_paths,
         categorical_profiles=inputs.categorical, find=find,

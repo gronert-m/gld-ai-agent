@@ -2118,6 +2118,7 @@ def execute_variable(
     categorical_profiles: Optional[Mapping[str, Any]] = None,
     approved_columns: Optional[Mapping[str, Sequence[Any]]] = None,
     column_formats: Optional[Mapping[str, str]] = None,
+    household_period: Optional[Sequence[Any]] = None,
 ) -> LstatusExecution | VariableExecution:
     """Execute one schema-valid proposal of any active variable.
 
@@ -2150,9 +2151,21 @@ def execute_variable(
     section "Correction min age" leaves out each person with a known
     approved age below the approved ed_mod_age (_education_age_rows). The
     display holds the status of the rule (EDUCATION_AGE_GATE).
+
+    CHANGED (2026-11-04, rotation panel): ``household_period`` holds the
+    trusted time parts (column, width) of a rotation panel, from the key
+    plan of the run (code_built.household_period_for). hsize then counts,
+    and the head rule of relationharm then ranks, the people with the same
+    approved hhid in each period (constructions.household_period_key). The
+    approved hhid itself does not change. Owner, 2026-11-03: "if rotation
+    panel, we need to code hhid and pid without the time component."
     """
     if not isinstance(proposal, Mapping):
         raise ProposalExecutionError("proposal must be a mapping")
+    try:
+        period_parts = constructions.period_parts(household_period)
+    except constructions.OperationError as error:
+        raise ProposalExecutionError(str(error)) from None
     if proposal.get("variable") == "lstatus":
         return execute_lstatus(
             proposal, before, dependency_columns=dependency_columns,
@@ -2271,7 +2284,8 @@ def execute_variable(
             operation_row = constructions.row_function(
                 proposal_copy, base_columns, column_types=column_types,
                 column_formats=column_formats,
-                approved_columns={**approved_values, **declared_reads})
+                approved_columns={**approved_values, **declared_reads},
+                household_period=period_parts)
         except constructions.OperationError as error:
             raise ProposalExecutionError(str(error)) from None
     elif strategy in {"verified_gld_variable_retained", "direct_copy"}:
@@ -2579,9 +2593,19 @@ def execute_variable(
             variable, values,
             listed=_listed_targets(proposal_copy, categorical_profiles))
         ruled = values
+        head_inputs = {name: trusted[name] for name in checker_layer.HEAD_INPUTS}
+        if period_parts:
+            # CHANGED (2026-11-04, rotation panel): the rule ranks the people
+            # of the household of one period. It gets that key under the
+            # input name hhid, so household-heads.csv lists the key that the
+            # rule grouped by.
+            try:
+                head_inputs["hhid"] = constructions.household_period_key(
+                    trusted["hhid"], base_columns, period_parts)
+            except constructions.OperationError as error:
+                raise ProposalExecutionError(str(error)) from None
         values, head_counts = checker_layer.household_head(
-            values, {name: trusted[name] for name in checker_layer.HEAD_INPUTS},
-            in_scope, listing=head_list)
+            values, head_inputs, in_scope, listing=head_list)
         if route_walk is not None:
             head_rows = _head_rule_rows(ruled, values, chosen, missed,
                                         route_counts)
@@ -2741,8 +2765,12 @@ class VariableRuntimeExecutor:
         categorical_profiles: Optional[Mapping[str, Any]] = None,
         approved_columns: Optional[Mapping[str, Sequence[Any]]] = None,
         column_formats: Optional[Mapping[str, str]] = None,
+        household_period: Optional[Sequence[Any]] = None,
     ) -> None:
         self._proposal = copy.deepcopy(dict(proposal))
+        # CHANGED (2026-11-04, rotation panel): the trusted time parts of
+        # the household of one period (execute_variable).
+        self._household_period = tuple(household_period or ())
         self._before = _prepare_columns(
             before, label="before", copy_inputs=copy_inputs
         )
@@ -2777,5 +2805,6 @@ class VariableRuntimeExecutor:
             categorical_profiles=self._categorical,
             approved_columns=self._approved_columns,
             column_formats=self._column_formats,
+            household_period=self._household_period,
         )
         return self.last_execution.result

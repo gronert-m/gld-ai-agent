@@ -20,7 +20,161 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## A variable with an issue keeps its card (hash: pending)
+## hhid and pid leave out the time part of a rotation panel (hash: 2d2ecc03)
+
+What changed:
+
+- **Code decides if a file is a rotation panel.** Before the key cards,
+  code reads the confirmed key of prep and the role of each key part. It
+  also counts the assembled data. It makes no model call. A file is a
+  rotation panel when a person key comes back in another period. A file is
+  also a rotation panel when the key holds a time part and a household
+  comes back in another value of it. A time part is a month, quarter,
+  wave, round, year or visit. One repeat is enough. A household that comes
+  back only on rows with a blank person line counts too. Code writes the
+  verdict and its counts to `Work/harmonization/rotation-panel.json`.
+- **hhid and pid have no time part.** hhid is the household parts of the
+  key. pid is hhid and the person line. In a rotation panel, pid and the
+  time part identify one row. A file that is not a panel also gets hhid
+  and pid with no time part. For GEO, hhid is now `DiaryID`, and pid is
+  `DiaryID-MemberNo`. GLD's own do-file adds the quarter there.
+- **hsize and the head of the household still count each period.** In a
+  rotation panel, hsize counts the people with the same hhid and the same
+  time part. The head rule of relationharm ranks the same people. The
+  do-file builds the same key in a helper. The household checks and the
+  household tool of the agents use the same key.
+- **The do-file reads the raw time part.** A GLD block with the name of a
+  time part can run first and replace the column. Examples are wave, year
+  and int_month. The do-file then puts back the raw column around the
+  blocks of pid, hsize and relationharm. So Stata gives the same values as
+  Python.
+- **The keys card shows the panel.** A new PANEL block gives the verdict
+  and the number of periods. It also gives the share of people and
+  households that come back. LOGIC shows the record key and the household
+  key. A new key [t] keeps the time part in hhid and pid for this survey,
+  or leaves it out again. Your choice is final, and code saves it.
+- **The pid block checks the record key.** In a rotation panel, the pid
+  block ends with `capture noisily isid pid QuarterNo, missok`. The line
+  prints the result and never stops the do-file.
+- **A visit is a time part.** A key part with the prep role visit made the
+  keys unclear before. Now it is a time part. The weight rule still reads
+  the role period only.
+- **The wave card flags a repeat.** In a rotation panel, the wave card
+  shows a flag when pid and wave repeat. Wave must come from the time part
+  with the role period. A visit stays in the person key of this check,
+  because a visit goes to visit_no.
+- **Some checks give a flag in place of a stop.** A person-period file with
+  no time key gives a review line on the pid and hsize cards. Before, the
+  line was blocked, and [a] did not show.
+- **A survey in progress asks the resume question one time.** The rules
+  of hhid and hsize changed, so the next run on a survey with saved SUR or
+  DEM work says "A code update changed the rules of hhid and hsize." A yes
+  keeps the decided cards for free, with no model request. An approved
+  hhid and pid then keep the form of the earlier run, with the time part,
+  and hsize keeps its values. One flag line in the run says so: "hhid and
+  pid keep the form of an earlier run, with quarter. The rotation panel
+  rule now leaves out quarter. Code keeps this form." Every card of hhid
+  and pid shows the same line: the keys card, and the card that opens when
+  you reopen hhid or pid by number or by name. A keys card with no
+  approval and the form of the earlier run is the one exception to the
+  yes: it shows in the new form for your decision, with no model request.
+  This holds for a card with no decision, a skipped card and a card set
+  to missing. A skipped keys card that has the form of now keeps its
+  skip. Code writes `rotation-panel.json` on each of these paths. fresh
+  runs the SUR and DEM finds and fills again (billable), and the keys card
+  then shows the new form.
+- A key of a person id and time parts only now builds pid. Such a key has
+  no household part, so hhid gets its own card. In a rotation panel, hsize
+  and the head rule still count each household in each period. This holds
+  also after [t], because [t] then changes pid only.
+- A record that fails its own check gives the keys a card that starts
+  with "There is an issue". The card names the place of the problem in
+  plain words, for example "the count of periods".
+- `harmonization evaluate` writes the drafts of pid, hsize and
+  relationharm with the time part too. So the draft of hsize counts each
+  household in each period, as the do-file does.
+
+Why it changed: the owner, 2026-11-03: "if the unique key includes month or
+wave or some time component in its concatenation process, then its a
+rotation panel ... if rotation panel, we need to code hhid and pid without
+the time component." He ruled out a test of the traits of the people: "lets
+not complicate this". This replaces the rule of 2026-09-30, which added the
+period to hhid.
+
+What you will see differently: the keys card has a PANEL block, a record
+key line and the key [t]. In a rotation panel, hhid and pid hold no
+quarter, and hsize keeps the values of before. In a rotation panel, the
+hsize card and the relationharm card name the time column. For GEO, the
+hsize card says "hsize = the people with the same approved hhid and the
+same QuarterNo", and the relationharm card counts "households (hhid and
+QuarterNo)". Every other survey keeps the text of before: "hsize = the
+people with the same approved hhid" and "households (distinct hhid)". A
+survey with saved SUR or DEM work asks the resume question one time, and a
+yes keeps the approved hhid and pid.
+
+## The card asks before it overrides a rule (hash: 6b288c83, d7534335)
+
+What changed:
+
+- **The card names the rule and asks.** In the card talk (`[s]`), you can
+  ask for a change that the GLD contract of the variable does not allow.
+  For example, you can ask for one fixed value for subnatid1. You can also
+  ask for a recode of industrycat_isic when the contract asks for the
+  crosswalk. Before the agent spends more requests, the card names each
+  rule that stops the change in plain words. Then it asks one question: "Do
+  you want to override this rule? We do not recommend it. [y/N]". With more
+  than one rule, the question says "these rules". Type `y` or `yes` to
+  override. `n`, `no` or Enter keeps the rule. Other text gets one more
+  ask, "Please type y or n.". A second unclear answer keeps the rule.
+- **Yes applies the change as you said.** The agent spends no more
+  requests. The card shows one NOTES line for each overridden rule. An
+  example is "override: subnatid1 is a fixed value here, although the GLD
+  contract of subnatid1 does not list a fixed value." The do-file gets the
+  same text as a "* Note:" line, with no name of a person. [a] stays open.
+  The checks after the run, the do-file and the export all accept the
+  change. The check line that repeats the crosswalk rule becomes a review
+  line, so you can approve the card.
+- **No keeps the rule.** The agent proposes the closest change that keeps
+  the rule. Or it keeps the card and says why in one line. In the same
+  message, the card does not ask about that rule again.
+  NOTES then does not show your message as "set by you", because the card
+  does not hold that change.
+- **Some stops take no override.** These stops come before "Applying the
+  change...", and no question comes for them. The first is a text that
+  Stata cannot write, with a double quote, a backtick, a dollar sign or a
+  line break. The second is a number that Stata stores as missing. The
+  third is a plain copy of a column of another kind, for example text into
+  a number. The last is a form that the app cannot run, for example a fixed
+  value for lstatus. The agent gets the reason in plain words and asks you
+  for a form that runs.
+- **Your marked parts still pass the GLD meaning rules with no
+  question**, as since 2026-10-26. Only a contract rule that still stops a
+  part that you directed gets the question.
+- **The record.** The card log gets two new events, `override_asked` and
+  `override_answered`. On yes, the new attempt holds `override.json` with
+  your answer. `acceptance.json` lists each override. A later message on
+  the same card keeps the override with no new question only for the same
+  value. An override covers only the rule that you answered. A new rule on
+  the same value gets a new question. A later fill or second look never
+  takes an override over.
+
+Why it changed: the owner, 2026-11-03: "if i spawn an agent And the changes
+I want to make for that variable card violate some kind of rule or it's not
+applicable, then I think we should be able to note first during the
+proposal stage that, oh, that is not possible because of this check ...
+And it should be asked somewhere in the variable card, do you want to
+override this rule? This is not recommended, but would you like to override
+this rule? And then if you say yes, then it will continue giving the
+proposal based on what you said to the agent." Before, such a change
+stopped after 3 repairs with no progress. The screen did not say which rule
+stopped it.
+
+What you will see differently: in the card talk, a change that breaks a
+contract rule shows the rule and the question before "Applying the
+change...". After a yes, NOTES has an "override:" line, and the do-file has
+the note. A change with no such rule shows no question.
+
+## A variable with an issue keeps its card (hash: ea9f8df1)
 
 What changed:
 

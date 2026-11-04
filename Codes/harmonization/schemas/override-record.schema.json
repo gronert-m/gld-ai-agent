@@ -1,0 +1,523 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "override-record.schema.json",
+  "title": "override record",
+  "description": "One record of the override question on the variable card (Added 2026-11-04). Code writes an override_request when the dry run of a draft in a card talk with a person finds a strategy rule of the GLD contract that a yes can set aside, on a construction that the person directed. Code writes an override_answer when the person answers. The card log gets both records as the events override_asked and override_answered. On yes, the new attempt keeps the answer as override.json, its acceptance.json lists the override (receipt_entry), and the accepted proposal holds one override limitation for each overridden rule, which every later check reads. A record holds names, rule ids, JSON pointers, plain texts and the words that the person typed. It never holds a respondent value: the held draft is named by its SHA-256 only. Design: gld-designs/rotation-panel-override/OVERRIDE.md, section d. CHANGED (2026-11-04, the build): a receipt entry also holds the note of the override and the SHA-256 of what the construction does (override_rules.construction_key), so code adds the override back only for the same person-directed value of the same card.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/answer"
+    }
+  ],
+  "$defs": {
+    "plain": {
+      "description": "A plain text that code writes for the person or for the do-file. It never names an internal plan label of a design map.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 600,
+      "not": {
+        "pattern": "\\b(pol|prog|sess)-[0-9]+\\b"
+      }
+    },
+    "utc": {
+      "description": "ISO 8601 in UTC with the letter Z, as the card log writes it.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+    },
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "attempt": {
+      "description": "The name of an attempt folder, as card_event.schema.json gives it.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "variable": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+    },
+    "rule_id": {
+      "description": "The descriptive name of a rule in the rule table of code (override_rules.RULES), for example contract_strategy. It is a code name, not a plan label. The person never sees it.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{2,40}$"
+    },
+    "pointer": {
+      "description": "A JSON pointer into the draft proposal, for example /construction/strategy.",
+      "type": "string",
+      "pattern": "^/[A-Za-z0-9_/]{1,120}$"
+    },
+    "card": {
+      "description": "The card that the question belongs to.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "survey_id",
+        "variable",
+        "attempt_id"
+      ],
+      "properties": {
+        "survey_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "variable": {
+          "$ref": "#/$defs/variable"
+        },
+        "attempt_id": {
+          "description": "The current attempt of the card when code asked, or the written record on the BLOCKS card.",
+          "$ref": "#/$defs/attempt"
+        },
+        "place": {
+          "description": "Where the question showed: the talk of the card agent, or [a] on the BLOCKS card of a written block.",
+          "enum": [
+            "card_talk",
+            "blocks_card"
+          ]
+        }
+      }
+    },
+    "block": {
+      "description": "One stop that the check found. A rule that a yes can set aside has the do-file note that a yes writes. Another stop has the other way that the agent or the card offers.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rule_id",
+        "group",
+        "text",
+        "pointers"
+      ],
+      "properties": {
+        "rule_id": {
+          "$ref": "#/$defs/rule_id"
+        },
+        "group": {
+          "enum": [
+            "rule",
+            "contract_limit",
+            "not_applicable",
+            "form",
+            "other_card",
+            "protection"
+          ]
+        },
+        "text": {
+          "$ref": "#/$defs/plain"
+        },
+        "pointers": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/pointer"
+          }
+        },
+        "note": {
+          "$ref": "#/$defs/note"
+        },
+        "other_way": {
+          "$ref": "#/$defs/plain"
+        }
+      },
+      "if": {
+        "properties": {
+          "group": {
+            "enum": [
+              "rule",
+              "contract_limit",
+              "not_applicable"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "note"
+        ],
+        "not": {
+          "required": [
+            "other_way"
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "other_way"
+        ],
+        "not": {
+          "required": [
+            "note"
+          ]
+        }
+      }
+    },
+    "note": {
+      "description": "The text of one do-file note. The export writes it as a \"* Note:\" line. It names no person (owner rule 2026-10-27).",
+      "allOf": [
+        {
+          "$ref": "#/$defs/plain"
+        },
+        {
+          "not": {
+            "pattern": "([Rr]eviewer|[Bb]y you|[Bb]y the person|[Aa]t your request|[Cc]oded by|[Yy]ou chose)"
+          }
+        }
+      ]
+    },
+    "overridden": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rule_id",
+        "pointers"
+      ],
+      "properties": {
+        "rule_id": {
+          "$ref": "#/$defs/rule_id"
+        },
+        "pointers": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/pointer"
+          }
+        }
+      }
+    },
+    "request": {
+      "description": "The stops that the check of one draft found, and the exact lines of the card question.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "kind",
+        "request_id",
+        "at",
+        "card",
+        "message_number",
+        "blocks",
+        "question",
+        "held_draft_sha256",
+        "mode"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "kind": {
+          "const": "override_request"
+        },
+        "request_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "at": {
+          "$ref": "#/$defs/utc"
+        },
+        "card": {
+          "$ref": "#/$defs/card"
+        },
+        "message_number": {
+          "description": "The number of the message of the person that the draft follows.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "blocks": {
+          "description": "The rules that the question names. Each one follows the person, and a yes can set it aside.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/block"
+              },
+              {
+                "properties": {
+                  "group": {
+                    "enum": [
+                      "rule",
+                      "contract_limit",
+                      "not_applicable"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "other_blocks": {
+          "description": "The other stops of the same check, for the log only. The question never names them.",
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/block"
+              },
+              {
+                "properties": {
+                  "group": {
+                    "enum": [
+                      "form",
+                      "other_card",
+                      "protection"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "question": {
+          "description": "The exact lines that the card showed, in order. The last line is the prompt.",
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 25,
+          "items": {
+            "$ref": "#/$defs/plain"
+          }
+        },
+        "held_draft_sha256": {
+          "description": "In a card talk: the SHA-256 of the canonical JSON of the held draft. Code accepts this draft, and only this draft, on yes. On the BLOCKS card: block_sha256 of the written record (the SHA-256 of its block.do), as decision.json records it.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "mode": {
+          "description": "The setting of the question that the owner chose on 2026-10-26: blocks_only asks only about a rule that still stops a part that the person directed; every_rule asks about each rule that such a part departs from.",
+          "enum": [
+            "blocks_only",
+            "every_rule"
+          ]
+        }
+      }
+    },
+    "answer": {
+      "description": "The answer of the person to one question, and what code did with it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "kind",
+        "request_id",
+        "at",
+        "card",
+        "message_number",
+        "answer",
+        "overridden",
+        "person_words",
+        "new_attempt_id",
+        "card_flags",
+        "do_file_notes"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "kind": {
+          "const": "override_answer"
+        },
+        "request_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "at": {
+          "$ref": "#/$defs/utc"
+        },
+        "card": {
+          "$ref": "#/$defs/card"
+        },
+        "message_number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "answer": {
+          "description": "yes, no, or none when the input ended (Escape, no keyboard). none acts as no.",
+          "enum": [
+            "yes",
+            "no",
+            "none"
+          ]
+        },
+        "overridden": {
+          "description": "The rules and parts that the yes set aside. Empty on no and none.",
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/overridden"
+          }
+        },
+        "person_words": {
+          "description": "The text of the message that the draft follows, as the card log keeps it.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "reason": {
+          "description": "The reason_for_change sentence of the held draft, written by the agent.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "new_attempt_id": {
+          "description": "The attempt that code made from the held draft on yes in a card talk, or the written record that the yes approved on the BLOCKS card. Null on no and none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/attempt"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "card_flags": {
+          "description": "The NOTES lines that the card shows with the tag override.",
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/plain"
+          }
+        },
+        "do_file_notes": {
+          "description": "The texts of the \"* Note:\" lines that the export writes.",
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/note"
+          }
+        },
+        "typed": {
+          "description": "The answers that the person typed at the question, in order. Two answers when the first one held more words than yes and code asked once more. Empty when the input ended.",
+          "type": "array",
+          "maxItems": 2,
+          "items": {
+            "type": "string",
+            "maxLength": 200
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "answer": {
+            "const": "yes"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "overridden": {
+            "minItems": 1
+          },
+          "new_attempt_id": {
+            "$ref": "#/$defs/attempt"
+          },
+          "card_flags": {
+            "minItems": 1
+          },
+          "do_file_notes": {
+            "minItems": 1
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "overridden": {
+            "maxItems": 0
+          },
+          "new_attempt_id": {
+            "type": "null"
+          },
+          "card_flags": {
+            "maxItems": 0
+          },
+          "do_file_notes": {
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    "receipt_entry": {
+      "description": "One override in acceptance.json of the attempt that the yes made, and in each later acceptance.json of the same card that keeps it in a card talk with a person. Code writes it; the model never writes it. The accepted proposal holds the matching override limitation (needed_evidence override_rules.OVERRIDE_EVIDENCE). Only the strategy rules of the contract take an override: the list (contract_strategy) and a conditional rule whose then sets the strategy (contract_strategy_condition, the crosswalk rule of industrycat_isic and occup_isco).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rule_id",
+        "pointers",
+        "strategy",
+        "request_id",
+        "note",
+        "construction_sha256",
+        "answer"
+      ],
+      "properties": {
+        "rule_id": {
+          "enum": [
+            "contract_strategy",
+            "contract_strategy_condition"
+          ]
+        },
+        "pointers": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "items": {
+            "enum": [
+              "/construction/strategy",
+              "/construction"
+            ]
+          }
+        },
+        "strategy": {
+          "enum": [
+            "verified_gld_variable_retained",
+            "direct_copy",
+            "recode_or_standardize",
+            "calculation_or_derivation",
+            "imputation",
+            "fixed_value_or_metadata",
+            "classification_crosswalk",
+            "multi_question_construction"
+          ]
+        },
+        "request_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "note": {
+          "description": "The do-file note and the card flag of the override.",
+          "$ref": "#/$defs/note"
+        },
+        "construction_sha256": {
+          "description": "The SHA-256 of what the construction does: the construction with its words and its evidence references left out (override_rules.construction_key).",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "answer": {
+          "description": "The override.json of the attempt where the person said yes.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "attempt_id",
+            "ref",
+            "sha256"
+          ],
+          "properties": {
+            "attempt_id": {
+              "$ref": "#/$defs/attempt"
+            },
+            "ref": {
+              "const": "override.json"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        }
+      }
+    }
+  }
+}

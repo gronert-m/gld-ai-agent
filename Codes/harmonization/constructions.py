@@ -57,6 +57,13 @@ choice "Per column, codes blank").
 
 The same arithmetic operation supports weight and weight_q for documented
 scale conversions and survey-design calculations.
+
+CHANGED (2026-11-04, rotation panel): household_period_key gives the
+household of one period, the approved hhid and the time parts of a rotation
+panel. household_count counts it, and period_key_lines is its Stata form.
+Owner, 2026-11-03: "if rotation panel, we need to code hhid and pid without
+the time component." Each period then counts alone, so hsize and the head
+rule keep the values of before.
 """
 from __future__ import annotations
 
@@ -620,6 +627,46 @@ def household_sizes(keys: Sequence[Any]) -> list[Any]:
     return [None if part is None else counts[part] for part in parts]
 
 
+def household_period_key(hhid: Sequence[Any], before: Mapping[str, Sequence[Any]],
+                         parts: Sequence[Sequence[Any]]) -> list[str | None]:
+    """The household of one period: the approved hhid, then each time part
+    of ``parts`` (column, width) padded on the left with 0 to its width,
+    joined with "-". A row with a blank hhid or a blank time part gets None.
+
+    Added (2026-11-04, rotation panel). hsize and the head rule of
+    relationharm group by this key in a rotation panel, where hhid leaves
+    out the time part. The key holds the text of the hhid of before when the
+    time part was in the key, so the sizes stay. hhid is not padded again,
+    so the key never merges two values of hhid. The Stata form is
+    period_key_lines."""
+    import rotation_panel  # noqa: PLC0415 - it imports this module
+
+    try:
+        return rotation_panel.household_period_key(
+            hhid, before, [(str(column), int(width)) for column, width in parts])
+    except (rotation_panel.RotationPanelError, OperationError) as error:
+        raise OperationError(str(error)) from None
+
+
+def period_parts(value: Any) -> tuple[tuple[str, int], ...]:
+    """The trusted time parts (column, width) of the household of one
+    period, or () (Added 2026-11-04, rotation panel). A part needs a column
+    name and a width from 1 to MAX_KEY_WIDTH."""
+    found: list[tuple[str, int]] = []
+    for item in value or ():
+        if isinstance(item, Mapping):
+            column, width = item.get("column"), item.get("width")
+        elif isinstance(item, (list, tuple)) and len(item) == 2:
+            column, width = item
+        else:
+            raise OperationError("A time part of the household key is not a column and a width")
+        if not isinstance(column, str) or not column or isinstance(width, bool) \
+                or not isinstance(width, int) or not 1 <= width <= MAX_KEY_WIDTH:
+            raise OperationError("A time part of the household key is not a column and a width")
+        found.append((column, width))
+    return tuple(found)
+
+
 # ---------------------------------------------------------------------------
 # data_minimum (2026-10-05, the minimum ages from the data)
 # ---------------------------------------------------------------------------
@@ -899,6 +946,7 @@ def row_function(
     column_types: Mapping[str, str] | None = None,
     column_formats: Mapping[str, str] | None = None,
     approved_columns: Mapping[str, Sequence[Any]] | None = None,
+    household_period: Sequence[Any] | None = None,
 ) -> Callable[[int], tuple[Any, bool]]:
     """Check the inputs of one operation and return its function of a row.
 
@@ -907,7 +955,12 @@ def row_function(
     the kind of each value decides. ``column_formats`` gives the trusted
     display format of each column. A derived operation reads its detailed
     variable from ``approved_columns`` only. OperationError names the
-    problem with names only."""
+    problem with names only.
+
+    CHANGED (2026-11-04, rotation panel): ``household_period`` holds the
+    trusted time parts (column, width) of a rotation panel. household_count
+    then counts the people with the same hhid in each period
+    (household_period_key)."""
     construction = proposal.get("construction")
     name = operation_of(construction)
     variable = proposal.get("variable")
@@ -1016,7 +1069,12 @@ def row_function(
         approved = approved_columns or {}
         if key not in approved:
             raise OperationError(f"The approved {key} column is unavailable")
-        sizes = household_sizes(approved[key])
+        # CHANGED (2026-11-04, rotation panel): in a rotation panel the
+        # household is the hhid of one period.
+        parts = period_parts(household_period)
+        keys = household_period_key(approved[key], before, parts) if parts \
+            else approved[key]
+        sizes = household_sizes(keys)
         return lambda row: (sizes[row], False)
     if name == "data_minimum":
         # CHANGED (2026-10-05, the minimum ages from the data): every row
@@ -1411,6 +1469,58 @@ def _crosswalk_lines(compiler: Any, source: str, links: Mapping[str, Sequence[st
     return lines
 
 
+def period_key_lines(compiler: Any, parts: Sequence[Sequence[Any]], key: str,
+                     hhid: str = "hhid", *, local: bool = True) -> list[str]:
+    """The Stata lines that make the household of one period in ``key``:
+    hhid, then each time part padded on the left with 0 to its width,
+    joined with "-" (Added 2026-11-04, rotation panel).
+
+    It is the Stata form of household_period_key. Each part takes the lines
+    of _join_lines, so a number gives its whole digits and a text stays as
+    stored. A blank hhid or a blank time part gives a blank key. With
+    ``local`` the names are temporary names of the compiled form; else
+    ``key`` and the part names are helper names of the readable form.
+
+    CHANGED (2026-11-04, check round 1 of the build): each part is read by
+    its raw name. An earlier block of the same GLD name (year, int_month,
+    wave, panel or visit_no, for example) can replace that column. The
+    export then restores the raw column around the block, as it does for a
+    raw source of the block (export_do._raw_sources). Before, the lines
+    read <name>_src for a code-built constant, a name that exists only when
+    code built that constant."""
+    lines: list[str] = []
+    names: list[str] = []
+    zeros = "0" * MAX_KEY_WIDTH
+    for index, (column, width) in enumerate(period_parts(parts), start=1):
+        source = column
+        if local:
+            part = _local(compiler, "hhpart")
+            name = f"`{part}'"
+            lines.append(f"tempvar {part}")
+        else:
+            name = f"{key}_part{index}"
+        names.append(name)
+        lines += [
+            f"capture confirm string variable {source}",
+            "if _rc == 0 {",
+            f"    generate strL {name} = {source}",
+            "}",
+            "else {",
+            f'    generate strL {name} = strtrim(strofreal({source}, "%24.17g")) '
+            f"if !missing({source})",
+            "}",
+            f'replace {name} = substr("{zeros}", 1, {width} - ustrlen({name})) '
+            f'+ {name} if {name} != "" & ustrlen({name}) < {width}',
+        ]
+    present = " & ".join([f'{hhid} != ""', *(f'{name} != ""' for name in names)])
+    glue = ' + "-" + '.join([hhid, *names])
+    target = f"`{key}'" if local else key
+    if local:
+        lines.append(f"tempvar {key}")
+    lines.append(f"generate strL {target} = {glue} if {present}")
+    return lines
+
+
 def _count_lines(compiler: Any, key: str, target: str, guard: str) -> list[str]:
     """The Stata lines of household_count.
 
@@ -1418,10 +1528,21 @@ def _count_lines(compiler: Any, key: str, target: str, guard: str) -> list[str]:
     and the sort on the row number gives back the order of the data, so the
     next blocks see the rows as before. A row with a missing key gets no
     count, as in Python (household_sizes). The GLD column hhid exists,
-    because the hhid block comes before the hsize block in the template."""
+    because the hhid block comes before the hsize block in the template.
+
+    CHANGED (2026-11-04, rotation panel): in a rotation panel the key is the
+    household of one period (period_key_lines), from the trusted time parts
+    of the compiler (``household_period``)."""
+    parts = period_parts(getattr(compiler, "household_period", ()))
+    prefix: list[str] = []
+    if parts:
+        name = _local(compiler, "hhperiod")
+        prefix = period_key_lines(compiler, parts, name, key)
+        key = f"`{name}'"
     row = _local(compiler, "row")
     size = _local(compiler, "size")
     return [
+        *prefix,
         f"tempvar {row} {size}",
         f"generate long `{row}' = _n",
         f"bysort {key}: generate double `{size}' = _N if !missing({key})",

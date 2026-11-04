@@ -38,7 +38,8 @@
         "proposal_submitted", "proposal_refused", "proposal_accepted",
         "card_shown",
         "person_message", "agent_reply", "change_requested",
-        "revision_submitted", "revision_refused", "revision_accepted",
+        "revision_submitted", "override_asked", "override_answered",
+        "revision_refused", "revision_accepted",
         "approved", "code_approval", "skipped", "reopened", "retry_requested",
         "result_changed", "exported", "second_look", "resume_answer"
       ]
@@ -185,6 +186,31 @@
             }
           }
         }
+      }
+    },
+    {
+      "description": "Added 2026-11-04: the override question of a draft in the [s] talk (actor code) and the answer of the person (actor person). The payload is the record of schemas/override-record.schema.json: rule ids, JSON pointers, plain texts and the typed answers, never a data value.",
+      "if": {"properties": {"event": {"enum": ["override_asked", "override_answered"]}}, "required": ["event"]},
+      "then": {
+        "properties": {
+          "payload": {
+            "required": ["kind", "request_id"],
+            "properties": {
+              "kind": {"enum": ["override_request", "override_answer"]},
+              "request_id": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"}
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {"properties": {"event": {"const": "override_asked"}}},
+            "then": {"properties": {"actor": {"const": "code"}, "payload": {"properties": {"kind": {"const": "override_request"}}}}}
+          },
+          {
+            "if": {"properties": {"event": {"const": "override_answered"}}},
+            "then": {"properties": {"actor": {"const": "person"}, "payload": {"properties": {"kind": {"const": "override_answer"}}}}}
+          }
+        ]
       }
     },
     {

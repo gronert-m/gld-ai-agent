@@ -22,12 +22,14 @@ for folder in (HERE, HERE.parent / "assembly", HERE.parent / "readiness"):
 
 import approved_columns
 import assembly
+import code_built
 import code_cards
 import constructions
 import payload_builder
 import proposal_executor
 import proposal_review
 import proposal_runtime
+import rotation_panel
 import run_common
 import schema_catalog
 import survey_paths
@@ -230,6 +232,10 @@ def _current_record(survey: Path, variable: str, inputs: Any):
         "available_columns", "expected_survey_id", "expected_input_revision",
         "expected_shared_payload_sha256", "proposal_schema")}
     render["column_types"] = run_common._column_types(shared)
+    # CHANGED (2026-11-04, rotation panel): the blocks of pid, hsize and
+    # relationharm get the time parts of a rotation panel in
+    # render["household_period"]. _export sets them after it reads the
+    # assembled columns (_with_period).
     return ExportRecord(variable, attempt, payload, shared["section"], proposal,
                         identity, text, identity["result_revision"],
                         render=render), shared
@@ -751,7 +757,8 @@ def _render_again(record: ExportRecord,
         expected_input_revision=inputs["expected_input_revision"],
         expected_shared_payload_sha256=inputs["expected_shared_payload_sha256"],
         approved_dependencies=dependencies, column_types=inputs["column_types"],
-        crosswalks=None, labor_age_rule=labor)
+        crosswalks=None, labor_age_rule=labor,
+        household_period=inputs.get("household_period") or None)
 
 
 _SAFE_REASON = re.compile(r"[A-Za-z][A-Za-z0-9 ,.'()-]{0,79}")
@@ -890,13 +897,58 @@ def _restores(template, records, columns, aliases) -> tuple[dict[str, str],
 
 def _raw_sources(record: ExportRecord) -> set[str]:
     """The raw columns that the proposal of ``record`` reads: its sources
-    that are no derived source, and the sources of its preserved names."""
+    that are no derived source, and the sources of its preserved names.
+
+    CHANGED (2026-11-04, check round 1 of the build): the time parts of a
+    rotation panel count too (render["household_period"]). The blocks of
+    pid, hsize and relationharm read them by their raw names, and Python
+    reads the raw assembled column. When an earlier block of the same GLD
+    name (wave, panel, visit_no, int_year, int_month or year, for example)
+    replaced the column, the export restores the raw column around the
+    block (_restores, _compose)."""
     proposal = record.proposal or {}
     found = {source["id"] for source in proposal.get("sources", [])
              if source.get("kind") != "derived_source"}
     found.update(entry["source_id"] for entry in
                  proposal.get("preserve_and_compare", {}).get("preserved_names", []))
+    found.update(str(column) for column, _width in _period_of(record))
     return found
+
+
+# The blocks that read the time parts of a rotation panel (Added 2026-11-04,
+# rotation panel): the check line of pid, the household of one period of
+# hsize and of the head rule of relationharm.
+PERIOD_BLOCKS = ("pid", "hsize", "relationharm")
+
+
+def _with_period(survey: Path, record: ExportRecord,
+                 columns: Mapping[str, Any]) -> ExportRecord:
+    """``record`` with the time parts of a rotation panel in its render
+    (Added 2026-11-04, rotation panel).
+
+    CHANGED (2026-11-04, check round 1 of the build): the time parts come
+    from code_built.render_period_for, the function that the run, the
+    replay and the approval render read. They came from the saved record
+    (rotation-panel.json). When code could not write that record, the
+    do-file grouped by hhid alone, and Python by hhid and the time part."""
+    if record.render is None or record.variable not in PERIOD_BLOCKS:
+        return record
+    try:
+        period = code_built.render_period_for(
+            survey, record.variable, columns, record.render.get("column_types"))
+    except (OSError, ValueError, rotation_panel.RotationPanelError):
+        period = ()
+    return replace(record, render={**record.render, "household_period": list(period)})
+
+
+def _period_of(record: ExportRecord) -> tuple[tuple[str, int], ...]:
+    """The trusted time parts (column, width) of the render of ``record``,
+    or () (Added 2026-11-04, rotation panel)."""
+    found = (record.render or {}).get("household_period") or ()
+    try:
+        return constructions.period_parts(found)
+    except constructions.OperationError:
+        return ()
 
 
 def _block_sha256(text: str, variable: str) -> str | None:
@@ -1297,6 +1349,9 @@ def _export(survey: Path, *, run_dir: Path | None = None,
             blanks[variable] = blank
     first = next(iter(candidates.values()), None)
     columns = run_common._load_columns(first.payload) if first else {}
+    for variable in PERIOD_BLOCKS:
+        if variable in candidates:
+            candidates[variable] = _with_period(survey, candidates[variable], columns)
     store = approved_columns.ApprovedColumns()
     selected = {}
     stale: dict[str, list[str]] = {}
