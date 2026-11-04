@@ -20,7 +20,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## hhid and pid leave out the time part of a rotation panel (hash: pending)
+## hhid and pid leave out the time part of a rotation panel (hash: 2d2ecc03)
 
 What changed:
 
@@ -112,7 +112,7 @@ people with the same approved hhid" and "households (distinct hhid)". A
 survey with saved SUR or DEM work asks the resume question one time, and a
 yes keeps the approved hhid and pid.
 
-## The card asks before it overrides a rule (hash: pending)
+## The card asks before it overrides a rule (hash: 6b288c83, d7534335)
 
 What changed:
 
@@ -174,7 +174,7 @@ contract rule shows the rule and the question before "Applying the
 change...". After a yes, NOTES has an "override:" line, and the do-file has
 the note. A change with no such rule shows no question.
 
-## A variable with an issue keeps its card (hash: pending)
+## A variable with an issue keeps its card (hash: ea9f8df1)
 
 What changed:
 
