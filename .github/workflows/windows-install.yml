@@ -46,3 +46,20 @@ jobs:
         run: python -m unittest discover -s Codes/install/tests -p test_install.py -v
       - name: Install and invoke the release in a temporary user folder
         run: python Codes/install/windows_check.py
+  mac-chat:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install and invoke Mac chat in a temporary home
+        run: python Codes/chatbot/check_install_mac.py

@@ -23,7 +23,7 @@ import gld_settings
 MODULES = ["openai", "pandas", "numpy", "pyreadstat", "jsonschema", "pypdf", "yaml",
            "docx", "rich", "openpyxl", "xlrd", "chardet", "charset_normalizer",
            "pytest", "azure.identity", "reportlab", "nesstar_converter",
-           "prompt_toolkit"]
+           "prompt_toolkit", "fastapi", "uvicorn"]
 
 
 def package_checks():
@@ -232,6 +232,21 @@ def runtime_assets(repo=None):
 def smoke():
     problems, versions = package_checks()
     problems.extend(runtime_assets())
+    try:
+        checked = subprocess.run([sys.executable, str(REPO / "Codes/chatbot/check.py")],
+                                 capture_output=True, stdin=subprocess.DEVNULL, timeout=90)
+        if checked.returncode:
+            problems.append("Browser chat offline checks failed")
+    except (OSError, subprocess.TimeoutExpired):
+        problems.append("Browser chat offline checks could not finish")
+    if sys.platform == "darwin":
+        try:
+            checked = subprocess.run([sys.executable, str(REPO / "Codes/chatbot/check_mac.py")],
+                                     capture_output=True, stdin=subprocess.DEVNULL, timeout=90)
+            if checked.returncode:
+                problems.append("Mac chat offline checks failed")
+        except (OSError, subprocess.TimeoutExpired):
+            problems.append("Mac chat offline checks could not finish")
     for command, relative in COMMANDS.items():
         try:
             done = subprocess.run([sys.executable, str(REPO / relative), "--help"],

@@ -17,7 +17,7 @@ ROOT_FILES = {"install.py", "README.md", "SECURITY.md", "CHANGELOG.md", ".gitatt
               "Codes/install/requirements.lock", "Codes/install/requirements.in",
               ".github/workflows/release-integrity.yml"}
 DOCS = {"docs/windows-install.md", "docs/setup-guide.md", "docs/installer-dependencies.md",
-        "Codes/harmonization/export-do.md"}
+        "Codes/harmonization/export-do.md", "docs/chatbot.md"}
 
 
 def included(name):
@@ -27,6 +27,11 @@ def included(name):
         return name in ROOT_FILES
     if name in ROOT_FILES | DOCS:
         return True
+    if name.startswith("Codes/chatbot/"):
+        # The installed browser app must retain its scripts, style sheets,
+        # templates and third-party license notices, not just Python files.
+        return (path.suffix in RUNTIME_SUFFIXES | {".html", ".js", ".css", ".cjs", ".lock"}
+                or path.name.endswith(("LICENSE", ".LICENSE")))
     if path.parts[0] in {"Codes", "wba"}:
         return path.suffix in RUNTIME_SUFFIXES
     if path.parts[0] == "skills":

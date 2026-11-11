@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>GLD Chat</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script defer src="/vendor/markdown-it.js"></script>
+  <script defer src="/vendor/purify.js"></script>
+  <script defer src="/static/chat.js"></script>
+</head>
+<body>
+  <aside aria-label="Conversations">
+    <div class="brand">GLD Chat</div>
+    <button id="new" type="button">New chat</button>
+    <nav id="chats" aria-label="Saved chats"></nav>
+  </aside>
+  <main>
+    <header><div><strong id="title">New chat</strong><div id="workspace"></div></div><span id="connection"></span></header>
+    <p id="error" role="alert" hidden></p>
+    <section id="messages" aria-label="Messages"></section>
+    <details id="activity"><summary id="activity-title">Activity</summary><ol id="events"></ol></details>
+    <section id="approval" aria-label="Approval required" hidden>
+      <strong id="approval-title"></strong>
+      <pre id="approval-details"></pre>
+      <form id="approval-form"><label id="approval-prompt" for="approval-answer"></label><input id="approval-answer" autocomplete="off" required><button type="submit">Confirm answer</button><button id="deny" type="button">Deny</button></form>
+    </section>
+    <form id="composer"><label class="sr-only" for="question">Message</label><textarea id="question" rows="3" placeholder="Message" required></textarea><div><button id="stop" type="button" hidden>Stop</button><button id="send" type="submit">Send</button></div></form>
+  </main>
+</body>
+</html>

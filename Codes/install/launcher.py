@@ -1,5 +1,6 @@
 """Stable bootstrap. Release selection lives in current.json, not in the BATs."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -15,7 +16,7 @@ def main():
         release = (root / "releases" / state["active"]).resolve()
         if release.parent != (root / "releases").resolve():
             raise ValueError("invalid release")
-        python = release / "env" / "Scripts" / "python.exe"
+        python = release / "env" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         manager = release / "code" / "Codes" / "install" / "gld.py"
         return subprocess.call([str(python), str(manager), "--root", str(root),
                                 *sys.argv[1:]])

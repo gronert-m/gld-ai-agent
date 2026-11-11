@@ -1,0 +1,23 @@
+{
+  "markdown-it": {
+    "version": "15.0.3",
+    "integrity": "sha512-+Az7Ojz3iRGu8KYMvJ6xVhvrxP3eE+vEtJX75Ow88XBpcQNV/0lGX5ZynIIBftREo4DC2jsveAMDaeltmm8QvQ==",
+    "file": "markdown-it.js",
+    "sha256": "391f2aa638e75e6c7859d0a5c5650ef0956722a45998f17e05b83bc655778e1e",
+    "source": "https://registry.npmjs.org/markdown-it/-/markdown-it-15.0.3.tgz"
+  },
+  "dompurify": {
+    "version": "3.4.17",
+    "integrity": "sha512-B/pSlYVHQ58kqISD/yDjuJ1yfzI34m1gF4lAod2bwSRhiN4K5Cl3H8Af7hqB2PmTL911tdEudnnXn5FnhRoz0w==",
+    "file": "purify.js",
+    "sha256": "cd37898f9782adf54820c413191b5691803f0f137c799d6edcfd38523b4c2c31",
+    "source": "https://registry.npmjs.org/dompurify/-/dompurify-3.4.17.tgz"
+  },
+  "chart.js": {
+    "version": "4.6.1",
+    "integrity": "sha512-hJyniucsFmq//EvXYvJ6c6mahPoI3kaxdjVH8awTaJ/fDNWeSqqqArixMJWkWNN6fcYvPU3HneSANFNYtRi61g==",
+    "file": "chart.js",
+    "sha256": "338399fb5bafe598d21cfc471b0590b61ceb321a985fade4f68499b151f67fbf",
+    "source": "https://registry.npmjs.org/chart.js/-/chart.js-4.6.1.tgz"
+  }
+}

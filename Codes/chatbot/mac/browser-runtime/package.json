@@ -1,0 +1,7 @@
+{
+  "name": "folder-chat-browser",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Pinned local Playwright MCP runtime for Folder Chat",
+  "dependencies": { "@playwright/mcp": "0.0.84" }
+}
