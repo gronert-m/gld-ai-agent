@@ -77,6 +77,43 @@ class ProtocolChecks(unittest.TestCase):
         with self.assertRaises(ValueError):
             reserve_port(-1)
 
+    def test_portable_journal_and_host_tools_in_both_protocols(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            for protocol in ("chat", "responses"):
+                source, target = root / (protocol + "-source"), root / (protocol + "-target")
+                source.mkdir()
+                (source / "file.txt").write_text("keep")
+                factory = protocol_fakes.FakeChatCompletions if protocol == "chat" else protocol_fakes.FakeResponses
+                client = factory([[('move_path', {'path': source.name, 'destination': target.name})],
+                                  [('run_shell', {'command': 'echo host-ok'})], 'done'])
+                with patch.object(wb_auth, "shared_client", return_value=client), \
+                     patch.dict(os.environ, {"MAIFACTORY_API": protocol, "MAIFACTORY_STATE": "client",
+                                             "GLD_USAGE_LEDGER": str(root / "usage.jsonl")}):
+                    session = Session(root, [], lambda *_: None, lambda _: "yes", lambda *_: None,
+                                      lambda: False, runtime_state=root.parent / (root.name + "-runtime"), host_enabled=True)
+                    try:
+                        self.assertEqual("done", session.run("Move the folder, then echo host-ok"))
+                        self.assertTrue(target.is_dir())
+                        self.assertFalse(source.exists())
+                        self.assertIn("host-ok", json.dumps(client.requests))
+                        self.assertIn('"operation_id"', json.dumps(session.files.events))
+                    finally:
+                        import shutil
+                        shutil.rmtree(root.parent / (root.name + "-runtime"))
+
+    def test_host_tools_not_available_without_user_selection(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            client = protocol_fakes.FakeResponses([[('run_command', {'command': 'echo not-run'})], 'done'])
+            with patch.object(wb_auth, "shared_client", return_value=client), \
+                 patch.dict(os.environ, {"MAIFACTORY_API": "responses", "MAIFACTORY_STATE": "client",
+                                         "GLD_USAGE_LEDGER": str(root / "usage.jsonl")}):
+                session = Session(root, [], lambda *_: None, lambda _: "yes", lambda *_: None, lambda: False)
+                session.run("hello")
+                self.assertFalse(hasattr(session, "host"))
+                self.assertIn("Legacy shell dispatch is disabled", json.dumps(client.requests))
+
     def test_portable_turn_does_not_follow_a_changed_gateway_configuration(self):
         with tempfile.TemporaryDirectory() as folder:
             client = protocol_fakes.FakeResponses(["should not be sent"])

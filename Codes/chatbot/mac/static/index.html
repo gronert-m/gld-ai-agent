@@ -118,12 +118,14 @@
   </section>
   <section class="settings-section">
     <div class="settings-section-heading"><i data-lucide="shield-check" aria-hidden="true"></i><h3>Permissions</h3></div>
-    <label for="write-mode">File changes</label><select id="write-mode"><option value="ask">Ask before each edit</option><option value="auto">Allow automatic edits</option><option value="read_only">Read only</option></select>
+    <label for="write-mode">Changes &amp; execution</label><select id="write-mode"><option value="ask">Ask before each action</option><option value="auto">Allow automatic actions</option><option value="read_only">Read only</option></select>
     <p id="mode-notice" class="muted">Review edits before they run.</p>
   </section>
   <section class="settings-section">
     <div class="settings-section-heading"><i data-lucide="wrench" aria-hidden="true"></i><h3>Tools</h3></div>
-    <label class="file-toggle"><input id="execution-enabled" type="checkbox" checked>Python &amp; terminal</label>
+    <label class="file-toggle"><input id="execution-enabled" type="checkbox" checked>Sandbox Python &amp; terminal</label>
+    <label class="file-toggle"><input id="host-execution-enabled" type="checkbox" autocomplete="off" aria-describedby="host-execution-notice">Host execution (unsandboxed)</label>
+    <p id="host-execution-notice" class="muted">Real OS-account file, network and app access, outside folder limits. Commands can access credentials on disk and make changes without backups.</p>
     <label class="file-toggle"><input id="subagents-enabled" type="checkbox" checked>Research helpers</label>
     <label class="file-toggle"><input id="artifact-helpers-enabled" type="checkbox">Helpers can create files</label>
   </section>
@@ -164,7 +166,8 @@
 </dialog>
 <dialog id="folder-browser"><div class="dialog-heading"><h2>Choose a folder</h2><button class="icon" data-close="folder-browser" title="Close"><i data-lucide="x"></i></button></div><div id="browser-shortcuts" class="folder-shortcuts"></div><form id="folder-navigation" class="folder-add"><button type="button" id="folder-up" class="icon" title="Parent folder" aria-label="Parent folder"><i data-lucide="arrow-up"></i></button><input id="browse-path" aria-label="Folder location" autocomplete="off"><button type="submit" class="icon" id="folder-go" title="Go to folder" aria-label="Go to folder"><i data-lucide="arrow-right"></i></button></form><p id="browser-error" role="alert"></p><div id="browser-folders" aria-label="Folders"></div><div class="browser-footer"><button id="folder-more" hidden>More folders</button><button id="choose-folder" class="primary"><i data-lucide="folder-plus"></i>Choose this folder</button></div></dialog>
 <dialog id="folder-consent"><h2>Allow this folder?</h2><p id="folder-consent-path"></p><p>This grants access to files in this folder and its subfolders. Relevant filenames and text may be sent to the selected gateway. Hidden folders, Library, system folders, and this app's files remain blocked. File changes follow your approval setting.</p><div class="button-row"><button id="folder-cancel">Cancel</button><button id="folder-accept" class="primary">Allow folder</button></div></dialog>
-<dialog id="auto-confirm"><h2>Allow automatic file changes?</h2><p id="auto-scope"></p><p>Requested file edits and controlled execution will run without individual approval. Overwrites retain backups. Executed code has no network and writes only to scratch space; publishing generated files still requires approval. Credentials, app state, hidden folders and access outside selected folders remain blocked.</p><div class="button-row"><button id="auto-cancel">Keep asking</button><button id="auto-accept" class="primary">Allow for this session</button></div></dialog>
+<dialog id="auto-confirm"><h2>Allow automatic actions?</h2><p id="auto-scope"></p><p id="auto-execution-notice">Requested file edits and sandbox execution will run without individual approval. File-tool overwrites retain backups. Sandbox code has no network and writes only to scratch space; publishing generated files still requires approval.</p><div class="button-row"><button id="auto-cancel">Keep asking</button><button id="auto-accept" class="primary">Allow for this session</button></div></dialog>
+<dialog id="host-execution-confirm"><h2>Enable unsandboxed host execution?</h2><p>Commands, Python, package builds and applications run under your real OS account. They can read or change accessible files, including credentials and app state, use the network and act outside selected folders. No automatic backups or rollback.</p><p>Gateway secrets are filtered from child environments; credentials on disk are not protected. Ask mode reviews exact commands, automatic mode does not ask, and read-only mode blocks host execution. Launched apps and detached processes may outlive cancellation.</p><div class="button-row"><button id="host-execution-cancel">Cancel</button><button id="host-execution-accept" class="primary">Enable for this page</button></div></dialog>
 <dialog id="approval"><h2 id="approval-title">Review action</h2><p id="approval-context"></p><pre id="approval-detail"></pre><p id="approval-error" role="alert"></p><div class="button-row"><button id="deny-write">Deny</button><button id="approve-write" class="primary">Approve once</button></div></dialog>
 </body>
 </html>

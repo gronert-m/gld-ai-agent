@@ -18,7 +18,7 @@ CONFIG = {"model": "offline-test", "sign_in": "app", "api": "responses", "gatewa
 
 
 class OfflineSession:
-    def __init__(self, workspace, packs, emit, ask, panel, stopped):
+    def __init__(self, workspace, packs, emit, ask, panel, stopped, runtime_state=None, host_enabled=False):
         import wba
         self.tools = wba.WorkspaceTools(workspace)
         self.ask, self.panel, self.emit = ask, panel, emit

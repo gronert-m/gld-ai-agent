@@ -3,6 +3,12 @@
 openai==2.47.0
 pandas==2.2.3
 numpy==2.2.6
+# Analysis wheels support CPython 3.12/3.13 on Windows x64 and Mac arm64.
+statsmodels==0.14.6
+scipy==1.16.3
+scikit-learn==1.7.2
+matplotlib==3.10.8
+duckdb==1.4.4
 pyreadstat==1.3.3
 jsonschema==4.23.0
 pypdf==6.9.1
@@ -17,7 +23,7 @@ pytest==8.3.5
 azure-identity==1.25.1
 nesstar-converter==1.0.7
 reportlab==4.5.0
-pywin32==311
+pywin32==311; sys_platform == "win32"
 colorama==0.4.6
 tzdata==2025.2
 prompt_toolkit==3.0.51

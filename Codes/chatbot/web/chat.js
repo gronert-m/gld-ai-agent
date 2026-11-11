@@ -16,6 +16,7 @@ async function api(path, body) {
 }
 function busy(value) {
   $('send').disabled = $('question').disabled = $('new').disabled = value;
+  $('host-enabled').disabled = value;
   $('stop').hidden = !value;
   for (const button of $('chats').querySelectorAll('button')) button.disabled = value;
 }
@@ -84,7 +85,7 @@ function follow(task) { taskId = task.id; chatId = task.chat_id; busy(true); ren
 $('composer').onsubmit = async e => {
   e.preventDefault(); if (taskId) return; busy(true); error();
   try {
-    const task = await api('messages', {text: $('question').value, chat_id: chatId});
+    const task = await api('messages', {text: $('question').value, chat_id: chatId, host_enabled: $('host-enabled').checked});
     $('question').value = ''; follow(task); await loadChat(task.chat_id);
   } catch (e) { busy(false); error(e.message); }
 };
@@ -96,6 +97,10 @@ async function answer(value) {
 }
 $('approval-form').onsubmit = e => { e.preventDefault(); answer($('approval-answer').value).catch(e => error(e.message)); };
 $('deny').onclick = () => answer('').catch(e => error(e.message));
+$('host-enabled').checked = false;
+$('host-enabled').onchange = () => { if ($('host-enabled').checked) { $('host-enabled').checked = false; $('host-confirm').showModal(); } };
+$('host-cancel').onclick = () => $('host-confirm').close();
+$('host-accept').onclick = () => { $('host-enabled').checked = true; $('host-confirm').close(); };
 $('new').onclick = () => { if(taskId) return; ++requestVersion; chatId = null; $('title').textContent = 'New chat'; renderMessages([]); $('events').replaceChildren(); error(); listChats().catch(e => error(e.message)); $('question').focus(); };
 (async () => {
   try {
