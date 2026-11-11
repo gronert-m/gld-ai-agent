@@ -658,6 +658,7 @@ class Chat(BaseModel):
     m365_enabled: bool = False
     m365_read_only: bool = False
     execution_enabled: bool = False
+    host_execution_enabled: bool = False
     subagents_enabled: bool = False
     attachment_ids: list[str] = Field(default_factory=list)
     connector_ids: list[str] = Field(default_factory=list)
@@ -818,6 +819,8 @@ def run_chat(body: Chat, control=None):
         workspace_tools = tools
         verification = None
         if workspace_tools:
+            from journal_tools import journal_tools
+            tools = ToolBundle(tools, journal_tools(workspace_tools, STATE, control))
             tools = ToolBundle(tools, ResearchNotebookTools(workspace_tools, STATE, key, control))
             verification = MultiVerificationTools(workspace_tools, STATE / 'verification.sqlite3',
                 control.data['id'] if control else secrets.token_hex(16),
@@ -846,6 +849,10 @@ def run_chat(body: Chat, control=None):
             tools = ChatTools(tools, diary, gateway_records(records), scopes, key, cloud_scopes)
         if body.visuals_enabled or cloud_tools:
             tools = ToolBundle(tools, cloud_tools, PresentationTools() if body.visuals_enabled else None)
+        if body.host_execution_enabled:
+            from host_tools import HostTools
+            tools = ToolBundle(tools, HostTools(scopes[0]['path'] if scopes else Path.home(), STATE,
+                                               mode=body.write_mode, approvals=task_approvals, control=control))
         if body.files_enabled and body.execution_enabled:
             from local_execution import ExecutionTools, ExecutionLimits
             execution = ExecutionTools(scopes, BASE, STATE, mode=body.write_mode,
@@ -914,6 +921,7 @@ def run_chat(body: Chat, control=None):
                               'connector_fingerprint': connector_fingerprint(body.connector_ids),
                               'browser_enabled': body.browser_enabled,
                               'browser_mode': body.browser_mode if body.browser_enabled else None,
+                              'host_execution_enabled': body.host_execution_enabled,
                               'mode': body.write_mode, 'gld': body.gld_enabled}, sort_keys=True)
         try:
             previous_access = json.loads(record.get('context', 'null'))
@@ -924,6 +932,9 @@ def run_chat(body: Chat, control=None):
         if resuming:
             previous_scope = dict(control.data.get('access', {}))
             fresh_scope = dict(current_access)
+            previous_scope.setdefault('host_execution_enabled', False)
+            if not fresh_scope['host_execution_enabled']:
+                previous_scope['host_execution_enabled'] = False
             # Resume never reuses a prior write approval, and may be more restrictive.
             for access in (previous_scope, fresh_scope):
                 access.pop('mode', None)
@@ -1023,7 +1034,8 @@ def selected_access(body):
     cloud = sorted(d['id'] for d in microsoft365.documents()) if body.m365_enabled else []
     return {'scopes':scopes, 'cloud':cloud, 'connectors':connector_fingerprint(body.connector_ids),
             'gateway': gateway_id(),
-            'browser_enabled':body.browser_enabled, 'browser_mode':body.browser_mode if body.browser_enabled else None}
+            'browser_enabled':body.browser_enabled, 'browser_mode':body.browser_mode if body.browser_enabled else None,
+            'host_execution_enabled':body.host_execution_enabled}
 
 
 @app.post('/api/tasks')
@@ -1165,6 +1177,7 @@ class ResumeTask(BaseModel):
     m365_enabled: bool | None = None
     m365_read_only: bool | None = None
     execution_enabled: bool | None = None
+    host_execution_enabled: bool | None = None
     subagents_enabled: bool | None = None
     attachment_ids: list[str] | None = None
     connector_ids: list[str] | None = None
@@ -1208,7 +1221,7 @@ def resume_task(task_id: str, body: ResumeTask):
         config.update(task_minutes=body.task_minutes, task_tool_calls=body.task_tool_calls,
                       write_mode=body.write_mode, chat_id=saved.get('chat_id'))
         if saved.get('checkpoint', {}).get('in_flight'):
-            config.update(write_mode='read_only', m365_read_only=True, execution_enabled=False)
+            config.update(write_mode='read_only', m365_read_only=True, execution_enabled=False, host_execution_enabled=False)
         chat = Chat(**config)
         return store.submit(config, lambda control: run_chat(chat, control),
                             {'minutes': body.task_minutes, 'tool_calls': body.task_tool_calls}, resume=task_id)

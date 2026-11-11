@@ -94,6 +94,7 @@ class Manager:
         self.closing = False
         state = Path(state)
         state.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.runtime_state = state
         self.path = state / (hashlib.sha256(str(self.workspace).encode()).hexdigest()[:24] + ".sqlite3")
         if self.path.is_symlink():
             raise ValueError("Chat history must not be a symbolic link.")
@@ -148,7 +149,7 @@ class Manager:
             raise KeyError("Task not found")
         return json.loads(row[0])
 
-    def start(self, text, chat_id=None):
+    def start(self, text, chat_id=None, host_enabled=False):
         if not text.strip():
             raise ValueError("Enter a message.")
         with self.lock:
@@ -162,6 +163,7 @@ class Manager:
             chat["messages"].append({"role": "user", "text": text})
             chat["updated"] = time.time()
             job = Job(chat["id"], text)
+            job.data["host_enabled"] = host_enabled
             self.save_chat(chat)
             self.save_job(job)
             self.jobs[job.data["id"]] = job
@@ -174,7 +176,9 @@ class Manager:
         session = None
         outcome = {"status": "failed"}
         try:
-            session = self.session_factory(self.workspace, self.packs, job.emit, job.ask, job.show_panel, job.stop.is_set)
+            session = self.session_factory(self.workspace, self.packs, job.emit, job.ask, job.show_panel,
+                                           job.stop.is_set, runtime_state=self.runtime_state,
+                                           host_enabled=job.data.get("host_enabled", False))
             if self.read_configuration() != chat["configuration"]:
                 raise ValueError("Gateway settings changed during sign-in. Start a new chat.")
             session.restore(chat["chain"])
@@ -221,6 +225,7 @@ class Manager:
 class Message(BaseModel):
     text: str = Field(min_length=1)
     chat_id: str | None = None
+    host_enabled: bool = False
 
 
 class Answer(BaseModel):
@@ -277,7 +282,7 @@ def create_app(workspace, state, *, origin, packs=None, session_factory=None, co
 
     @app.post("/api/messages")
     def send(message: Message):
-        return manager.start(message.text, message.chat_id)
+        return manager.start(message.text, message.chat_id, message.host_enabled)
 
     @app.get("/api/tasks/{key}")
     def task(key: str):

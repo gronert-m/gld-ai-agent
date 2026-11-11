@@ -17,6 +17,7 @@
   </aside>
   <main>
     <header><div><strong id="title">New chat</strong><div id="workspace"></div></div><span id="connection"></span></header>
+    <div class="host-setting"><label><input id="host-enabled" type="checkbox" autocomplete="off"> Host execution (unsandboxed)</label></div>
     <p id="error" role="alert" hidden></p>
     <section id="messages" aria-label="Messages"></section>
     <details id="activity"><summary id="activity-title">Activity</summary><ol id="events"></ol></details>
@@ -27,5 +28,6 @@
     </section>
     <form id="composer"><label class="sr-only" for="question">Message</label><textarea id="question" rows="3" placeholder="Message" required></textarea><div><button id="stop" type="button" hidden>Stop</button><button id="send" type="submit">Send</button></div></form>
   </main>
+  <dialog id="host-confirm"><h2>Enable host execution?</h2><p>Python, shell commands, package builds and applications will have your OS account's file and network access, outside the workspace. Credential files are not protected. Each action still requires approval.</p><p>Commands and external effects have no automatic rollback. Use file checkpoints for files you need to restore. Launched applications may outlive cancellation.</p><button id="host-cancel" type="button">Cancel</button><button id="host-accept" type="button">Enable for this page</button></dialog>
 </body>
 </html>

@@ -81,7 +81,8 @@ is used. Mac also allows reconnecting through its Connection panel.
 | Existing App/Desktop gateway settings | Yes | Yes |
 | Responses and Chat Completions protocols | Yes | Yes, through WBA |
 | File and content search | Folder Chat tools, including Spotlight | WBA workspace search and document tools |
-| File writes, moves, copies and commands | Existing Mac approval settings and sandbox | Existing WBA tools; typed approval remains required |
+| File writes, whole-tree moves/copies, reversible deletion | Mac approval settings plus recovery journal | WBA tools plus recovery journal; typed approval |
+| General shell, network Python, packages and app launch | Separate opt-in host mode, ask/auto/read-only | Separate opt-in host mode, typed approval |
 | GLD audit and data tools | Bundled audit tools | WBA packs (`gld`, `nesstar`, `calc`) |
 | Progress and approvals | Existing task interface | Activity log and typed browser prompts |
 | Model text streaming | Responses endpoint | Final text plus interim activity, not token streaming |
@@ -95,6 +96,95 @@ Use `--portable` on Mac to run the same WBA interface. `--pack` (repeatable)
 and `--no-packs` select portable tool packs. A terminal command has the reach
 of your OS account, not a security sandbox; review the exact command before
 approving it. The file tools retain WBA's workspace checks and backups.
+
+## Execution and analysis packages
+
+The installer now includes statsmodels, SciPy, scikit-learn, Matplotlib and
+DuckDB, with pinned dependencies. The installation checks fit regressions,
+make predictions, render and decode a PNG, and execute SQL on synthetic data.
+Mac sandbox Python can use these packages without network access. Native
+libraries can inspect their own clean worker process, not the parent server;
+network, subprocess and protected-file probes remain enforced. scikit-learn
+runs serially in the sandbox; use host mode for subprocess-based parallelism.
+
+To install another package, run general shell commands, use Python networking,
+or launch an application, enable **Host execution (unsandboxed)**. On Mac this
+is under Workspace settings; the portable interface has a checkbox above chat.
+It starts off and requires explicit selection for the page. It never activates
+as a fallback when sandbox execution fails. On Mac, the selected
+ask/automatic/read-only mode applies to host tools too. Portable host tools
+always request an exact approval. The legacy WBA terminal command remains
+available in the CLI; browser chat routes shell work through host mode instead.
+
+Host mode exposes `run_host_python`, `run_shell`, `install_python_packages`,
+`launch_application` and `runtime_info`. Python uses a persistent, app-owned
+analysis environment. Extra packages are installed there, not into the GLD
+installer environment or system Python. Package installs accept package
+names/version specifiers, not arbitrary pip options, URLs or requirements
+files. They use the public PyPI index; corporate firewall/proxy policy still
+applies. These installs execute package code. Use only packages you trust.
+
+**Host mode has the reach of your OS account, not the selected folder list.**
+Commands can modify other files, read credential files, access the network and
+launch apps. Inherited gateway secret variables are filtered, but this is not
+a security boundary against host code. OS permissions and corporate controls
+still apply. There is no application time limit unless the tool caller supplies
+a timeout. Full output stays in local logs; only excerpts go into model context.
+Stop terminates the command process group/tree where possible, but detached
+processes and GUI apps may outlive it. A launch acknowledgement is not proof
+that an application finished its work. Failed/interrupted actions are not
+automatically replayed. There is no automatic rollback of shell/network/app
+effects or package installations.
+
+## File recovery
+
+Both interfaces provide these structured tools:
+
+| Tool | Behavior |
+|---|---|
+| `write_text_path` / `make_directory` | Text writes and directory creation with rollback IDs |
+| `move_path` / `copy_path` | Files or entire directory trees; exact new destination, no merging or overwriting |
+| `trash_path` | Reversible removal into app-managed recovery storage, not permanent deletion or the OS Trash |
+| `checkpoint_paths` | Verified snapshots before other file tools, Office edits or commands change selected paths |
+| `list_file_operations` | Operation IDs, paths, status and time, with pagination |
+| `rollback_file_operation` | Restore one operation/checkpoint; the rollback itself also has a recovery ID |
+
+Use the new path tools for reversible moves and copies. Existing document
+writers retain their own backup behavior; take a checkpoint before using them
+when you need the new journal's rollback. Checkpoints can include currently
+absent paths, so later-created files can be removed again. To undo several
+operations, undo newest first and stop on any conflict.
+
+The journal streams file hashes and recovery copies with no file-size cap.
+Backup space is required, potentially as large as the original tree. Empty
+directories are preserved. New destinations require an existing parent.
+Symlinks, hard-linked files, junctions, special files and protected paths are
+rejected, not silently skipped. Mac folder permissions still apply; ordinary
+`.DS_Store` metadata is retained during tree transfers. The tools do not merge
+into existing directories. Copies preserve ordinary file modes and timestamps.
+Mac recovery verifies ACLs, extended attributes and resource forks. Windows
+uses native copying and verifies owner/group/DACL and alternate file streams;
+directories with alternate streams are rejected. Unsupported metadata or a
+failed verification stops the operation rather than discarding that data.
+This is not a full system backup, nor a guarantee of power-loss recovery on
+every filesystem; native Windows checks must pass before a stable release.
+
+Before a change, the app saves a durable record and verifies its recovery
+copies. It refuses normal rollback if a recorded path changed afterward.
+Restoring a checkpoint intentionally replaces later edits, so its approval
+identifies that fact; current contents are backed up too. An interrupted
+operation appears as `needs_review` or `prepared`. Nothing replays on restart.
+Review its paths before explicitly restoring it. `preparing` records have
+not changed user paths and are not eligible for restore.
+
+Journal recovery copies are retained until you manage their storage; there is
+no automatic expiry or purge. Most retained data is inside `file-journal` in
+app state. Cross-drive removal may additionally retain files in a hidden
+`.gld-recovery-*` directory at the approved workspace root on that volume,
+outside moved subfolders; its location is recorded locally.
+Do not delete recovery storage while relying on rollback. This journal covers
+only recorded local paths. It cannot undo uploads, emails, network calls,
+application state, package installation or uncheckpointed shell changes.
 
 ## Local data and recovery
 
@@ -126,8 +216,12 @@ From `harmonization-2`, install `Codes/install/requirements.lock` into a Python
 ```sh
 python Codes/chatbot/launch.py "/path/to/workspace"
 python Codes/chatbot/check.py
+python Codes/chatbot/check_files.py
+python Codes/chatbot/check_analysis.py
 # macOS only:
 python Codes/chatbot/check_mac.py
+python Codes/chatbot/check_sandbox.py
+python Codes/chatbot/check_analysis.py --sandbox
 python -m pytest Codes/chatbot/tests
 ```
 

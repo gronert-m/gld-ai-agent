@@ -114,7 +114,7 @@ APP_DIRECTORY = Path(__file__).resolve().parent
 OUTPUT_EXCERPT_BYTES = 64 * 1024
 ANALYSIS_PACKAGES = (
     'numpy', 'pandas', 'scipy', 'matplotlib', 'seaborn', 'polars', 'pyarrow',
-    'duckdb', '_duckdb', 'statsmodels', 'sklearn', 'joblib', 'threadpoolctl',
+    'duckdb', '_duckdb', 'statsmodels', 'patsy', 'sklearn', 'joblib', 'threadpoolctl', 'mpl_toolkits',
     'PIL', 'pypdf', 'docx', 'pptx', 'openpyxl', 'xlsxwriter', 'lxml',
     'dateutil', 'pytz', 'tzdata', 'six', 'et_xmlfile', 'typing_extensions',
     'packaging', 'pyparsing', 'cycler', 'kiwisolver', 'contourpy', 'fontTools',
@@ -269,7 +269,7 @@ def _runtime():
         if candidate.is_file():
             files.add(candidate.resolve())
     for site in sorted({sysconfig.get_path('purelib'), sysconfig.get_path('platlib')}):
-        folder = Path(site)
+        folder = Path(site).resolve()
         if not folder.is_dir():
             continue
         paths.append(str(folder))
@@ -325,12 +325,12 @@ def write(path):
 try:
     import ctypes
     libc = ctypes.CDLL(None, use_errno=True)
-    # New Seatbelt operations are not all covered by "deny default". Verify an
-    # explicit process-info denial using OUR clean environment, never the server's.
+    # Native libraries may inspect this clean child process. Verify that the
+    # parent process remains inaccessible before running any user code.
     for operation in (38, 49):
         buffer = ctypes.create_string_buffer(4096)
         length = ctypes.c_size_t(len(buffer))
-        mib = (ctypes.c_int * 3)(1, operation, os.getpid())
+        mib = (ctypes.c_int * 3)(1, operation, os.getppid())
         if libc.sysctl(mib, 3, buffer, ctypes.byref(length), None, 0) != -1:
             raise RuntimeError('Process inspection is not confined')
         if ctypes.get_errno() not in (errno.EPERM, errno.EACCES):
@@ -650,6 +650,9 @@ class ExecutionTools:
             '(deny sysctl-read (sysctl-name "kern.procargs" "kern.procargs2"))',
             '(allow signal (target self))',
             '(allow process-info-setcontrol (target self))',
+            # CoreFoundation/libdispatch needs its own unique PID during native
+            # analysis imports. Other processes remain denied and are probed above.
+            '(allow process-info-pidinfo (target self))',
             '(allow process-exec ' + ' '.join(f'(literal {_quote(p)})' for p in self._runtime['files']
                                              if p == self._runtime['python'] or p in TERMINAL_PROGRAMS.values()) + ')',
             '(allow file-read* file-map-executable ' + ' '.join(selectors_) + ')',

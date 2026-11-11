@@ -22,6 +22,21 @@ async function loadConnectors(){
 }
 $('files-enabled').checked = localStorage.getItem('folder-chat-files') !== 'false';
 $('execution-enabled').checked = localStorage.getItem('folder-chat-execution') !== 'false';
+$('host-execution-enabled').checked = false;
+$('host-execution-enabled').onchange = () => {
+  if ($('host-execution-enabled').checked) {
+    $('host-execution-enabled').checked = false;
+    showDialog('host-execution-confirm');
+  }
+  scopeSummary();
+};
+$('host-execution-cancel').onclick = () => $('host-execution-confirm').close();
+$('host-execution-accept').onclick = () => {
+  if (busy) return;
+  $('host-execution-enabled').checked = true;
+  if ($('write-mode').value === 'auto') $('write-mode').value = 'ask';
+  $('host-execution-confirm').close(); scopeSummary();
+};
 $('subagents-enabled').checked = localStorage.getItem('folder-chat-subagents') !== 'false';
 for (const [id,key] of [['execution-enabled','execution'],['subagents-enabled','subagents']]) $(id).onchange = () => localStorage.setItem('folder-chat-' + key, String($(id).checked));
 $('m365-enabled').checked = localStorage.getItem('folder-chat-m365') === 'true';
@@ -547,6 +562,11 @@ function scopeSummary() {
     : 'Files and history stay on this Mac. Selected text goes to the selected gateway and the model provider and may be retained.';
   if (automatic && $('files-enabled').checked) $('privacy-disclosure').open = true;
   $('mode-notice').textContent = mode === 'auto' ? 'Edits and code runs do not ask first. Folder limits and backups still apply.' : mode === 'read_only' ? 'Files cannot be edited. Enabled code tools run in temporary storage.' : 'Review each edit or code run before it starts.';
+  if ($('host-execution-enabled').checked) {
+    $('scope-summary').textContent += mode === 'read_only' ? ' · Host execution blocked' : ' · Unsandboxed host';
+    $('mode-notice').textContent = mode === 'read_only' ? 'Host execution is blocked. Sandbox tools remain scratch-only.' : mode === 'auto' ? 'Host commands run without approval, with real OS-account access. No folder limits, automatic backups or rollback.' : 'Review exact host commands before execution. Real OS-account access; no folder limits or automatic backups.';
+    $('privacy-note').textContent = 'Host commands can access OS-account files, credentials on disk and the network. Tool output goes to the selected gateway and model provider and may be retained.';
+  }
 }
 $('folder-mode').onchange = () => {
   localStorage.setItem('folder-chat-folder-mode', $('folder-mode').value);
@@ -556,6 +576,9 @@ $('write-mode').onchange = () => {
   if ($('write-mode').value === 'auto') {
     $('write-mode').value = 'ask';
     $('auto-scope').textContent = $('folder-mode').value === 'auto' ? 'All personal folders and approved external locations.' : `Folders: ${allowedFolders.filter(f => selectedFolders.has(f.id)).map(f => f.path).join(', ')}; subfolder: ${$('workspace').value.trim() || '.'}`;
+    $('auto-execution-notice').textContent = $('host-execution-enabled').checked
+      ? 'Host execution is enabled. Commands, Python, package builds and app launches will run without individual approval, with real OS-account access to files (including credentials and app state) and network. Folder limits do not apply to host tools. No automatic backups or rollback.'
+      : 'Requested file edits and sandbox execution will run without individual approval. File-tool overwrites retain backups. Sandbox code has no network and writes only to scratch space; publishing generated files still requires approval.';
     showDialog('auto-confirm');
   }
   scopeSummary();
@@ -794,7 +817,7 @@ function chatRequest(question) {
   return {question,gateway:activeGateway,chat_id:chatId,model:$('model-select').value||null,files_enabled:$('files-enabled').checked,folder_mode:$('folder-mode').value,
     write_mode:$('write-mode').value,workspace:$('workspace').value.trim()||'.',workspace_ids:[...selectedFolders],gld_enabled:false,
     recall_enabled:$('recall-enabled').checked,visuals_enabled:true,m365_enabled:$('m365-enabled').checked,m365_read_only:$('m365-read-only').checked,
-    execution_enabled:$('execution-enabled').checked,subagents_enabled:$('subagents-enabled').checked,artifact_helpers_enabled:$('artifact-helpers-enabled').checked,browser_enabled:$('browser-enabled').checked,browser_mode:$('browser-mode').value,
+    execution_enabled:$('execution-enabled').checked,host_execution_enabled:$('host-execution-enabled').checked,subagents_enabled:$('subagents-enabled').checked,artifact_helpers_enabled:$('artifact-helpers-enabled').checked,browser_enabled:$('browser-enabled').checked,browser_mode:$('browser-mode').value,
     attachment_ids:[...selectedAttachments],connector_ids:[...selectedConnectors],...taskSettings()};
 }
 async function loadTaskList(){
@@ -900,7 +923,7 @@ $('steering-form').onsubmit=async event=>{
   finally{button.disabled=false;}
 };
 $('stop-task').onclick=async()=>{if(!activeTask)return;try{renderTask(await api(`tasks/${encodeURIComponent(activeTask.id)}/cancel`,{}));}catch(e){showError(e.message);}};
-$('resume-task').onclick=async()=>{if(!activeTask||busy)return;try{setBusy(true);showError('');await followTask(await api(`tasks/${encodeURIComponent(activeTask.id)}/resume`,{...taskSettings(),write_mode:$('write-mode').value==='read_only'?'read_only':'ask',files_enabled:$('files-enabled').checked,folder_mode:$('folder-mode').value,workspace:$('workspace').value.trim()||'.',workspace_ids:[...selectedFolders],recall_enabled:$('recall-enabled').checked,m365_enabled:$('m365-enabled').checked,m365_read_only:$('m365-read-only').checked,execution_enabled:$('execution-enabled').checked,subagents_enabled:$('subagents-enabled').checked,browser_enabled:$('browser-enabled').checked,browser_mode:$('browser-mode').value}));}catch(e){setBusy(false);showError(e.message);}};
+$('resume-task').onclick=async()=>{if(!activeTask||busy)return;try{setBusy(true);showError('');await followTask(await api(`tasks/${encodeURIComponent(activeTask.id)}/resume`,{...taskSettings(),write_mode:$('write-mode').value==='read_only'?'read_only':'ask',files_enabled:$('files-enabled').checked,folder_mode:$('folder-mode').value,workspace:$('workspace').value.trim()||'.',workspace_ids:[...selectedFolders],recall_enabled:$('recall-enabled').checked,m365_enabled:$('m365-enabled').checked,m365_read_only:$('m365-read-only').checked,execution_enabled:$('execution-enabled').checked,host_execution_enabled:$('host-execution-enabled').checked,subagents_enabled:$('subagents-enabled').checked,browser_enabled:$('browser-enabled').checked,browser_mode:$('browser-mode').value}));}catch(e){setBusy(false);showError(e.message);}};
 async function loadChats() {
   const chats = await api('chats'); $('chats').replaceChildren();
   for (const c of chats) { const b = el('button', c.title, c.id === chatId ? 'active' : ''); b.title = c.title; b.setAttribute('aria-current', String(c.id === chatId)); b.onclick = () => { detachTaskView(); if(chatId!==c.id)selectedAttachments.clear(); chatId = c.id; localStorage.setItem('folder-chat-active',chatId); messages(c.messages); renderContext(c.context); showError(''); $('sidebar').classList.remove('open'); restoreTaskForChat().catch(e=>showError(e.message)); loadChats().catch(e=>showError(e.message)); }; $('chats').append(b); }
@@ -908,7 +931,7 @@ async function loadChats() {
 let chatViewVersion=0;
 function detachTaskView(){chatViewVersion++;taskRequest++;taskStream?.abort();taskStream=null;activeTask=null;localStorage.removeItem('folder-chat-task');$('task-status').hidden=true;setBusy(false);}
 $('new-chat').onclick = () => { detachTaskView(); selectedAttachments.clear(); chatId = null; localStorage.removeItem('folder-chat-active'); showError(''); messages([]); renderContext({}); $('question').value = ''; $('question').focus(); $('sidebar').classList.remove('open'); loadChats().catch(e=>showError(e.message)); };
-function setBusy(value) { busy = value; for (const id of ['send', 'question', 'files-enabled', 'connect', 'default-connect', 'application-connect', 'workspace', 'write-mode', 'folder-add', 'folder-add-path', 'browse-folders','execution-enabled','subagents-enabled','artifact-helpers-enabled','gateway-select','worldbank-connect','attach-button','attachment-upload','task-minutes','task-tool-calls','recall-enabled']) $(id).disabled = value; document.querySelectorAll('#allowed-folders input, #allowed-folders button, #folder-shortcuts button, #browser-shortcuts button, #connector-list input, #attachment-list input').forEach(n => n.disabled = value); $('model-select').disabled = value || !azureReady || !availableModels.length; $('refresh-models').disabled = value || !azureReady; $('send').title = value ? 'Working...' : 'Send message'; scopeSummary(); renderBrowserStatus(); }
+function setBusy(value) { busy = value; for (const id of ['send', 'question', 'files-enabled', 'connect', 'default-connect', 'application-connect', 'workspace', 'write-mode', 'folder-add', 'folder-add-path', 'browse-folders','execution-enabled','host-execution-enabled','subagents-enabled','artifact-helpers-enabled','gateway-select','worldbank-connect','attach-button','attachment-upload','task-minutes','task-tool-calls','recall-enabled']) $(id).disabled = value; document.querySelectorAll('#allowed-folders input, #allowed-folders button, #folder-shortcuts button, #browser-shortcuts button, #connector-list input, #attachment-list input').forEach(n => n.disabled = value); $('model-select').disabled = value || !azureReady || !availableModels.length; $('refresh-models').disabled = value || !azureReady; $('send').title = value ? 'Working...' : 'Send message'; scopeSummary(); renderBrowserStatus(); }
 $('question').onkeydown = event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); $('composer').requestSubmit(); } };
 $('composer').onsubmit = async event => {
   event.preventDefault(); if (busy) return; const question = $('question').value.trim(); if (!question) return;

@@ -20,6 +20,26 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## Chat commands, analysis packages and file recovery (hash: this commit)
+
+What changed: both chat versions have a separate host-execution option for
+general shell commands, Python network access, extra package installation and
+opening applications. Host execution runs as your OS account, not inside the
+file sandbox. Ask mode shows the exact action. Mac automatic mode can run
+approved categories without each prompt; read-only mode blocks execution.
+Extra packages go into a separate analysis environment. The installer includes
+statsmodels, SciPy, scikit-learn, Matplotlib and DuckDB.
+
+Why: ordinary analysis and file-management tasks need these capabilities,
+while commands with broad access must not be confused with sandboxed Python.
+
+What you will see: a Host execution checkbox, whole-folder move/copy tools,
+reversible deletion, checkpoints and operation IDs for rollback. Rollback
+refuses later conflicting edits and retains recovery copies of current files.
+It does not undo network calls or arbitrary command effects. The installer
+checks calculations and file recovery using temporary synthetic files.
+See [execution and recovery details](docs/chatbot.md).
+
 ## Browser chat on Windows and Mac (hash: 843ae68)
 
 What changed: `wba-chat "<folder>"` and `wba "<folder>" --web` open a local
