@@ -20,7 +20,7 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## Browser chat on Windows and Mac (hash: added in this change)
+## Browser chat on Windows and Mac (hash: 843ae68)
 
 What changed: `wba-chat "<folder>"` and `wba "<folder>" --web` open a local
 browser chat. Both use the gateway, model and App/Desktop sign-in already

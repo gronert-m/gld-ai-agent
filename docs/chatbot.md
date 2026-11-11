@@ -135,6 +135,9 @@ Checks use synthetic workspaces and simulated gateways, with no paid calls.
 They cover origin/authentication checks, actual WBA file-write approvals,
 single-use prompts, denial/cancellation, history and interrupted-task
 recovery, shared gateway settings, both API transports, and packaged assets.
+The listener test starts a real local server, checks an occupied port, and
+verifies authentication and origin checks. The Mac tokenizer is bundled and
+hash-checked so token counting does not fetch a public vocabulary at runtime.
 The release installer runs the offline chat checks too. Live Bank model
 availability and IT Desktop sign-in must be verified in the user's network.
 
