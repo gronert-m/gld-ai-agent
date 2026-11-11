@@ -20,6 +20,25 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## Browser chat on Windows and Mac (hash: 843ae68)
+
+What changed: `wba-chat "<folder>"` and `wba "<folder>" --web` open a local
+browser chat. Both use the gateway, model and App/Desktop sign-in already
+configured for WBA. There is no personal model fallback. Windows uses WBA's
+existing tools and approval rules. Mac keeps the Folder Chat tools and adds
+the shared GLD connection. The installer includes the browser assets and
+checks the chat without calling a model. `gld repair` adds new command
+launchers after updating an older Windows installation.
+
+Why: chat and file work should be available through the Bank connection
+without setting up another set of model credentials.
+
+What you will see: saved chats, tool activity and approval questions in the
+browser. History lives outside the installed code. Windows Stop prevents
+later requests and denies unanswered approvals; an operation already running
+may need to finish. The Windows interface does not yet have all the Mac
+features. See [platform details](docs/chatbot.md).
+
 ## hhid and pid leave out the time part of a rotation panel (hash: 2d2ecc03)
 
 What changed:

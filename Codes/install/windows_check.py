@@ -54,6 +54,7 @@ def main():
             if flag not in export_help.stdout:
                 raise SystemExit(f"The installed harmonization command lacks {flag}.")
         subprocess.run(["cmd.exe", "/d", "/c", "gld", "--version"], env=env, check=True)
+        subprocess.run(["cmd.exe", "/d", "/c", "gld", "repair"], env=env, check=True)
         doctor = subprocess.run(["cmd.exe", "/d", "/c", "gld", "doctor"], env=env)
         if doctor.returncode != 2:
             raise SystemExit(f"Expected doctor to report missing setup (2), got {doctor.returncode}")
@@ -72,6 +73,8 @@ def main():
                              f"Exit: {export_check.returncode}\n"
                              f"{export_check.stdout}{export_check.stderr}")
         if not published:
+            subprocess.run([str(python), "-m", "pytest", str(repo / "Codes/chatbot/tests"), "-q"],
+                           env=env, check=True)
             # Runtime-resource tests need the just-installed locked packages.
             # Tests belong to the development tree, not the installed package.
             subprocess.run([str(python), "-m", "unittest", "discover", "-s",

@@ -1351,6 +1351,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-packs", action="store_true",
                         help="mount no tool packs at all, only wba's own tools")
     gateway_sign_in.add_flag(parser)
+    parser.add_argument("--web", action="store_true", help="Open the WBA browser chat for this workspace")
     return parser
 
 
@@ -1401,6 +1402,20 @@ def build_system_text(workspace: Path, mounted: set) -> str:
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+
+    if args.web:
+        # A separate process keeps the Mac app's sibling imports isolated
+        # from this terminal agent's modules and preserves the installer lease.
+        command = [sys.executable, str(HERE.parent / "Codes/chatbot/launch.py"), str(args.workspace)]
+        if args.sign_in:
+            command += ["--sign-in", args.sign_in]
+        if args.no_packs:
+            command += ["--portable", "--no-packs"]
+        elif args.pack:
+            command += ["--portable"]
+            for pack in args.pack:
+                command += ["--pack", pack]
+        raise SystemExit(subprocess.call(command))
 
     workspace = args.workspace.resolve()
     if not workspace.is_dir():

@@ -1,0 +1,21 @@
+{
+  "repository": "https://github.com/gronert-m/gld-ai-agent",
+  "branch": "gld-stable",
+  "commit": "5968ed752db52b847ae01d2b79b28696b88bce5c",
+  "sha256": {
+    "registry.py": "edeb573ce6c1aec6a19f742452cf7efc1c65959b3f90fd4d63da82ce9d3916a9",
+    "gld_audit.py": "5a797f3d2b8bf3eb5e74b9bcb1c2ca0b9e04185df47f078644c9ed3d99dc48ff",
+    "gld_folders.py": "dc46e82662a939e4ef4ea8aa0439abaadc25647133d333fe0fc0f1899771f148",
+    "stata_analysis.py": "338efdd8b6f21a784b3bce85d949b77ea16a64f98592c23b6be3611cbbea7a05",
+    "classifications.py": "f3d468f17e265dbf871459dfb2b75878882f36a5cdd0f5359599a1b543cc6a6f",
+    "safety.py": "5911e1c330b1a9ec542e4e0e4fc185753ec9c01949d0816f19e81558527d9f98",
+    "resources/README.md": "297ba4748e18bcbc66769f86abcd3c791cfb3ac6b7e6c76d5560ef949bf37810",
+    "resources/isic_codes.txt": "53b20d0b36f4a142a44c76b1e09b8d6501c85ab937440242e84edd1d64193ebb",
+    "resources/isco_codes.txt": "d80ab84f59b7c2f06a925ec2515fb7fefb234eff6d5bb652f22cd179ec37bc8c",
+    "resources/ISIC31_ISIC4.txt": "5edbf40aa5e75dd778782896dc2054a76bcd252c2fbad9f704d00a883a3f66a5",
+    "resources/NACE2_ISIC4.txt": "1220d7f920783418b82d0da6d35cf90a31d69efae47e41835417f5a3bdd5ebfe",
+    "resources/from_isco_88_to_isco_08_direct.txt": "1c0b0e733c451dd938a6f79ee18d77b8b20e9f8c8f9707606505766a4c58debe",
+    "household_guard.py": "b0576ad47e88e930abd4dd74d6ea1f47ea0bd40e68a366bcd13306fc5f84e4ad",
+    "audit_pack.py": "77ff0c1aa3e455392afe07be37fa21e781b6c66cd9430c8ab6ba2a00ee0fe9a8"
+  }
+}

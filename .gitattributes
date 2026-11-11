@@ -31,3 +31,8 @@ Codes/harmonization/templates/GLD_Harmonization_Template.do whitespace=-trailing
 # change their line ends.
 Codes/tools/resources/NACE2_ISIC4.txt -text
 Codes/tools/resources/ISIC31_ISIC4.txt -text
+Codes/chatbot/mac/vendor/gld/resources/NACE2_ISIC4.txt -text whitespace=cr-at-eol
+Codes/chatbot/mac/vendor/gld/resources/ISIC31_ISIC4.txt -text whitespace=cr-at-eol
+
+# Public tokenizer data is verified by hash, not reviewed as source code.
+Codes/chatbot/mac/encoding/o200k_base.txt -text -diff

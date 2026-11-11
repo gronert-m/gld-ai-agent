@@ -1,0 +1,25 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+Codes/docreview/out/
+runs/.last_tick.txt
+runs/.watcher.lock
+runs/watcher.log
+runs/.watcher.shipped
+runs/.watcher.shipped.tmp
+runs/.watcher.last_log_commit
+runs/.diagnostics.lock
+runs/.diagnostics/
+runs/.quiet-watcher.log
+runs/.quiet-diagnostics.log
+runs/results/**/console.local.log
+runs/results/**/watcher.local.log
+runs/results/**/local_reports/
+runs/results/**/.status.json.tmp
+runs/results/**/progress.local.json
+# A .env file holds a secret, for example the App sign-in credential.
+# Keep it outside the repository; this rule stops a `git add -A` that
+# would publish one. Codes/readiness/tests/test_pipeline_source.py fails
+# when a tracked file is named *.env.
+*.env
+credentials.env

@@ -27,6 +27,7 @@ import uuid
 REPOSITORY = "https://github.com/gronert-m/gld-ai-agent.git"
 CHANNEL = "gld-stable"
 COMMANDS = {
+    "wba-chat": "Codes/chatbot/launch.py",
     "harmonization-readiness": "Codes/readiness/run_readiness.py",
     "harmonization-prep": "Codes/readiness/run_harmonization_prep.py",
     "harmonization": "Codes/harmonization/harmonize.py",
@@ -255,7 +256,7 @@ def prepare(root, source, bootstrap_python):
         run([env_python(release), "-m", "pip", "install", "--ignore-installed",
              "--only-binary=:all:", "--no-deps", "-r",
              release / "code/Codes/install/requirements.lock"], timeout=1200)
-        print("Checking the six commands and their runtime resources. No paid calls.")
+        print(f"Checking the {len(COMMANDS)} commands and their runtime resources. No paid calls.")
         smoke(release)
         return name, manifest
     except BaseException:
@@ -423,6 +424,19 @@ def uninstall(root):
     return 0
 
 
+def repair_launchers(root):
+    """Register commands added since an older installer's last update."""
+    if os.name != "nt":
+        raise InstallError("On macOS, rerun Codes/chatbot/install_mac.py from the stable release.")
+    with maintenance(root):
+        state = current(root)
+        verify_release(release_dir(root, state["active"]) / "code")
+        target = Path(os.environ["LOCALAPPDATA"]) / "Microsoft/WindowsApps"
+        install_launchers(root, target, state["bootstrap_python"])
+    print("GLD command launchers refreshed. Settings and chat history were kept.")
+    return 0
+
+
 def launch(root, command, arguments):
     with session(root) as state:
         release = release_dir(root, state["active"])
@@ -527,7 +541,7 @@ def install_main(source, argv=None):
                 (root / "current.json").unlink(missing_ok=True)
                 raise
             log_event(root, "install", version=manifest["version"])
-        print("The six GLD commands are installed.")
+        print(f"The {len(COMMANDS)} GLD commands are installed.")
         status = configure(release, interactive=not args.non_interactive)
         print('Next: harmonization-readiness "C:\\path\\to\\survey"')
         print("Use gld doctor to check setup, and gld update when you want a new release.")
@@ -553,7 +567,7 @@ def main(argv=None):
         words = args.arguments if args.command == "gld" else [args.command, *args.arguments]
         command = words[0] if words else "--help"
         if command in ("--help", "-h", "help"):
-            print("gld --version | doctor | configure | update | rollback | uninstall")
+            print("gld --version | doctor | configure | update | repair | rollback | uninstall")
             return 0
         if len(words) > 1:
             raise InstallError("Unexpected arguments. Run gld --help.")
@@ -563,6 +577,8 @@ def main(argv=None):
             return rollback(root)
         if command == "uninstall":
             return uninstall(root)
+        if command == "repair":
+            return repair_launchers(root)
         with session(root) as state:
             release = release_dir(root, state["active"])
             if command == "--version":
