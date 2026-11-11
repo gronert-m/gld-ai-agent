@@ -62,11 +62,12 @@ import textwrap
 from typing import Any, Callable, Mapping, Sequence
 
 try:
-    from . import checker_layer, file_retry, plan_page, proposal_runtime
+    from . import checker_layer, file_retry, override_rules, plan_page, proposal_runtime
     from . import route_chain, schema_catalog, source_labels
 except ImportError:  # Direct script/test execution from Codes/harmonization.
     import checker_layer
     import file_retry
+    import override_rules
     import plan_page
     import proposal_runtime
     import route_chain
@@ -5220,6 +5221,12 @@ def _note_lines(proposal: Mapping[str, Any],
             if issue and item.get("needed_evidence") == schema_catalog.FILL_FLAG_EVIDENCE:
                 lines.append(FlagNote(issue))
                 continue
+            # Added (2026-11-04, the override question): the limitation that
+            # code writes after a yes of the person to the override question
+            # has the tag "override:" and names the overridden rule.
+            if issue and override_rules.is_override(item):
+                lines.append(override_rules.CARD_TAG + issue)
+                continue
             if issue and files \
                     and item.get("needed_evidence") == source_labels.FLAG_EVIDENCE:
                 for document, name in files.items():
@@ -6003,6 +6010,12 @@ def _construction_body(screen: plan_page.Screen, proposal: Mapping[str, Any],
         return lines + _fold(operation) + _band_rows(proposal, root)
     if operation is not None and construction.get("operation") == "household_count":
         # CHANGED (2026-10-04, build D2a): the limit of a count of records.
+        # CHANGED (2026-11-04, rotation panel): in a rotation panel, the line
+        # names the time part that the count groups by, for example "and the
+        # same quarter". Every other survey keeps the line of before.
+        times = _household_times(root)
+        if times:
+            operation = f"{operation} and the same {times}"
         return lines + _fold(operation) + _fold(HOUSEHOLD_ROSTER_LINE)
     if operation is not None and construction.get("operation") == "arithmetic":
         # CHANGED (2026-10-08, the arithmetic operation): the formula line,
@@ -6326,6 +6339,11 @@ def _fill_number_lines(screen: plan_page.Screen,
 # head." NUMBERS gives one count a line. The tied households and the
 # households with no relationharm value get a flag when the count is above 0.
 _HEAD_LINES = (
+    # CHANGED (2026-11-04, rotation panel): in a rotation panel the rule
+    # counts each household in each period. CHANGED (2026-11-04, check
+    # round 2 of the build): the label names the time parts only in a
+    # rotation panel (_head_households_label). The label of every other
+    # survey is the label of before.
     ("households", "households (distinct hhid)", False),
     ("no_head_households", "households with no head before the rule", False),
     ("multiple_head_households", "households with two or more heads before", False),
@@ -6358,12 +6376,35 @@ def _head_number_lines(screen: plan_page.Screen,
         return []
     lines = []
     for name, label, flagged in _HEAD_LINES:
+        if name == "households":
+            label = _head_households_label(root)
         count = _count(held.get(name))
         if flagged and count:
             lines.append(_flagged(screen, "flag", f"{label}: {count:,}"))
         else:
             lines.append(f"{label:<{_HEAD_LABEL}}{count:>8,}")
     return lines + _household_list_line(screen, diagnostics, root, result)
+
+
+def _household_times(root: Path | None) -> str:
+    """The time parts that hsize and the head rule add to hhid, for
+    example "QuarterNo", or "" (Added 2026-11-04, rotation panel). The
+    record reader is rotation_panel.card_time_parts."""
+    try:
+        from . import rotation_panel  # noqa: PLC0415
+    except ImportError:  # Direct script/test execution from Codes/harmonization.
+        import rotation_panel  # noqa: PLC0415
+    return rotation_panel.names_text(
+        [_terminal_text(name) for name in rotation_panel.card_time_parts(root)])
+
+
+def _head_households_label(root: Path | None) -> str:
+    """The label of the first head count (Added 2026-11-04, rotation panel).
+    In a rotation panel whose hhid leaves out the time parts, the label
+    names them: "households (hhid and QuarterNo)". Every other survey gets
+    "households (distinct hhid)"."""
+    times = _household_times(root)
+    return f"households (hhid and {times})" if times else _HEAD_LINES[0][1]
 
 
 # CHANGED (2026-10-03, household list): the line of household-heads.csv.
@@ -7240,6 +7281,8 @@ _CONTENT_REVIEW_WORDS = {
         "two households"),
     "identifier_blank": ("affected_rows", "a blank identifier"),
     "pid_unique": ("affected_rows", "a pid that repeats"),
+    # CHANGED (2026-11-04, rotation panel): the flag of the wave card.
+    "wave_panel_key": ("affected_rows", "pid and wave that repeat in a rotation panel"),
     "person_key": ("affected_rows", "a person key that is incomplete or repeats"),
     "metadata_value": ("affected_rows", "differs from the documented value {documented}"),
     "original_industry_zero": (
@@ -8675,8 +8718,10 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     # one line. Owner, 2026-10-02: "it should just do what i told it to do".
     # CHANGED (2026-10-15, reply style): the message folds on as many lines
     # as it needs (_note). It was cut to one line with "...".
-    asked = (_terminal_text(task.get("human_review_feedback")).strip()
-             if task.get("agent") == CONVERSATION_AGENT else "")
+    # CHANGED (2026-11-04, the override question, text fixes): the message
+    # comes from conversation_note, which names no message after a no to
+    # the override question.
+    asked = conversation_note(task)
     if asked:
         notes = [SET_BY_YOU + asked] + notes
     # CHANGED (2026-10-01, B2 new constructions, stage 3): a flag that code
@@ -8973,6 +9018,22 @@ def _task_record(root: Path) -> dict[str, Any]:
         return {}
 
 
+def conversation_note(task: Mapping[str, Any]) -> str:
+    """The message of the person that the card conversation followed, for
+    the NOTES line SET_BY_YOU, or "" when the card names no message.
+
+    Added (2026-11-04, the override question, text fixes): both cards
+    (_render_variable_review and the lstatus card) read it here. A revision
+    after a no to the override question (override_rules.DECLINED_FIELD)
+    names no message, because the card does not hold the change that the
+    message asked for. Before, NOTES said "set by you in the conversation"
+    with the words of the declined change."""
+    if task.get("agent") != CONVERSATION_AGENT \
+            or task.get(override_rules.DECLINED_FIELD) is True:
+        return ""
+    return _terminal_text(task.get("human_review_feedback")).strip()
+
+
 def stopped_by_person(attempt_root: Path | str) -> bool:
     """True when the attempt is the card of a variable that the person
     stopped during the fill (task.json origin PERSON_STOPPED). Any read
@@ -9052,8 +9113,13 @@ def unresolved_logic(proposal: Mapping[str, Any],
     # assessed variable names the reuse assessment (reuse_cards
     # NO_SOURCE_LOGIC), because no Find ran. A no_source card of a Find has
     # no logic field, so it keeps the text of before.
+    # CHANGED (2026-10-30, card issue): the issue card of section_run (origin
+    # fill_failed) names its logic too ("there is an issue"), because its
+    # fill gave a proposal. A fill_failed card with no logic field keeps the
+    # text of before.
     logic = task.get("logic")
-    if origin == "no_source" and isinstance(logic, str) and logic.strip():
+    if origin in ("no_source", "fill_failed") and isinstance(logic, str) \
+            and logic.strip():
         return _terminal_text(logic).strip(), False
     if origin in _UNRESOLVED_LOGIC:
         return _UNRESOLVED_LOGIC[origin], False
@@ -9235,9 +9301,10 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str,
     # has the same line).
     # CHANGED (2026-10-15, reply style): the message folds on as many lines
     # as it needs (_note). It was cut to one line with "...".
+    # CHANGED (2026-11-04, the override question, text fixes): the message
+    # comes from conversation_note, as on the card of another variable.
     task = _task_record(root)
-    asked = (_terminal_text(task.get("human_review_feedback")).strip()
-             if task.get("agent") == CONVERSATION_AGENT else "")
+    asked = conversation_note(task)
     if asked:
         notes = [SET_BY_YOU + asked] + notes
     # CHANGED (2026-10-27, check audit): the flag of the free copy of a

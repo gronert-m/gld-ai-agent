@@ -176,8 +176,14 @@ def _household_heads(run):
     if 'hhid' not in trusted or len(trusted['hhid']) != run.n:
         run.add('household_heads', 'blocked', 'The approved hhid is unavailable.')
         return
+    # CHANGED (2026-11-04, rotation panel): in a rotation panel a household
+    # is the hhid of one period (the context key household_period), as the
+    # head rule groups it. Else it is hhid, as before.
+    keys = _household_keys(run, trusted['hhid'])
+    if keys is None:
+        return
     households = {}
-    for row, key in enumerate(trusted['hhid']):
+    for row, key in enumerate(keys):
         if not checker_layer.stata_missing(key):
             households.setdefault(checker_layer._household_part(key), []).append(row)
     empty = bad = 0
@@ -191,14 +197,50 @@ def _household_heads(run):
             no_relationship_households=empty)
 
 
+def _household_keys(run, hhid):
+    """The household of each row: the household of one period in a rotation
+    panel (constructions.household_period_key of the trusted time parts),
+    else hhid. None after a review line, when the key cannot be made.
+
+    Added (2026-11-04, rotation panel). Owner, 2026-11-03: "if rotation
+    panel, we need to code hhid and pid without the time component."
+    """
+    parts = checker_layer.household_period_parts(run)
+    if not parts:
+        return list(hhid)
+    try:
+        try:
+            from . import constructions
+        except ImportError:
+            import constructions
+        return constructions.household_period_key(hhid, run.before, parts)
+    except ValueError:
+        # CHANGED (2026-11-04, check round 3 of the build): active voice and
+        # the glossary term household key. The text said "The household of
+        # one period could not be made".
+        run.add('household_period', 'review',
+                'Code could not make the household key from hhid and the time part.')
+        return None
+
+
 def _household_groups(run):
     period = run.context.get('period_keys', [])
+    # CHANGED (2026-11-04, rotation panel): a person-period file with no time
+    # key gives review, and [a] stays open. It gave blocked. Owner,
+    # 2026-10-17: "checks flag, never block".
     if run.proposal.get('scope', {}).get('row_unit') == 'person_period' and not period:
-        run.add('household_period', 'blocked', 'Person-period data require time keys for household checks.')
-        return
+        run.add('household_period', 'review', 'Person-period data have no time key, so the household checks cannot keep the periods apart.')
     names = ['hhid', *period]
     cols = run.columns(*names, check='household_groups')
     if not cols: return
+    # CHANGED (2026-11-04, rotation panel): in a rotation panel the groups are
+    # the households of one period (_household_keys), as hsize counts them.
+    parts = checker_layer.household_period_parts(run)
+    if parts:
+        keys = _household_keys(run, cols[0])
+        if keys is None:
+            return
+        cols = [keys]
     groups = defaultdict(list)
     unknown = 0
     for i in range(run.n):
@@ -1204,17 +1246,40 @@ def _ids(run):
         if run.variable == 'hhid':
             _hhid_household(run, list(household))
     if run.variable == 'pid' and run.context.get('unique_pid') is True:
-        present = [v for v in run.values if not missing(v)]
+        # CHANGED (2026-11-04, rotation panel): in a rotation panel pid and
+        # the time parts identify one row (the context key record_key), so
+        # the check counts them together. A blank time value counts as one
+        # value, as prep counts it. Owner, 2026-11-03: "if rotation panel,
+        # we need to code hhid and pid without the time component."
+        time = [name for name in run.context.get('record_key') or [] if name != 'pid']
+        time_cols = [run.after.get(name, run.before.get(name)) for name in time]
+        if time and all(column is not None and len(column) == run.n for column in time_cols):
+            # CHANGED (2026-11-04, check round 1 of the build): each time
+            # value is padded to the widest text of its column, as the rule
+            # counts the record key. So the text quarters "1" and "01" are
+            # one value here too, and the card line agrees with the flag of
+            # the rule.
+            time_cols = [_padded_time(name, column) for name, column in zip(time, time_cols)]
+            present = [(v, *(None if missing(column[i]) else column[i] for column in time_cols))
+                       for i, v in enumerate(run.values) if not missing(v)]
+            text = f"pid and {_names(time)} identify one person record."
+        else:
+            present = [v for v in run.values if not missing(v)]
+            text = 'pid identifies one person record.'
         run.count('pid_unique', sum(n - 1 for n in Counter(present).values()),
-                  'pid identifies one person record.', review=True)
+                  text, review=True)
+    if run.variable == 'wave':
+        _wave_in_panel(run)
     keys = run.context.get('person_keys')
     if not keys:
         run.add('person_key', 'blocked', 'Supply documented person keys, including time for a panel.')
         return
     if run.proposal.get('scope', {}).get('row_unit') == 'person_period':
         period = run.context.get('period_keys', [])
+        # CHANGED (2026-11-04, rotation panel): review, and [a] stays open.
+        # It gave blocked. Owner, 2026-10-17: "checks flag, never block".
         if not period or not set(period) <= set(keys):
-            run.add('panel_time_key', 'blocked', 'Person-period uniqueness must include documented time keys.')
+            run.add('panel_time_key', 'review', 'Person-period data have no documented time key in the person key.')
     cols = run.columns(*keys, check='person_key')
     if not cols: return
     rows = list(zip(*cols))
@@ -1232,6 +1297,71 @@ def _ids(run):
         run.add('person_key_basis', 'review',
                 'Prep gave no confirmed key, so the key check uses the row key of the payload.',
                 key_columns=list(keys))
+
+
+def _padded_time(name, column):
+    """The values of one time part as the rule counts them: each value
+    padded on the left with 0 to the widest text of the column
+    (rotation_panel.padded_texts). A column that the text rule cannot read
+    stays as it is (Added 2026-11-04, check round 1 of the build)."""
+    try:
+        try:
+            from . import rotation_panel
+        except ImportError:
+            import rotation_panel
+        width = rotation_panel.value_width(name, column, None, allow_empty=True)
+        if isinstance(width, str):
+            return list(column)
+        return rotation_panel.padded_texts(name, column, max(width, 1))
+    except (ImportError, ValueError):
+        return list(column)
+
+
+def _names(columns):
+    columns = [str(name) for name in columns]
+    return ' and '.join(columns) if len(columns) < 3 else \
+        ', '.join(columns[:-1]) + ' and ' + columns[-1]
+
+
+def _wave_in_panel(run):
+    """The flag of the wave card in a rotation panel: pid and wave must
+    identify one row (Added 2026-11-04, rotation panel).
+
+    The output keeps no raw time column, so its row key is pid and wave.
+    The check counts the rows whose person key without its time parts
+    (person_keys less period_keys) and whose wave repeat. It reads the raw
+    key parts, so it needs no approved pid. It flags and never blocks. The
+    lead's decision 11: wave stays a model variable, with a flag when pid
+    and wave together repeat."""
+    time = [name for name in run.context.get('panel_time_parts') or []]
+    if not time:
+        return
+    period = set(run.context.get('period_keys') or [])
+    # CHANGED (2026-11-04, check round 2 of the build): a time part with the
+    # prep role visit stays in the person key (panel_visit_parts). A visit
+    # goes to visit_no, not to wave, so pid and wave can repeat across the
+    # visits of one period.
+    visits = set(run.context.get('panel_visit_parts') or [])
+    unit = [name for name in run.context.get('person_keys') or []
+            if name not in period or name in visits]
+    columns = [run.after.get(name, run.before.get(name)) for name in unit]
+    if not unit or any(column is None or len(column) != run.n for column in columns):
+        return
+    rows = [(tuple(column[i] for column in columns), run.values[i]) for i in range(run.n)
+            if not missing(run.values[i]) and not any(missing(column[i]) for column in columns)]
+    # CHANGED (2026-11-04, check round 1 of the build): with no row that has
+    # a wave and a person key, the check has nothing to count, so it gives
+    # no line. It said "pid and wave identify one row" before.
+    if not rows:
+        return
+    repeated = sum(n - 1 for n in Counter(rows).values())
+    if repeated:
+        run.add('wave_panel_key', 'review',
+                f"pid and wave repeat in {repeated:,} row{'s' if repeated != 1 else ''}. In a "
+                f"rotation panel, wave must come from {_names(time)}, so that pid and wave "
+                "identify one row.", affected_rows=repeated, time_columns=list(time))
+    else:
+        run.add('wave_panel_key', 'pass', 'pid and wave identify one row.')
 
 
 def _geography_code_coverage(run):

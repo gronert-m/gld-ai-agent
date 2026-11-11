@@ -1311,7 +1311,17 @@ class Run:
             self.values = held
 
     def add(self, check, status, message, **metrics):
-        self.findings.append({'check': check, 'status': status, 'message': message, 'metrics': metrics})
+        # CHANGED (2026-10-30, card issue): every finding keeps plain Python
+        # values (_plain), also inside a list, a tuple or a dict. The
+        # fingerprint of the report (proposal_runtime._canonical_revision)
+        # uses json.dumps, which refuses a numpy integer. An integer weight
+        # column gave weight_summary a numpy int64 sum, the run stopped the
+        # agent, and the weight card never showed. A numpy float and every
+        # Python value keep their JSON text, so a report that had a
+        # fingerprint keeps the same fingerprint. Owner, 2026-10-30: "Yes,
+        # general fix".
+        self.findings.append({'check': _plain(check), 'status': _plain(status),
+                              'message': _plain(message), 'metrics': _plain(metrics)})
 
     def count(self, check, bad, message, *, review=False, **metrics):
         self.add(check, ('review' if review else 'fail') if bad else 'pass', message,
@@ -1532,6 +1542,24 @@ def _python_scalar(value: Any) -> Any:
     if type(value).__module__ == 'numpy' and callable(getattr(value, 'item', None)):
         return value.item()
     return value
+
+
+def _plain(value: Any) -> Any:
+    """``value`` with each numpy scalar as its Python value
+    (_python_scalar), also inside a list, a tuple and a dict, its keys
+    included. A numpy array becomes a list (``tolist``), because ``item``
+    takes one element only. A list stays a list, a tuple stays a tuple, and
+    a dict of another class becomes a plain dict with the same items in
+    the same order. Added (2026-10-30, card issue)."""
+    if isinstance(value, dict):
+        return {_plain(key): _plain(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_plain(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_plain(item) for item in value)
+    if type(value).__module__ == 'numpy' and getattr(value, 'ndim', 0):
+        return _plain(value.tolist())
+    return _python_scalar(value)
 
 
 # CHANGED (2026-10-02, domain flag): the storage kind of a contract value.
@@ -2175,6 +2203,28 @@ def _replayed_mapping(run, states):
 
 
 
+def household_period_parts(run) -> tuple:
+    """The trusted time parts (column, width) of the household of one
+    period, from the context key household_period, or () (Added
+    2026-11-04, rotation panel). A malformed entry gives ()."""
+    found = run.context.get('household_period')
+    if not found or not isinstance(found, (list, tuple)):
+        return ()
+    parts = []
+    for item in found:
+        if isinstance(item, Mapping):
+            column, width = item.get('column'), item.get('width')
+        elif isinstance(item, (list, tuple)) and len(item) == 2:
+            column, width = item
+        else:
+            return ()
+        if not isinstance(column, str) or isinstance(width, bool) \
+                or not isinstance(width, int) or column not in run.before:
+            return ()
+        parts.append((column, width))
+    return tuple(parts)
+
+
 def _compare_with_fixed_rules(run, expected_rows, compared, errors):
     """Apply the fixed template lines to the expected rows and count the
     compared rows that differ from the result, or None after a blocked line.
@@ -2200,9 +2250,20 @@ def _compare_with_fixed_rules(run, expected_rows, compared, errors):
                         'The approved hhid, pid, male and age of the head rule '
                         'are unavailable to the checker.')
                 return None
-            expected_rows, _counts = household_head(
-                expected_rows, {name: trusted[name] for name in HEAD_INPUTS},
-                compared)
+            inputs = {name: trusted[name] for name in HEAD_INPUTS}
+            # CHANGED (2026-11-04, rotation panel): in a rotation panel the
+            # rule ranks the people of the household of one period, as the
+            # executor does. The trusted context key household_period holds
+            # the time parts and their widths.
+            parts = household_period_parts(run)
+            if parts:
+                try:
+                    from . import constructions
+                except ImportError:
+                    import constructions
+                inputs['hhid'] = constructions.household_period_key(
+                    inputs['hhid'], run.before, parts)
+            expected_rows, _counts = household_head(expected_rows, inputs, compared)
         # CHANGED (2026-10-08, the education-age rule): the rules of the
         # do-file after the slot (final_rules), so the replay clears the
         # people below ed_mod_age as the executor does.
@@ -2246,10 +2307,13 @@ def _operation_mapping(run, states):
                 if isinstance(name, str) and name in run.after}
     formats = run.context.get('column_formats')
     try:
+        # CHANGED (2026-11-04, rotation panel): household_count counts the
+        # household of one period in a rotation panel (household_period).
         row_value = constructions.row_function(
             run.proposal, run.before,
             column_formats=formats if isinstance(formats, Mapping) else {},
-            approved_columns=approved)
+            approved_columns=approved,
+            household_period=household_period_parts(run))
     except constructions.OperationError:
         run.add('mapping', 'blocked',
                 'The inputs of the operation are unavailable to the checker.',
@@ -2599,6 +2663,18 @@ def check_result(variable: str, before: Mapping[str, Sequence], after: Mapping[s
     # integrity checks above ran on every row. A mark never makes a content
     # finding worse than the same values with no mark (_content_checks).
     _content_checks(run, check_specialized)
+    # Added (2026-11-04, the override question): a line that repeats a rule
+    # that the person overrode on this card becomes a review line with the
+    # override flag (override_rules.honor_overrides), so [a] stays open.
+    # Before, a yes to the crosswalk rule of industrycat_isic or occup_isco
+    # ended in a blocked classification_crosswalk line, and the person could
+    # not approve the card. Owner, 2026-11-03: "if you say yes, then it will
+    # continue giving the proposal based on what you said to the agent."
+    try:
+        from . import override_rules
+    except ImportError:
+        import override_rules
+    override_rules.honor_overrides(variable, run.proposal, run.findings)
     return _report(run)
 
 
@@ -2682,7 +2758,11 @@ def _report(run):
     # the checks that ran, in their order. The checks that the proposal line
     # covers are in the metric ``covers`` of that line.
     ran = list(dict.fromkeys(f['check'] for f in run.findings))
-    return {'checker_version': 1, 'variable': run.variable, 'scope': run.rule['scope'],
+    # CHANGED (2026-10-30, card issue): the variable is a plain str too. Each
+    # other field is a literal, a count or a finding of Run.add, so no field
+    # holds a numpy value.
+    return {'checker_version': 1, 'variable': _python_scalar(run.variable),
+            'scope': run.rule['scope'],
             'status': status, 'approved': False, 'rows': run.n,
             'summary': dict(counts), 'findings': run.findings, 'checks_ran': ran,
             'limits': 'These are deterministic checks of supplied inputs and outputs, not proof of semantic equivalence or human approval.'}

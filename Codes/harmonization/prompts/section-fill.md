@@ -91,8 +91,9 @@ example urban, subnatid1, a household weight, int_month or wave. The kind
 "size" gives the household sizes. The kind "composition" counts the
 households with no head, with two heads, or with an age that does not fit
 a role. It reads relationharm, or relationcs with the codes of each role.
-It uses the approved hhid, or the prep key before hhid is approved, and it
-gives counts only.
+It uses the approved hhid, or the prep key before hhid is approved. In a
+rotation panel, it adds the time part, so each household counts in each
+period. It gives counts only.
 <!-- end tool -->
 <!-- tool: run_calculation -->
 When no other data tool answers a question about the data, write a short

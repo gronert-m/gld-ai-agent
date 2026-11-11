@@ -254,6 +254,7 @@ import card_log  # noqa: E402
 import checker_layer  # noqa: E402
 import child_screen  # noqa: E402
 import code_built  # noqa: E402
+import rotation_panel  # noqa: E402
 import code_cards  # noqa: E402
 import constructions  # noqa: E402
 import data_checks  # noqa: E402
@@ -1275,6 +1276,10 @@ class RunState:
         # saved work of every later stale agent of the run, with no new
         # question.
         self.midrun_yes = False
+        # CHANGED (2026-10-30, card issue): the issue cards that this run
+        # wrote (run_agent, issue_card). The free retry of a later run
+        # (retry_issue_cards) leaves them as they are.
+        self.issue_cards: set[str] = set()
 
 
 def draft_step(survey: Path, payload: Any, section: str, *, state: RunState,
@@ -1449,9 +1454,15 @@ def _unresolved_attempt(
     model_attempt: str | None = None,
     sources: list[Mapping[str, Any]] | None = None,
     logic: str | None = None,
+    issue_limit: int | None = 300,
 ) -> Path:
     """Write an unresolved proposal from code in a new attempt, with its
     task.json and the moved current.json, as a model attempt has them.
+
+    CHANGED (2026-10-30, card issue): ``issue_limit`` is the most characters
+    of the reason, 300 as before. None keeps the whole reason: the issue
+    card (ISSUE_REASON) keeps the whole safe message, which holds at most
+    500 characters, so [s] gives the card agent all of it.
 
     The execute step writes acceptance.json through the recovery path. The
     checker gives ``blocked`` for the mapping of an unresolved proposal, so
@@ -1477,7 +1488,8 @@ def _unresolved_attempt(
     schema = task["output"]["schema"]
     version = ((schema.get("properties") or {}).get("schema_version") or {}).get(
         "const", schema_catalog.PROPOSAL_SCHEMA_VERSION)
-    issue = " ".join(str(reason or "").split())[:300] or _FAILED_FILL
+    issue = " ".join(str(reason or "").split())
+    issue = (issue[:issue_limit] if issue_limit is not None else issue) or _FAILED_FILL
     proposal = {
         "schema_version": version,
         "variable": variable,
@@ -1728,9 +1740,15 @@ def _carried_attempt(
     renamed: Mapping[str, str] | None = None,
     old_rules: bool = False,
     marker: str = CARRIED_FROM,
+    task_fields: Mapping[str, Any] | None = None,
 ) -> Path | None:
     """Copy one saved attempt into a new attempt for the rebuilt payload
     (Added 2026-10-16, resume change). Free: no model call.
+
+    CHANGED (2026-11-04, rotation panel, check round 4 of the build):
+    ``task_fields`` sets task.json fields of the copy, and a value None
+    removes the field. The carry uses it for the flag of a key that keeps
+    the form of an earlier run (the field flag, which the card shows).
 
     CHANGED (2026-10-20, the earlier decisions): ``marker`` is the task.json
     field that names the saved attempt: CARRIED_FROM for the carry, and
@@ -1785,6 +1803,11 @@ def _carried_attempt(
             return None
     fields = {key: value for key, value in saved_task.items()
               if key not in _CARRY_IDENTITY}
+    for key, value in (task_fields or {}).items():
+        if value is None:
+            fields.pop(key, None)
+        else:
+            fields[key] = value
     paired = fields.get("paired_with")
     if isinstance(paired, str) and renamed and paired in renamed:
         fields["paired_with"] = renamed[paired]
@@ -2033,7 +2056,9 @@ ROW_KEY_BASIS = "payload_row_key"
 
 
 def _key_context(survey: Path, payload: payload_builder.PayloadBuild,
-                 row_key: Sequence[str] | None = None) -> dict[str, Any]:
+                 row_key: Sequence[str] | None = None, *,
+                 before: Mapping[str, Any] | None = None,
+                 column_types: Mapping[str, str] | None = None) -> dict[str, Any]:
     """The person keys and the period keys of the assembled dataset, for
     the key checks of wave. Names only.
 
@@ -2052,6 +2077,35 @@ def _key_context(survey: Path, payload: payload_builder.PayloadBuild,
     different period keys. The master record is the one of
     payload_builder.prep_master_records, so a key that the duplicate step
     resolved counts too."""
+    # CHANGED (2026-11-04, rotation panel): when the key plan of hhid and
+    # pid is clear, the person keys and the time keys come from the plan
+    # (code_built.survey_key_plan). So a time part with the prep role visit,
+    # and a time column of a file in slices that the rule took, count as
+    # time keys too, and the wave card gets the time parts of a rotation
+    # panel (panel_time_parts) for its flag.
+    if before is not None:
+        plan = code_built.survey_key_plan(survey, before, column_types,
+                                          household=False)
+        if isinstance(plan, code_built.KeyPlan) \
+                and all(name in payload.available_columns for name in plan.person_keys):
+            found: dict[str, Any] = {"person_keys": plan.person_keys,
+                                     "period_keys": plan.time_keys}
+            # CHANGED (2026-11-04, check round 2 of the build): the wave card
+            # reads the time parts of the record key with the prep role
+            # period. A visit goes to visit_no, not to wave (VAR-wave.md), so
+            # the wave check keeps a visit in the person key
+            # (panel_visit_parts). After [t] keep, the record key is pid
+            # alone, and the wave card gets no flag.
+            record_times = set(plan.record_key[1:])
+            periods = [part.column for part in plan.time_parts
+                       if part.column in record_times and part.prep_role != "visit"]
+            visits = [part.column for part in plan.time_parts
+                      if part.column in record_times and part.prep_role == "visit"]
+            if periods:
+                found["panel_time_parts"] = periods
+            if visits:
+                found["panel_visit_parts"] = visits
+            return found
     # CHANGED (2026-10-01, B2 new constructions): the trusted file read is
     # code_built.findings_masters, which the B2 key plan also reads (B2 plan,
     # R5). The rule here does not change: the first master record.
@@ -2108,26 +2162,47 @@ def _b2_context(survey: Path, variable: str, before: Mapping[str, Any],
     if variable in code_built.CONSTANTS:
         found["metadata_expected"] = code_built.expected_constants(survey)
     if variable in _KEY_PLAN_VARIABLES:
-        masters = code_built.findings_masters(survey)
         types = run_common._column_types(shared)
-        plan = code_built.key_plan(masters, before, types)
+        # CHANGED (2026-11-04, rotation panel): one plan for every reader
+        # (code_built.survey_key_plan), with the person's choice. hhid, pid
+        # and hsize get every time part (period and visit) as their time
+        # keys, and weight and weight_q the time parts with the role period
+        # only, so the weight rule never reads a visit. pid gets the record
+        # key, so pid_unique counts pid and the time parts of a rotation
+        # panel.
+        plan = code_built.survey_key_plan(survey, before, types, household=False)
         if isinstance(plan, code_built.KeyPlan):
-            found["period_keys"] = plan.period_keys
+            found["period_keys"] = (plan.period_keys
+                                    if variable in schema_catalog.WEIGHT_VARIABLES
+                                    else plan.time_keys)
             if variable in code_built.KEYS:
                 found["person_keys"] = plan.person_keys
                 found["household_keys"] = plan.household_keys
                 if variable == "pid":
                     found["unique_pid"] = True
+                    found["record_key"] = list(plan.record_key)
         else:
             # CHANGED (2026-10-27, check audit): when only the person-line
             # part is not clear, the plan of hhid (code_built.household_plan)
             # gives the period keys, and hhid gets the household keys, so
             # its checks run. pid keeps the keys of before.
-            house = code_built.household_plan(masters, before, types)
-            if house is not None:
-                found["period_keys"] = house.period_keys
+            house = code_built.survey_key_plan(survey, before, types)
+            if isinstance(house, code_built.KeyPlan):
+                found["period_keys"] = (house.period_keys
+                                        if variable in schema_catalog.WEIGHT_VARIABLES
+                                        else house.time_keys)
                 if variable == "hhid":
                     found["household_keys"] = house.household_keys
+    # CHANGED (2026-11-04, rotation panel): hsize and the head rule of
+    # relationharm group by the household of one period in a rotation panel.
+    # The trusted time parts and widths reach the checker under the key
+    # household_period.
+    if variable in code_built.HOUSEHOLD_PERIOD_VARIABLES:
+        period = code_built.household_period_for(
+            survey, variable, before, run_common._column_types(shared))
+        if period:
+            found["household_period"] = [{"column": column, "width": width}
+                                         for column, width in period]
     if variable in schema_catalog.WEIGHT_VARIABLES and isinstance(proposal, Mapping):
         construction = proposal.get("construction")
         source = construction.get("source_id") if isinstance(construction, Mapping) else None
@@ -2304,11 +2379,17 @@ def _runtime_inputs(
                 survey, shared, proposal, saved),
             "approved_columns": sorted(str(name) for name in approved_names),
             "column_formats": run_common._column_formats(shared),
-            **_key_context(survey, payload, row_key=scope["row_key"]),
+            **_key_context(survey, payload, row_key=scope["row_key"], before=before,
+                           column_types=run_common._column_types(shared)),
             **_b2_context(survey, variable, before, shared, proposal=proposal),
             **_classification_context(variable, proposal, saved, attempt),
         },
         "column_types": run_common._column_types(shared),
+        # CHANGED (2026-11-04, rotation panel): the time parts that the Stata
+        # block reads: the household of one period of hsize and of the head
+        # rule, and the check line of the pid block.
+        "household_period": code_built.render_period_for(
+            survey, variable, before, run_common._column_types(shared)),
     })
     return inputs
 
@@ -2400,6 +2481,11 @@ def _execute_and_persist(
     # the same columns.
     # CHANGED (2026-10-01, B1 run loop, verifier round 2): a declared
     # dependency takes that place too.
+    # CHANGED (2026-11-04, rotation panel): the key plan reads the raw
+    # assembled columns, before an approved column takes the place of an
+    # assembled column with its name (a raw key part named hhid, for example).
+    period = code_built.household_period_for(survey, variable, inputs["before"],
+                                              inputs["column_types"])
     inputs["before"] = proposal_executor.columns_for_block(
         inputs["before"], chosen.approved_columns,
         dependency_columns=chosen.dependency_columns)
@@ -2411,13 +2497,17 @@ def _execute_and_persist(
             expected_survey_id=inputs["expected_survey_id"],
             expected_input_revision=inputs["expected_input_revision"],
         )
+    # CHANGED (2026-11-04, rotation panel): hsize and the head rule of
+    # relationharm get the trusted time parts of a rotation panel
+    # (household_period), from the one plan of the run.
     executor = proposal_executor.VariableRuntimeExecutor(
         execution_proposal, inputs["before"], copy_inputs=False,
         dependency_columns=dict(chosen.dependency_columns),
         dependency_revisions=dict(chosen.dependency_revisions),
         approved_columns=dict(chosen.approved_columns),
         column_types=inputs["column_types"], categorical_profiles=categorical,
-        column_formats=inputs["checker_context"]["column_formats"])
+        column_formats=inputs["checker_context"]["column_formats"],
+        household_period=period)
     tell = status or (lambda **_: None)
 
     def run_block(block: str) -> Any:
@@ -2842,6 +2932,32 @@ AGENT_STOPPED_NO_CARD = ("The {code} agent stopped before its payload was built,
 # Added (2026-10-28, the section run): the words that the line of the last
 # group of a --section run leaves out.
 NEXT_AGENT = " with the next agent"
+# CHANGED (2026-10-30, card issue): the texts of an error of one variable
+# after the payload of its agent exists. The variable gets an unresolved
+# card fill_failed with ISSUE_REASON, the card shows at its place, and the
+# agent goes on with its next variable (run_agent, issue_card). The message
+# is the safe line of run_common._safe_error, which the FAIL line showed
+# before. [s] on the card gives it to the card agent, which can fix the
+# proposal. Owner, 2026-10-30: "it should not move to the next or skip the
+# variable card. it should just say there is an issue..."
+ISSUE_REASON = "There is an issue: {message}"
+ISSUE_LINE = "There is an issue with {variable}: {message}"
+# The LOGIC line of the issue card (proposal_review.unresolved_logic).
+ISSUE_LOGIC = "there is an issue"
+# The issue cards of one variable in a row. After the last one, the agent
+# goes on with its next variable, and the issue card stays for the next run.
+ISSUE_LIMIT = 3
+ISSUE_LAST = ("The {variable} card has the issue again. The run keeps its issue "
+              "card, and the {code} agent goes on with the next variable.")
+
+
+def stops_run(error: BaseException) -> bool:
+    """True for an error of one variable that still stops the agent or the
+    run, as before: a gateway fault, the answer stop of the resume question
+    (RebuildNotConfirmed) and Escape (escape_keys.Escaped). A Ctrl-C is no
+    Exception, so it goes up too. Added (2026-10-30, card issue)."""
+    return isinstance(error, (RebuildNotConfirmed, escape_keys.Escaped)) \
+        or section_session.gateway_fault(error) is not None
 
 
 def error_name(error: BaseException) -> str:
@@ -3760,14 +3876,26 @@ def run_agent(
             problems: dict[str, str] = {}
             if names:
                 shared = _verified_records(payload, section)[0]
-                masters = code_built.findings_masters(survey)
                 types = run_common._column_types(shared)
-                plan = code_built.key_plan(masters, held["columns"](), types)
+                # CHANGED (2026-11-04, rotation panel): the plan runs the
+                # rotation panel rule, with the person's choice of the saved
+                # record (code_built.survey_key_plan).
+                plan = code_built.survey_key_plan(survey, held["columns"](), types,
+                                                  household=False)
+                reason = plan if isinstance(plan, str) else None
+                # CHANGED (2026-11-04, rotation panel): code writes the record
+                # of the assessment once in the run, before the key
+                # proposals. A record that fails its check is a fault of the
+                # program: code writes no record, and the keys get the card
+                # of the reason. The run goes on.
+                problem = (code_built.write_panel_record(survey, payload, plan)
+                           if isinstance(plan, code_built.KeyPlan) else None)
+                if problem is not None:
+                    plan = reason = problem
                 proposals = (code_built.key_proposals(
                     plan, payload, section=section,
                     columns=set(payload.available_columns))
                     if isinstance(plan, code_built.KeyPlan) else {})
-                reason = plan if isinstance(plan, str) else None
                 # CHANGED (2026-10-27, check audit): when only the person-line
                 # part of the key is not clear, code builds hhid from the
                 # household parts (code_built.household_plan), and only pid
@@ -3775,13 +3903,21 @@ def run_agent(
                 # then the plan of hhid. Before, both got that card, and
                 # hsize and relationharm waited for hhid. Owner, 2026-10-26:
                 # "Stop being so anal".
-                house = (code_built.household_plan(masters, held["columns"](), types)
-                         if reason is not None else None)
+                house = None
+                if reason is not None and reason in code_built.PERSON_PROBLEMS:
+                    found = code_built.survey_key_plan(survey, held["columns"](), types)
+                    house = found if isinstance(found, code_built.KeyPlan) else None
                 if house is not None:
                     plan = house
-                    proposals = {"hhid": code_built.key_proposals(
-                        house, payload, section=section,
-                        columns=set(payload.available_columns))["hhid"]}
+                    problem = code_built.write_panel_record(survey, payload, house)
+                    if problem is not None:
+                        plan = reason = problem
+                        house = None
+                        proposals = {}
+                    else:
+                        proposals = {"hhid": code_built.key_proposals(
+                            house, payload, section=section,
+                            columns=set(payload.available_columns)).get("hhid")}
                 for name in names:
                     proposal = proposals.get(name)
                     if proposal is not None:
@@ -3789,6 +3925,12 @@ def run_agent(
                     elif reason is not None and not (house is not None
                                                      and name == "hhid"):
                         problems[name] = reason
+                    elif name == "hhid" and isinstance(plan, code_built.KeyPlan) \
+                            and not plan.has_household:
+                        # CHANGED (2026-11-04, rotation panel): a key with a
+                        # person line and no household part builds pid, and
+                        # hhid gets its own card (the lead's decision 10).
+                        problems[name] = "prep found no household part in the confirmed key"
                     else:
                         problems[name] = (f"the assembled data holds {name} and "
                                           f"{name}_src")
@@ -3895,6 +4037,132 @@ def run_agent(
                                       reason=reason, **fields)
         remember_reuse(variable, attempt)
         return attempt
+
+    def current_attempt(variable: str) -> Path | None:
+        """The current attempt of the variable, or None when there is none
+        or its pointer cannot be read (Added 2026-10-30, card issue)."""
+        try:
+            return run_common._current_attempt(survey, payload_of(variable),
+                                               variable=variable)
+        except Exception:  # noqa: BLE001 - an unreadable pointer names no attempt
+            return None
+
+    def saved_decision(attempt: Path) -> bool:
+        """True when the attempt holds a decision of the person (Added
+        2026-10-30, card issue, check round 1). An unreadable state counts
+        as no decision."""
+        try:
+            return inspect_attempt(attempt).decision is not None
+        except Exception:  # noqa: BLE001 - an unreadable state holds no decision
+            return False
+
+    def is_issue(attempt: Path) -> bool:
+        """True for an issue card (issue_card). Added (2026-10-30, card
+        issue, check round 1)."""
+        task = proposal_review._task_record(attempt)
+        return task.get("origin") == "fill_failed" and task.get("logic") == ISSUE_LOGIC
+
+    def issue_link(attempt: Path) -> Path | None:
+        """The attempt that an issue card names in model_attempt, or None
+        for another card, a name that is not an attempt id and a folder
+        that is gone. Added (2026-10-30, card issue, check round 1)."""
+        if not is_issue(attempt):
+            return None
+        name = proposal_review._task_record(attempt).get("model_attempt")
+        if not isinstance(name, str) or ".." in name \
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", name):
+            return None
+        linked = attempt.parent / name
+        return linked if linked.is_dir() else None
+
+    def retry_issue_cards() -> None:
+        """The free retry of the issue cards of an earlier run (Added
+        2026-10-30, card issue, check round 1).
+
+        An issue card of an earlier run with no decision, or with a skip,
+        gives its place back to the card that hit the error: current.json
+        names that attempt again (_point_current). Its card then shows as
+        it did before the error, with no model call, and [a] can approve
+        it. If the error comes back, the variable gets a new issue card.
+        The retry runs only when that attempt holds its proposal, is of the
+        same payload revision and is no issue card. Any other issue card,
+        an issue card of this run and an issue card with [m] stay as they
+        are. Before, the issue card stayed, and only a paid [s] could give
+        the card back."""
+        for variable in variables:
+            if variable in store:
+                continue
+            attempt = current_attempt(variable)
+            if attempt is None or attempt.name in state.issue_cards:
+                continue
+            linked = issue_link(attempt)
+            if linked is None or is_issue(linked) \
+                    or not (linked / "proposal.json").is_file() \
+                    or proposal_review._task_record(linked).get("payload_revision") \
+                    != payload_of(variable).revision:
+                continue
+            try:
+                if inspect_attempt(attempt).decision not in (None, "skip"):
+                    continue
+                _point_current(survey, payload_of(variable), variable, linked)
+            except (run_common.RunError, proposal_review.ProposalReviewError,
+                    section_session.SectionSessionError, OSError, ValueError):
+                continue
+
+    def issue_card(variable: str, error: BaseException,
+                   attempt: Path | None = None) -> Path | None:
+        """The issue card of an error of one variable after the payload of
+        the agent exists. It returns the attempt of the card. Added
+        (2026-10-30, card issue).
+
+        The card is an unresolved card fill_failed with the reason
+        ISSUE_REASON and the safe message of the error, whole. One flag line
+        (ISSUE_LINE) and the "Saved work" line show first. The "Saved work"
+        line names ``attempt``, else the current attempt of the variable,
+        else the open card. The attempt folder stays as it is. The caller
+        then shows the card at its place and goes on with the next
+        variable. None when the card cannot be written; the caller then
+        raises the error, and the agent stops as before (agent_failed). The
+        caller checks stops_run first.
+
+        CHANGED (2026-10-30, card issue, check round 1): an attempt with a
+        saved decision (an approval, [m], the note of [s] or a skip) keeps
+        it. The two lines show, no issue card is written, and the function
+        returns that attempt, so the next run uses the decision again.
+        Before, the issue card took its place, and a short error (for
+        example a file that another program holds) lost an approval. The
+        issue card names the attempt that hit the error in model_attempt,
+        so the next run shows that card again for free
+        (retry_issue_cards)."""
+        message = run_common._safe_error(error, run=section)
+        source = attempt or current_attempt(variable)
+        saved = source or state.attempt
+        written = source if source is not None and saved_decision(source) else None
+        if written is None:
+            # The link of an issue card goes to the card behind it, so a
+            # retry never shows an issue card in place of that card.
+            linked = issue_link(source) if source is not None else None
+            if linked is None and source is not None and not is_issue(source):
+                linked = source
+            try:
+                written = unresolved(variable, "fill_failed",
+                                     ISSUE_REASON.format(message=message),
+                                     logic=ISSUE_LOGIC, issue_limit=None,
+                                     model_attempt=linked.name if linked else None)
+            except Exception:  # noqa: BLE001 - the agent then stops as before
+                return None
+            state.issue_cards.add(written.name)
+        live.close()
+        if screen.asking:
+            screen.end_prompt_line()
+        screen.asking = False
+        screen.mark("flag", ISSUE_LINE.format(variable=variable, message=message),
+                    whole=True)
+        if saved is not None:
+            screen.dim(f"Saved work: {run_common._durable(saved)}")
+        state.attempt = None
+        state.paid_step = None
+        return written
 
     def waits(variable: str, names: Sequence[str],
               attempt: Path | None = None) -> None:
@@ -5609,6 +5877,14 @@ def run_agent(
                         proposal_runtime.ProposalConstructionError) as error:
                     persist_failed_attempt(attempt, stage="execution", error=error)
                     continue
+                except Exception as error:  # noqa: BLE001 - the member shows the issue
+                    # CHANGED (2026-10-30, card issue): another error of the
+                    # check gives the member its issue card, which shows in
+                    # the_card after the group card. Before, it stopped the
+                    # agent.
+                    if stops_run(error) or issue_card(name, error, attempt) is None:
+                        raise
+                    continue
                 attempt, record = state_of(name)
             if record is not None and record.next_action == "review" \
                     and record.decision is None:
@@ -5617,7 +5893,64 @@ def run_agent(
             return "done"
         live.done()
         state.attempt = roots[0]
-        return code_cards.review_group(roots, screen=screen)
+        found = code_cards.review_group(roots, screen=screen)
+        # CHANGED (2026-11-04, rotation panel): [t] of the keys card keeps or
+        # leaves out the time part of hhid and pid. Code saves the choice,
+        # builds new attempts of both keys, and shows the card again. The
+        # person's word is final.
+        if found == code_cards.TIME_PART:
+            toggle_time_part()
+            return group_step(members)
+        return found
+
+    def toggle_time_part() -> None:
+        """Save the person's choice of [t] in the rotation panel record and
+        write new attempts of hhid and pid with it (Added 2026-11-04,
+        rotation panel). The lead's decision 3: the key [t] keeps or leaves
+        out the time part for this survey."""
+        shared = _verified_records(payload, section)[0]
+        types = run_common._column_types(shared)
+        columns = held["columns"]()
+        old = code_built.survey_key_plan(survey, columns, types)
+        if not isinstance(old, code_built.KeyPlan) or old.assessment is None:
+            return
+        keep = not old.keep_time
+        masters = code_built.findings_masters(survey)
+        chosen = rotation_panel.choice(rotation_panel.KEEP if keep
+                                       else rotation_panel.LEAVE_OUT)
+        new: Any = code_built.key_plan(masters, columns, types, override=chosen,
+                                       survey=survey.name)
+        if not isinstance(new, code_built.KeyPlan):
+            new = code_built.household_plan(masters, columns, types, override=chosen,
+                                            survey=survey.name)
+        if not isinstance(new, code_built.KeyPlan):
+            return
+        problem = code_built.write_panel_record(survey, payload, new)
+        held.pop("keys_by_code", None)
+        held.pop("find_variables", None)
+        live.close()
+        if problem is not None:
+            screen.mark("fail", f"{problem[:1].upper()}{problem[1:]}.", whole=True)
+            return
+        proposals = code_built.key_proposals(new, payload, section=section,
+                                             columns=set(payload.available_columns))
+        for name in code_built.KEYS:
+            proposal = proposals.get(name)
+            if name in variables and proposal is not None:
+                code_built.write_code_attempt(
+                    survey, payload, name, proposal, section=section,
+                    basis=code_built.key_basis(new, name),
+                    fields=code_built.key_fields(new))
+        times = rotation_panel.names_text([part.column for part in new.time_parts])
+        # CHANGED (2026-11-04, check round 2 of the build): with no household
+        # part in the key, hhid comes from its own card, so [t] changes pid
+        # only, and the line says so.
+        if new.has_household:
+            done = (f"hhid and pid keep {times}." if keep
+                    else f"hhid and pid leave out {times}.")
+        else:
+            done = f"pid keeps {times}." if keep else f"pid leaves out {times}."
+        screen.mark("done", done, whole=True)
 
     def automatic_inputs() -> code_cards.AutomaticInputs:
         """The trusted row keys of the automatic checks, read once."""
@@ -5778,6 +6111,13 @@ def run_agent(
         renamed: dict[str, str] = {}
         copies: dict[str, tuple[Path, Path]] = {}
         kept = noted = again = 0
+        # CHANGED (2026-11-04, rotation panel, check round 4 of the build):
+        # ``earlier`` is the one line of an approved key that keeps the form
+        # of an earlier run, and ``stale`` names the key cards whose form
+        # differs from the rule of now (key_forms). ``kept_keys`` is True
+        # when the carry keeps the approval of a key from code.
+        earlier, stale = key_forms(found)
+        kept_keys = False
         for number, (variable, old) in enumerate(found, 1):
             live.step(CARRY_STEP, f"{variable}, saved card {number} of {len(found)}")
             try:
@@ -5786,11 +6126,30 @@ def run_agent(
             except (proposal_review.ProposalReviewError, run_common.RunError,
                     OSError, ValueError):
                 continue
+            # CHANGED (2026-11-04, rotation panel, check round 3 of the
+            # build): a key card from code with no decision is not copied.
+            # Code builds it again for free with the rule of now
+            # (code_attempts), so the card shows the new form. A decided key
+            # keeps its form (the lead's decision 4).
+            # CHANGED (2026-11-04, check round 4 of the build): only an
+            # approved key card keeps an earlier form. A key card that you
+            # skipped or set to missing has no approved form, so code builds
+            # it again too when its form differs from the rule of now. A
+            # skipped card in the form of now keeps its skip, as before. The
+            # copy of an approved key card gets the line of the earlier form
+            # in the field flag of task.json, so every card of hhid and pid
+            # shows it: the keys card, and the card of a reopen by number or
+            # by name (each reopen copies task.json).
+            by_code = variable in code_built.KEYS \
+                and _origin(old) in (code_built.CODE_BUILT, "keys_unclear")
+            if by_code and (kind is None or (kind != "approve" and variable in stale)):
+                continue
             marked = kind is not None and variable in state.old_rules
             try:
                 new = _carried_attempt(survey, payload, old, section=section,
                                        variable=variable, renamed=renamed,
-                                       old_rules=marked)
+                                       old_rules=marked,
+                                       task_fields={"flag": earlier} if by_code else None)
             except (proposal_runtime.ProposalRuntimeError,
                     proposal_transport.ProposalTransportError,
                     run_common.RunError, section_session.SectionSessionError,
@@ -5809,6 +6168,7 @@ def run_agent(
                 if keep_approval(variable, old, new, old_state):
                     kept += 1
                     noted += marked
+                    kept_keys = kept_keys or by_code
                 else:
                     again += 1
             elif kind == "skip":
@@ -5849,6 +6209,51 @@ def run_agent(
             screen.mark("flag", CARRY_AGAIN.format(
                 code=section, cards=progress.count(again, "decided card"),
                 verb="shows" if again == 1 else "show"), whole=True)
+        # CHANGED (2026-11-04, check round 4 of the build): a kept approval
+        # shows no card, so the line shows here once too.
+        if kept_keys and earlier is not None:
+            live.close()
+            screen.mark("flag", earlier, whole=True)
+
+    def key_forms(found: Sequence[tuple[str, Path]]) -> tuple[str | None, set[str]]:
+        """Write the rotation panel record when the carry holds a key card.
+        Give the one flag line of the approved keys from code whose form
+        differs from the rule of now (or None), and the names of the key
+        cards whose form differs (Added 2026-11-04, rotation panel, check
+        round 3 of the build; CHANGED in check round 4).
+
+        The lead's decision 4: a survey in progress keeps the approved form
+        of hhid and pid, and one flag line says so. keys_by_code writes the
+        record, so every resume of a survey with confirmed keys writes it,
+        also when the carry copies no key. When the key of now is not clear,
+        no card counts as different. Any error gives no line: it never
+        stops the run."""
+        keys = [(name, old) for name, old in found if name in code_built.KEYS]
+        if not keys:
+            return None, set()
+        try:
+            plan = keys_by_code()[0]
+        except Exception:  # noqa: BLE001 - the line never stops the run
+            return None, set()
+        if not isinstance(plan, code_built.KeyPlan):
+            return None, set()
+        forms = []
+        stale: set[str] = set()
+        for name, old in keys:
+            want = [part.column for part in (plan.hhid_parts if name == "hhid"
+                                             else plan.pid_parts)]
+            built = code_cards.built_parts(old)
+            if built != want:
+                stale.add(name)
+            try:
+                approved = _origin(old) == code_built.CODE_BUILT \
+                    and decided(inspect_attempt(old)) == "approve"
+            except (proposal_review.ProposalReviewError, run_common.RunError,
+                    OSError, ValueError):
+                continue
+            if approved:
+                forms.append((name, built, want))
+        return code_cards.earlier_form_text(forms), stale
 
     def earlier_card(variable: str, attempt: Path, state_record: Any,
                      kind: str) -> EarlierCard:
@@ -6063,12 +6468,63 @@ def run_agent(
                 proposal_review.ProposalReviewError, OSError, ValueError):
             pass
 
+    def card_or_issue(variable: str) -> str:
+        """the_card of one variable, with the issue card of an error.
+
+        Added (2026-10-30, card issue). An error in the card of one variable
+        (the check, the fingerprint of the result, the card, the talk or the
+        fill of [s]) gives the variable its issue card (issue_card). The
+        issue card then shows at once, at the place of the card, and the
+        agent goes on with its next variable. This covers the cards of the
+        run (card_pass) and the cards that the end review shows again
+        (card_loop). An error while the issue card is still the current
+        attempt means that the issue card itself cannot show, so no new
+        issue card is written. That, or ISSUE_LIMIT issue cards of the
+        variable in a row (for example [s] gives a new proposal and its
+        check fails again), gives one dim line, the agent goes on, and the
+        issue card stays for the next run. A current attempt with a saved
+        decision gets no issue card: it keeps the decision (issue_card), and
+        the agent goes on. An error of stops_run, and an
+        issue card that cannot be written, go up as before. Owner,
+        2026-10-30: "it should not move to the next or skip the variable
+        card. it should just say there is an issue..."."""
+        issues = 0
+        written: Path | None = None
+        while True:
+            try:
+                return the_card(variable)
+            except Exception as error:  # noqa: BLE001 - the card shows the issue
+                if stops_run(error):
+                    raise
+                current = current_attempt(variable)
+                if issues == ISSUE_LIMIT or (written is not None and current is not None
+                                             and current.name == written.name):
+                    break
+                written = issue_card(variable, error)
+                if written is None:
+                    raise
+                if current is not None and written.name == current.name:
+                    # CHANGED (2026-10-30, card issue, check round 1): the
+                    # current attempt holds a decision, and it stays for the
+                    # next run (issue_card). The agent goes on.
+                    return "done"
+                issues += 1
+        live.close()
+        for piece in textwrap.wrap(ISSUE_LAST.format(variable=variable, code=section),
+                                   plan_page.LINE_LIMIT - 4):
+            screen.dim(piece)
+        state.attempt = None
+        return "done"
+
     def card_loop(variable: str) -> str:
         """The card loop of one variable and the automatic cards after it:
-        "done" or "paused"."""
-        outcome = the_card(variable)
+        "done" or "paused".
+
+        CHANGED (2026-10-30, card issue): the card of the variable comes
+        from card_or_issue, so an error gives its issue card."""
+        outcome = card_or_issue(variable)
         while outcome == "reordered":
-            outcome = the_card(variable)
+            outcome = card_or_issue(variable)
         if outcome == "paused":
             return "paused"
         for child in schema_catalog.AUTOMATIC_AFTER.get(variable, ()):
@@ -6205,7 +6661,12 @@ def run_agent(
         if not roots:
             return "done", ()
         try:
-            if code_cards.review_group(roots, screen=screen) == "paused":
+            found = code_cards.review_group(roots, screen=screen)
+            # CHANGED (2026-11-04, rotation panel): [t] of the keys card.
+            if found == code_cards.TIME_PART:
+                toggle_time_part()
+                return ("end" if group_step(members) == "paused" else "done"), tuple(names)
+            if found == "paused":
                 return "end", tuple(names)
             for name in members:
                 if name in variables and card_loop(name) == "paused":
@@ -6343,7 +6804,10 @@ def run_agent(
                     shown.add(members)
                     if group_step(members) == "paused":
                         return "paused"
-            outcome = the_card(variable)
+            # CHANGED (2026-10-30, card issue): an error of the card gives the
+            # issue card of the variable here, and the pass goes on with the
+            # next variable (card_or_issue). Before, it stopped the agent.
+            outcome = card_or_issue(variable)
             if outcome == "paused":
                 return "paused"
             if outcome == "reordered":
@@ -6444,6 +6908,10 @@ def run_agent(
         # agent, so a card of another run mode is carried too.
         if state.carry:
             carry_saved()
+        # CHANGED (2026-10-30, card issue, check round 1): an issue card of
+        # an earlier run gives its place back to the card that hit the
+        # error, before the replay and the pre-pass (free).
+        retry_issue_cards()
 
         # The approvals of an earlier pass, in card order (free).
         # CHANGED (2026-10-01, B4a item 1): one "replaying, free" line per
@@ -6630,7 +7098,15 @@ def run_agent(
                             # the next fill or agent (look_after).
                             look_after(looked, found, noted)
                 for variable, note in small:
-                    fill_and_mark([variable], note, found)
+                    # CHANGED (2026-10-30, card issue): an error of the fill of
+                    # one variable with a note gives its issue card, which
+                    # shows at its place in the cards, and the next fill
+                    # runs. Before, it stopped the agent.
+                    try:
+                        fill_and_mark([variable], note, found)
+                    except Exception as error:  # noqa: BLE001 - the card shows the issue
+                        if stops_run(error) or issue_card(variable, error) is None:
+                            raise
         if phase == FILLS:
             # CHANGED (2026-10-26, cards at the end): the open variables
             # of this agent are open for the later agents, because their
