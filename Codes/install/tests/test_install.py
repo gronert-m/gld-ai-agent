@@ -255,6 +255,7 @@ class InstallTests(unittest.TestCase):
 
     def test_package_release_allowlist(self):
         for path in (*gld.COMMANDS.values(), "Codes/readiness/prompts/brief.md",
+                     ".gitignore",
                      ".github/workflows/release-integrity.yml", "docs/windows-install.md",
                      "Codes/docreview/PROMPT_VERSIONS.md",
                      "Codes/docreview/future-prompt-reference.md",

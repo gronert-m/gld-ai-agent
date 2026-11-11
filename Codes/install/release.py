@@ -13,7 +13,7 @@ from gld import COMMANDS, InstallError, VERSION, atomic_json, verify_release
 # Markdown is also runtime data: the document classifier reads its prompt
 # version ledger, and reference tools read procedures alongside the code.
 RUNTIME_SUFFIXES = {".py", ".json", ".yaml", ".yml", ".do", ".ado", ".csv", ".txt", ".md"}
-ROOT_FILES = {"install.py", "README.md", "SECURITY.md", "CHANGELOG.md", ".gitattributes",
+ROOT_FILES = {"install.py", "README.md", "SECURITY.md", "CHANGELOG.md", ".gitattributes", ".gitignore",
               "Codes/install/requirements.lock", "Codes/install/requirements.in",
               ".github/workflows/release-integrity.yml"}
 DOCS = {"docs/windows-install.md", "docs/setup-guide.md", "docs/installer-dependencies.md",
