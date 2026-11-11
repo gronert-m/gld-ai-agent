@@ -19,16 +19,25 @@ def configuration():
 class Session:
     def __init__(self, workspace, packs, emit, ask, panel, stopped):
         import wba
+        initial_configuration = configuration()
+
+        def stop_requested():
+            if stopped():
+                return True
+            if configuration() != initial_configuration:
+                raise RuntimeError("GLD gateway settings changed. No further model request or tool was started.")
+            return False
+
         self.workspace = wba.WorkspaceTools(workspace)
         self.registry = wba.mount_packs(list(wba.ALL_PACKS) if packs is None else packs, workspace)
         schemas = wba.tool_schemas() + (self.registry.schemas() if self.registry else [])
         names = set(self.registry.names()) if self.registry else set()
         dispatch = wba.build_dispatch(self.workspace, self.registry)
-        self.stopped = stopped
+        self.stopped = stop_requested
         self.ask, self.panel = ask, panel
 
         def call(name, arguments):
-            if stopped():
+            if stop_requested():
                 return "Stopped before execution; this tool did not run."
             emit("tool", {"name": name, "status": "started"})
             try:
@@ -37,7 +46,7 @@ class Session:
                 emit("tool", {"name": name, "status": "finished"})
 
         self.runner = wba.engine.build_runner("company", wba.build_system_text(workspace, names), schemas, call)
-        self.runner.configure_limits(should_stop=stopped)
+        self.runner.configure_limits(should_stop=stop_requested)
         self.runner.set_observer(lambda record: emit("request", record))
         self.runner.set_interim(lambda text: emit("interim", {"text": text}))
         self.runner.set_wait_hook(lambda number: emit("waiting", {"request": number}))

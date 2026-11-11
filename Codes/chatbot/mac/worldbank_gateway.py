@@ -9,6 +9,11 @@ from model_catalog import describe
 from model_runtime import ModelRuntime
 
 
+def configuration():
+    return (wb_auth.gateway_base_url(), wb_auth.team_name(), wb_auth.sign_in_method(),
+            wb_auth.company_model(), gld_settings.get("MAIFACTORY_API", "responses").lower())
+
+
 class WorldBankGateway(ModelRuntime):
     gateway_id = "worldbank"
     gateway_label = "World Bank MyFactory"
@@ -19,6 +24,7 @@ class WorldBankGateway(ModelRuntime):
         super().__init__(usage_ledger)
         self.state["message"] = "Connect using your existing GLD App or Desktop settings."
         self.api = "responses"
+        self.configuration = None
 
     def connect(self, mode="configured"):
         if not self.lock.acquire(blocking=False):
@@ -35,6 +41,7 @@ class WorldBankGateway(ModelRuntime):
                 raise ValueError("MAIFACTORY_API must be responses or chat")
             self.client = wb_auth.shared_client()
             self.model = wb_auth.company_model()
+            self.configuration = configuration()
             self.models = [{**describe(self.model, self.model, default=True), "api": self.api}]
             self.state = {"connected": True, "pending": False, "model": self.model,
                           "message": f"World Bank MyFactory connected ({wb_auth.sign_in_method()}, {self.api})."}
@@ -60,6 +67,8 @@ class WorldBankGateway(ModelRuntime):
         return result
 
     def _response_client(self):
+        if configuration() != self.configuration:
+            raise RuntimeError("GLD gateway settings changed. Reconnect before continuing; no model request was sent.")
         self.client = wb_auth.shared_client()
         if self.api == "chat":
             # No fake token stream: completed chat replies retain the same

@@ -146,6 +146,14 @@ class BrowserChecks(unittest.TestCase):
         response = self.client.post("/api/messages", json={"text": "hello", "chat_id": task["chat_id"]})
         self.assertEqual(400, response.status_code)
 
+    def test_live_config_change_is_checked_before_restoring_old_history(self):
+        task = self.send("hello")
+        self.until(task["id"], lambda j: j["status"] in FINAL)
+        self.manager.read_configuration = lambda: {**CONFIG, "gateway": "https://other.worldbank.org/"}
+        response = self.client.post("/api/messages", json={"text": "remember", "chat_id": task["chat_id"]})
+        self.assertEqual(400, response.status_code)
+        self.assertIsNone(self.manager.active)
+
     def test_prompt_bridge_is_scoped(self):
         ui = wba_session.ui
         with ui.prompt_bridge(lambda _: "yes", lambda *_: None):

@@ -84,7 +84,8 @@ class Manager:
         self.workspace = Path(workspace).resolve()
         self.packs = packs
         self.session_factory = session_factory or Session
-        self.config = config or configuration()
+        self.config = config if config is not None else configuration()
+        self.read_configuration = configuration if config is None else lambda: self.config
         self.token = secrets.token_urlsafe(32)
         self.lock = threading.RLock()
         self.jobs = {}
@@ -153,6 +154,7 @@ class Manager:
         with self.lock:
             if self.closing or self.active:
                 raise Busy("A task is still running. Finish or stop it first.")
+            self.config = self.read_configuration()
             chat = self.read_chat(chat_id) if chat_id else {"id": uuid.uuid4().hex, "title": text.strip()[:80],
                     "messages": [], "chain": None, "configuration": self.config, "updated": time.time()}
             if chat["configuration"] != self.config:
@@ -173,6 +175,8 @@ class Manager:
         outcome = {"status": "failed"}
         try:
             session = self.session_factory(self.workspace, self.packs, job.emit, job.ask, job.show_panel, job.stop.is_set)
+            if self.read_configuration() != chat["configuration"]:
+                raise ValueError("Gateway settings changed during sign-in. Start a new chat.")
             session.restore(chat["chain"])
             if job.stop.is_set():
                 raise InterruptedError()
@@ -258,8 +262,9 @@ def create_app(workspace, state, *, origin, packs=None, session_factory=None, co
 
     @app.get("/api/status")
     def status():
-        return {"workspace": str(manager.workspace), "model": manager.config["model"],
-                "sign_in": manager.config["sign_in"], "api": manager.config["api"], "active": manager.active}
+        configuration = manager.read_configuration()
+        return {"workspace": str(manager.workspace), "model": configuration["model"],
+                "sign_in": configuration["sign_in"], "api": configuration["api"], "active": manager.active}
 
     @app.get("/api/chats")
     def chats():

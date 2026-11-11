@@ -79,6 +79,16 @@ class MacChecks(unittest.TestCase):
             gateway.for_turn().close()
             client.close.assert_not_called()
 
+    def test_gateway_change_requires_reconnect_before_model_request(self):
+        client = Mock()
+        with patch.object(wb_auth, "shared_client", return_value=client), patch.dict(os.environ, {"MAIFACTORY_MODEL": "model-a"}):
+            gateway = WorldBankGateway()
+            gateway.connect()
+            with patch.dict(os.environ, {"MAIFACTORY_MODEL": "model-b"}):
+                with self.assertRaisesRegex(RuntimeError, "Reconnect"):
+                    gateway._response_client()
+            client.responses.create.assert_not_called()
+
     def test_runtime_import_assets_and_gateway_isolation(self):
         with tempfile.TemporaryDirectory(prefix="gld-mac-check-") as scratch:
             root = Path(scratch)

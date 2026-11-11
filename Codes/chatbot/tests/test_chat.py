@@ -77,6 +77,16 @@ class ProtocolChecks(unittest.TestCase):
         with self.assertRaises(ValueError):
             reserve_port(-1)
 
+    def test_portable_turn_does_not_follow_a_changed_gateway_configuration(self):
+        with tempfile.TemporaryDirectory() as folder:
+            client = protocol_fakes.FakeResponses(["should not be sent"])
+            with patch.object(wb_auth, "shared_client", return_value=client), patch.dict(os.environ, {"MAIFACTORY_API": "responses"}):
+                session = Session(Path(folder), [], lambda *_: None, lambda _: "no", lambda *_: None, lambda: False)
+                with patch.dict(os.environ, {"MAIFACTORY_API": "chat"}):
+                    with self.assertRaisesRegex(RuntimeError, "settings changed"):
+                        session.run("private text")
+                self.assertEqual([], client.requests)
+
     def test_release_includes_assets_and_excludes_local_state(self):
         for name in ("Codes/chatbot/web/index.html", "Codes/chatbot/mac/static/app.js", "Codes/chatbot/mac/static/style.css",
                      "Codes/chatbot/mac/static/lucide-LICENSE", "Codes/chatbot/mac/static/vendor/purify.js.LICENSE",
