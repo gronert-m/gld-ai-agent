@@ -662,9 +662,14 @@ class TheRunPageTests(rf.RunCase):
         # 2 + 20 for JOB, so 270 + 7 x 12 + 22 = 376. The sentence names
         # them. The test asserted "at most 270 requests" with the reason
         # "because code can refuse a card or a source at run time."
-        self.assertEqual(376, 270 + 7 * (2 + 10) + (2 + 20))
-        self.assertIn("REQUESTS The plan expects at most 376 requests, with the user lens "
-                      "and the second look after each fill. The ceiling is 418, because "
+        # CHANGED (2026-11-12, section 10): the plan expects 418 and the
+        # ceiling is 460. They were 376 and 418. The reuse plan holds no
+        # second-job variable, so the agent Secondary activity runs its find
+        # (20), its fill (10), the user lens (2) and one second look (10):
+        # 42 more in each number.
+        self.assertEqual(418, 270 + 7 * (2 + 10) + (2 + 20) + (20 + 10 + 2 + 10))
+        self.assertIn("REQUESTS The plan expects at most 418 requests, with the user lens "
+                      "and the second look after each fill. The ceiling is 460, because "
                       "code can refuse a card or a source at run time, and then a find "
                       "or a fill can run for it.", words)
         self.assertIn("ASKS LATER * The questionnaire question comes, because 2 files go "
@@ -709,7 +714,9 @@ class TheRunPageTests(rf.RunCase):
         self.assertEqual(self.block(lines), self.block(direct))
         # The direct command keeps its prompt.
         self.assertNotIn(BEGIN, "\n".join(direct))
-        self.assertIn("Type yes to run the 9 agents in order", "\n".join(direct))
+        # CHANGED (2026-11-12, section 10): 10 agents. It was 9. The owner
+        # added the agent Secondary activity.
+        self.assertIn("Type yes to run the 10 agents in order", "\n".join(direct))
 
     def test_a_saved_run_shows_the_resume_page(self):
         rf.approve_age(self)

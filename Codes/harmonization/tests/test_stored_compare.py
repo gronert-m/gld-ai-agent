@@ -35,6 +35,7 @@ import functools
 import hashlib
 import json
 from pathlib import Path
+import re
 import socket
 import sys
 import tempfile
@@ -413,9 +414,14 @@ class TheBlockTests(unittest.TestCase):
         # CHANGED (2026-10-26, screen layout): one blank line comes before
         # the rule of each block. The helper checks it and gives the lines
         # from the rule on, so the indexes of the tests do not change.
+        # CHANGED (2026-11-04, card spacing): one blank line also comes after
+        # the rule. The helper checks it too and leaves it out, so the
+        # indexes of the tests still do not change. Owner, 2026-11-04: "Need
+        # more white space in that card. Its all packed text."
         if lines:
             self.assertEqual("", lines[0])
-            return lines[1:]
+            self.assertEqual("", lines[2])
+            return [lines[1], *lines[3:]]
         return lines
 
     def test_the_block_of_the_mockup_with_no_request(self):
@@ -924,6 +930,126 @@ class TheConversationTests(unittest.TestCase):
         self.assertEqual(["talk", "talk"], [label for label, _tokens in seen])
         self.assertEqual([], self.dry)
         self.assertIn("urban approved", text)
+
+    # Added (2026-11-04, benchmark weights): the NUMBERS block and the weighted
+    # share tool in the whole GEO run. Owner, 2026-11-04: "Yes please do the
+    # weights fix adn the spacing" and "Just do the one weighted share tool
+    # for the agents." The fixture reads the 40 invented people of URBAN for
+    # the weighted counts (card_values), and the 4 rows of the result of the
+    # fixture for the counts of rows: the weighted urban share is 52 / 66 =
+    # 78.8%, and the share of rows is 3 / 4 = 75.0%.
+
+    def without_weight(self):
+        """Bind a store with no approved weight for this run."""
+        store = Store()
+
+        def bind(survey, _store):
+            found = bt.context_of(survey)
+            if found is not None:
+                found.store = store
+
+        patch = mock.patch.object(bt, "bind_store", bind)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def numbers(self, lines):
+        """The NUMBERS block of the urban card, with no colour codes."""
+        text = re.sub(r"\x1b\[[0-9;]*m", "", "\n".join(lines))
+        card = text[text.index(run_tests.TITLES["urban"]):]
+        block = card[card.index("NUMBERS"):card.index("COMPARE")]
+        return [" ".join(line.split()) for line in block.splitlines() if line.strip()]
+
+    def test_the_numbers_block_of_urban_shows_the_weighted_share(self):
+        sc.clear_numbers()
+        self.addCleanup(sc.clear_numbers)
+        code, lines, _kinds = self.run_geo(COVERED_MESSAGE)
+        self.assertEqual(0, code, "\n".join(lines))
+        block = self.numbers(lines)
+        # (W) The head names the columns, and the weighted share equals the
+        # ours of COMPARE.
+        self.assertIn("count rows weighted", block)
+        self.assertIn("1 Urban 3 75.0% 78.8%", block)
+        self.assertEqual(78.8, URBAN_SHARE)
+        self.assertFalse(any(proposal_review.ROWS_LINE in line for line in block))
+
+    def test_with_no_approved_weight_the_numbers_block_says_that_it_counts_rows(self):
+        sc.clear_numbers()
+        self.addCleanup(sc.clear_numbers)
+        self.without_weight()
+        code, lines, _kinds = self.run_geo(COVERED_MESSAGE)
+        self.assertEqual(0, code, "\n".join(lines))
+        block = self.numbers(lines)
+        # (C) No column "weighted", and one plain line says why.
+        self.assertIn("1 Urban 3 75.0%", block)
+        self.assertIn(proposal_review.ROWS_NO_WEIGHT, block)
+        self.assertFalse(any("count rows weighted" in line for line in block))
+
+    def tool_run(self):
+        """The GEO run where [s] asks weighted_shares for urban. It returns
+        the tools of each session and the replies of the card talk."""
+        tools_of: list[tuple[str, list[str]]] = []
+        real = run_tests.Script.factory
+
+        def factory(script, provider, system, tools, dispatch, *, observer=None):
+            runner = real(script, provider, system, tools, dispatch, observer=observer)
+            tools_of.append([tool["name"] for tool in tools])
+            return runner
+
+        def talk(opening, first):
+            return [(bt.WEIGHTED_TOOL, {"variable": "urban"})]
+
+        with mock.patch.object(run_tests.Script, "factory", factory):
+            code, lines, kinds = self.run_geo(COVERED_MESSAGE, talk_with=talk)
+        self.assertEqual(0, code, "\n".join(lines))
+        offered = dict(zip(kinds, tools_of))
+        return offered, kinds
+
+    def test_the_fill_and_the_card_talk_get_the_weighted_share_tool(self):
+        replies: list[dict] = []
+        real = bt.SessionBenchmarks.dispatch
+
+        def dispatch(session, name, arguments):
+            reply, key = real(session, name, arguments)
+            if name == bt.WEIGHTED_TOOL:
+                replies.append(json.loads(reply))
+            return reply, key
+
+        # The draft store of a run reads the approved columns first, so the
+        # invented store with the approved weight stands for it here.
+        weighted = Store(weight=URBAN_WEIGHT)
+        with mock.patch.object(bt.SessionBenchmarks, "dispatch", dispatch), \
+                mock.patch.object(bt, "bind_drafts",
+                                  lambda survey, _drafts: bt.context_of(survey).__setattr__(
+                                      "drafts", weighted)):
+            offered, _kinds = self.tool_run()
+        # (W) The fill and the card talk have the tool, and the share is the
+        # weighted 78.8%, not the 75.0% of rows.
+        self.assertIn(bt.WEIGHTED_TOOL, offered["section_fill_task"])
+        self.assertIn(bt.WEIGHTED_TOOL, offered["card_conversation_task"])
+        self.assertEqual("computed", replies[-1]["status"])
+        self.assertEqual({0: 21.2, 1: 78.8}, {item["code"]: item["percent"]
+                                              for item in replies[-1]["shares"]})
+        self.assertEqual(("weight", "the approved weight", 0),
+                         (replies[-1]["weight_column"], replies[-1]["weight"],
+                          replies[-1]["blank_weight_rows"]))
+
+    def test_with_no_weight_the_card_talk_gets_no_share(self):
+        self.without_weight()
+        replies: list[dict] = []
+        real = bt.SessionBenchmarks.dispatch
+
+        def dispatch(session, name, arguments):
+            reply, key = real(session, name, arguments)
+            if name == bt.WEIGHTED_TOOL:
+                replies.append(json.loads(reply))
+            return reply, key
+
+        with mock.patch.object(bt.SessionBenchmarks, "dispatch", dispatch):
+            self.tool_run()
+        # (C) The answer has no share at all, and plain words say why.
+        self.assertEqual(["no_weight"], [reply["status"] for reply in replies])
+        self.assertNotIn("shares", replies[0])
+        self.assertEqual(bt.NO_WEIGHT_SHARE, replies[0]["line"])
 
 
 # A question with no word of compare and no change word, and a change that

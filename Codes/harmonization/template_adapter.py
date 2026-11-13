@@ -377,7 +377,7 @@ def derivative_diagnostics(template: Template | None = None) -> dict[str, dict]:
 
 
 def _configured_automatic_derivatives(records: Mapping[str, dict]) -> tuple[str, ...]:
-    """Read the exact automatic set from the shared 73-variable catalog."""
+    """Read the exact automatic set from the shared 75-variable catalog."""
     names = tuple(schema_catalog.catalog_scopes()["automatic"])
     unknown = sorted(set(names) - records.keys())
     if unknown:

@@ -9,7 +9,7 @@ import stat
 import sys
 import time
 
-from gld_bridge import household_guard
+from gld_bridge import household_guard, row_values_guard
 from task_runtime import TaskStopped
 
 
@@ -84,6 +84,9 @@ def _assert_source(fd, directory, name, expected):
         raise ValueError('Source changed during the move; source was kept.')
     if household_guard.starts_with_header(os.pread(fd, household_guard.FIRST_BYTES, 0)):
         raise household_guard.Refused()
+    # A copy of a file of approved values is known by its first line.
+    if row_values_guard.starts_with_record(os.pread(fd, row_values_guard.FIRST_BYTES, 0)):
+        raise row_values_guard.Refused()
 
 
 def _copy_bytes(source, output, size, check):

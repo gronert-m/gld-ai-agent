@@ -160,8 +160,9 @@ class DependencyErrorTests(unittest.TestCase):
         # variables: "lets ignore panel for now", "Lets not code secondary employment for
         # now" and "can we remove t_hours_total and t_hours-others here and
         # njobs?" 51 active.
+        # CHANGED (2026-11-12, section 10): 62 active. It was 51.
         paths = sorted((catalog.ROOT / 'output schema').glob('output_*.json'))
-        self.assertEqual(51, len(paths))
+        self.assertEqual(62, len(paths))
         for path in paths:
             with self.subTest(schema=path.name):
                 kind = json.loads(path.read_text())['$defs']['source']['properties']['kind']

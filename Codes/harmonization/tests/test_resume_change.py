@@ -462,7 +462,14 @@ class TheCarryTests(ResumeCase):
         for folder in sorted((self.work / "variables").iterdir()):
             if (folder / "current.json").is_file():
                 held[folder.name] = decision_of(self.work, folder.name)
+        # CHANGED (2026-11-12, section 10): the loop reads the parents whose
+        # cards come before unitwage. The runs of these tests stop at
+        # unitwage, and the cards of the agent Secondary activity come after
+        # it, so industrycat10_2 and occup_2 have no decision yet.
+        names = rf.card_names()
         for parent, children in rf.schema_catalog.AUTOMATIC_AFTER.items():
+            if names.index(parent) > names.index("unitwage"):
+                continue
             pointer = json.loads((self.work / "variables" / parent / "current.json")
                                  .read_text(encoding="utf-8"))
             attempt = self.work / pointer["attempt_ref"]

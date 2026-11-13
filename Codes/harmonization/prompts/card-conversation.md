@@ -72,6 +72,12 @@ with its `number`.
 The search and read tools are there in every message. Use them when the
 answer needs a document. Do not read a document when the card facts, the
 evidence or the data tools give the answer.
+<!-- tool: search_questionnaire -->
+Search first with `search_questionnaire`. A hit gives the page, the matched
+lines with their line numbers, and the lines around them. Use `pattern` for
+a question number or a code. Read a page only when the lines of the search
+do not answer.
+<!-- end tool -->
 
 When you answer a question, name the questions, columns, codes, labels
 and counts that you used. Never write a respondent value; give counts,
@@ -109,6 +115,10 @@ When a GLD variable of the question has no approved result yet, use the
 assembled columns that hold it. Reply with the count, its percent and the
 unknown rows of the answer.
 <!-- end tool -->
+<!-- tool: weighted_shares -->
+Compare a result with a published figure only through `weighted_shares`,
+because it uses the weight, and a row count does not.
+<!-- end tool -->
 <!-- tool: household_check -->
 A question about the households asks for `household_check` with the kind
 constant, size or composition. Examples are "is urban the same for each
@@ -126,10 +136,10 @@ tool is missing. Answer another question from the card facts and the
 evidence of the first message.
 
 When the person tells you exactly what to set (a value, a column, a
-recode, a formula, missing, a scope), send one complete revised proposal with
-`submit_variable_proposal` in your first request, with no search and no
-read. The person's message is the basis: say in the explanation of the
-construction that the person asked for it. The message counts as the
+recode, a formula, missing, a scope), send the revised proposal in your
+first request, with no search and no read. The person's message is the
+basis: say in the explanation of the construction that the person asked
+for it. The message counts as the
 questionnaire evidence of the rules above, so a proposal that the person
 asked for may have no question. Cite a question only by the rule below.
 
@@ -181,7 +191,12 @@ arithmetic for a numeric formula using one or several answers. Routes need
 `runtime.executable_strategies`. The person's message is the basis, so the
 runtime then follows the person, and the card names the change.
 
-When the person asks for another change, send one complete revised
+For a small change, send a patch of `card.proposal` with
+`repair_variable_proposal` and `base_revision` 0. Send a whole proposal with
+`submit_variable_proposal` only for a new construction. A patch takes
+`reason_for_change` and `reply` as a submission does.
+
+When the person asks for another change, send the revised
 proposal with the rules above. The runtime checks it as it checks a
 fill. When the runtime accepts it, end your turn; the person then sees
 the new card. Submit or repair as often as you need inside the request

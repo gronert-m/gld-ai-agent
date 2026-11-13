@@ -31,6 +31,7 @@ import pandas as pd  # noqa: E402
 
 import labor_fixtures as lf  # noqa: E402
 import run_fixtures as rf  # noqa: E402
+import section_run  # noqa: E402
 from test_keys import master  # noqa: E402
 
 NAN = float("nan")
@@ -228,14 +229,24 @@ def answer(asked: list[str], lines: list[str], approve=APPROVE):
         # CHANGED (2026-10-28, the review question): the prompt is the second
         # line of the question, after the head line "Would you like to review
         # other variables, approved or set to missing?". It matched the head.
-        elif prompt.startswith("Type a name, or press Enter to make the do-file"):
+        # CHANGED (2026-11-13, check of release 24): the fixture reads the
+        # prompts from section_run (REVIEW_QUESTION, REVIEW_SECTION), so a
+        # new text of the question cannot leave the fixture behind. It
+        # matched the old text "Type a name, or press Enter to make the
+        # do-file", and the review got [k] in place of Enter.
+        elif prompt.startswith((section_run.REVIEW_QUESTION.rstrip(),
+                                section_run.REVIEW_SECTION.rstrip())):
             reply = ""
         else:
             name = prompt.rstrip().rsplit(" ", 1)[0]
             reply = "a" if name in approve and name not in asked else "k"
             asked.append(name)
         lines.append(prompt + reply)
-        if len(lines) > 2000:
+        # CHANGED (2026-11-13, join of release 24): 4000 lines, as in
+        # test_whole_run_b2. The run of 10 agents with the card spacing
+        # prints more than 2000 lines. The number of questions does not
+        # change; the guard still stops a run that asks with no end.
+        if len(lines) > 4000:
             raise AssertionError("The run asked too many questions.")
         return reply
 

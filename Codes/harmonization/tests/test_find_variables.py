@@ -283,7 +283,13 @@ class TheSurFindTests(FindCase):
         with mock.patch.object(section_run, "_cannot_run", cannot_run):
             code, lines, script, tools = self.run_agent(
                 "SUR", script=script,
-                answers={"hhid >": ["s"], "Ask the agent": [NOTE, ""]})
+                # CHANGED (2026-11-12, chat box first): [s] opens the chat
+                # box first, so the talk has one more answer, a "" before
+                # NOTE: the Enter in the empty first box, which starts the
+                # resolve turn. NOTE is the second message, as before.
+                # Owner, 2026-11-12: "it doesnt let me ask a question... it
+                # just auto-prompts for me".
+                answers={"hhid >": ["s"], "Ask the agent": ["", NOTE, ""]})
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual(1, len(refused))
         # The other direction: the find still does not cover hhid, and no
@@ -411,9 +417,15 @@ class TheSurFindTests(FindCase):
                                self.fail_hhid_once(failed)):
             code, lines, script, tools = self.run_agent(
                 "SUR", script=script,
+                # CHANGED (2026-11-12, chat box first): [s] opens the chat
+                # box first, so the talk has one more answer, a "" before
+                # NOTE: the Enter in the empty first box, which starts the
+                # resolve turn. NOTE is the second message, as before.
+                # Owner, 2026-11-12: "it doesnt let me ask a question... it
+                # just auto-prompts for me".
                 answers={"hhid >": ["s", "s"],
                          "What should the agent change?": [NOTE],
-                         "Ask the agent": [NOTE, ""]})
+                         "Ask the agent": ["", NOTE, ""]})
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual(["hhid"], failed)
         self.assertIn("fill_failed", self.origins("hhid"))

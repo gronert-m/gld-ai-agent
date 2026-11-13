@@ -66,12 +66,19 @@ are all inside the universe. On GEO_2024_LFS:
                Unemployed                     4,190    7.1%
                Outside the labor force       26,005   44.1%
                No status (no route fits)      1,432    2.4%
+               These shares count rows. Code has no weighted share for this card.
                ---------------------------------------------
                not asked (outside the universe)  11,838
                  of which answered anyway             0
 
 The four rows inside the universe add up to 58,978. The 11,838 people
 under 15 are outside the universe and outside the percentages.
+
+This example shows the block with no weighted counts, as a test renders
+it, so its last row line says that the shares count rows. In a run
+where the weight has an approval, code computes the weighted counts
+before the card shows, and the lstatus block gets the columns "rows" and
+"weighted" of section 2 (2026-11-04).
 
 The lstatus card has no UNIVERSE block (2026-10-04, lstatus fix A3). Owner,
 2026-10-04: "yes" to "remove the UNIVERSE block". It repeated the universe
@@ -125,6 +132,44 @@ After the owner approves the GLD weight, every later card adds a weighted
 share next to each count. SUR, which holds weight, runs first. A person
 with no weight is left out of the weighted column, and a flag gives the
 count. Before the approval, the card says that it is not weighted yet.
+
+Since 2026-11-04 the NUMBERS block of each category card follows this rule.
+Owner, 2026-11-04: "some population estimates dont use weighted when
+reporting against benchmarks", then "Yes please do the weights fix adn the
+spacing". A head line names the columns: "count" (the rows), "rows" (the
+share of rows of the people asked) and "weighted" (the weighted share). The
+weighted share uses the approved weight in the same way as COMPARE: a
+person counts with a weight above 0, and the base is the people with a
+value. The blank row has no weighted share ("-"). One line under the
+rows says that the column "rows" counts the blank rows in its total and
+the column "weighted" leaves them out, so a reader does not take the
+whole gap between the columns as the effect of the weight. A card with
+both rows of other values ("not a GLD code" and "set by you") shows "-"
+in both, because code cannot split their weight, and one line gives
+their weighted share together. The counts and the shares below are
+invented:
+
+    NUMBERS    universe       everyone
+               people asked   1,000
+                                              count    rows   weighted
+               0 Rural                          560   56.0%      33.0%
+               1 Urban                          420   42.0%      67.0%
+               Blank                             20    2.0%          -
+               The column rows counts the 20 blank rows in its total. The column weighted
+               leaves them out, as COMPARE does.
+
+A card with no weighted share keeps the share of rows and gets one plain
+line under the rows: "These shares count rows. No approved weight exists
+yet." when the weight has no approval, "These shares count rows. The column
+weight is blank, or 0 or less, in every row, so code gives no weighted
+figure." for a weight of blanks, the reason of code when it cannot
+compute the share, and "These shares count rows. Code has no weighted
+share for this card." when code did not compute the shares for the card.
+The lstatus block of section 1 is such a card. A weight that is blank in
+some rows gives a flag with the count of the people with a value and no
+weight. Code computes the weighted shares before the card shows
+(stored_compare.refresh) and keeps them in memory only. The card of an
+automatic variable has no weighted share yet.
 
 ## 3. The middle of a card follows the data type
 
@@ -941,6 +986,15 @@ unless the rule names a card.
      card `s` starts at once with no typed message. A part that the person
      directed carries an evidence item of kind `person_instruction`.
      Owner, 2026-10-26: "Yes please".
+   - CHANGED (2026-11-12, chat box first): on an unresolved card `s` opens
+     the chat box first, as on every other card. The box says "Ask the
+     agent about this card, or press Enter and the agent tries to resolve
+     it". A typed message is the first message of the talk. An empty Enter
+     in this first box starts the agent on the card with no typed message,
+     as `s` did before. The end of input ends the talk. In every later box
+     an empty line ends the talk. This holds on the local-failure card
+     too. Owner, 2026-11-12: "it doesnt let me ask a question... it just
+     auto-prompts for me".
    - CHANGED (2026-10-27, the card agent marks): LOGIC shows the dim words
      "set by you" at the end of each mapping row, route and construction
      line that the person directed. The words are no flag: they have no
@@ -988,8 +1042,25 @@ unless the rule names a card.
    - CHANGED (2026-10-27, the card agent marks): `s` opens the talk on a
      card that code computed (also a version and the count of hsize), and
      on the local-failure card, where the agent starts at once with the
-     failure text as its issue. A broad variable that code derives from an
+     failure text as its issue (since 2026-11-12, after an empty Enter in
+     the first chat box). A broad variable that code derives from an
      approved detailed variable keeps no talk, because code builds it again.
+   - CHANGED (2026-11-12, the talk on a derived card): `s` opens the talk
+     also on the card of `industrycat10` and of `occup` that code derived
+     from the approved detailed variable. A change that the runtime accepts
+     stays: code does not derive the variable again in the same run or in
+     a later run, and the do-file gets the change. When `industrycat_isic`
+     or `occup_isco`, or its version, gets a new approved result after
+     such a change, code derives the variable again. The new card has no
+     decision, and NOTES says "Code derived <variable> again, for example
+     after a new approved result of <detailed variable> or <version>. Your
+     change of <variable> in the talk is not in this result. [s] opens the
+     talk to make the change again." The attempt of the talk stays in its
+     folder.
+     The card that waits for the version keeps its one line, and a version
+     and hsize do not change. Before, `s` on the derived card asked for a
+     note and ran the same code again. Owner, 2026-11-12: "There ahould be
+     spawn agent option for industrycat10 and occup".
    - A message that asks about an **earlier year** (a year in reach, or a
      word of do-file, do file, dofile, earlier year, previous year, earlier
      GLD, previous GLD) offers the read-only tool `earlier_harmonization`.

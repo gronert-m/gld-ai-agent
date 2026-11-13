@@ -114,6 +114,25 @@ two lines "each agent: one questionnaire read and one fill; at most 300" and
 "requests in all for harmonization sessions" become ten lines (lines 12 to
 21 of the plain file and lines 14 to 23 of the styled file). The prompt
 keeps its words.
+
+CHANGED (2026-11-12, preamble): the two goldens changed once more. Owner,
+2026-11-12: "a stage where it autofills the preamble". The finalization
+text of the page (plan_page.EXPORT_PLAN) has one more paragraph, which
+names the documents step of the preamble and its 10 requests. The new
+goldens were made with write_golden_files() and checked by diff: only the
+two lines "Before the draft, one agent fills the preamble of the do-file
+from the documents: at most 10" and "billable requests. The run shows the
+preamble, and you accept it or change a field." are new (lines 34 and 35 of
+the plain file and lines 36 and 37 of the styled file).
+
+CHANGED (2026-11-12, section 10): the two goldens changed once more. Owner,
+2026-11-12: "I want another find and fill a section after wage for
+secondary activity". The run has 10 agents, so row 3 and the prompt say "10
+agents", the counts end with "wage 2," and a new line "secondary activity 11
+variables", the maximum is 330 + 10 x 2 + (9 x 10 + 20) = 460, and the page
+names 6 automatic variables. The new goldens were made with
+write_golden_files() and checked by diff: only these five places change
+(lines 7, 11, 21, 26 and 48 of the plain file of before).
 """
 from __future__ import annotations
 
@@ -187,7 +206,9 @@ class RunPlanPageTests(unittest.TestCase):
         lines = self.text().splitlines()
         body = [line.split(" ", 1)[1] if line[:2].isdigit() else line
                 for line in lines]
-        self.assertIn("3  run 9 agents in order            billable", body)
+        # CHANGED (2026-11-12, section 10): 10 agents. It was 9. The owner
+        # added the agent Secondary activity.
+        self.assertIn("3  run 10 agents in order           billable", body)
         # CHANGED (2026-10-01, B2 new constructions): SUR holds 6 model and 8
         # code variables, and the B2 waiting line is gone (B2 plan, section
         # 3.5). B1 had "SUR 6, DEM 5, ..., main job 8," and "waiting for
@@ -204,7 +225,11 @@ class RunPlanPageTests(unittest.TestCase):
         # of the codes set isic_version". It was "     labor status 3, main job
         # 8, industry 4, occupation 4," and "     wage 2 variables".
         self.assertIn("     industry 3 by model and 1 by code,", body)
-        self.assertIn("     occupation 3 by model and 1 by code, wage 2 variables", body)
+        # CHANGED (2026-11-12, section 10): the counts end with the tenth
+        # agent on its own line. The line of occupation ended with "wage 2
+        # variables".
+        self.assertIn("     occupation 3 by model and 1 by code, wage 2,", body)
+        self.assertIn("     secondary activity 11 variables", body)
         # CHANGED (2026-10-01, B4b item 26): the maximum was "at most 79". It
         # now comes from max_requests() (200), because one constant of 10 is
         # the limit of every session. Owner, 2026-10-01: "I think request
@@ -220,7 +245,9 @@ class RunPlanPageTests(unittest.TestCase):
                       "harmonization sessions", body)
         self.assertIn("     then one second look works again on the variables of that",
                       body)
-        self.assertIn("4 automatic variables, by code after their parent", body)
+        # CHANGED (2026-11-12, section 10): 6 automatic variables. It was 4.
+        # industrycat4_2 and occup_skill_2 follow their parents.
+        self.assertIn("6 automatic variables, by code after their parent", body)
         # CHANGED (2026-10-04, build D2a): the waiting list is empty, so no
         # waiting line shows. It asserted "waiting for build D: 4 variables".
         # Owner, 2026-10-04: "1 2 6 7".
@@ -230,7 +257,9 @@ class RunPlanPageTests(unittest.TestCase):
 
     def test_the_prompt_names_the_run(self):
         text = self.text()
-        self.assertIn("Type yes to run the 9 agents in order, start their billable "
+        # CHANGED (2026-11-12, section 10): 10 agents. It was 9. The owner
+        # added the agent Secondary activity.
+        self.assertIn("Type yes to run the 10 agents in order, start their billable "
                       "sessions when needed, and show one card per variable for "
                       f"{fx.SURVEY}; any other response spawns an agent. ", text)
 
@@ -241,7 +270,9 @@ class RunPlanPageTests(unittest.TestCase):
                       "No payload or model session starts.", text)
         self.assertIn("Type yes to confirm the assembled dataset and stop before "
                       f"the harmonization run starts for {fx.SURVEY}", text)
-        self.assertIn("run 9 agents in order", text)
+        # CHANGED (2026-11-12, section 10): 10 agents. It was 9. The owner
+        # added the agent Secondary activity.
+        self.assertIn("run 10 agents in order", text)
         self.assertNotIn("automatically creates the draft", text)
         self.assertNotIn("10 extra requests", text)
 
@@ -281,16 +312,22 @@ class RunPlanPageTests(unittest.TestCase):
         self.plant("empstat")
         text = self.text()
         self.assertIn("-- the saved run", text)
-        self.assertIn("No saved work for SUR, DEM, GEO, EDU, LS, JOB, IND, OCC "
-                      "and WAGE.", text)
+        # CHANGED (2026-11-12, section 10): the line names SEC too. It ended
+        # with "OCC and WAGE."
+        self.assertIn("No saved work for SUR, DEM, GEO, EDU, LS, JOB, IND, OCC, "
+                      "WAGE and SEC.", text)
         self.assertIn("Continue where you left off at harmonization? Type yes to "
                       f"continue the run for {fx.SURVEY}; any other response "
                       "spawns an agent. ", text)
         self.assertNotIn("A saved run exists", text)
-        self.assertNotIn("run 9 agents in order", text)
+        # CHANGED (2026-11-12, section 10): 10 agents. It was 9. The owner
+        # added the agent Secondary activity.
+        self.assertNotIn("run 10 agents in order", text)
         # The plan-only form shows the full page, also with a saved run.
         plan_only = self.text(confirmation_only=True)
-        self.assertIn("run 9 agents in order", plan_only)
+        # CHANGED (2026-11-12, section 10): 10 agents. It was 9. The owner
+        # added the agent Secondary activity.
+        self.assertIn("run 10 agents in order", plan_only)
         self.assertNotIn("the saved run", plan_only)
         self.assertNotIn("Continue where you left off", plan_only)
 
@@ -310,7 +347,9 @@ class RunPlanPageTests(unittest.TestCase):
         text = self.text()
         self.assertNotIn("the saved run", text)
         self.assertNotIn("Continue where you left off", text)
-        self.assertIn("run 9 agents in order", text)
+        # CHANGED (2026-11-12, section 10): 10 agents. It was 9. The owner
+        # added the agent Secondary activity.
+        self.assertIn("run 10 agents in order", text)
 
     def test_the_counts_and_the_maximum_come_from_the_constants(self):
         # CHANGED (2026-10-01, B4b item 26): the two maxima were the literals
@@ -332,21 +371,26 @@ class RunPlanPageTests(unittest.TestCase):
         with mock.patch.object(session_limits, "MAX_FILL_REQUESTS",
                                session_limits.MAX_FILL_REQUESTS + 1):
             text = self.text()
-        self.assertIn(f"at most {before + 16}", text)
+        # CHANGED (2026-11-12, section 10): 18 more. It was 16. The run has 9
+        # fills and 9 second looks with the common fill limit now: the agent
+        # Secondary activity adds one of each.
+        self.assertIn(f"at most {before + 18}", text)
         with mock.patch.object(session_limits, "JOB_FILL_REQUESTS",
                                session_limits.JOB_FILL_REQUESTS + 1):
             text = self.text()
         self.assertIn(f"at most {before + 2}", text)
-        # The user lens counts 2 requests after each of the 9 fills.
+        # The user lens counts 2 requests after each of the 10 fills.
+        # CHANGED (2026-11-12, section 10): 10 more. It was 9, for 9 fills.
         with mock.patch.object(session_limits, "LENS_REQUESTS",
                                session_limits.LENS_REQUESTS + 1):
             text = self.text()
-        self.assertIn(f"at most {before + 9}", text)
+        self.assertIn(f"at most {before + 10}", text)
         agents = tuple(agent for agent in schema_catalog.AGENTS
                        if agent.code != "WAGE")
         with mock.patch.object(schema_catalog, "AGENTS", agents):
             text = self.text()
-        self.assertIn("run 8 agents in order", text)
+        # CHANGED (2026-11-12, section 10): 9 agents with no WAGE. It was 8.
+        self.assertIn("run 9 agents in order", text)
         self.assertNotIn("wage 2", text)
         self.assertIn(f"at most {session_limits.max_requests(agents)}", text)
 
@@ -422,7 +466,9 @@ class RunPlanPageTests(unittest.TestCase):
         text = self.text(section="GEO", whole_run=False)
         self.assertIn("find the GEO sources", text)
         self.assertIn("GEO variables: subnatid1, urban.", text)
-        self.assertNotIn("run 9 agents", text)
+        # CHANGED (2026-11-12, section 10): 10 agents. It was 9. The owner
+        # added the agent Secondary activity.
+        self.assertNotIn("run 10 agents", text)
 
     def test_tier_one_names_its_batch_sessions_limits_and_review_rules(self):
         text = self.text(section="TIER1", whole_run=False)
@@ -473,7 +519,9 @@ class RunPlanPageTests(unittest.TestCase):
                       words)
         self.assertNotIn("questionnaire read of at most", words)
         self.assertNotIn("automatically creates the draft", words)
-        self.assertNotIn("run 9 agents", words)
+        # CHANGED (2026-11-12, section 10): 10 agents. It was 9. The owner
+        # added the agent Secondary activity.
+        self.assertNotIn("run 10 agents", words)
         # CHANGED (2026-10-20, find limit): 200 + 21 = 221. The assertion
         # was "At most 31 requests". The find part reads its constant too.
         # CHANGED (2026-10-21, tier 1 in one run): two fills of 21 give

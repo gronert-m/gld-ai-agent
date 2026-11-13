@@ -46,8 +46,9 @@ class ProposalRuntimeTests(unittest.TestCase):
         # variables: "lets ignore panel for now", "Lets not code secondary employment for
         # now" and "can we remove t_hours_total and t_hours-others here and
         # njobs?" 51 active.
+        # CHANGED (2026-11-12, section 10): 62 active. It was 51.
         paths = sorted(root.glob("output_*.json"))
-        self.assertEqual(len(paths), 51)
+        self.assertEqual(len(paths), 62)
         states = {
             path.stem.removeprefix("output_"):
                 json.loads(path.read_text(encoding="utf-8"))["x-contract"]

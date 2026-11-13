@@ -17,12 +17,12 @@ You run three commands, in this order, on one survey folder:
 |---|---|---|
 | `harmonization-readiness` | It checks the data files and the documents of a delivery. It converts data files to Stata and files the documents. | `Work\harmonization-readiness` |
 | `harmonization-prep` | It builds the variable profile and adds labels. It finds the unique IDs and the joins, and it assembles one dataset in Stata. | `Work\harmonization-prep` |
-| `harmonization` | It runs nine agents on the assembled dataset, one agent for each group of variables. The command shows one card per variable with the proposed harmonization code. | `Work\harmonization` |
+| `harmonization` | It runs ten agents on the assembled dataset, one agent for each group of variables. The command shows one card per variable with the proposed harmonization code. | `Work\harmonization` |
 
 The `Work` folder is in the harmonized folder of the survey. Part 2 shows the
 folder layout. Each command asks before it starts billable work. In
 `harmonization`, one `yes` at the plan page starts the billable sessions of
-all nine agents. A billable step uses model tokens, and the gateway bills them
+all ten agents. A billable step uses model tokens, and the gateway bills them
 to your team. A file in the `Data` or `Doc` folders moves or changes only after
 you type `yes`.
 
@@ -738,7 +738,7 @@ The whole-survey command goes through these steps:
 2. **The plan page.** A box shows the title: `GLD HARMONIZATION`, the survey
    name and `plan`. Under it, the rule `what this run does` lists five steps,
    and it marks each step free or billable. Only the third step,
-   `run 9 agents in order`, is billable. The page also
+   `run 10 agents in order`, is billable. The page also
    shows the maximum number of model requests for the selected run. This is
    a ceiling, not the number of requests that every run will use.
 
@@ -747,7 +747,7 @@ The whole-survey command goes through these steps:
    run. The prompt is:
 
    ```text
-   Type yes to run the 9 agents in order, start their billable sessions when needed, and show one card per variable for ABC_2024_LFS; any other response spawns an agent.
+   Type yes to run the 10 agents in order, start their billable sessions when needed, and show one card per variable for ABC_2024_LFS; any other response spawns an agent.
    ```
 
 3. **The questions before the first billable step.** These come after `yes`,
@@ -764,10 +764,11 @@ The whole-survey command goes through these steps:
      and `rplumber.ilo.org`, and no survey data.
    - If a find failed in an earlier run, the screen asks whether to run it
      again.
-4. **The agents.** Nine agents run in this order: `SUR`, `DEM`, `GEO`, `EDU`,
-   `LS`, `JOB`, `IND`, `OCC` and `WAGE`. Each agent has two billable steps.
+4. **The agents.** Ten agents run in this order: `SUR`, `DEM`, `GEO`, `EDU`,
+   `LS`, `JOB`, `IND`, `OCC`, `WAGE` and `SEC`. `SEC` is the secondary
+   activity: the variables of the second job. Each agent has two billable steps.
    The find reads the questionnaire. The fill proposes the result for each
-   variable of the agent. The nine agents run one after the other with no
+   variable of the agent. The ten agents run one after the other with no
    card between them. A later agent uses the proposals of the earlier
    agents. If the run stops
    (a gateway error or Ctrl-C), run the command again: it continues at the

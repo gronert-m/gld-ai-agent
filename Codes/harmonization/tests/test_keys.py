@@ -421,9 +421,15 @@ class TheKeysCardTests(KeysRunCase):
         self.assertIn("record key = pid, quarter", card)
         self.assertIn("household key = hhid-quarter (for hsize and the head)", card)
         self.assertIn("PANEL      The file is a rotation panel.", card)
-        self.assertRegex(card, r"households in more than one period +2 of 2 \(100\.0%\)")
-        self.assertIn("hhid and pid leave out quarter. pid and quarter identify one row.",
-                      card)
+        # CHANGED (2026-11-04, card spacing): the share stands in its own
+        # column, and the two sentences about the keys are two lines. The
+        # card said "2 of 2 (100.0%)" and "hhid and pid leave out quarter.
+        # pid and quarter identify one row." on one line. The words are the
+        # same. Owner, 2026-11-04: "Need more white space in that card. Its
+        # all packed text."
+        self.assertRegex(card, r"households in more than one period +2 of 2 +100\.0%\n")
+        self.assertRegex(card, r"\n +hhid and pid leave out quarter\.\n"
+                               r" +pid and quarter identify one row\.\n")
         self.assertIn('joined with "-"', card)
         self.assertRegex(card, r"households \(distinct hhid\) +2")
         self.assertRegex(card, r"people \(distinct pid\) +4  of 4 rows")

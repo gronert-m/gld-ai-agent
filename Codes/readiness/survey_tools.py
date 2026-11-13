@@ -57,6 +57,13 @@ Two rules shape every function:
     write_readme and apply_proposed_action ask household_guard. The guard
     knows the list by its name and by its header line (guard round 2), so
     a copy with another name is refused too.
+  * NO ROW VALUES. No tool here returns the content of a file that holds
+    row values, such as a file of Work/harmonization/approved-values
+    (added 2026-11-12). row_values_guard.holds_row_values is the one rule.
+    _inside refuses such a file with row_values_guard.REASON, so no tool
+    reads, searches, copies, moves or renames it. inspect_file answers in
+    metadata mode: the size, the checksum and the reason. list_files still
+    shows the name and the size.
 
 read_pipeline_file and search_pipeline are the one exception to CONFINED.
 They read the pipeline's own code and documents, not the survey, and they
@@ -88,6 +95,7 @@ import gld_settings
 import household_guard
 import pipeline_source
 import readiness_rule
+import row_values_guard
 import runlog
 import ui
 from survey_paths import (find_stata_dir, free_archive_name, is_archived,
@@ -393,8 +401,13 @@ def _load_doc_check():
 _PROPOSED_SUBFOLDERS = ("Questionnaires", "Technical")
 
 
-def _proposed_action_names_the_list(step: dict, doc_dir: Path) -> bool:
+def _proposed_action_names_the_list(step: dict, doc_dir: Path,
+                                    rule=None) -> bool:
     """True when one proposed action touches the household list.
+
+    With ``rule``, the answer is that of ``rule`` for the same files. The
+    caller passes row_values_guard.holds_row_values, so a step on a file
+    that holds row values is refused too (added 2026-11-12).
 
     Added (2026-10-03, guard round 2). The fields file, target and
     duplicate_of count by their names (household_guard.named). The files
@@ -407,7 +420,8 @@ def _proposed_action_names_the_list(step: dict, doc_dir: Path) -> bool:
     Doc."""
     file, target, keep = (str(step.get(field) or "")
                           for field in ("file", "target", "duplicate_of"))
-    if any(household_guard.named(name) for name in (file, target, keep)):
+    if rule is None and any(household_guard.named(name)
+                            for name in (file, target, keep)):
         return True
     out: list = []
 
@@ -428,7 +442,7 @@ def _proposed_action_names_the_list(step: dict, doc_dir: Path) -> bool:
     if bare(keep) or (len(parts) == 2 and parts[0] in _PROPOSED_SUBFOLDERS
                       and bare(parts[1])):
         out.append(doc_dir / Path(keep))
-    return household_guard.refused(*out)
+    return (rule or household_guard.refused)(*out)
 
 
 def _load_document_readers():
@@ -614,6 +628,9 @@ def document_rows(path: Path | str) -> DocumentRows:
     # guard checks the header line of that same file.
     if household_guard.refused(target, target.absolute()):
         return DocumentRows((), household_guard.REFUSAL, False)
+    # A file that holds row values gives no rows either (2026-11-12).
+    if row_values_guard.holds_row_values(target, target.absolute()):
+        return DocumentRows((), row_values_guard.REASON, False)
     readers = _load_document_readers()
     if readers is None:
         return DocumentRows(
@@ -1836,11 +1853,15 @@ class SurveyTools:
         self._sha_cache: dict[tuple, str] = {}
 
     # -- confinement ------------------------------------------------------
-    def _inside(self, raw: str) -> Path:
+    def _inside(self, raw: str, values_ok: bool = False) -> Path:
         """Resolve a model-supplied path and refuse anything outside the survey.
 
         Relative paths resolve against the survey root. The check runs on the
         RESOLVED path, so a symlink pointing out of the folder is refused too.
+
+        A file that holds row values is refused too, with
+        row_values_guard.REASON. Only inspect_file passes ``values_ok``,
+        because it answers such a file in metadata mode.
         """
         candidate = Path(raw)
         if not candidate.is_absolute():
@@ -1852,6 +1873,12 @@ class SurveyTools:
         # the model household_guard.REFUSAL. Owner, 2026-10-03: "the
         # household id should he stored somewhere but not in the output".
         household_guard.check(raw, resolved)
+        # CHANGED (2026-11-12, saved approved values): a file of
+        # Work/harmonization/approved-values holds one value for each row.
+        # It is a text file outside Data, so the data rule did not see it.
+        # The folder itself passes, so list_files still shows the names.
+        if not values_ok:
+            row_values_guard.check(raw, resolved)
         if resolved != self.root and self.root not in resolved.parents:
             raise PermissionError(
                 f"{raw!r} is outside the survey folder. This chat can only "
@@ -3188,6 +3215,8 @@ class SurveyTools:
         # stored somewhere but not in the output".
         if household_guard.refused(name, target):
             return household_guard.REFUSAL
+        if row_values_guard.holds_row_values(target):
+            return row_values_guard.REASON
         shown_rel = target.relative_to(survey).as_posix()
         # CHANGED (2026-10-27, check audit): a place by the archive rule was
         # refused. It is a flag in the panel now (_archive_flag).
@@ -3370,7 +3399,7 @@ class SurveyTools:
         text = str(raw or "").strip()
         if not Path(text).is_absolute():
             return text
-        resolved = self._inside(text)
+        resolved = self._inside(text, values_ok=True)
         if resolved == self.root:
             return ""
         return resolved.relative_to(self.root).as_posix()
@@ -3431,6 +3460,13 @@ class SurveyTools:
         if household_guard.refused(path, self.root / rel):
             return household_guard.REFUSAL
         note = _data_rule_note(rel)
+        # CHANGED (2026-11-12, saved approved values): a file that holds row
+        # values gets the gate of a data file. It is known by its folder,
+        # through a link, and by its first line when a copy has another
+        # name. The answer has the size, the checksum and the reason.
+        if not note and row_values_guard.holds_row_values(rel, self.root / rel):
+            note = (f"{row_values_guard.REASON} The tool answered in "
+                    "metadata mode, whatever mode the call asked for.")
         asked = mode
         if note:
             mode = "metadata"
@@ -4743,6 +4779,9 @@ class SurveyTools:
         # in the output".
         if _proposed_action_names_the_list(step, doc_dir):
             return household_guard.REFUSAL
+        if _proposed_action_names_the_list(
+                step, doc_dir, row_values_guard.holds_row_values):
+            return row_values_guard.REASON
         doc_check = _load_doc_check()
         if doc_check is None:
             return "the document tools could not be loaded; nothing changed."

@@ -6,6 +6,9 @@ import numpy as np
 import pandas as pd
 
 from .results import Issue, issue
+from .weights import MISSING, PARTIAL, missing_text, partial_text, weight_series, weight_state
+
+WAGE_MISSING = missing_text("The checks of the weighted median wages did not run.")
 
 
 def _resolve_wage_columns(df: pd.DataFrame) -> tuple[str, str, str] | None:
@@ -20,9 +23,10 @@ def _resolve_wage_columns(df: pd.DataFrame) -> tuple[str, str, str] | None:
 
 
 def _weight_series(df: pd.DataFrame) -> pd.Series:
-    if "weight" in df.columns and df["weight"].notna().any():
-        return df["weight"].fillna(1.0)
-    return pd.Series(1.0, index=df.index)
+    """The weight of each row, with no value for a blank weight. The
+    weighted medians use the rows with a weight only. A weight of 1.0 never
+    takes the place of a missing weight (2026-11-04)."""
+    return weight_series(df)
 
 
 def _hourly_wage(df: pd.DataFrame, wage_col: str, unit_col: str, hour_col: str) -> pd.Series:
@@ -112,6 +116,27 @@ def run_wage_checks(df: pd.DataFrame) -> list[Issue]:
     if not all(c in df.columns for c in required):
         return issues
 
+    # The weight of the medians (2026-11-04). With no weight, no median is
+    # computed, and one review issue says so. With a weight that is blank in
+    # some rows, the medians use the rows with a weight, and one review issue
+    # gives the count of the rows with a blank weight. That issue comes last
+    # (check round 1, 2026-11-04), so the checks CSV still shows the first
+    # plausibility finding of the family.
+    state, blank = weight_state(df)
+    weight_note: list[Issue] = []
+    if state == MISSING:
+        issues.append(issue(
+            "5. Wage", "wage_weight_missing", "weight", "review", WAGE_MISSING,
+            observed=None, expected="a weight in at least one row",
+            denominator=int(len(df)),
+        ))
+        return issues
+    if state == PARTIAL:
+        weight_note.append(issue(
+            "5. Wage", "wage_weight_partly_blank", "weight", "review",
+            partial_text(blank), observed=blank, expected=0, denominator=int(len(df)),
+        ))
+
     work = df.copy()
     work["_w"] = _weight_series(work)
     work["_hwage"] = _hourly_wage(work, wage_col, unit_col, hour_col)
@@ -120,7 +145,7 @@ def run_wage_checks(df: pd.DataFrame) -> list[Issue]:
     # Paid employees only (as in Stata)
     work = work[work["empstat"] == 1].copy()
     if work.empty:
-        return issues
+        return issues + weight_note
 
     # 1) Wage x education (educat4 should be increasing)
     if "educat4" in work.columns:
@@ -217,5 +242,5 @@ def run_wage_checks(df: pd.DataFrame) -> list[Issue]:
                 denominator=len(checks),
             ))
 
-    return issues
+    return issues + weight_note
 

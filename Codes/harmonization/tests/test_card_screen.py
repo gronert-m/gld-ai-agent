@@ -696,8 +696,14 @@ class TheNotesLayoutTests(unittest.TestCase):
                 "that separates non-university higher education from university, and "
                 "identifies primary entry or completion for people.")
         lines = review.notes_lines(screen, ["needed: " + long, "limit: A short limit."])
-        self.assertEqual("* needed  A documented finer education classification or official "
-                         "crosswalk that", lines[0])
+        # CHANGED (2026-11-04, card spacing): the text of a bullet wraps at 72
+        # columns after the bullet, so "crosswalk that" goes to the next
+        # line. The words are the same. The first line ended with "official
+        # crosswalk that" (86 columns). Owner, 2026-11-04: "Need more white
+        # space in that card. Its all packed text."
+        self.assertEqual("* needed  A documented finer education classification or official",
+                         lines[0])
+        self.assertEqual(" " * 10 + "crosswalk that", lines[1][:24])
         self.assertTrue(lines[1].startswith(" " * 10) and not lines[1][10].isspace())
         blank = lines.index("")
         self.assertEqual("* limit   A short limit.", lines[blank + 1])
@@ -785,8 +791,13 @@ class TheLogicLayoutTests(routes.RouteCase):
             "",
             "4   primary incomplete (2)",
             "      * EGITIM_DEVAM_K = Yes, then OKUL_DEVAM_K = Primary school",
-            "      * or OKUL_BITEN_K = Literate but not completed any educational institution,",
-            "        then OKUR_YAZAR = Yes",
+            # CHANGED (2026-11-04, card spacing): the questionnaire part is
+            # prose, so it wraps at 72 columns (review.LOGIC_WIDTH, was 84).
+            # "institution," moves to the next line. The words are the same.
+            # Owner, 2026-11-04: "Need more white space in that card. Its
+            # all packed text."
+            "      * or OKUL_BITEN_K = Literate but not completed any educational",
+            "        institution, then OKUR_YAZAR = Yes",
             "",
             "otherwise   no education level",
             "",
@@ -853,7 +864,14 @@ class TheLstatusWordingTests(unittest.TestCase):
         screen, lines, _held = say_screen()
         review.render_review(screen, case.root)
         text = "\n".join(lines)
-        self.assertIn('Q1 "Did you work on your farm for at least one hour?" = Yes, then', text)
+        # CHANGED (2026-11-04, card spacing): the route wraps at 72 columns
+        # now, so "then" is on the next line. The test reads the words with
+        # one space between two words and asserts the whole route, Q2
+        # included. It asserted the text up to "then" on one line. Owner,
+        # 2026-11-04: "Need more white space in that card. Its all packed
+        # text."
+        self.assertIn('Q1 "Did you work on your farm for at least one hour?" = Yes, then '
+                      'Q2 "Was production mainly for sale?" = Yes', " ".join(text.split()))
         self.assertNotIn("...", text)
 
 

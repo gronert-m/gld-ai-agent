@@ -17,6 +17,7 @@ from .external import (
     record_access_event,
 )
 from .results import Issue, issue
+from .weights import MISSING, PARTIAL, WeightMissing, missing_text, partial_text, weight_series, weight_state
 
 log = logging.getLogger(__name__)
 _CHECK_EVENTS: list[dict[str, Any]] = []
@@ -40,10 +41,17 @@ def get_check_failures() -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 def _w(df: pd.DataFrame) -> pd.Series:
-    """Return weight series (1.0 if weight column absent or all-missing)."""
-    if "weight" in df.columns and df["weight"].notna().any():
-        return df["weight"].fillna(1.0)
-    return pd.Series(1.0, index=df.index)
+    """Return the weight series, with no value for a blank weight, so a sum
+    uses the rows with a weight only. Raise WeightMissing when the column is
+    absent. A weight of 1.0 never takes the place of a missing weight
+    (2026-11-04): the figure was then a count of rows with the label
+    "weighted". run_external_checks drops a column that is blank in every
+    row, so such a weight is missing too."""
+    return weight_series(df)
+
+
+EXTERNAL_MISSING = missing_text(
+    "The external checks did not compare the GLD figures with the external figures.")
 
 
 def _make_issue(
@@ -583,62 +591,67 @@ def _run_check(
 
 
 def _check_lf_size(df: pd.DataFrame, country: str, year: int) -> Issue | None:
+    gld = _gld_lf_size(df)
     wdi  = fetch_wdi("SL.TLF.TOTL.IN", country, "WDI")
     ilo1, ilo2 = _ilo_lf_size(country)
     return _run_check(
         "external_lf_size", "lstatus age weight",
         "Labour force size (GLD weighted count) is outside the range of external benchmarks",
-        _gld_lf_size(df),
+        gld,
         [("WDI", wdi), ("ILO-1", ilo1), ("ILO-2", ilo2)],
         year,
     )
 
 
 def _check_lfpr(df: pd.DataFrame, country: str, year: int) -> Issue | None:
+    gld = _gld_lfpr(df)
     wdi1 = fetch_wdi("SL.TLF.CACT.ZS",    country, "WDI-1")
     wdi2 = fetch_wdi("SL.TLF.CACT.NE.ZS", country, "WDI-2")
     ilo1, ilo2 = _ilo_lfpr(country)
     return _run_check(
         "external_lfpr", "lstatus age weight",
         "Labour force participation rate (GLD) is outside the range of external benchmarks",
-        _gld_lfpr(df),
+        gld,
         [("WDI-1", wdi1), ("WDI-2", wdi2), ("ILO-1", ilo1), ("ILO-2", ilo2)],
         year,
     )
 
 
 def _check_employment(df: pd.DataFrame, country: str, year: int) -> Issue | None:
+    gld = _gld_employment(df)
     ilo1, ilo2 = _ilo_employment(country)
     return _run_check(
         "external_employment_count", "lstatus age weight",
         "Employment count (GLD weighted) is outside the range of external benchmarks",
-        _gld_employment(df),
+        gld,
         [("ILO-1", ilo1), ("ILO-2", ilo2)],
         year,
     )
 
 
 def _check_etp(df: pd.DataFrame, country: str, year: int) -> Issue | None:
+    gld = _gld_etp(df)
     wdi1 = fetch_wdi("SL.EMP.TOTL.SP.ZS",    country, "WDI-1")
     wdi2 = fetch_wdi("SL.EMP.TOTL.SP.NE.ZS", country, "WDI-2")
     ilo1, ilo2 = _ilo_etp(country)
     return _run_check(
         "external_etp_ratio", "lstatus age weight",
         "Employment-to-population ratio (GLD) is outside the range of external benchmarks",
-        _gld_etp(df),
+        gld,
         [("WDI-1", wdi1), ("WDI-2", wdi2), ("ILO-1", ilo1), ("ILO-2", ilo2)],
         year,
     )
 
 
 def _check_unemployment(df: pd.DataFrame, country: str, year: int) -> Issue | None:
+    gld = _gld_unemp_rate(df)
     wdi1 = fetch_wdi("SL.UEM.TOTL.ZS",    country, "WDI-1")
     wdi2 = fetch_wdi("SL.UEM.TOTL.NE.ZS", country, "WDI-2")
     ilo1, ilo2 = _ilo_unemp(country)
     return _run_check(
         "external_unemployment_rate", "lstatus age weight",
         "Unemployment rate (GLD) is outside the range of external benchmarks",
-        _gld_unemp_rate(df),
+        gld,
         [("WDI-1", wdi1), ("WDI-2", wdi2), ("ILO-1", ilo1), ("ILO-2", ilo2)],
         year,
     )
@@ -655,11 +668,12 @@ def _check_sector_shares(df: pd.DataFrame, country: str, year: int) -> list[Issu
     ]
     issues: list[Issue] = []
     for eco_code, cat4_vals, wdi_ind, check_id, msg in checks:
+        gld = _gld_sector_share(df, cat4_vals)
         wdi_df  = fetch_wdi(wdi_ind, country, "WDI")
         ilo1, ilo2 = _ilo_sector(country, eco_code)
         result = _run_check(
             check_id, "industrycat4 lstatus age weight", msg,
-            _gld_sector_share(df, cat4_vals),
+            gld,
             [("WDI", wdi_df), ("ILO-1", ilo1), ("ILO-2", ilo2)],
             year,
         )
@@ -677,8 +691,8 @@ def _check_icat10_shares(df: pd.DataFrame, country: str, year: int) -> list[Issu
     }
     issues: list[Issue] = []
     for cat10, label in labels.items():
-        ilo1, ilo2 = _ilo_icat10_share(country, cat10)
         gld_val    = _gld_icat10_share(df, cat10)
+        ilo1, ilo2 = _ilo_icat10_share(country, cat10)
         result = _run_check(
             f"external_icat10_{cat10}",
             "industrycat10 lstatus age weight",
@@ -836,6 +850,25 @@ def run_external_checks(df: pd.DataFrame, metadata: dict) -> list[Issue]:
 
     issues: list[Issue] = []
 
+    # The weight of the comparisons (2026-11-04). With no weight, each
+    # weighted check gives no figure and records "not_applicable", and one
+    # review issue says why. With a weight that is blank in some rows, the
+    # figures use the rows with a weight, and one review issue gives the
+    # count of the rows with a blank weight.
+    state, blank = weight_state(df)
+    if state == MISSING:
+        issues.append(issue(
+            "2. External", "external_weight_missing", "weight", "review", EXTERNAL_MISSING,
+            observed=None, expected="a weight in at least one row",
+            denominator=int(len(df)),
+        ))
+        df = df.drop(columns=["weight"], errors="ignore")
+    elif state == PARTIAL:
+        issues.append(issue(
+            "2. External", "external_weight_partly_blank", "weight", "review",
+            partial_text(blank), observed=blank, expected=0, denominator=int(len(df)),
+        ))
+
     _checks = [
         (("external_total_population", "external_female_share", "external_urban_share",
           "external_children_0_14_share", "external_working_age_15_64_share",
@@ -862,6 +895,12 @@ def run_external_checks(df: pd.DataFrame, metadata: dict) -> list[Issue]:
     for check_ids, fn in _checks:
         try:
             results = fn()
+        except WeightMissing:
+            # No weight: no weighted figure and no comparison. The review
+            # issue external_weight_missing says so.
+            for check_id in check_ids:
+                _CHECK_EVENTS.append({"check_id": check_id, "status": "not_applicable"})
+            continue
         except Exception as exc:
             detail = f"{type(exc).__name__}: {exc}"
             for check_id in check_ids:

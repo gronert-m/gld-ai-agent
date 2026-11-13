@@ -224,7 +224,13 @@ class TheRecreatedTests(unittest.TestCase):
         for tool in (submit, keep):
             with self.subTest(tool=tool["name"]):
                 field = tool["input_schema"]["properties"][sl.RECREATED]
-                self.assertEqual(sl.MAX_REASON, field["maxLength"])
+                # CHANGED (2026-11-04, benchmark weights): the field names a
+                # share and the way, and code computes the figure. The limit
+                # of a reason is the limit of the way. It was the limit of the
+                # field, a string with the figure. Owner, 2026-11-04: "Just do
+                # the one weighted share tool for the agents."
+                self.assertEqual(sl.MAX_REASON, field["properties"]["way"]["maxLength"])
+                self.assertEqual(["variable", "codes", "way"], field["required"])
                 self.assertNotIn(sl.RECREATED, tool["input_schema"]["required"])
 
     def test_the_card_shows_one_line_for_it(self):
@@ -245,8 +251,13 @@ class TheRecreatedTests(unittest.TestCase):
 
     def test_the_prompt_says_where_the_figure_goes(self):
         text = " ".join(sl.LOOK_PROMPT.read_text(encoding="utf-8").split())
-        self.assertIn("Put the figure that you can recreate in `recreated` of the submit "
+        # CHANGED (2026-11-04, benchmark weights): the model names the share
+        # in `recreated`, and code computes the figure with the weight. The
+        # sentence was "Put the figure that you can recreate in `recreated`
+        # of the submit or of the keep".
+        self.assertIn("Name the share that you can recreate in `recreated` of the submit "
                       "or of the keep", text)
+        self.assertIn("Code computes the figure with the weight, so do not type it.", text)
 
 
 class TheRepairNoteTests(unittest.TestCase):

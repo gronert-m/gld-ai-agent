@@ -44,6 +44,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
+import approved_values  # noqa: E402
 import benchmark_tools  # noqa: E402
 import harmonize  # noqa: E402
 import run_common  # noqa: E402
@@ -509,7 +510,12 @@ class SectionRunTests(unittest.TestCase):
         # resolves it).
         script = Script()
         script.no_source = {"urban"}
-        code, lines = self.front_door(script, "yes", "a", "s", "k")
+        # CHANGED (2026-11-12, chat box first): [s] opens the chat box
+        # first, so the answers hold one more "" after "s": the Enter in
+        # the empty first box, which starts the resolve turn. The checks are
+        # as before. Owner, 2026-11-12: "it doesnt let me ask a question...
+        # it just auto-prompts for me".
+        code, lines = self.front_door(script, "yes", "a", "s", "", "k")
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual(1, len(self.fills(script)))
         self.assertEqual(1, len(self.talks(script)))
@@ -615,7 +621,12 @@ class SectionRunTests(unittest.TestCase):
         # CHANGED (2026-10-27, check audit): Enter ("") skips the retry
         # question of the failed find first, so one find runs. Owner,
         # 2026-10-26: "Stop being so anal".
-        code, lines = self.front_door(script, "yes", "", "s", "a", "k")
+        # CHANGED (2026-11-12, chat box first): [s] opens the chat box
+        # first, so the answers hold one more "" after "s": the Enter in
+        # the empty first box, which starts the resolve turn. The checks are
+        # as before. Owner, 2026-11-12: "it doesnt let me ask a question...
+        # it just auto-prompts for me".
+        code, lines = self.front_door(script, "yes", "", "s", "", "a", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(1, len(finds))
@@ -658,7 +669,13 @@ class SectionRunTests(unittest.TestCase):
         # CHANGED (2026-10-27, check audit): Enter ("") skips the retry
         # question of the failed find first. Owner, 2026-10-26: "Stop being
         # so anal".
-        code, lines = self.front_door(script, "yes", "", "s", "", "k", "k")
+        # CHANGED (2026-11-12, chat box first): [s] opens the chat box
+        # first, so the answers hold one more "" after "s": the Enter in
+        # the empty first box, which starts the resolve turn. The second ""
+        # ends the talk, as before, and the checks are as before. Owner,
+        # 2026-11-12: "it doesnt let me ask a question... it just
+        # auto-prompts for me".
+        code, lines = self.front_door(script, "yes", "", "s", "", "", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(1, text.count("The GEO find gave no valid result."
@@ -902,6 +919,17 @@ class SectionRunTests(unittest.TestCase):
         # the rule to 1 value, so the 2 names count as free text, and every
         # assertion stays. The short case is tested in
         # test_card_talk_followups.TheShortTextTableTests.
+        #
+        # CHANGED (2026-11-12, saved approved values). The test asserted
+        # that no file below Work/harmonization holds a planted value. The
+        # owner chose on 2026-11-12 that the approval saves the values of
+        # the variable in Work (choice "C", approved_values.py has the
+        # words). So the approved column of subnatid1 is now in
+        # approved-values/subnatid1.jsonl, and that file must hold the two
+        # values. The walk stays for every other file of Work/harmonization:
+        # the card, the result records and the logs still hold no value.
+        # The test also asserts that the values folder holds only the files
+        # of the two approved variables, and the walk reads the file of urban.
         script = Script()
         script.proposals["subnatid1"] = lambda: copy_proposal(
             column="respondent_name", conversion="identity")
@@ -910,11 +938,20 @@ class SectionRunTests(unittest.TestCase):
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertIn("copy respondent_name to subnatid1 (identity)", text)
+        values_folder = self.work / approved_values.FOLDER
+        values_file = values_folder / "subnatid1.jsonl"
+        self.assertEqual(
+            [values_file, values_folder / "urban.jsonl"],
+            sorted(path for path in values_folder.rglob("*") if path.is_file()))
+        walked = 0
         for value in ("Alice", "Bob"):
             self.assertNotIn(value, text)
+            self.assertIn(value.encode(), values_file.read_bytes())
             for path in self.work.rglob("*"):
-                if path.is_file():
+                if path.is_file() and path != values_file:
+                    walked += 1
                     self.assertNotIn(value.encode(), path.read_bytes(), str(path))
+        self.assertGreater(walked, 2)
 
     def test_the_plan_page_names_the_geo_run(self):
         lines: list[str] = []
@@ -938,7 +975,9 @@ class SectionRunTests(unittest.TestCase):
         run_page = plan_page.PlanPage(plan_page.Screen(say=plain.append), tasks,
                                       "TST_2024_LFS", proposal_only=True)
         run_page.show()
-        self.assertIn("run 9 agents in order", "\n".join(plain))
+        # CHANGED (2026-11-12, section 10): 10 agents. It was 9. The owner
+        # added the agent Secondary activity.
+        self.assertIn("run 10 agents in order", "\n".join(plain))
         self.assertNotIn("propose lstatus", "\n".join(plain))
         self.assertNotIn("find the GEO sources", "\n".join(plain))
 

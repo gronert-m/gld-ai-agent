@@ -103,15 +103,21 @@ def firm_columns():
 
 class TheListTests(unittest.TestCase):
     def test_the_number_route_variables_are_the_numbers_that_allow_routes(self):
-        self.assertEqual(NUMBERS, catalog.NUMBER_ROUTE_VARIABLES)
-        self.assertEqual(NUMBERS, catalog.check_number_route_variables())
-        for name in NUMBERS:
+        # CHANGED (2026-11-12, section 10): wage_no_compen_2 is a number
+        # route variable too, as its primary counterpart. The list held the
+        # three names of NUMBERS only.
+        numbers = (*NUMBERS, "wage_no_compen_2")
+        self.assertEqual(numbers, catalog.NUMBER_ROUTE_VARIABLES)
+        self.assertEqual(numbers, catalog.check_number_route_variables())
+        for name in numbers:
             with self.subTest(variable=name):
                 self.assertIn(name, catalog.ROUTE_VARIABLES)
                 self.assertIn(name, catalog.CHAIN_VARIABLES)
                 self.assertIn(name, catalog.QUESTION_INPUT_VARIABLES)
                 self.assertNotIn(name, catalog.CATEGORY_VARIABLES)
-        self.assertEqual(20, len(catalog.CHAIN_VARIABLES))
+        # CHANGED (2026-11-12, section 10): 26. It was 20. The second job
+        # adds 5 category variables and wage_no_compen_2.
+        self.assertEqual(26, len(catalog.CHAIN_VARIABLES))
 
     def test_the_check_finds_a_drift(self):
         # The other direction: a list that leaves one variable out fails.

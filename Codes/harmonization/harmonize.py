@@ -19,7 +19,7 @@ survey. The lstatus-only default goes." The plan page shows the run page
 
 * Yes (in any case, with the spaces at its ends removed): the command saves
   the assembled dataset shown on the page in
-  <Work>/harmonization/plan.json. The same yes then runs the 9 agents of the
+  <Work>/harmonization/plan.json. The same yes then runs the 10 agents of the
   agent table in order (survey_run.py). Each agent builds or loads its
   payload, runs its find (billable, within its request limit) and one fill
   (billable, within its request limit), and shows one card per variable. The
@@ -114,7 +114,7 @@ catalog order (section_run.py). CHANGED (2026-10-27, check audit):
 plan-only prompt.
 
 CHANGED (2026-09-30, B1 run loop): ``--section <code>`` runs one agent of
-the agent table (SUR, DEM, GEO, EDU, LS, JOB, IND, OCC or WAGE), for tests
+the agent table (SUR, DEM, GEO, EDU, LS, JOB, IND, OCC, WAGE or SEC), for tests
 and reruns. ``--section LS`` shows the labor-status page. (CHANGED
 2026-10-05, option B: the page of every agent, with the questionnaire read
 of LS in its find row.)
@@ -680,7 +680,7 @@ def continue_with_run(
     paid step. Owner, 2026-10-01: "separate prompt".
 
     CHANGED (2026-10-26, cards at the end): survey_run.run runs the finds
-    and fills of the 9 agents first, then all cards. The code here does not
+    and fills of the 10 agents first, then all cards. The code here does not
     change."""
     import run_start  # noqa: PLC0415
     import schema_catalog  # noqa: PLC0415
@@ -731,18 +731,35 @@ def _leaving_out_unreadable(function: Callable) -> Callable:
 
 @_leaving_out_unreadable
 def export_command(survey: Path, screen: plan_page.Screen, *,
-                   stata_exe: str | None = None) -> int:
-    """Finalize saved approvals, with bounded repair when Stata checks fail."""
-    import export_run
+                   stata_exe: str | None = None,
+                   ask_documents: bool = True) -> int:
+    """Finalize saved approvals, with bounded repair when Stata checks fail.
 
+    CHANGED (2026-11-12, preamble): the preamble step (preamble.step) comes
+    before the draft do-file. It fills the preamble, shows it and saves
+    Work/harmonization/preamble.json. With ``ask_documents`` it asks one
+    question before its paid documents step. Owner, 2026-11-12: "a stage
+    where it autofills the preamble"."""
+    import export_run
+    import preamble
+
+    try:
+        preamble.step(survey, screen, ask_first=ask_documents)
+    except KeyboardInterrupt:
+        screen.mark("flag", preamble.INTERRUPTED_LINE, whole=True)
+        return INTERRUPTED
     return export_run.run(survey, screen, stata_exe=stata_exe)
 
 
 def finish_export(survey: Path, screen: plan_page.Screen) -> int:
-    """Finalize the do-file after all whole-survey variable cards are done."""
+    """Finalize the do-file after all whole-survey variable cards are done.
+
+    CHANGED (2026-11-12, preamble): the run page named the documents step
+    of the preamble (plan_page.EXPORT_PLAN), so the step asks no question
+    before it."""
     screen.blank()
     screen.line("You have reached the last GLD variable.")
-    return export_command(survey, screen)
+    return export_command(survey, screen, ask_documents=False)
 
 
 # CHANGED (2026-10-05, option B): continue_with_lstatus is gone. It ran the

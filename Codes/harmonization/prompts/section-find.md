@@ -82,6 +82,13 @@ its filters, in their blocks or on their pages. Use whole pages if the
 blocks do not show them. Write null when you did not read them. Cite only
 text you saw in an attachment, a page read, or a block excerpt.
 <!-- end tool -->
+<!-- tool: search_questionnaire -->
+To find a question, a code or a term, search first with
+`search_questionnaire`. A hit gives the page, the matched lines with their
+line numbers, and the lines around them. Use `pattern` for a question
+number or a code. Read a page only when the lines of the search do not
+answer. The lines of a search count as text you saw.
+<!-- end tool -->
 <!-- tool: read_questionnaire_log -->
 `read_questionnaire_log` gives what earlier sessions found on the pages of a
 document: the question ids, the universe, the routing and the reference

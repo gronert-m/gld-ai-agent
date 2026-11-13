@@ -308,7 +308,11 @@ def policy(answers):
         # lines now (a blank line before each block, one bullet for each
         # note and each route). It was 200 lines; it is 400. The number of
         # questions does not change.
-        if len(lines) > 400:
+        # CHANGED (2026-11-12, join of release 24): 800 lines. The card
+        # spacing adds blank lines and wraps prose at 72 columns, so a run
+        # with a review at its end prints 444 lines for 11 questions
+        # (test_derived_card_talk). The number of questions does not change.
+        if len(lines) > 800:
             raise AssertionError("The run asked too many questions.")
         return answer
 
@@ -469,8 +473,13 @@ class TheIndustryRunTests(ClassificationRunCase):
         # The short classification card: the rule, the version with its
         # match share, and the codes outside the list (none here).
         card = self.card(text, "industrycat_isic")
+        # CHANGED (2026-11-04, card spacing): the rule line wraps at 72
+        # columns, so the test reads the words of the card with one space
+        # between two words. It read the card text, where the rule was on
+        # one line. Owner, 2026-11-04: "Need more white space in that card.
+        # Its all packed text."
         self.assertIn("pad IndCode to 4 (documented: column label), first two "
-                      "digits + 00", card)
+                      "digits + 00", " ".join(card.split()))
         self.assertIn("version isic_4 (declared): 2 of 2 codes, 2 of 2 people", card)
         self.assertIn("every code is in the isic_4 list", card)
         self.assertIn("template line: industrycat_isic is blank where lstatus is not 1",
@@ -499,8 +508,12 @@ class TheIndustryRunTests(ClassificationRunCase):
         # The derived card: the same universe line as the detailed card, the
         # map of the version, and the comparison with the NSO section.
         card = self.card(text, "industrycat10")
+        # CHANGED (2026-11-04, card spacing): the line wraps at 72 columns,
+        # so the test reads the words with one space between two words. It
+        # read the card text, where the line was whole. Owner, 2026-11-04:
+        # "Need more white space in that card. Its all packed text."
         self.assertIn("industrycat10 from industrycat_isic (isic_4): division to "
-                      "section to GLD group", card)
+                      "section to GLD group", " ".join(card.split()))
         # CHANGED (2026-10-02, one fact a line): "universe       lstatus == 1"
         # in place of "universe: lstatus == 1 · ... people asked". Owner,
         # 2026-10-02: "Card universe line two lines yes".

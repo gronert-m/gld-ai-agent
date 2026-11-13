@@ -350,7 +350,10 @@ class TheGroupsAndCountsTests(rf.unittest.TestCase):
             [tier], {"TIER1": FIRST}, ()))
         # The whole run and a JOB agent take the user lens and the second
         # look after their fill too.
-        self.assertEqual(418, session_limits.max_requests())
+        # CHANGED (2026-11-12, section 10): 460. It was 418. The agent
+        # Secondary activity adds a find (20), a fill (10), the user lens (2)
+        # and a second look (10).
+        self.assertEqual(460, session_limits.max_requests())
         job = schema_catalog.agent_for("JOB")
         self.assertEqual(20 + 20 + 2 + 20, session_limits.max_requests([job]))
 

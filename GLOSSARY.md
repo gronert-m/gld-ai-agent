@@ -1197,6 +1197,18 @@ run also makes a missing map before its first find; the plan page names a
 paid map, and the yes of the page covers it. The code is in
 `Codes/docmap` and `Codes/harmonization/doc_map_step.py`.
 
+**Page text index.** One JSON file for one PDF,
+`Work/harmonization-readiness/page-text/<sha256>.json` (2026-11-12). It
+holds the text of each page, as code extracted it, and nothing else. The
+key is the hash of the file bytes, so a changed file gets a new index. The
+first search of a document writes it, and every later find, fill and card
+conversation loads it and extracts no page. The file also names the
+extraction that made it (the pypdf version and a rule number); an index of
+another extraction is built again. A damaged index, or a write that fails,
+gives one line, and the search then reads the pages as before. The index
+covers only the PDFs that a session may read. The code is in
+`Codes/harmonization/page_text_index.py`.
+
 **Free outline.** The part of a **document map** that code builds from
 the PDF text for free: the pages with text and the pages that need their
 image, the first line of each page, the bookmarks, the printed question
@@ -2072,7 +2084,7 @@ only "yes" rebuilds them. A payload that stops loading later in the run,
 for an agent that the question did not name, stops the run with its cause.
 A **gateway error** stops the run with one line that names the agent, the
 step and the status. Since 2026-10-16 the rebuild question is the **resume
-question**. Since 2026-10-26 the run makes two passes over the 9 agents. The
+question**. Since 2026-10-26 the run makes two passes over the agents. The
 first pass runs the find and the fills of each agent, one after the other,
 with no card and no stop. The second pass shows all the cards, in agent
 order, with each **automatic variable** after its parent. A later agent
@@ -2222,9 +2234,10 @@ does not match its own hash is not used. Added on 2026-10-20 (owner: "Yes!
 no need to redo it...").
 
 **Agent.** One part of the **whole run** with its own payload, its own
-find and one fill. There are 9: SUR (survey), DEM (demography), GEO
+find and one fill. There are 10: SUR (survey), DEM (demography), GEO
 (geography), EDU (education), LS (labor status), JOB (main job), IND
-(industry), OCC (occupation) and WAGE (wage). The labor-status agent (LS)
+(industry), OCC (occupation), WAGE (wage) and SEC (secondary activity, from
+2026-11-12). The labor-status agent (LS)
 runs on the normal path since 2026-10-05 (option B): one find and one fill
 of minlaborage, lstatus and icls_v. With a document that is not a
 codebook, its find is the questionnaire read, and code builds the find from
@@ -2233,14 +2246,45 @@ find is the model find from the **column index**, as for every other agent
 (codebooks only since 2026-10-07). Before option B, lstatus ran on
 its own route path between the cards of `minlaborage` and `icls_v`.
 
-**Agent table.** The constant `schema_catalog.AGENTS`: the 9 **agents** in
+**Second-job variable.** A variable of the agent Secondary activity (SEC):
+`empstat_2`, `ocusec_2`, `whours_2`, `industry_orig_2`,
+`industrycat_isic_2`, `industrycat10_2`, `occup_orig_2`, `occup_isco_2`,
+`occup_2`, `wage_no_compen_2` and `unitwage_2`. It describes the second job
+of an employed person in the last 7 days. Only a person with a second job
+has a value. The table `schema_catalog.SECOND_JOB` holds the 11 names. Added
+on 2026-11-12 (owner: "we'll do a find and fill for all the secondary
+activity questions").
+
+**Primary counterpart.** The variable of the primary job that a
+**second-job variable** copies its rules from: the name with no `_2`, for
+example `empstat` for `empstat_2`. The second-job variable has the same
+strategies, operations, codes, checks and card. Its output schema is the
+schema of the primary counterpart with the names changed. The second job
+uses the `isic_version` and the `isco_version` of the primary job. Added on
+2026-11-12 (owner: "Yes, the pairs are correct").
+
+**Primary card.** The card of the **primary counterpart** of a
+**second-job variable** in the same run, which code gives the fill of that
+variable as its first payload (`primary_card` in the evidence). It holds
+the state of the card (approved, draft or skipped), the sources, the
+construction with the code mapping, the scope, the domain, the limitations,
+the notes and the profile of each source column. A card with no proposal
+gives `proposal` null, and the variable gets a normal fill. The **match
+record** of the second-job variable has the primary variable as its
+reference. The file `primary-card.json` beside the proposal names the
+primary card and the hash of its logic. When the logic of the primary card
+changes later, the second-job card gives a flag and does not keep its
+approval in silence. Added on 2026-11-12 (owner: "we need to give it the
+variable cards from the primary as a first step").
+
+**Agent table.** The constant `schema_catalog.AGENTS`: the 10 **agents** in
 run order, each with its variables in card order. Four marks go with it:
 `CODE_BUILT` (the 8 SUR variables that code builds), `CODE_DERIVED`
 (`isic_version` and `isco_version`), `CODE_COUNTED` (`hsize`, which code
 counts from the approved `hhid`, from 2026-10-04) and `AUTOMATIC_AFTER` (each
 parent with the **automatic variables** whose cards follow it). A check
 (`check_agent_table`) makes sure that the agents, the **waiting list** and
-the automatic variables equal the 51 coded variables and the 4 automatic
+the automatic variables equal the 62 coded variables and the 6 automatic
 variables of the catalog, with no variable in two places. A drift stops the
 run before any request.
 
@@ -2273,7 +2317,7 @@ Ctrl-C or a safe failure. It gives the approved, skipped, unresolved and
 open counts, the **stale approvals** when there are some, the deferred
 count, and the requests and tokens of the whole run. One counter serves
 all agents, and a reused saved step counts 0 requests. The counts cover the
-51 agent variables and the 4 **automatic variables**. A dim line below it
+62 agent variables and the 6 **automatic variables**. A dim line below it
 names the **waiting list** when it holds a variable (none from 2026-10-04).
 After a **gateway error**, the stop
 line of the error comes first and the summary line follows it (build B4a).
@@ -2336,6 +2380,10 @@ that").
 between WHAT and SOURCE. It takes the place of the blank line before each
 block but WHAT. The rows inside a block keep their blank lines. Build B4b,
 item 23 (owner, 2026-10-01: "just line between WHAT SOURCE, etc...").
+Since 2026-10-26 a blank line comes before the rule. Since 2026-11-04 a
+blank line also comes after it, so the label has white space above it
+(owner, 2026-11-04: "Need more white space in that card. Its all packed
+text.").
 
 **Code label source.** The question, codebook entry or sheet row that gives
 the label of a stored code with no value label in the dataset. The proposal
@@ -2439,6 +2487,9 @@ in the same turn, with a **status line** for each step. A message has no
 length limit, and the agent can submit and repair as often as it needs
 inside the 10 requests of the message. On an unresolved card the talk
 starts with a **resolve turn** (owner, 2026-10-26: "Yes please").
+CHANGED (2026-11-12): the chat box opens first on an unresolved card too,
+and the **resolve turn** starts only when the person sends that first box
+empty.
 
 **Status line.** One dim line under the label "agent" for each step of the
 agent in a **card conversation**, for example "Reading Labor Form.pdf, page
@@ -2448,9 +2499,14 @@ own short line before its tool calls, that line shows in place of the lines
 of code. A status line goes to no file.
 
 **Resolve turn.** The first turn of a **card conversation** on an
-unresolved card (2026-10-27). It starts at `s`, with no typed message. The
-first message holds `resolve`, the issues that the card shows, in place of
-the message of the person. The agent settles each issue and submits a
+unresolved card (2026-10-27), with no typed message. CHANGED (2026-11-12):
+`s` opens the chat box first, and the turn starts when the person presses
+Enter in the empty first box. Before, it started at `s` with no chat box,
+so the person could not ask a question first (owner, 2026-11-12: "it just
+auto-prompts for me"). A typed message in the first box is a normal first
+message, and no resolve turn runs. In a resolve turn, the first message to
+the agent holds `resolve`, the issues that the card shows, in place of the
+message of the person. The agent settles each issue and submits a
 proposal that runs, or says in one line why no source measures the
 concept. The turn has no person, so no part of its proposal can be a
 **person-directed part**.
@@ -2501,6 +2557,14 @@ stop is a value that Stata cannot write, a copy of a column of another
 kind, or a form that the card cannot run. y or yes is yes; n, no or Enter
 is no; other text gets one more ask. A no keeps the rule for the rest of
 the message.
+
+**Patch of the card proposal.** A small change that the agent of a **card
+conversation** sends in place of a whole proposal (2026-11-12). It lists
+only the parts that change, as JSON Patch operations, and it names revision
+0, the proposal of the card. Code applies it to a copy and runs every check
+of a whole proposal. If a check refuses it, the card keeps its proposal. A
+patch that names another revision, except the draft that waits for a
+repair, is refused, and nothing changes.
 
 **Do-file note.** A caveat that the person asks for in the **card
 conversation**, in any words, for the block of one variable in the do-file
@@ -2743,7 +2807,9 @@ that card gives the same card again while the parent has no approval. It
 asks for the note and opens no **card conversation** (build B4b).
 
 **Approved column.** The result column of an approved variable, kept in
-memory for the rest of the run. No row value goes to disk. A later payload
+memory for the rest of the run. Until 2026-11-12 no row value went to disk.
+Since then, the approval also writes the column to its **values file**, for
+the export only. A later payload
 lists the approval identity, so a proposal can use the result, for example
 the scope "lstatus = 1" of a job variable; the runtime fills the pin of the
 result. The executor and the checker of a later card get the approved
@@ -2755,6 +2821,39 @@ changed"), and the variables that need it wait. The code is
 payload before the cards of the earlier agents, so the payload lists an
 open earlier variable as a **deferred dependency**. The card
 still reads the approved column of the moment it shows.
+
+**Values file.** The file `Work/harmonization/approved-values/<variable>.jsonl`
+with the values of one **approved column** (added 2026-11-12). Before, the
+export computed every approved result again, two times, and that was most
+of its time on a large survey. The owner chose on 2026-11-12 that the
+approval saves the values in the Work folder, and that the export loads
+them. The file stays on the computer, next to `assembled.dta`, which holds
+all the raw data already. It never goes to a model, to a log upload or to
+the mailbox results. The approval of a variable writes the file, and a new
+approval of the variable replaces it. `hsize` and `relationharm` get their
+file at the first export, because their result also depends on the time
+parts of a **rotation panel**. The export uses a values file only when
+five things hold. The file loads. It belongs to the current approved
+attempt, with the same `assembled.dta` and the same payload. Each approved
+input has the result that the approval used. The code that computes results
+did not change. The values give the result revision of the approval. In
+every other case the export computes the variable again, as before, and
+then writes the file. The do-file, `report.md`, `export.json` and the Stata
+check do not change. The code is `approved_values.py`. No model tool
+returns the content of a values file (see **Row values guard**). A skip or
+"set to missing" of the variable removes its file, and a fresh run moves
+the files of the variables that it sets aside to its archive folder.
+
+**Row values guard.** The one rule that tells the model tools that a file
+holds row values (added 2026-11-12): `holds_row_values` in
+`Codes/readiness/row_values_guard.py`. Today it knows the **values file**:
+a file below a folder `approved-values`, and a file whose first line is the
+record of a values file, whatever its name. A tool that asks the rule
+returns no content of such a file. It says that the file holds approved
+values. `inspect_file` also gives the size and the checksum, and
+`list_files` still shows the name. A later file that holds row values gets
+its rule in this module, and every tool that asks the module then guards it
+too.
 
 **Set to missing.** The decision of the key [m] on a card: the person
 decides that the variable is missing in this survey. The attempt keeps the
@@ -3181,9 +3280,13 @@ no file, and the run keeps the drafts in memory only. A draft gives the
 count and the share of each code, the share with no value in the universe
 of the variable, the mean of a number and the stored ILOSTAT rows. A code
 with fewer than 30 people gets no count and no share. The shares use the
-draft weight, or no weight with a mark. The second look reads the drafts.
-The card computes its own numbers again with your approvals, so a card can
-differ from its draft. The code is `draft_results.py`.
+draft weight, or no weight with a mark. Since 2026-11-04 a draft with no
+weight gives **shares of rows** with the words "shares of rows, with no
+weight", and its ILOSTAT rows hold no figure of ours. A weight that is
+blank in some rows gives the count of those rows next to the ILOSTAT rows.
+The second look reads the drafts. The card computes its own numbers again
+with your approvals, so a card can differ from its draft. The code is
+`draft_results.py`.
 
 **User lens.** One short request after each fill that checks the answers of
 the fill as an economist who uses the data and knows the country
@@ -3209,7 +3312,13 @@ proposal, and an assumption or a definition of ILOSTAT keeps the coding with
 a flag and a do-file note. The figure that the data can recreate, as a share
 with its way in one line, goes in the optional field `recreated` of the
 submit or the keep, and the card shows it on the line "recreated"
-(2026-10-28). The second look refuses a submit after a keep of the same
+(2026-10-28). Since 2026-11-04 the field names the share (a variable, its
+codes and the universe) and the way, and code computes the figure with the
+**weighted share tool** rules. A variable that is not a variable of codes,
+such as a free text, `hhid` or `pid`, gets no figure. A typed figure is
+refused. The verdict "now matches ILOSTAT" comes only after a weighted
+comparison of the draft after the change. The second look refuses a
+submit after a keep of the same
 variable. It has the fill limit of its agent and the stop
 after 3 requests with no progress. It uses no WDI figure, approves nothing
 and sets no mark of the person. The card shows its lines first in NOTES, and
@@ -3236,6 +3345,37 @@ drafts differs from our count by 1 to 29 people, the check shows only
 "equal" or "different", because the gap of the two counts gives the weight
 of those people.
 
+**Share of rows.** A share that counts each row of the data once, with no
+weight (2026-11-04). It describes the file, not the population. A share of
+rows never stands next to a published figure. When a screen shows one, a
+line says that the shares count rows.
+
+**Weighted share.** A share of the people that uses the GLD variable
+`weight` (2026-11-04, owner: "some population estimates dont use weighted
+when reporting against benchmarks"). A person counts with a weight above 0.
+The base is the people with a value, as in the COMPARE block. The NUMBERS
+block of a category card shows the weighted share in the column "weighted",
+next to the **share of rows** in the column "rows". A card with no approved
+weight shows the shares of rows and the line "These shares count rows. No
+approved weight exists yet." A weight that is blank in every row gives one
+message on every screen: "The column weight is blank, or 0 or less, in
+every row, so code gives no weighted figure." A weight that is blank in
+some rows gives a flag with the count of those rows, and the weighted
+figures leave them out. The blank rows of a variable have no weighted
+share. One line under the rows says that the column "rows" counts them in
+its total and the column "weighted" leaves them out.
+
+**Weighted share tool.** The tool `weighted_shares` of the agents
+(2026-11-04, owner: "Just do the one weighted share tool for the agents").
+The fill, the second look and the `[s]` card talk get it with
+`lookup_benchmark`. It gives the **weighted share** of each value of one GLD
+variable of the run, for a universe (among, an age group and a sex). The
+variable is its approved result, or its **draft result**. The weight is the
+approved weight, or the weight draft. The answer names the weight column
+and counts the rows with a blank weight. With no weight, it says so and
+gives no figure. The agents compare a published figure only with a share of
+this tool. `count_where` stays a tool of row counts.
+
 **Code-built result.** A result whose proposal code writes, with no model
 call, in a normal attempt folder with the origin `code_built` and a one-line
 basis. It runs the normal validation, execution, Stata block, checks and
@@ -3244,10 +3384,11 @@ card has the keys `a`, `k` and `c` and no `s`, because no model made it.
 When the assembled data holds a column with the GLD name of the variable,
 the proposal keeps that column as `<name>_src`.
 
-**Automatic variable.** One of `educat5`, `educat4`, `industrycat4` and
-`occup_skill`. Code computes it from the approved result of its **parent**
-(`educat7`, `industrycat10` or `occup`) with the block of the official GLD
-template, with no model call. Its card comes after the card of its parent
+**Automatic variable.** One of `educat5`, `educat4`, `industrycat4`,
+`occup_skill`, `industrycat4_2` and `occup_skill_2` (the last two from
+2026-11-12). Code computes it from the approved result of its **parent**
+(`educat7`, `industrycat10`, `occup`, `industrycat10_2` or `occup_2`) with
+the block of the official GLD template, with no model call. Its card comes after the card of its parent
 and says "computed by code from the approved <parent>". A skipped or
 unresolved parent gives it the card "waits for <parent>", with the key `k`
 only. It has no proposal attempt; its records are in
@@ -3853,6 +3994,48 @@ column of 15, then its value, for example `universe       everyone` and
 variables and the statistics of a number use fact lines. Added on
 2026-10-02 (owner: "Card universe line two lines yes").
 
+**Reference.** In a harmonization run, the earlier year of the same country
+and the same survey that the run uses as its start point. Code picks it at
+the start of the run: the newest earlier year that has a GLD do-file in
+`Programs` and its harmonized `.dta`, at most 3 years before the survey that
+you harmonize. A year with raw data only does not count. The run says one
+line, for example "The reference is GMB_2023_LFS, 2 years before the
+target." A run with no reference is the run of before. Added on 2026-11-12
+(owner: "it will only create the reference packet only if the survehy is
+the same, i.e., LFS, and the year is not more than 3 years ago").
+
+**Reference payload.** What code gives the **fill session** about the
+**reference**, with no model call. It has one entry for each GLD variable
+that the reference do-file has a block for: the code block with its notes,
+the helper lines, the lines that change an input, each input column with its
+role and its variable profile in the reference year, and the run record of
+the reference year when there is one. It also holds the value of `icls_v`,
+`isic_version` and `isco_version` in the reference harmonized `.dta`. An old
+do-file with no run record still gives its blocks. Code saves it once for
+each run as `Work/harmonization/reference-payload.json`. When the find fails
+or finds no source for a variable, code gives the fill the columns of the
+reference block that this year holds with the same name and label. Added on
+2026-11-12.
+
+**Match record.** The file `match-record.json` in the attempt folder of a
+variable with a **reference payload**, beside its proposal. It says how far
+the proposal matches the harmonization of the reference year. The fill agent
+gives the pairs of columns, the judgment of each label (same, semantic or
+different), the match of each input (same, same with differences, semantic
+or none), the result (kept, kept with changes or not used), the version
+check and one note. Code adds the facts of the two profiles: the type
+(string or numeric), if the column is categorical, the distinct counts, and
+the codes that are lost, added, renumbered or relabeled. Code also sets the
+extent: full when every input is the same, partial when at least one input
+matches, else none. The NOTES of the card show the record. A missing or
+invalid record never stops a proposal: the card then says that the agent
+gave no match record. When code finds a difference of type or codes in
+an input that the agent called "same", it changes a result "kept" to "kept
+with changes" and gives a flag (from 2026-11-12, section 10). For a
+**second-job variable**, the reference is its **primary card**. The schema is
+`Codes/harmonization/schemas/match-record.schema.json`. Added on 2026-11-12
+(owner: "we need a schema that describes the extent of the match").
+
 ## The review loop and the simulator
 
 > Removed on harmonization-2 (2026-09-25). The code that the terms of
@@ -4242,6 +4425,24 @@ repair is a flag, in `log_flags` of `repair-summary.json`. A candidate that
 passes Stata still goes to Programs. A log that cannot be saved still stops
 the repair.
 
+**Preamble.** The first lines of the do-file, before the code: the program
+name, the application, the authors, the country and the survey, the months
+of the data collection, the source of the dataset, the sample sizes, the
+sampling method, the geographic coverage, the currency and the versions of
+the classifications. The **preamble step** fills it before the **do-file
+export**. Code fills what the saved run gives: the sample sizes from the
+approved `hhid` and `pid`, the months from the approved `int_month` and
+`int_year`, and the ICLS, ISCED, ISCO and ISIC versions from their approved
+cards. One agent reads the documents of the survey for the other fields,
+with at most 10 requests, and gives the document and the page of each
+answer. A field that neither gives gets its default ("Stata 19", "Two-stage
+sampling design", "National Statistics Office of" and the country code) or
+stays "Not filled in". The screen shows each field with its value and its
+source, and the person accepts the preamble or changes a field. The record
+is `Work/harmonization/preamble.json`. A later export uses the record, and
+it shows the screen again only when the data gives a new value. No data
+value and no count goes to the agent. Added (2026-11-12, preamble).
+
 ## The fidelity run
 
 > Removed on harmonization-2 (2026-09-25). The code that the terms of
@@ -4410,6 +4611,48 @@ that moved, the decision, and the total cost. `python
 Codes/harmonization/card_log.py "<survey folder>" --show <variable>` prints
 it. It is free, sends no model request and writes no file. No card and no
 screen of a run shows it.
+
+**Talk transcript.** The file of one [s] talk on a card, with one line
+for each step of the talk, in order. It is
+`Work/harmonization/talk-transcripts/<variable>/<UTC time>-<card attempt id>.jsonl`.
+A step is the message of the person, the start of a session (the system
+prompt and each tool, in full, with a hash), the text that the tool sent to
+the model, a reply of the model with its tool calls and their arguments,
+the answer of a tool, a line or a file that the tool added to a request,
+the record of a request (its token counts and its seconds), a cut, a stop
+or the end of the talk. A reasoning item of a reply is in it by its type,
+with its summary or text when the model gives one. The **card log** keeps
+the message, the reply and the proposals. The talk transcript keeps the
+requests between them. It uses no token, because it writes what the tool
+already holds and sends nothing. A file that went to the model is in it by
+its name and size only. It holds no key and no token of the sign-in. The
+file stays in the Work folder on the computer. `python
+Codes/harmonization/talk_transcript.py "<survey folder>" --show <variable>`
+prints it, and `--full` prints each text in full. Added on 2026-11-12.
+
+**Session transcript.** The file of one agent session of a harmonization
+run, in the form of the **talk transcript**. It is
+`Work/harmonization/session-transcripts/<agent>/<UTC time>-<session id>.jsonl`.
+The find and the fill of a section, the questionnaire read of the labor
+status, the session of one variable, the second look and the repair of the
+export each write one. A session that makes no request writes no file. It
+uses no token. `python Codes/harmonization/talk_transcript.py "<file>"`
+prints one file. Added on 2026-11-12.
+
+**Token report.** The count of where the tokens of a survey go, made from
+the **talk transcripts** and the **session transcripts**. `python
+Codes/harmonization/talk_transcript.py "<survey folder>" --report` prints
+it, and `--csv <file>` writes one row for each request. For each session
+it gives the requests, their tokens and seconds, the fixed load and the
+calls that gave nothing. It is free and sends no model request. It holds
+counts, names of tools and the first words of a refusal, and no text of a
+tool answer. Added on 2026-11-12.
+
+**Fixed load.** The text that every request of one session repeats: the
+system prompt, the tool list and the opening. The **token report** gives
+its size in characters and its share of the input of the session. The
+share is a count by characters, from the transcript, because the model
+reports tokens for a whole request only. Added on 2026-11-12.
 
 **Reason for change.** One sentence that says why the agent of the [s]
 talk changed a proposal, for example "Paid apprentices are treated as paid
@@ -4912,7 +5155,9 @@ notes, the tests that ran, the aggregate facts of each side and the GLD
 variables that use it.
 
 **Reuse plan.** `plan.json` in `Work/harmonization/reuse` of the new year:
-one entry for each of the 51 GLD variables of the 9 agents, with its class,
+one entry for each of the 51 GLD variables of the first 9 agents (the plan
+holds no **second-job variable**; the agent SEC always runs its own find and
+fill), with its class,
 its reasons, its raw inputs, its block and a card source. Its companion
 `comparison.json` holds one **comparison record** for each raw variable,
 and `report.md` is the readable report.
@@ -5097,7 +5342,8 @@ each request religiously so we have the total tokens").
 
 **Reservation (of a step).** The most requests that one step of the
 **evaluation** can use for a survey. Prep reserves 90n - 18 for n datasets,
-the run 718 (120 for the doc map and 598 for the agents), and the **judge** 2
+the run 780 (120 for the doc map and 660 for the 10 agents; it was 718 and
+598 for 9 agents before 2026-11-12), and the **judge** 2
 for each agent variable, or 160 before the run lists the variables. A
 survey starts a step only when the reservations of that step and of its
 later steps fit in the requests that are left. After a step, the batch

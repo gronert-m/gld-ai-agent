@@ -10,6 +10,11 @@ sys.path.insert(0, str(VENDOR))
 from registry import ToolRegistry
 from audit_pack import gld_pack
 import household_guard
+# A file that holds row values (Work/harmonization/approved-values) gets the
+# same refusal as the household list. The vendored copy equals
+# Codes/readiness/row_values_guard.py. tests/test_row_values_mac.py keeps the
+# two the same.
+import row_values_guard
 
 
 def catalog():
@@ -49,6 +54,7 @@ if __name__ == '__main__':
         if any(target.is_relative_to(p) for p in excluded):
             raise ValueError('Protected app data is outside tool scope.')
         household_guard.check(str(candidate), target)
+        row_values_guard.check(str(candidate), target)
         if target.is_file() and target.stat().st_size > 12 * 1024 * 1024:
             raise ValueError('File exceeds the reading limit.')
         return target

@@ -49,10 +49,31 @@ FILL_FLAG_EVIDENCE = schema_catalog.FILL_FLAG_EVIDENCE
 # the refusal QuestionnaireEvidenceError.
 NO_QUESTION_FLAG = ("The proposal cites no question, although the survey has "
                     "a questionnaire.")
+# Added (2026-11-12, patch of the card proposal): the base_revision that
+# names the proposal of the card in a card talk. The drafts of a session
+# count from 1, so 0 never names a draft. Owner, 2026-11-12: "Ok so lets
+# add the patch thing".
+CARD_REVISION = 0
+# The refusal of a patch whose base_revision names neither the proposal of
+# the card nor the draft that waits for a repair. Nothing changes.
+STALE_PATCH = ("The patch names {named}, which is not current. "
+               "Revision 0 is the proposal of the card{held}. Send a patch "
+               "of a current revision, or a whole proposal. Nothing changed.")
 
 
 class ProposalTransportError(ValueError):
     """A proposal could not cross the model-to-runtime trust boundary."""
+
+
+class StalePatch(ProposalTransportError):
+    """A patch named a revision that is not current, so nothing changed.
+
+    Added (2026-11-12, patch of the card proposal). Only a session with a
+    proposal of the card (set_base) raises it."""
+
+
+class _StalePatch(ProposalTransportError):
+    """The private form of StalePatch inside the disposable frame."""
 
 
 class ProposalRepairRequired(ProposalTransportError):
@@ -122,7 +143,8 @@ def tool_schema(variable: str) -> dict[str, Any]:
 
 
 def section_tool_schema(allowed_variables: Iterable[str], *,
-                        thesaurus: bool = False) -> dict[str, Any]:
+                        thesaurus: bool = False,
+                        reference: bool = False) -> dict[str, Any]:
     """Return one stable submit tool for a section's allowed variables.
 
     The enum helps the model, but it is not the security boundary.  Every
@@ -137,13 +159,65 @@ def section_tool_schema(allowed_variables: Iterable[str], *,
     The fill session takes the argument out before the envelope check
     (thesaurus.take_changes), so the proposal and its output schema do not
     change.
+
+    CHANGED (2026-11-12, reference payload): with ``reference`` the tool has
+    the optional property ``reference_match``: what the agent says about the
+    match between the reference year and its proposal. The fill offers it
+    only when its evidence holds the reference payload, so the tool of every
+    other fill keeps its bytes. The fill session takes the argument out
+    before the envelope check (reference_payload.take_match).
     """
     variables = _normalize_allowed_variables(allowed_variables)
     tool = _section_tool(variables)
     if thesaurus:
         tool["input_schema"]["properties"][THESAURUS_CHANGES] = deepcopy(
             _THESAURUS_CHANGES_SCHEMA)
+    if reference:
+        tool["input_schema"]["properties"][REFERENCE_MATCH] = deepcopy(
+            _REFERENCE_MATCH_SCHEMA)
     return tool
+
+
+# Added (2026-11-12, reference payload): the optional submit argument of a
+# fill with a reference payload (section_tool_schema). Code adds the facts of
+# the two profiles and the extent (reference_payload.match_record).
+REFERENCE_MATCH = "reference_match"
+_REFERENCE_MATCH_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "description": (
+        "Give it for a variable that has an entry in "
+        "evidence.reference_harmonization. It says how the proposal matches "
+        "the harmonization of the reference year."
+    ),
+    "required": ["inputs", "result", "note"],
+    "properties": {
+        "inputs": {
+            "type": "array",
+            "description": "One item for each input of the reference block.",
+            "items": {
+                "type": "object",
+                "required": ["reference", "target", "match", "label"],
+                "properties": {
+                    "reference": {"type": "string"},
+                    "target": {"type": ["string", "null"]},
+                    "match": {"enum": ["same", "same_with_differences",
+                                       "semantic", "none"]},
+                    "label": {"enum": ["same", "semantic", "different"]},
+                },
+            },
+        },
+        "version_check": {
+            "type": "object",
+            "required": ["result", "evidence"],
+            "properties": {
+                "result": {"enum": ["same", "changed", "not_sure"]},
+                "evidence": {"type": "string"},
+            },
+        },
+        "result": {"enum": ["kept", "kept_with_changes", "not_used"]},
+        "note": {"type": "string"},
+    },
+}
 
 
 # CHANGED (2026-10-08, category thesaurus): the optional submit argument of a
@@ -457,6 +531,11 @@ class ProposalDraftSession:
         self._draft: dict[str, Any] | None = None
         self._validation: dict[str, Any] | None = None
         self._revision = 0
+        # Added (2026-11-12, patch of the card proposal): the proposal of
+        # the card in a card talk (set_base), or None. A patch with
+        # base_revision CARD_REVISION applies to a copy of it. It never
+        # changes, so a refused patch leaves it as it was.
+        self._base: dict[str, Any] | None = None
         # CHANGED (2026-10-01, B4b item 14): the recode label rule of the
         # session (source_labels.problems), or None. It runs after the other
         # checks, as a repairable refusal.
@@ -524,6 +603,18 @@ class ProposalDraftSession:
     def is_valid(self) -> bool:
         return self._draft is not None and self._validation is not None
 
+    @property
+    def has_base(self) -> bool:
+        return self._base is not None
+
+    def set_base(self, proposal: Any) -> None:
+        """Keep a copy of the proposal of the card as the base of a patch
+        (Added 2026-11-12, patch of the card proposal). A value that is not
+        a proposal of this variable gives no base."""
+        self._base = (deepcopy(dict(proposal)) if isinstance(proposal, Mapping)
+                      and proposal.get("variable") == self._expected_variable
+                      else None)
+
     def submit(
         self, arguments: str | Mapping[str, Any]
     ) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -573,11 +664,15 @@ class ProposalDraftSession:
         error_count = 1
         needs_repair = False
         declined: tuple[str, ...] | None = None
+        stale: str | None = None
         try:
             return _repair_draft(self, arguments)
         # Added (2026-11-04, the override question), as in submit().
         except _OverrideDeclined as error:
             declined = error.rules
+        # Added (2026-11-12, patch of the card proposal).
+        except _StalePatch as error:
+            stale = str(error)
         except _CandidateValidationError as error:
             safe_message = str(error)
             safe_locations = error.locations
@@ -594,6 +689,8 @@ class ProposalDraftSession:
         del arguments
         if declined is not None:
             raise OverrideDeclined(declined)
+        if stale is not None:
+            raise StalePatch(stale)
         if needs_repair:
             raise ProposalRepairRequired(
                 safe_message,
@@ -687,7 +784,11 @@ def _repair_draft(
         max_patch_operations=session._max_patch_operations,
         max_patch_bytes=session._max_patch_bytes,
     )
-    candidate = _apply_patch(session._draft, envelope["patch"])
+    # CHANGED (2026-11-12, patch of the card proposal): in a card talk the
+    # patch can also change the proposal of the card. Then it goes through
+    # every step below, as a whole proposal does.
+    candidate = _apply_patch(_patch_source(session, envelope["base_revision"]),
+                             envelope["patch"])
     # A patch may touch an identity field. The fill puts the trusted value
     # back.
     _fill_task_identity(candidate, session)
@@ -722,6 +823,30 @@ def _repair_draft(
     _record_fill_flags(session, validation)
     session._validation = validation
     return session.accepted()
+
+
+def _patch_source(session: ProposalDraftSession, named: Any) -> Mapping[str, Any]:
+    """The proposal that a patch changes.
+
+    Added (2026-11-12, patch of the card proposal). With no proposal of the
+    card, it is the draft that waits, and base_revision is not read, as
+    before. With one, CARD_REVISION names the proposal of the card, and the
+    revision of the draft that waits names that draft. Another revision is
+    stale: _StalePatch, before any change."""
+    base = getattr(session, "_base", None)
+    if base is None:
+        return session._draft
+    number = named if isinstance(named, int) and not isinstance(named, bool) else None
+    if number == CARD_REVISION:
+        return base
+    waiting = session._draft is not None and session._validation is None
+    if waiting and number == session._revision:
+        return session._draft
+    held = (f", and revision {session._revision} is the draft that waits for a repair"
+            if waiting else "")
+    shown = (f"revision {number}" if number is not None
+             else "a revision that is not a number")
+    raise _StalePatch(STALE_PATCH.format(named=shown, held=held))
 
 
 def _record_label_override(session: ProposalDraftSession,

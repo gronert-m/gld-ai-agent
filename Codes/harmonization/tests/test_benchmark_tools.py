@@ -713,7 +713,11 @@ class TheLookupToolTests(unittest.TestCase):
         # for ILOSTAT, but also for WDI"; brief item 1: "Search tools, so an
         # agent can find a series". The list was [lookup_benchmark]. It is
         # still the exact list: no shares tool and no report tool.
-        self.assertEqual([bt.LOOKUP_TOOL, bt.SEARCH_ILOSTAT_TOOL, bt.SEARCH_WDI_TOOL],
+        # CHANGED (2026-11-04, benchmark weights): the weighted share tool
+        # comes last with the lookups. Owner, 2026-11-04: "Just do the one
+        # weighted share tool for the agents."
+        self.assertEqual([bt.LOOKUP_TOOL, bt.SEARCH_ILOSTAT_TOOL, bt.SEARCH_WDI_TOOL,
+                          bt.WEIGHTED_TOOL],
                          [tool["name"] for tool in tools.schemas()])
 
     def test_the_official_report_in_the_document_list(self):
@@ -740,7 +744,10 @@ class TheLookupToolTests(unittest.TestCase):
         # but also for WDI"; brief item 1: "Search tools, so an agent can
         # find a series". The list was [lookup_benchmark]. A no still gives
         # no tool (the next assertion).
-        self.assertEqual([bt.LOOKUP_TOOL, bt.SEARCH_ILOSTAT_TOOL, bt.SEARCH_WDI_TOOL],
+        # CHANGED (2026-11-04, benchmark weights): and the weighted share
+        # tool, last. A no gives no weighted share tool either.
+        self.assertEqual([bt.LOOKUP_TOOL, bt.SEARCH_ILOSTAT_TOOL, bt.SEARCH_WDI_TOOL,
+                          bt.WEIGHTED_TOOL],
                          [tool["name"] for tool in self.tools(no_web).schemas()])
         self.assertEqual([], self.tools(no_web, lookups=False).schemas())
         reply, _key = self.call(self.tools(no_web, lookups=False), "SP.POP.TOTL")

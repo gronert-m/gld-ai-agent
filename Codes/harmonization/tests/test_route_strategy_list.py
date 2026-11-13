@@ -147,8 +147,12 @@ class TheGuardTests(unittest.TestCase):
     def test_every_variable_that_allows_routes_has_a_decision(self):
         # A new contract that allows multi_question_construction fails here
         # until someone decides: a route variable, or a later build.
+        # CHANGED (2026-11-12, section 10): 26 contracts. It was 20. The
+        # owner added the second job: 5 category variables and
+        # wage_no_compen_2, each with the decision of its primary
+        # counterpart (a route variable).
         contracts = contract_route_names()
-        self.assertEqual(20, len(contracts))
+        self.assertEqual(26, len(contracts))
         self.assertEqual(sorted(contracts), sorted(policy_route_names()))
         self.assertEqual([], undecided(contracts))
 
@@ -175,8 +179,12 @@ class TheGuardTests(unittest.TestCase):
         # variables. Owner, 2026-10-05: "we should dadd that fo rall
         # variables taht allow multi_question_construction", and the choice
         # "Two steps".
-        self.assertEqual(NUMBER_ROUTES, catalog.NUMBER_ROUTE_VARIABLES)
-        for name in NUMBER_ROUTES:
+        # CHANGED (2026-11-12, section 10): wage_no_compen_2 is the fourth
+        # number route variable, as its primary counterpart. The list held
+        # the three names of NUMBER_ROUTES only.
+        self.assertEqual((*NUMBER_ROUTES, "wage_no_compen_2"),
+                         catalog.NUMBER_ROUTE_VARIABLES)
+        for name in (*NUMBER_ROUTES, "wage_no_compen_2"):
             with self.subTest(number_route=name):
                 self.assertIn(name, catalog.ROUTE_VARIABLES)
                 self.assertNotIn(name, catalog.CATEGORY_VARIABLES)
@@ -268,8 +276,13 @@ class TheEduRunTests(automatic_tests.AutomaticRunCase):
         # question mode with no runtime strategy list. The list of the [s]
         # opening that this test checks is in change mode. Owner,
         # 2026-10-06: "yes, we need to fix that [s] code".
+        # CHANGED (2026-11-12, chat box first): [s] opens the chat box
+        # first, so the talk has one more answer, a "" before CHANGE: the
+        # Enter in the empty first box, which starts the resolve turn.
+        # CHANGE is the second message, as before. Owner, 2026-11-12: "it
+        # doesnt let me ask a question... it just auto-prompts for me".
         self.edu_run({"educat7": ["educ"], "educat_orig": ["educ"]},
-                     {"educat7": ["s", "k"], "Ask": [CHANGE, ""]})
+                     {"educat7": ["s", "k"], "Ask": ["", CHANGE, ""]})
         (fill,) = self.openings("section_fill_task")
         self.assertEqual(["educat7", "educat_orig"],
                          [task["variable"] for task in fill["tasks"]["variables"]])

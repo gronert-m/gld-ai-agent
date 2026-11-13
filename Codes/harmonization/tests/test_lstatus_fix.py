@@ -259,7 +259,12 @@ class TheLstatusConversationTests(LsCase):
         self.assertEqual(1, len(rf.change_talks(script)))
         self.assertNotIn(OLD_REVISION, " ".join(text.split()))
         self.assertIn(card_conversation.REVISED, text)
-        self.assertIn(review.SET_BY_YOU + CHANGE, text)
+        # CHANGED (2026-11-04, card spacing): the note wraps at 72 columns
+        # after its bullet, so the test reads the words with one space
+        # between two words. It read the screen text, where the note was on
+        # one line. Owner, 2026-11-04: "Need more white space in that card.
+        # Its all packed text."
+        self.assertIn(review.SET_BY_YOU + CHANGE, " ".join(text.split()))
         self.assertEqual(2, rf.shown_cards(lines).count("lstatus"))
         revised = self.current()
         task = json.loads((revised / "task.json").read_text())
@@ -692,7 +697,12 @@ class TheReadRuleTests(LsCase):
         # typed message, and one conversation. The test typed MINIMUM and
         # asserted two conversations. Owner, 2026-10-26: "Yes please" (on an
         # unresolved card [s] resolves it).
-        code, lines, _prompts = self.run_ls(again, "s", "a", "k", "k")
+        # CHANGED (2026-11-12, chat box first): [s] opens the chat box
+        # first, so the answers hold one more "" after "s": the Enter in
+        # the empty first box, which starts the resolve turn. The checks are
+        # as before. Owner, 2026-11-12: "it doesnt let me ask a question...
+        # it just auto-prompts for me".
+        code, lines, _prompts = self.run_ls(again, "s", "", "a", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertNotIn("questionnaire_read_task", again.kinds())
@@ -1037,7 +1047,13 @@ class TheCardTests(CardCase):
             proposal, {"q1": [1, 2, 1, 2, 1], "q2": [1, 1, 1, 2, 1],
                        "agecol": [30, 40, 50, 20, 25]},
             {"age": [30, 40, 50, 20, 25], "minlaborage": [15] * 5}, "a")
-        self.assertIn("WHAT       " + review._what_line("lstatus"), lines)
+        # CHANGED (2026-11-04, card spacing): the WHAT line wraps at 74
+        # columns (review.BLOCK_TEXT_WIDTH), so the test reads the words of
+        # the WHAT block. It asserted one line of 97 columns. Owner,
+        # 2026-11-04: "Need more white space in that card. Its all packed
+        # text."
+        self.assertEqual(review._what_line("lstatus"),
+                         " ".join(" ".join(self.block(lines, "WHAT")).split()))
         self.assertFalse(any(line.startswith("UNIVERSE") for line in lines))
         self.assertEqual("recall period  the last 7 days", self.block(lines, "LOGIC")[0])
         numbers = self.block(lines, "NUMBERS")

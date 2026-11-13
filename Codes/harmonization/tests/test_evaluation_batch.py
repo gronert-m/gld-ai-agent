@@ -429,19 +429,24 @@ class TestTheRequestLimit(_Batch):
     def setUp(self) -> None:
         super().setUp()
         self.write_list(make_survey(self.root, SURVEY_A))
-        # Prep reserves 90 x 2 - 18 = 162, the run 120 + 598 = 718, and the
-        # judge 160 before the run lists its variables: 1,040 in all.
-        self.whole = 162 + 718 + 160
+        # Prep reserves 90 x 2 - 18 = 162, the run 120 + 660 = 780, and the
+        # judge 160 before the run lists its variables: 1,102 in all.
+        # CHANGED (2026-11-12, section 10): the run reserve is 660 and the
+        # whole is 1,102. They were 598 and 1,040. The agent Secondary
+        # activity adds 42 requests of sessions and one find again (20). The
+        # numbers of the tests below follow: 1102, 1101, 780, 785 and 922
+        # were 1040, 1039, 718, 723 and 860.
+        self.whole = 162 + 780 + 160
 
     def test_a_survey_that_does_not_fit_does_not_start(self):
         code, lines = self.run_batch(requests=self.whole - 1)
         self.assertEqual(3, code)
         self.assertEqual(["eval_judge.py --check", "eval_judge.py --summary"],
                          self.stages.names())
-        self.assertIn(f"Stopped at the request limit. {SURVEY_A} needs 1040 "
-                      "requests for prep, the run and the judge, and 1039 of "
-                      "1039 are left. To go on, run the same command again "
-                      "with --requests 1040 or more.", lines)
+        self.assertIn(f"Stopped at the request limit. {SURVEY_A} needs 1102 "
+                      "requests for prep, the run and the judge, and 1101 of "
+                      "1101 are left. To go on, run the same command again "
+                      "with --requests 1102 or more.", lines)
         self.assertFalse((self.folder / "copies").exists())
         self.assertEqual("request limit", self.entry(SURVEY_A)["stop"])
 
@@ -458,17 +463,18 @@ class TestTheRequestLimit(_Batch):
         # reserves 2 for each of the 2 agent variables and counts the 3 of
         # judge.json. CHANGED (2026-10-29, prep count): prep counts the 2
         # lines of its token log, not its reservation of 162, so the run
-        # gets 1,040 - 2 requests.
-        self.assertEqual((162, 2, 718, 4, 3),
+        # gets 1,102 - 2 requests.
+        self.assertEqual((162, 2, 780, 4, 3),
                          (stages["prep"]["reserved"], stages["prep"]["used"],
                           stages["propose"]["used"],
                           stages["judge"]["reserved"],
                           stages["judge"]["used"]))
-        self.assertIn("Used 723 of 1040 requests.", lines)
+        self.assertIn("Used 785 of 1102 requests.", lines)
         self.assertIn(f"Summary: {self.folder / 'summary.md'}", lines)
         self.assertIn(f"Lessons: {self.folder / 'lessons.md'}", lines)
         argv = self.stages.calls[3][0]
-        self.assertEqual(["--requests-left", "1038"], argv[-2:])
+        # CHANGED (2026-11-12, section 10): 1100 (1,102 - 2). It was 1038.
+        self.assertEqual(["--requests-left", "1100"], argv[-2:])
 
     def test_the_counts_of_eval_json_replace_the_reservation(self):
         self.stages.eval_record[SURVEY_A] = {
@@ -480,7 +486,9 @@ class TestTheRequestLimit(_Batch):
         self.assertEqual(47, self.entry(SURVEY_A)["stages"]["propose"]["used"])
         # CHANGED (2026-10-29, prep count): 2 for prep (its token log), not
         # 162 (its reservation), then 47 and 3.
-        self.assertIn("Used 52 of 1040 requests.", lines)
+        # CHANGED (2026-11-12, section 10): the batch has 1,102 requests (the
+        # whole of one survey). It had 1,040.
+        self.assertIn("Used 52 of 1102 requests.", lines)
 
     def test_a_limit_stop_of_the_judge_stops_the_batch(self):
         self.stages.judge_code[SURVEY_A] = 3
@@ -500,7 +508,10 @@ class TestTheRequestLimit(_Batch):
         self.stages.judge_used = 50
         code, lines = self.run_batch()
         self.assertEqual(3, code)
-        self.assertIn("Used 770 of 100000 requests.", lines)
+        # CHANGED (2026-11-12, section 10): 832 (2 + 780 + 50). It was 770
+        # (2 + 718 + 50). The run reserve is 780 with the agent Secondary
+        # activity.
+        self.assertIn("Used 832 of 100000 requests.", lines)
 
         # The second start finishes the judge with 70 requests, and then
         # starts a new survey. Its run gets what is left after the 70.
@@ -516,8 +527,10 @@ class TestTheRequestLimit(_Batch):
                         if Path(argv[0]).name == "eval_run.py")
         self.assertEqual(["--requests-left", str(1200 - 70 - 2)],
                          run_of_b[-2:])
-        # 70 for the judge of A, then 2 + 718 + 70 for B.
-        self.assertIn("Used 860 of 1200 requests.", lines)
+        # 70 for the judge of A, then 2 + 780 + 70 for B.
+        # CHANGED (2026-11-12, section 10): 922. It was 860 (2 + 718 + 70 for
+        # B). The run reserve is 780 with the agent Secondary activity.
+        self.assertIn("Used 922 of 1200 requests.", lines)
 
 
 class TestTheExitCodes(_Batch):
@@ -772,7 +785,8 @@ class TestTheFreshFileRule(_Batch):
         self.run_batch()
         # (C) The run wrote no eval.json in this start, so the batch counts
         # the whole reservation and not the 47 of the old file.
-        self.assertEqual(718, self.entry(SURVEY_A)["stages"]["propose"]["used"])
+        # CHANGED (2026-11-12, section 10): 780. It was 718.
+        self.assertEqual(780, self.entry(SURVEY_A)["stages"]["propose"]["used"])
 
 
 class TestTheListFile(_Batch):
@@ -1324,8 +1338,11 @@ class TestTheTokens(_Batch):
             "requests": {"doc_map": {"used": 5}, "run": {"used": 20}},
             "decisions": {"approved": 2, "skipped": 0}}
         # The first start judges A with 2 + 47 + 3 = 52 requests. B then
-        # needs 162 + 718 + 160 = 1,040, and only 988 are left.
-        code, _ = self.run_batch(requests=1040)
+        # needs 162 + 780 + 160 = 1,102, and only 1,050 are left.
+        # CHANGED (2026-11-12, section 10): the start has 1,102 requests. It
+        # had 1,040, the whole of one survey before the agent Secondary
+        # activity.
+        code, _ = self.run_batch(requests=1102)
         self.assertEqual(3, code)
         self.assertEqual("judged", self.entry(SURVEY_A)["state"])
         self.assertEqual("request limit", self.entry(SURVEY_B)["stop"])

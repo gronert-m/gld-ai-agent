@@ -897,7 +897,10 @@ def panel_fields(record: Mapping[str, Any]) -> dict[str, Any]:
 
 # The classification of each detailed variable, and the versions of each
 # classification from the earliest to the latest.
-CLASSIFICATION_OF = {"industrycat_isic": "isic", "occup_isco": "isco"}
+# CHANGED (2026-11-12, section 10): the detailed codes of the second job
+# use the same classifications.
+CLASSIFICATION_OF = {"industrycat_isic": "isic", "occup_isco": "isco",
+                     "industrycat_isic_2": "isic", "occup_isco_2": "isco"}
 VERSION_ORDER = {
     "isic": schema_catalog.ISIC_VERSIONS,
     "isco": ("isco_1968", "isco_1988", "isco_2008"),
@@ -1316,8 +1319,10 @@ def derived_proposal(payload: Any, variable: str, detail: Mapping[str, Any],
     model, the broad column is a provided classification, and the checker
     compares the result with it (the model's map). None when code must build
     nothing (decision B2-D24)."""
+    # CHANGED (2026-11-12, section 10): industrycat10_2 and occup_2 take the
+    # operation of their primary counterpart.
     operation = {"industrycat10": "isic_broad_group",
-                 "occup": "isco_major_group"}.get(variable)
+                 "occup": "isco_major_group"}.get(schema_catalog.primary_of(variable))
     if operation is None:
         raise CodeBuiltError(f"Code derives no {variable}.")
     proposal = proposal_frame(payload, variable, section=section)

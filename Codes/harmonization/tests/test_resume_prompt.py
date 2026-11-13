@@ -71,7 +71,9 @@ class ThePageTests(rebuild.PausedRunCase):
         # was the line "No saved work for EDU, LS, JOB, IND, OCC and WAGE."
         # Owner, 2026-10-26: "all the variable cards would just happen in
         # the end".
-        for code in ("EDU", "LS", "JOB", "IND", "OCC", "WAGE"):
+        # CHANGED (2026-11-12, section 10): the agent Secondary activity (SEC)
+        # comes last, after WAGE. The list ended with WAGE.
+        for code in ("EDU", "LS", "JOB", "IND", "OCC", "WAGE", "SEC"):
             self.assertIn(f"{code:<5} 0 decided cards, a saved find", stripped)
         self.assertNotIn("No saved work", text)
         self.assertIn(plan_page.NO_REQUEST_LEFT, stripped)
@@ -79,7 +81,9 @@ class ThePageTests(rebuild.PausedRunCase):
         self.assertNotIn(plan_page.ALL_DECIDED, text)
         # The old line is gone, and the page of the plan does not show.
         self.assertNotIn(plan_page.SAVED_RUN_LINE, text)
-        self.assertNotIn("run 9 agents in order", text)
+        # CHANGED (2026-11-12, section 10): 10 agents. It was 9. The owner
+        # added the agent Secondary activity.
+        self.assertNotIn("run 10 agents in order", text)
 
     def test_with_no_saved_run_the_page_says_nothing(self) -> None:
         code, lines, _held = self.page()
@@ -88,8 +92,12 @@ class ThePageTests(rebuild.PausedRunCase):
         self.assertNotIn("the saved run", text)
         self.assertNotIn("Continue where you left off", text)
         self.assertNotIn("No saved work", text)
-        self.assertIn("run 9 agents in order", text)
-        self.assertIn("Type yes to run the 9 agents in order", text)
+        # CHANGED (2026-11-12, section 10): 10 agents. It was 9. The owner
+        # added the agent Secondary activity.
+        self.assertIn("run 10 agents in order", text)
+        # CHANGED (2026-11-12, section 10): 10 agents. It was 9. The owner
+        # added the agent Secondary activity.
+        self.assertIn("Type yes to run the 10 agents in order", text)
 
     def test_a_stale_agent_reuses_nothing_and_names_the_cause(self) -> None:
         # CHANGED (2026-10-17, later list): a yes at the resume question
@@ -150,7 +158,9 @@ class ThePageTests(rebuild.PausedRunCase):
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertIn(plan_page.SAVED_RUN_LINE, text)
-        self.assertIn("Type yes to run the 9 agents in order", text)
+        # CHANGED (2026-11-12, section 10): 10 agents. It was 9. The owner
+        # added the agent Secondary activity.
+        self.assertIn("Type yes to run the 10 agents in order", text)
         self.assertNotIn("the saved run", text)
         self.assertNotIn("Continue where you left off", text)
 

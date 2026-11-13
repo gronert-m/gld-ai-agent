@@ -360,7 +360,12 @@ class TheLocalFailureTalkTests(agent.AgentCase):
             return proposal
 
         script.proposals["urban"] = blank_code
-        code, lines, text = self.run_geo(script, "yes", "a", "s", "a")
+        # CHANGED (2026-11-12, chat box first): [s] opens the chat box
+        # first on the local-failure card too, so the answers hold one more
+        # "" after "s": the Enter in the empty first box, which starts the
+        # resolve turn. The checks are as before. Owner, 2026-11-12: "it
+        # doesnt let me ask a question... it just auto-prompts for me".
+        code, lines, text = self.run_geo(script, "yes", "a", "s", "", "a")
         self.assertEqual(0, code, text)
         (talk,) = agent.talks(script)
         opening = talk["opening"]

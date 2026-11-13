@@ -35,10 +35,14 @@ import section_session  # noqa: E402
 from test_template_adapter import output_schema  # noqa: E402
 from test_variable_card import pointer, write_json  # noqa: E402
 
+# CHANGED (2026-11-12, section 10): the five category variables of the
+# second job follow, in the order of their policies. The list ended with
+# unitwage. The loop of the route shape below reads their schemas too.
 CATEGORY = ("urban", "male", "relationharm", "marital", "school", "literacy",
             "educat7", "lstatus", "potential_lf", "underemployment",
             "nlfreason", "empstat", "ocusec", "contract", "industrycat10",
-            "occup", "unitwage")
+            "occup", "unitwage",
+            "empstat_2", "ocusec_2", "industrycat10_2", "occup_2", "unitwage_2")
 
 
 def profile_columns() -> dict:
@@ -191,8 +195,10 @@ class CategoryVariablesTests(unittest.TestCase):
         # had 16 names. Owner, 2026-10-05: "we should dadd that fo rall
         # variables taht allow multi_question_construction", and the choice
         # "Two steps".
-        self.assertEqual(19, len(catalog.ROUTE_VARIABLES))
-        self.assertEqual(catalog.NUMBER_ROUTE_VARIABLES, catalog.ROUTE_VARIABLES[16:])
+        # CHANGED (2026-11-12, section 10): 25 names: 21 category variables
+        # and 4 number route variables. It was 19: 16 and 3.
+        self.assertEqual(25, len(catalog.ROUTE_VARIABLES))
+        self.assertEqual(catalog.NUMBER_ROUTE_VARIABLES, catalog.ROUTE_VARIABLES[21:])
 
     def test_each_output_schema_has_the_route_shape_of_lstatus(self):
         lstatus = output_schema("lstatus")["$defs"]["route"]

@@ -429,10 +429,15 @@ class TheCardTests(LaborCase):
         # was". The old line "when it is blank, the reason for no job search"
         # gave that reason to every person with a blank availability reason,
         # and the rule check on the same card flagged them.
-        self.assertRegex(text, r"rule: the reason for no availability first; the "
-                               r"reason for no job search only for a\s+person who "
-                               r"gave no reason for no availability, could start "
-                               r"work and did not look for\s+work")
+        # CHANGED (2026-11-04, card spacing): the rule wraps at 72 columns,
+        # so the wrap points moved. The test reads the words with one space
+        # between two words. It allowed a wrap only at the two places of the
+        # old width. Owner, 2026-11-04: "Need more white space in that card.
+        # Its all packed text."
+        self.assertIn("rule: the reason for no availability first; the reason for no "
+                      "job search only for a person who gave no reason for no "
+                      "availability, could start work and did not look for work",
+                      " ".join(text.split()))
         self.assertNotIn("when it is blank", text)
         self.assertIn("template line: nlfreason is blank where lstatus is not 3", text)
         self.assertIn("Ready for your decision", text)

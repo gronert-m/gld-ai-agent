@@ -148,15 +148,33 @@ class TheTableTests(unittest.TestCase):
             "unempldur_l": "unemployment_duration_universe",
             "unempldur_u": "unemployment_duration_universe",
             "potential_lf": "labor_status_universe",
-            "nlfreason": "labor_status_universe"}, table_members(active_only=True))
+            "nlfreason": "labor_status_universe",
+            # CHANGED (2026-11-12, section 10): the 11 second-job variables
+            # are active, and each one has the group of the employed
+            # people, as its primary counterpart.
+            "empstat_2": "employed_universe", "ocusec_2": "employed_universe",
+            "whours_2": "employed_universe",
+            "industry_orig_2": "employed_universe",
+            "industrycat_isic_2": "employed_universe",
+            "industrycat10_2": "employed_universe",
+            "occup_orig_2": "employed_universe",
+            "occup_isco_2": "employed_universe", "occup_2": "employed_universe",
+            "wage_no_compen_2": "employed_universe",
+            "unitwage_2": "employed_universe"}, table_members(active_only=True))
 
     def test_lstatus_minlaborage_and_the_deferred_variables_have_no_group(self):
-        for variable in ("lstatus", "minlaborage", "whours_2", "empstat_2",
-                         "industry_orig_2", "t_hours_total", "njobs", "age",
-                         "educat7", "industrycat4"):
+        # CHANGED (2026-11-12, section 10): whours_2, empstat_2 and
+        # industry_orig_2 left this list, because the owner restored them.
+        # They have the group of the employed people now, and the automatic
+        # industrycat4_2 has no group, as industrycat4.
+        for variable in ("lstatus", "minlaborage", "t_hours_total", "njobs", "age",
+                         "educat7", "industrycat4", "industrycat4_2"):
             with self.subTest(variable=variable):
                 self.assertIsNone(checks.lstatus_group(variable))
-        # whours_2 calls the check, but the owner deferred it.
+        for variable in ("whours_2", "empstat_2", "industry_orig_2"):
+            with self.subTest(restored=variable):
+                self.assertEqual(("employed_universe", 1),
+                                 checks.lstatus_group(variable))
         self.assertEqual({"employed_universe"}, handler_checks("whours_2"))
 
     def test_the_code_of_a_template_line_is_the_code_of_the_group(self):

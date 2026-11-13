@@ -196,7 +196,12 @@ class WholeRunB2Tests(rf.RunCase):
                     answer = "a" if name in APPROVE and name not in asked else "k"
                     asked.append(name)
             lines.append(prompt + answer)
-            if len(lines) > 2000:
+            # CHANGED (2026-11-13, join of release 24): 4000 lines. The run
+            # of 10 agents with the card spacing prints more than the 2000
+            # lines of before: the check measured 2,037 and 2,049 lines at
+            # the guard. The number of questions does not
+            # change; the guard still stops a run that asks with no end.
+            if len(lines) > 4000:
                 raise AssertionError("The run asked too many questions.")
             return answer
 
@@ -309,8 +314,13 @@ class WholeRunB2Tests(rf.RunCase):
         # The padded classification and its short card, the version by code,
         # and the derived broad group with the comparison line.
         card = self.card(text, "industrycat_isic")
+        # CHANGED (2026-11-04, card spacing): the rule line wraps at 72
+        # columns, so the test reads the words of the card with one space
+        # between two words. It read the card text, where the rule was on
+        # one line. Owner, 2026-11-04: "Need more white space in that card.
+        # Its all packed text."
         self.assertIn("pad IndCode to 4 (documented: column label), first two "
-                      "digits + 00", card)
+                      "digits + 00", " ".join(card.split()))
         self.assertIn("version isic_4 (declared): 2 of 2 codes, 2 of 2 people", card)
         # CHANGED (2026-10-04, build D2b): the basis of the version is on the
         # pair card ("version basis: ..."); the test read the card of
@@ -344,7 +354,12 @@ class WholeRunB2Tests(rf.RunCase):
         # build D: hsize, nlfreason, potential_lf, underemployment".
         # Owner, 2026-10-04: "1 2 6 7... I think pretty much they are all
         # important".
-        self.assertIn("TST_2024_LFS: 29 approved, 0 skipped, 26 unresolved, 0 open",
+        # CHANGED (2026-11-12, section 10): 39 unresolved, it was 26. The 11
+        # second-job variables have no source on this fixture, and their 2
+        # automatic variables wait for their parents. Owner, 2026-11-12: "I
+        # want another find and fill a section after wage for secondary
+        # activity".
+        self.assertIn("TST_2024_LFS: 29 approved, 0 skipped, 39 unresolved, 0 open",
                       text)
         self.assertNotIn("build B2", text)
         self.assertNotIn("waiting for build", text)

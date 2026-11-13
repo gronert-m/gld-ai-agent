@@ -360,8 +360,9 @@ class TheRouteFlagTests(unittest.TestCase):
 class TheDependencyListTests(unittest.TestCase):
     def test_every_output_schema_makes_dependencies_optional(self):
         folder = catalog.ROOT / "output schema"
+        # CHANGED (2026-11-12, section 10): 62 output schemas. It was 51.
         paths = sorted(folder.glob("output_*.json"))
-        self.assertEqual(51, len(paths))
+        self.assertEqual(62, len(paths))
         for path in paths:
             schema = json.loads(path.read_text(encoding="utf-8"))
             with self.subTest(schema=path.name):

@@ -53,6 +53,22 @@ the rendered block and the counts file did not change. Owner, 2026-10-08:
 "tehre is the route in numbers, but we need to also show how this maps to
 the GLD variable", and "Yes".
 
+CHANGED (2026-11-04, benchmark weights): lstatus-parity-card.txt has one
+more line under the rows of NUMBERS: "These shares count rows. Code has no
+weighted share for this card." The parity run computes no weighted share
+(it has no run context of the benchmarks), so the card says that its shares
+count rows (CARD-RULES.md section 2). A diff of the old and the new file
+holds only this line. Owner, 2026-11-04: "Yes please do the weights fix adn
+the spacing".
+
+CHANGED (2026-11-04, card spacing): lstatus-parity-card.txt was made again
+once from the card of the parity run. One blank line comes after the thin
+rule of each block, and prose wraps at 72 columns: the WHAT line and the
+route 2 of the questionnaire part. A comparison of the words of the old and
+the new file, with no blank line and no wrap point, gives the same words.
+The rendered block and the counts file did not change. Owner, 2026-11-04:
+"Need more white space in that card. Its all packed text."
+
 Every column, code, label and value is invented (ls_fixtures.py). A
 scripted runner answers every session. No model call and no network call
 happen. Each rule is tested in both directions.
@@ -261,8 +277,13 @@ class NoDocumentTests(lf.ParityCase):
         self.assertIn("q_work = 1: 0 of 2 answered (0.0%); q_work = 2: 2 of 2 "
                       "answered (100.0%)", card)
         self.assertIn("Q3 is asked if q_search = 1 (from the data; route 2)", card)
+        # CHANGED (2026-11-04, card spacing): the flag wraps at 72 columns,
+        # so the test reads the words of the card with one space between two
+        # words. It read the card text, where "not from a" ended a line.
+        # Owner, 2026-11-04: "Need more white space in that card. Its all
+        # packed text."
         self.assertIn("Check the chain before you approve: 2 steps come from the "
-                      "data, not from a", card)
+                      "data, not from a", " ".join(card.split()))
         # CHANGED (2026-10-08, the GLD column of the route table): the row of
         # the labor-age rule shows ". missing" in the GLD column before its
         # count 2. It was "labor-age rule: age < minlaborage or blank       2".

@@ -314,9 +314,11 @@ class TheAnswerScreenTests(unittest.TestCase):
                  "enough to fold on the plain screen of the evaluation run.")
         self.screen.mark_wrapped("flag", cause)
         # (W) A folded flag line is the stop line as a whole.
+        # CHANGED (2026-11-12, section 10): 7 deferred. It was 18. The owner
+        # restored the 11 second-job variables.
         self.assertEqual(cause, self.screen.last_stop)
         count = ("TST_2024_LFS: 4 approved, 1 skipped, 0 unresolved, 2 open, "
-                 "18 deferred by the plan")
+                 "7 deferred by the plan")
         self.screen.mark("flag", count, whole=True)
         # (C) The count line of the run does not replace the cause.
         self.assertEqual(cause, self.screen.last_stop)

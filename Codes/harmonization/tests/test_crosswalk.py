@@ -316,7 +316,10 @@ class TheSchemaTests(unittest.TestCase):
                     self.validate(proposal)
 
     def test_the_variables_that_keep_the_original_codes_get_no_crosswalk(self):
-        self.assertEqual(("industrycat_isic", "occup_isco"),
+        # CHANGED (2026-11-12, section 10): the detailed codes of the second
+        # job have the operation too, as their primary counterparts.
+        self.assertEqual(("industrycat_isic", "occup_isco",
+                          "industrycat_isic_2", "occup_isco_2"),
                          catalog.OPERATIONS["crosswalk"].variables)
         for variable in ("industry_orig", "occup_orig"):
             with self.subTest(variable=variable):

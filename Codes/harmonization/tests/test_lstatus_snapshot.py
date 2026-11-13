@@ -361,6 +361,34 @@ change.
 lstatus-reader.txt did not change, and it still differs from its golden,
 as on the base line.
 
+CHANGED (2026-11-04, card spacing): six card files were made again once
+from build_texts(): lstatus-card-pass, -card-review and -card-fail (plain
+and styled). Owner, 2026-11-04: "Need more white space in that card. Its
+all packed text." The changed lines:
+- One blank line comes after the thin rule of each block.
+- A blank line comes before "proposal: ..." in WHAT.
+- Prose wraps at 72 columns: the WHAT line, the questionnaire routes, the
+  flag lines and the notes. The data conditions keep their width.
+A comparison of the words of the old and the new files, with no blank
+line, no wrap point and no time stamp "11:23:45", gives the same words.
+The -card-failure files did not change. lstatus-reader.txt did not change,
+and it still differs from its golden, as on the base line.
+
+CHANGED (2026-11-04, benchmark weights): six card files were made again
+once from build_texts() of the merged code: lstatus-card-pass, -card-review
+and -card-fail (plain and styled). Owner, 2026-11-04: "Yes please do the
+weights fix adn the spacing". Each file has one more line under the rows of
+NUMBERS: "These shares count rows. Code has no weighted share for this
+card." The fixtures compute no weighted share, so the card says that its
+shares count rows (CARD-RULES.md section 2). A diff of the old and the new
+files holds only this line, after the row "No status (no route fits)". The
+card spacing layout did not change. The -card-failure files have no
+NUMBERS block and did not change. lstatus-reader.txt did not change, and it
+still differs from its golden, as on the base line. Under pytest the first
+test stops at the first text that differs, so that difference hid the six
+card files. The new test test_each_card_text_is_its_golden_file compares
+the card texts only.
+
 The texts are the reader session and the cards with their keys. Each
 temporary path, time stamp and hash becomes a fixed word before the save and
 before the comparison. The fixtures give no model call and no network call.
@@ -649,6 +677,20 @@ class LstatusSnapshotTests(unittest.TestCase):
                 golden = (GOLDEN / name).read_text(encoding="utf-8")
                 self.assertEqual(golden, text,
                                  f"{name} differs from its golden file")
+
+    def test_each_card_text_is_its_golden_file(self):
+        # Added (2026-11-04, benchmark weights): owner, 2026-11-04: "Yes
+        # please do the weights fix adn the spacing". Under pytest the test
+        # above stops at the first text that differs. lstatus-reader.txt
+        # differs on the base line, so a card that differs did not show.
+        # This test compares the card texts only and names each card file
+        # that differs.
+        differ = [f"{PREFIX}{name}.txt"
+                  for name, text in sorted(card_texts().items())
+                  if (GOLDEN / f"{PREFIX}{name}.txt").read_text(
+                      encoding="utf-8") != text]
+        self.assertEqual([], differ,
+                         "these card files differ from their golden files")
 
 
 if __name__ == "__main__":

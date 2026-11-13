@@ -189,8 +189,11 @@ class RegistryTests(unittest.TestCase):
         # t_hours-others here and njobs?" 51 active, 4 automatic, 18
         # deferred. No active variable uses the job_count group now, but its
         # handler stays, so the handlers equal the groups of GROUPS.
+        # CHANGED (2026-11-12, section 10): 62 active, 6 automatic, 7 deferred
+        # and 75 registered variables. It was 51, 4, 18 and 73. The owner
+        # added the agent Secondary activity.
         counts = checks.check_registry()
-        self.assertEqual(counts, {'active': 51, 'automatic': 4, 'deferred': 18})
+        self.assertEqual(counts, {'active': 62, 'automatic': 6, 'deferred': 7})
         scopes = {scope: set(variables)
                   for scope, variables in checks.schema_catalog.catalog_scopes().items()}
         for scope, variables in scopes.items():
@@ -201,7 +204,7 @@ class RegistryTests(unittest.TestCase):
             )
         self.assertEqual(set(HANDLERS), set(checks.GROUPS) | {'automatic'})
         self.assertNotIn('job_count', {r['group'] for r in checks.REGISTRY.values()})
-        self.assertEqual(len(checks.registry()), 73)
+        self.assertEqual(len(checks.registry()), 75)
 
     def test_the_registry_check_keeps_a_handler_whose_variables_are_deferred(self):
         # Added (2026-09-30, B1 run loop): the owner deferred njobs ("can we
@@ -210,7 +213,8 @@ class RegistryTests(unittest.TestCase):
         # removed handler and an extra handler.
         self.assertIn('njobs', checks.DEFERRED)
         self.assertIn('job_count', HANDLERS)
-        self.assertEqual(checks.check_registry()['deferred'], 18)
+        # CHANGED (2026-11-12, section 10): 7 deferred. It was 18.
+        self.assertEqual(checks.check_registry()['deferred'], 7)
         import specialized_checks
         from unittest import mock
         removed = {name: handler for name, handler in HANDLERS.items()
@@ -221,14 +225,18 @@ class RegistryTests(unittest.TestCase):
         with mock.patch.dict(specialized_checks.HANDLERS, {'invented': len}):
             with self.assertRaisesRegex(ValueError, r"extra=\['invented'\]"):
                 checks.check_registry()
-        self.assertEqual(checks.check_registry()['active'], 51)
+        # CHANGED (2026-11-12, section 10): 62 active. It was 51.
+        self.assertEqual(checks.check_registry()['active'], 62)
 
     def test_the_deferred_rule_checks_the_b1_deferrals(self):
         # Added (2026-09-30, B1 run loop): the owner deferred njobs,
         # t_hours_total ("can we remove t_hours_total and t_hours-others here
         # and njobs?") and empstat_2 ("Lets not code secondary employment for
         # now"). A value fails the deferred rule. All missing passes.
-        for variable in ('njobs', 't_hours_total', 'empstat_2'):
+        # CHANGED (2026-11-12, section 10): the third deferral of the test is
+        # panel. It was empstat_2, which the owner restored: "whatever I said
+        # about second job variables, forget about that."
+        for variable in ('njobs', 't_hours_total', 'panel'):
             with self.subTest(variable=variable):
                 self.assertEqual(checks.REGISTRY[variable]['scope'], 'deferred')
                 r = result(variable, [1, None, None])
@@ -1180,13 +1188,25 @@ class SpecializedTests(unittest.TestCase):
         # CHANGED (2026-09-30, B1 run loop): the owner deferred empstat_2:
         # "Lets not code secondary employment for now". The test calls the
         # handler directly (handler_result), with the same cases.
+        # CHANGED (2026-11-12, section 10): the two statuses are "review".
+        # They were "blocked" (no mask) and "fail" (a row outside the mask).
+        # empstat_2 is an agent variable now, and no caller gives a mask, so
+        # "blocked" took [a] from every second-job card. A check gives a
+        # flag and the person decides (owner, 2026-10-26: "Stop being so
+        # anal."). The count of the rows outside the mask stays, and one
+        # more assertion checks it.
         r = handler_result('empstat_2', 'employment_arrangement',
                            {'empstat_2': [1], 'lstatus': [1]})
-        self.assertEqual(finding(r, 'second_job_universe')['status'], 'blocked')
+        self.assertEqual(finding(r, 'second_job_universe')['status'], 'review')
         r = handler_result('empstat_2', 'employment_arrangement',
                            {'empstat_2': [1], 'lstatus': [1]},
                            ctx={'second_job_mask': [False]})
-        self.assertEqual(finding(r, 'second_job_universe')['status'], 'fail')
+        self.assertEqual(finding(r, 'second_job_universe')['status'], 'review')
+        self.assertEqual(finding(r, 'second_job_universe')['metrics']['affected_rows'], 1)
+        r = handler_result('empstat_2', 'employment_arrangement',
+                           {'empstat_2': [1], 'lstatus': [1]},
+                           ctx={'second_job_mask': [True]})
+        self.assertEqual(finding(r, 'second_job_universe')['status'], 'pass')
 
     def test_interval_bounds_and_open_ends(self):
         r = result('firmsize_l', [20, 100], columns={'firmsize_u': [10, None], 'lstatus': [1, 1]})

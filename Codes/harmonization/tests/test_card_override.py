@@ -1342,8 +1342,12 @@ class TheTextFixTests(unittest.TestCase):
                                   "evidence_refs": ["p1"], "explanation": "INVENTED"}
         gate = override_rules.run_gate(listed, runtime_strategies=None)
         self.assertEqual("operation_list", gate["rule_id"])
-        self.assertIn("The operation pad_full is set up for industrycat_isic and "
-                      "occup_isco. It is not set up for subnatid1.",
+        # CHANGED (2026-11-12, section 10): the text names the two detailed
+        # codes of the second job too. It named industrycat_isic and
+        # occup_isco only.
+        self.assertIn("The operation pad_full is set up for industrycat_isic, "
+                      "occup_isco, industrycat_isic_2 and occup_isco_2. It is not "
+                      "set up for subnatid1.",
                       override_rules.gate_text(gate, "subnatid1"))
 
     # the words of the card log and of the note

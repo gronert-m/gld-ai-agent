@@ -62,11 +62,23 @@
       "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
       "branch": "feat/variable-domain-tools"
     },
+    "industry_orig_2": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
     "industrycat10": {
       "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
       "branch": "feat/variable-domain-tools"
     },
+    "industrycat10_2": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
     "industrycat_isic": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "industrycat_isic_2": {
       "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
       "branch": "feat/variable-domain-tools"
     },
@@ -114,7 +126,15 @@
       "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
       "branch": "feat/variable-domain-tools"
     },
+    "occup_2": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
     "occup_isco": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "occup_isco_2": {
       "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
       "branch": "feat/variable-domain-tools"
     },
@@ -122,7 +142,15 @@
       "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
       "branch": "feat/variable-domain-tools"
     },
+    "occup_orig_2": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
     "ocusec": {
+      "commit": "d1ffc480c0b1bea129cd3e5bf64f207cfcbbb451",
+      "branch": "harmonization-2"
+    },
+    "ocusec_2": {
       "commit": "d1ffc480c0b1bea129cd3e5bf64f207cfcbbb451",
       "branch": "harmonization-2"
     },
@@ -178,6 +206,10 @@
       "commit": "e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a",
       "branch": "harmonization-2"
     },
+    "unitwage_2": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
     "urban": {
       "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
       "branch": "feat/variable-domain-tools"
@@ -194,6 +226,10 @@
       "commit": "e5c90ee16b6ea52bb36d3cfc19cc5559fcea1a7a",
       "branch": "harmonization-2"
     },
+    "wage_no_compen_2": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
     "wave": {
       "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
       "branch": "feat/variable-domain-tools"
@@ -207,6 +243,10 @@
       "branch": "fix/weight-arithmetic"
     },
     "whours": {
+      "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
+      "branch": "feat/variable-domain-tools"
+    },
+    "whours_2": {
       "commit": "b01a19839ebaf2536302f80a61e8eca653316109",
       "branch": "feat/variable-domain-tools"
     },
@@ -266,13 +306,24 @@
     "industrycat10": "Environment Prepping/GLD Schema/LAB/VAR-industrycat10.md",
     "occup": "Environment Prepping/GLD Schema/LAB/VAR-occup.md",
     "wage_no_compen": "Environment Prepping/GLD Schema/LAB/VAR-wage_no_compen.md",
-    "unitwage": "Environment Prepping/GLD Schema/LAB/VAR-unitwage.md"
+    "unitwage": "Environment Prepping/GLD Schema/LAB/VAR-unitwage.md",
+    "empstat_2": "Environment Prepping/GLD Schema/LAB/VAR-empstat_2.md",
+    "ocusec_2": "Environment Prepping/GLD Schema/LAB/VAR-ocusec_2.md",
+    "whours_2": "Environment Prepping/GLD Schema/LAB/VAR-whours_2.md",
+    "industry_orig_2": "Environment Prepping/GLD Schema/LAB/VAR-industry_orig_2.md",
+    "industrycat_isic_2": "Environment Prepping/GLD Schema/LAB/VAR-industrycat_isic_2.md",
+    "industrycat10_2": "Environment Prepping/GLD Schema/LAB/VAR-industrycat10_2.md",
+    "occup_orig_2": "Environment Prepping/GLD Schema/LAB/VAR-occup_orig_2.md",
+    "occup_isco_2": "Environment Prepping/GLD Schema/LAB/VAR-occup_isco_2.md",
+    "occup_2": "Environment Prepping/GLD Schema/LAB/VAR-occup_2.md",
+    "wage_no_compen_2": "Environment Prepping/GLD Schema/LAB/VAR-wage_no_compen_2.md",
+    "unitwage_2": "Environment Prepping/GLD Schema/LAB/VAR-unitwage_2.md"
   },
   "construction_evidence": {
     "file": "construction-strategies.csv",
     "sha256": "95744b9700c23a31aa261c42cdbcb600b960c3115a593b6e9fc8bcde37ebd03f",
     "original_file": "gld_primary_construction_summary_50_surveys_canonical.csv",
-    "scope": "63 variables in the historical 50-survey table; the active catalog had 64 after deferring educat_isced and dependent isced_version and restoring four variables incorrectly treated as automatic derivatives. The owner deferred the restored subnatidsurvey on 2026-09-30. On the same day the owner deferred panel, the nine second-job variables with their two automatic derivatives, and the restored t_hours_total, t_hours_others and njobs. The active catalog now has 51 variables, 4 closed formula derivatives remain outside the agent catalog, and 18 variables are deferred. No restoration stays active.",
+    "scope": "63 variables in the historical 50-survey table; the active catalog had 64 after deferring educat_isced and dependent isced_version and restoring four variables incorrectly treated as automatic derivatives. The owner deferred the restored subnatidsurvey on 2026-09-30. On the same day the owner deferred panel, the nine second-job variables with their two automatic derivatives, and the restored t_hours_total, t_hours_others and njobs. On 2026-11-12 the owner restored the nine second-job variables with their two automatic derivatives for the agent Secondary activity, and added wage_no_compen_2 and unitwage_2, which are not in the historical table. The catalog now has 75 variables: 62 are active, 6 closed formula derivatives remain outside the agent catalog, and 7 variables are deferred. No restoration stays active.",
     "limitations": [
       "Historical static coding classifications, not verified availability or a strategy whitelist.",
       "Ten metadata fields are marked unavailable in every surveyed do-file; this conflicts with known metadata construction and is not treated as an exclusion.",
@@ -284,17 +335,6 @@
     "isced_version": "Deferred because approved guidance requires it to be blank while educat_isced is blank. This is a dependency consequence, not evidence that the ISCED revision is unavailable.",
     "subnatidsurvey": "Deferred by the owner on 2026-09-30: it needs the official report to see how the results were disaggregated; leave it missing until then.",
     "panel": "Deferred by the owner on 2026-09-30: \"lets ignore panel for now\"; leave it missing until the owner restores it.",
-    "empstat_2": "Deferred by the owner on 2026-09-30 with every second-job variable: \"Lets not code secondary employment for now\"; leave it missing until the owner restores it.",
-    "ocusec_2": "Deferred by the owner on 2026-09-30 with every second-job variable: \"Lets not code secondary employment for now\"; leave it missing until the owner restores it.",
-    "industry_orig_2": "Deferred by the owner on 2026-09-30 with every second-job variable: \"Lets not code secondary employment for now\"; leave it missing until the owner restores it.",
-    "industrycat_isic_2": "Deferred by the owner on 2026-09-30 with every second-job variable: \"Lets not code secondary employment for now\"; leave it missing until the owner restores it.",
-    "industrycat10_2": "Deferred by the owner on 2026-09-30 with every second-job variable: \"Lets not code secondary employment for now\"; leave it missing until the owner restores it.",
-    "occup_orig_2": "Deferred by the owner on 2026-09-30 with every second-job variable: \"Lets not code secondary employment for now\"; leave it missing until the owner restores it.",
-    "occup_isco_2": "Deferred by the owner on 2026-09-30 with every second-job variable: \"Lets not code secondary employment for now\"; leave it missing until the owner restores it.",
-    "occup_2": "Deferred by the owner on 2026-09-30 with every second-job variable: \"Lets not code secondary employment for now\"; leave it missing until the owner restores it.",
-    "whours_2": "Deferred by the owner on 2026-09-30 with every second-job variable: \"Lets not code secondary employment for now\"; leave it missing until the owner restores it.",
-    "industrycat4_2": "Deferred by the owner on 2026-09-30 with every second-job variable: \"Lets not code secondary employment for now\"; leave it missing until the owner restores it. It is the automatic recode of industrycat10_2, which is also deferred.",
-    "occup_skill_2": "Deferred by the owner on 2026-09-30 with every second-job variable: \"Lets not code secondary employment for now\"; leave it missing until the owner restores it. It is the automatic recode of occup_2, which is also deferred.",
     "t_hours_total": "Deferred by the owner on 2026-09-30: \"can we remove t_hours_total and t_hours-others here and njobs?\"; leave it missing until the owner restores it.",
     "t_hours_others": "Deferred by the owner on 2026-09-30: \"can we remove t_hours_total and t_hours-others here and njobs?\"; leave it missing until the owner restores it.",
     "njobs": "Deferred by the owner on 2026-09-30: \"can we remove t_hours_total and t_hours-others here and njobs?\"; leave it missing until the owner restores it."
@@ -304,7 +344,9 @@
       "educat4": "Official template recode from educat7.",
       "educat5": "Official template recode from educat7.",
       "industrycat4": "Official template recode from industrycat10.",
-      "occup_skill": "Official template recode from occup."
+      "occup_skill": "Official template recode from occup.",
+      "industrycat4_2": "Official template recode from industrycat10_2.",
+      "occup_skill_2": "Official template recode from occup_2."
     }
   },
   "official_gld_audit_baseline": {
@@ -354,9 +396,7 @@
     "subnatidsurvey": "Environment Prepping/GLD Schema/GEO/VAR-subnatidsurvey.md",
     "t_hours_total": "Environment Prepping/GLD Schema/LAB/VAR-t_hours_total.md",
     "t_hours_others": "Environment Prepping/GLD Schema/LAB/VAR-t_hours_others.md",
-    "njobs": "Environment Prepping/GLD Schema/LAB/VAR-njobs.md",
-    "industrycat4_2": "Environment Prepping/GLD Schema/LAB/VAR-industrycat4_2.md",
-    "occup_skill_2": "Environment Prepping/GLD Schema/LAB/VAR-occup_skill_2.md"
+    "njobs": "Environment Prepping/GLD Schema/LAB/VAR-njobs.md"
   },
   "runtime_adapter_audit_baseline": {
     "repository": "gronert-m/gld-ai-agent",
@@ -377,5 +417,9 @@
         "sha256": "3c66918e8a1ab6228887b430452c67ebf88e10118a68a5d8a0964a8ff922fa40"
       }
     }
+  },
+  "catalog_scope_additions": {
+    "wage_no_compen_2": "Added by the owner on 2026-11-12 with the agent Secondary activity: \"we'll do a find and fill for all the secondary activity questions\". It is not in the historical table.",
+    "unitwage_2": "Added by the owner on 2026-11-12 with the agent Secondary activity: \"we'll do a find and fill for all the secondary activity questions\". It is not in the historical table."
   }
 }

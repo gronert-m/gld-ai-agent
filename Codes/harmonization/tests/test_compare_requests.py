@@ -280,17 +280,21 @@ def opener_of(template: Opener) -> Opener:
 class TheToolOfferTests(CardCase):
     def test_a_card_session_offers_the_comparison_tools(self):
         # (W) The approved weight and the lookups: the five tools.
+        # CHANGED (2026-11-04, benchmark weights): and the weighted share
+        # tool, last, which comes with the lookups. Owner, 2026-11-04: "Just
+        # do the one weighted share tool for the agents."
         names = [tool["name"] for tool in self.tools().schemas()]
         self.assertEqual([bt.LOOKUP_TOOL, bt.SEARCH_ILOSTAT_TOOL, bt.SEARCH_WDI_TOOL,
-                          bt.SHARES_TOOL, bt.RECORD_TOOL], names)
+                          bt.SHARES_TOOL, bt.RECORD_TOOL, bt.WEIGHTED_TOOL], names)
         record = next(tool for tool in self.tools().schemas()
                       if tool["name"] == bt.RECORD_TOOL)
         self.assertIn("No official report is in Doc.", record["description"])
         self.assertIn("A comparison never changes the proposal.", record["description"])
-        # (C) No approved weight: no share and no row.
+        # (C) No approved weight: no share and no row. The weighted share
+        # tool stays, and it answers that the weight is missing (2026-11-04).
         names = [tool["name"] for tool in self.tools(store=Store(age=AGE)).schemas()]
-        self.assertEqual([bt.LOOKUP_TOOL, bt.SEARCH_ILOSTAT_TOOL, bt.SEARCH_WDI_TOOL],
-                         names)
+        self.assertEqual([bt.LOOKUP_TOOL, bt.SEARCH_ILOSTAT_TOOL, bt.SEARCH_WDI_TOOL,
+                          bt.WEIGHTED_TOOL], names)
         # (C) No lookups and no report: no tool at all.
         self.assertEqual([], self.tools(lookups=False).schemas())
         # (W) No lookups but a listed report: the share and the row only.

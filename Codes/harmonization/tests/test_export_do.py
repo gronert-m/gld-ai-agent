@@ -100,10 +100,13 @@ class ExportTests(unittest.TestCase):
         self.assertIn('9: Final steps', text)
         self.assertNotRegex(text, r'\*</_\w+_>}')
         self.assertIn(export_do.output_setup(self.result.output_dirs), text)
-        # CHANGED (2026-10-28, readable export): the comment of the label
-        # step reads like a comment of a GLD harmonizer. The test looked for
-        # the words "Preserve raw value labels".
-        self.assertIn(export_do.RAW_LABELS_COMMENT + "\n", text)
+        # CHANGED (2026-11-12): the label step is in the do-file only when
+        # assembled.dta holds a value label with a GLD label name. This
+        # invented dataset has none, so the do-file has no step. The test
+        # looked for the comment of the step in every do-file. Owner,
+        # 2026-11-12: "Thats completely unnecessary in my opinion".
+        self.assertNotIn(export_do.RAW_LABELS_COMMENT, text)
+        self.assertNotIn("gld_export_label", text)
 
     def test_new_export_does_not_overwrite_prior_candidate(self):
         before = self.result.path.read_bytes()
@@ -361,17 +364,30 @@ class ExportTests(unittest.TestCase):
                 export_do.export_survey(self.fixture.survey)
         self.assertEqual(before, sorted((self.fixture.work / "full-test-run").glob("*/*")))
 
-    def test_preserved_aliases_survive_final_keep_and_order(self):
+    def test_no_copy_of_a_source_column_reaches_the_final_keep_and_order(self):
+        # CHANGED (2026-11-12, no source copies): the final keep line and the
+        # order line name no copy of a source column, and no block makes
+        # one. The test was test_preserved_aliases_survive_final_keep_and_order:
+        # it asserted that each name was in both lines. Owner, 2026-11-12:
+        # "the final step should only just be consolidating all the code
+        # that's produced in every variable card."
         template = template_adapter.Template.from_path()
         record = next(r for r in self.result.records if r.variable == 'age')
-        aliases = export_do._preservations((record,), self.result.columns, template)
-        self.assertTrue(aliases)
+        copies = export_do._preserved_pairs(record)
+        self.assertTrue(copies)
+        self.assertEqual(tuple(copies), record.left_out)
+        self.assertEqual({}, dict(self.result.aliases))
         text = self.result.path.read_text()
         keep = next(line for line in text.splitlines() if line.lstrip().startswith('keep countrycode'))
         order = next(line for line in text.splitlines() if line.lstrip().startswith('order countrycode'))
-        for alias in aliases:
-            self.assertIn(alias, keep.split())
-            self.assertIn(alias, order.split())
+        for name, source in copies:
+            self.assertNotIn(name, keep.split())
+            self.assertNotIn(name, order.split())
+            # The approval holds the line of the copy, and the do-file does not.
+            self.assertIn(f'clonevar {name} = {source}', record.block)
+            self.assertNotIn(f'clonevar {name} = {source}', text)
+        self.assertLessEqual(set(keep.split()[1:]), set(template.blocks))
+        self.assertLessEqual(set(order.split()[1:]), set(template.blocks))
 
     def test_automatic_approval_matches_current_parent_and_formula(self):
         pointer = self.fixture.work / 'variables' / 'educat7' / 'current.json'
@@ -520,12 +536,24 @@ class ComposeTests(unittest.TestCase):
         self.assertEqual({'age': '_raw_age2'}, raw)
         self.assertEqual({'urban': {'age': '_hold_age2'}}, holds)
 
-    def test_alias_collisions_fail_before_writing(self):
+    def test_one_name_of_a_copy_in_two_blocks_does_not_stop_the_export(self):
+        # CHANGED (2026-11-12, no source copies): two approved blocks with
+        # one name of a copy no longer raise ExportError. The test was
+        # test_alias_collisions_fail_before_writing: it asserted the raise
+        # of _preservations. Now the do-file leaves both copies out, so the
+        # name cannot collide. Owner, 2026-11-12: "I got this issue in the
+        # end when exporting the do file." tests/test_export_no_copies.py
+        # holds the tests with Stata.
         template = template_adapter.Template.from_path()
         proposal = {'preserve_and_compare':{'preserved_names':[{'source_id':'x','name':'provided'}]}}
-        record = export_do.ExportRecord('age', Path('/tmp/attempt'), None, 'DEM', proposal, {}, '', 'r')
-        with self.assertRaises(export_do.ExportError):
-            export_do._preservations((record, replace(record, variable='urban')), (), template)
+        block = '*<_age_>\n\tgen double age = x\n\tclonevar provided = x\n*</_age_>'
+        record = export_do.ExportRecord('age', Path('/tmp/attempt'), None, 'DEM', proposal, {}, block, 'r')
+        other = replace(record, variable='urban', block=block.replace('age', 'urban'))
+        found = export_do._without_copies((record, other), (), template)
+        self.assertEqual([(('provided', 'x'),)] * 2, [item.left_out for item in found])
+        for item in found:
+            self.assertNotIn('provided', item.do_file_block())
+            self.assertIn(f'gen double {item.variable} = x', item.do_file_block())
 
 
 if __name__ == '__main__':

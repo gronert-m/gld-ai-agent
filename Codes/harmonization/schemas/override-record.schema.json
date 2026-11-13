@@ -272,7 +272,7 @@
           }
         },
         "question": {
-          "description": "The exact lines that the card showed, in order. The last line is the prompt.",
+          "description": "The exact lines that the card showed, in order. The last line is the prompt. CHANGED 2026-11-04 (card spacing): the blank lines of the card are left out.",
           "type": "array",
           "minItems": 3,
           "maxItems": 25,

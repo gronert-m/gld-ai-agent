@@ -311,10 +311,18 @@ class TheContractTests(unittest.TestCase):
         self.assertIn(f"code 2 ({labels[2]})", statement)
 
     def test_no_policy_holds_the_old_rule(self):
-        # Only empstat of the four variants has a policy. No statement of
-        # any policy holds an old sentence.
+        # Only empstat and empstat_2 of the four variants have a policy. No
+        # statement of any policy holds an old sentence.
+        # CHANGED (2026-11-12, section 10): empstat_2 has a policy now, made
+        # from the policy of empstat. The test said that only empstat has
+        # one. The owner restored the second job: "whatever I said about
+        # second job variables, forget about that." The loop below reads the
+        # policy of empstat_2 too.
         found = policies()
-        self.assertEqual(set(), {"empstat_2", "empstat_year", "empstat_2_year"} & set(found))
+        self.assertEqual(set(), {"empstat_year", "empstat_2_year"} & set(found))
+        self.assertIn("empstat_2", found)
+        self.assertIn("apprentice_by_payment",
+                      {item["id"] for item in found["empstat_2"]["requirements"]})
         for variable, policy in found.items():
             for item in policy["requirements"]:
                 for sentence in OLD_STATEMENT_SENTENCES + OLD_SEVEN_DAY:

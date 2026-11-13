@@ -4,10 +4,13 @@
 
 11:23:45 Labour (LS) 2/3 - lstatus
 
-11:23:45 WHAT       Labor status (7-day ref period) (GLD: 1 Employed, 2 Unemployed, 3 Not-in-labor force)
+11:23:45 WHAT       Labor status (7-day ref period) (GLD: 1 Employed, 2 Unemployed, 3
+11:23:45            Not-in-labor force)
+           
 11:23:45            proposal: partial
 
 ------------------------------------------------------------------
+
 11:23:45 SOURCE     source variable kind            question                            page
 11:23:45            q1              raw answer      Q1 "Did you work on your farm for   1
 11:23:45                                            at least one hour?"
@@ -15,11 +18,12 @@
 11:23:45                                            sale?"
 
 ------------------------------------------------------------------
+
 11:23:45 LOGIC      questionnaire
            
 11:23:45            1   employed (1)
-11:23:45                  * Q1 "Did you work on your farm for at least one hour?" = Yes, then Q2 "Was
-11:23:45                    production mainly for sale?" = Yes
+11:23:45                  * Q1 "Did you work on your farm for at least one hour?" = Yes,
+11:23:45                    then Q2 "Was production mainly for sale?" = Yes
            
 11:23:45            otherwise   no labor status
            
@@ -40,9 +44,11 @@
 11:23:45              1 = Yes (questionnaire)
 
 ------------------------------------------------------------------
+
 11:23:45 MAP        The dataset labels could not be read. The full map is in proposal.json.
 
 ------------------------------------------------------------------
+
 11:23:45 NUMBERS    universe       everyone
 11:23:45            people asked   5
 11:23:45            flag labor-age rule pending, so approval applies to routing logic only
@@ -50,19 +56,24 @@
 11:23:45            Unemployed                         1   20.0%
 11:23:45            Outside the labor force            1   20.0%
 11:23:45            No status (no route fits)          1   20.0%
+11:23:45            These shares count rows. Code has no weighted share for this card.
 11:23:45            ---------------------------------------------
 11:23:45            not asked (outside the universe)       0
 11:23:45              of which answered anyway   not counted
            
 11:23:45            route  result         GLD lstatus  people
 11:23:45            -      no route fits  . missing         0
-11:23:45            flag Partial result: 0 people have no labor status, because no route supports them
+11:23:45            flag Partial result: 0 people have no labor status, because no route supports
+11:23:45              them
 11:23:45            A person must review a partial result. It is never approved automatically.
 
 ------------------------------------------------------------------
-11:23:45 NOTES      * limit   Other employment and unemployment paths omitted from this example.
+
+11:23:45 NOTES      * limit   Other employment and unemployment paths omitted from this
+11:23:45                      example.
            
-11:23:45            * Own-use production  Own-use work alone does not establish this employment path.
+11:23:45            * Own-use production  Own-use work alone does not establish this
+11:23:45                                  employment path.
 
 --------------------------------------------------------------------
 11:23:45 ok    Ready for your decision

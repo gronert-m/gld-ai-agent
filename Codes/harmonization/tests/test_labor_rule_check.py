@@ -392,8 +392,13 @@ class TheCardTests(LaborCase):
 
     def test_the_potential_lf_flag_with_its_count(self):
         text = self.text(lf.potential_lf_routes(both_yes=True), lf.potential_lf_chain_rows())
+        # CHANGED (2026-11-04, card spacing): the flag wraps at 72 columns,
+        # so the test reads the words with one space between two words. It
+        # read the card text, where the flag was on one line. Owner,
+        # 2026-11-04: "Need more white space in that card. Its all packed
+        # text."
         self.assertIn("flag rule check: 2 of 12 people with lstatus 3 have a code that "
-                      "differs from the rule", text)
+                      "differs from the rule", " ".join(text.split()))
         self.assertIn("    potential_lf 1 where the rule gives 0: 2 people", text)
         # A flag, never a fail.
         self.assertIn("Ready for your decision", text)
@@ -413,19 +418,27 @@ class TheCardTests(LaborCase):
 
     def test_the_flags_that_code_cannot_check(self):
         text = self.text(lf.potential_lf_routes(roles=False), lf.potential_lf_rows())
+        # CHANGED (2026-11-04, card spacing): the flag wraps at 72 columns,
+        # so the test reads the words with one space between two words.
         self.assertIn("flag code cannot check the rule: the routes name no question "
-                      "roles (question_roles)", text)
+                      "roles (question_roles)", " ".join(text.split()))
         self.assertIn("Ready for your decision", text)
         text = self.text(lf.nlfreason_routes(), lf.nlfreason_rows())
-        self.assertRegex(text, r"flag code cannot check who could start work and did "
-                               r"not look for work: question_roles\s+names no "
-                               r"availability question and no search question")
+        # CHANGED (2026-11-04, card spacing): the flag wraps at 72 columns,
+        # so the wrap point moved. The test reads the words with one space
+        # between two words. It allowed a wrap only after "question_roles".
+        self.assertIn("flag code cannot check who could start work and did not look "
+                      "for work: question_roles names no availability question and no "
+                      "search question", " ".join(text.split()))
         self.assertNotIn("rule check", text)
         proposal = lf.potential_lf_routes()
         proposal["construction"]["question_roles"]["search"]["question_id"] = "P9"
         text = self.text(proposal, lf.potential_lf_rows(), name="a-2")
-        self.assertRegex(text, r"flag code cannot check the rule: question_roles names "
-                               r"P9, which has no matched\s+binding")
+        # CHANGED (2026-11-04, card spacing): the flag wraps at 72 columns,
+        # so the test reads the words with one space between two words. It
+        # allowed a wrap only before "binding".
+        self.assertIn("flag code cannot check the rule: question_roles names P9, which "
+                      "has no matched binding", " ".join(text.split()))
 
     def test_the_lines_read_the_saved_finding_only(self):
         # No finding (a result saved before the check, or a recode): no line.

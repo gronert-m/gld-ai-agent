@@ -104,7 +104,10 @@ class TheConstantTests(unittest.TestCase):
         # were 300 and the formula with no lens and no second look. Owner,
         # 2026-10-28: "Yes, good Lets try to do everything".
         lens = session_limits.LENS_REQUESTS
-        self.assertEqual(418, session_limits.max_requests())
+        # CHANGED (2026-11-12, section 10): 460. It was 418. The agent
+        # Secondary activity adds a find (20), a fill (10), the user lens (2)
+        # and a second look (10).
+        self.assertEqual(460, session_limits.max_requests())
         self.assertEqual(len(schema_catalog.AGENTS) * (FIND + LIMIT + lens + LIMIT) + FIND
                          + 2 * (session_limits.JOB_FILL_REQUESTS - LIMIT),
                          session_limits.max_requests())

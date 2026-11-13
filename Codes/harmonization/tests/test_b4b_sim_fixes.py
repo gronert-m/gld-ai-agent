@@ -279,7 +279,12 @@ class TheWageRunTests(bands.WageRunCase):
         self.assertIn("waits for empstat", text)
         wage = self.wage_requests(script)
         self.assertEqual(1, wage[1]["requests"])
-        self.assertIs(wage[1], script.sessions[-1])
+        # CHANGED (2026-11-12, section 10): the WAGE fill was the last
+        # session of the run. The find of the agent Secondary activity comes
+        # after it now, so the test checks that every later session is a
+        # session of SEC: the wage card still gets no repair.
+        later = script.sessions[script.sessions.index(wage[1]) + 1:]
+        self.assertEqual({"SEC"}, {item.get("section") for item in later})
 
     def test_a_condition_on_empstat_runs_and_passes_the_check(self):
         script = self.wage_script()
@@ -556,7 +561,10 @@ class ThePageTests(rebuild.PausedRunCase):
         # CHANGED (2026-10-28, second look): 300 + 9 x 2 + (8 x 10 + 20) =
         # 418, with the user lens and the second look after each fill. It was
         # 300. Owner, 2026-10-28: "Yes, good Lets try to do everything".
-        self.assertIn("at most 418 requests for harmonization sessions in this run", self.stripped(lines))
+        # CHANGED (2026-11-12, section 10): 460. It was 418. The agent
+        # Secondary activity adds a find (20), a fill (10), the user lens (2)
+        # and a second look (10).
+        self.assertIn("at most 460 requests for harmonization sessions in this run", self.stripped(lines))
 
 
 # ---------------------------------------------------------------------------

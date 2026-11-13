@@ -44,7 +44,7 @@ GROUPS = {
     'work_time': 'whours whours_2 t_hours_others t_hours_total',
     'job_count': 'njobs',
     'classification': 'industry_orig industry_orig_2 occup_orig occup_orig_2 industrycat_isic industrycat_isic_2 occup_isco occup_isco_2 industrycat10 industrycat10_2 occup occup_2',
-    'wage': 'wage_no_compen unitwage',
+    'wage': 'wage_no_compen unitwage wage_no_compen_2 unitwage_2',
 }
 CATALOG_SCOPES = schema_catalog.catalog_scopes()
 DERIVATIVES = CATALOG_SCOPES['automatic']
@@ -79,8 +79,8 @@ for _deferred in DEFERRED:
 #   unempldur_l and unempldur_u;
 # - labor_status_universe (lstatus = 3): _labor for potential_lf and
 #   nlfreason (lstatus and minlaborage have no such check).
-# lstatus_group gives the group of an active variable only, so the
-# deferred variables (empstat_2, whours_2, ...) have none. A test probes
+# lstatus_group gives the group of an active variable only, so a
+# deferred variable (t_hours_total, ...) has none. A test probes
 # each handler, so the table and the checks cannot differ in silence.
 # Owner, 2026-10-09: "It should just be everyone in lstatus = 1".
 LSTATUS_GROUP_TABLE = (

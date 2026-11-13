@@ -650,6 +650,7 @@ class TheToolTests(unittest.TestCase):
         # The test also asserted that question mode kept request_change
         # only; question mode is gone. Owner, 2026-10-26: "Yes please".
         fake = mock.Mock()
+        before = json.loads(json.dumps(tools))
         changed = card_conversation.CardConversation._session_tools(fake, tools)
         submit_tool, repair_tool = changed
         self.assertEqual(card_conversation.REASON_SCHEMA,
@@ -660,9 +661,15 @@ class TheToolTests(unittest.TestCase):
                              card_conversation.REPLY_FIELD])
         self.assertEqual(["variable", "proposal"],
                          submit_tool["input_schema"]["required"])
-        # The other direction: the repair tool and the tool of the fill keep
-        # their bytes.
-        self.assertEqual(tools[1], repair_tool)
+        # The other direction: the tools of the fill keep their bytes.
+        # CHANGED (2026-11-12, patch of the card proposal): the repair tool
+        # of the talk takes a patch of the proposal of the card, so it is
+        # with_card_patch of the repair tool of the fill. The assertion was
+        # assertEqual(tools[1], repair_tool), the repair tool with its
+        # bytes. The tools that the talk got do not change. Owner,
+        # 2026-11-12: "Ok so lets add the patch thing".
+        self.assertEqual(before, tools)
+        self.assertEqual(card_conversation.with_card_patch(tools[1]), repair_tool)
         self.assertNotIn(card_conversation.REASON_FIELD,
                          tools[0]["input_schema"]["properties"])
         self.assertFalse(hasattr(card_conversation, "CHANGE_TOOL"))

@@ -53,6 +53,10 @@
           "type": "string", "minLength": 1, "maxLength": 100000
         },
         "proposal": {"$ref": "#/definitions/pointer"},
+        "patch_of": {
+          "description": "Added 2026-11-12: a revision_submitted of a patch of the proposal of the card (repair_variable_proposal with base_revision 0) says so. A whole proposal and a repair of a refused draft have no such field.",
+          "const": "card_proposal"
+        },
         "cost": {"$ref": "#/definitions/cost"},
         "changed": {
           "description": "What differs from the proposal of the parent attempt. A rebuilt event gives the names of the parts. CHANGED (2026-10-16): a live revision_accepted gives the exact change, one object for each part: the part (for example 'LOGIC row 4'), and for a recode row with a code the source ('q31 == 4') and the GLD values from and to ('. missing', '1 Paid employee'). Codes and labels only, never a data value.",
@@ -85,6 +89,11 @@
           "description": "Added 2026-10-27. The parts of the revised proposal that the person directed, as JSON pointers into the proposal (for example /construction/mapping/0). Only in revision_accepted.",
           "type": "array",
           "items": {"type": "string", "pattern": "^/[A-Za-z0-9_/]{1,120}$"}
+        },
+        "transcript": {
+          "description": "Added 2026-11-12. The transcript file of the [s] talk, as a path below Work/harmonization (talk-transcripts/<variable>/<UTC time>-<card attempt id>.jsonl). The file holds every request of the message: the text and the tool calls of the model and the tool answers. Optional, and only in agent_reply.",
+          "type": "string",
+          "pattern": "^talk-transcripts/[A-Za-z][A-Za-z0-9_]{0,63}/[^/\\\\]{1,240}\\.jsonl$"
         }
       }
     }

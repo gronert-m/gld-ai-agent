@@ -6,11 +6,12 @@
 [36m── what this run does ──────────────────────────────────────────────[0m
   [36m1[0m  use approved assembly            [2mfree[0m
   [36m2[0m  build the payload of each agent  [2mfree, one Python profile pass each[0m
-  [36m3[0m  run 9 agents in order            [33mbillable[0m
+  [36m3[0m  run 10 agents in order           [33mbillable[0m
        [2mSUR 6 by model and 8 by code, DEM 5 by model and 1 by code,[0m
        [2mGEO 2, EDU 5, labor status 3, main job 11,[0m
        [2mindustry 3 by model and 1 by code,[0m
-       [2moccupation 3 by model and 1 by code, wage 2 variables[0m
+       [2moccupation 3 by model and 1 by code, wage 2,[0m
+       [2msecondary activity 11 variables[0m
        [2meach agent: one questionnaire read and one fill; after each[0m
        [2mfill, code computes the draft results with no request[0m
        [2mthe user lens reads the draft results and the ILOSTAT rows[0m
@@ -20,12 +21,12 @@
        [2mor whose ILOSTAT rate differs by more than its limit[0m
        [2mthe second look has the fill limit of the agent and stops[0m
        [2mafter 3 requests with no progress[0m
-       [2mat most 418 requests in all for harmonization sessions[0m
+       [2mat most 460 requests in all for harmonization sessions[0m
        [2mthe agents run one after the other, with no stop; all cards[0m
        [2mcome after the last agent[0m
   [36m4[0m  calculate and check              [2mfree, local Python[0m
   [36m5[0m  show all cards at the end        [2mfree[0m
-  [2m4 automatic variables, by code after their parent[0m
+  [2m6 automatic variables, by code after their parent[0m
 
   [2mAfter the last GLD variable, the run automatically creates the draft do-file, checks it in Stata[0m
   [2mand saves a complete verified file in Programs.[0m
@@ -33,6 +34,8 @@
   [2mautomatically: at most 10 extra requests and 3 repair drafts; stop after 3 consecutive requests[0m
   [2mwithout progress.[0m
   [2mIf finalization cannot finish, the draft and report stay in Work.[0m
+  [2mBefore the draft, one agent fills the preamble of the do-file from the documents: at most 10[0m
+  [2mbillable requests. The run shows the preamble, and you accept it or change a field.[0m
 
 [36m── the questionnaires that each find attaches ──────────────────────[0m
   LFS-Household-Roster.pdf    9 pages
@@ -47,5 +50,5 @@
   merged    LFS_Work_2024.dta [2m·[0m 1:1 on HouseholdID LineNo Quarter
   [2mPrep assembled it on 2026-09-24.[0m
 
-[36mType yes to run the 9 agents in order, start their billable sessions when needed, and show one card per variable for GEO_2024_LFS; any other response spawns an agent. [0m
+[36mType yes to run the 10 agents in order, start their billable sessions when needed, and show one card per variable for GEO_2024_LFS; any other response spawns an agent. [0m
   [2mNothing ran.[0m

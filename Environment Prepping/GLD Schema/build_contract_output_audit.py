@@ -45,7 +45,14 @@ TRUE_AUTOMATIC = CATALOG_SCOPES['automatic']
 # CHANGED (2026-09-30, B1 run loop): the owner deferred t_hours_total,
 # t_hours_others and njobs: "can we remove t_hours_total and t_hours-others
 # here and njobs?" No restored variable stays active.
+# CHANGED (2026-11-12, section 10): the owner restored the nine second-job
+# variables with their two automatic variables, and added wage_no_compen_2
+# and unitwage_2. The two additions are active pairs outside the initial
+# 73-variable inventory, so this audit has no row for them: the official
+# extract of the pinned commit holds the 73 names only.
 RESTORED = ()
+ADDED_AFTER_INVENTORY = tuple(sorted(
+    json.loads((ROOT / 'schema-sources.json').read_text()).get('catalog_scope_additions', {})))
 DEFERRED = CATALOG_SCOPES['deferred']
 
 FINDINGS = {
@@ -95,54 +102,44 @@ FINDINGS = {
         'Keep panel missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at 0950e05.',
     ),
     'ocusec_2': (
-        'approved_deferral',
-        'The owner deferred every second-job variable on 2026-09-30: "Lets not code secondary employment for now".',
-        'Keep ocusec_2 missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at 0950e05.',
+        'approved_restoration',
+        'The owner deferred every second-job variable on 2026-09-30 and restored them on 2026-11-12 for the agent Secondary activity: "whatever I said about second job variables, forget about that".',
+        'Keep an active contract and output schema with the rules of the primary counterpart ocusec and the second-job guidance page.',
     ),
     'industry_orig_2': (
-        'approved_deferral',
-        'The owner deferred every second-job variable on 2026-09-30: "Lets not code secondary employment for now".',
-        'Keep industry_orig_2 missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at 0950e05.',
+        'approved_restoration',
+        'The owner deferred every second-job variable on 2026-09-30 and restored them on 2026-11-12 for the agent Secondary activity: "whatever I said about second job variables, forget about that".',
+        'Keep an active contract and output schema with the rules of the primary counterpart industry_orig and the second-job guidance page.',
     ),
     'industrycat_isic_2': (
-        'approved_deferral',
-        'The owner deferred every second-job variable on 2026-09-30: "Lets not code secondary employment for now".',
-        'Keep industrycat_isic_2 missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at 0950e05.',
+        'approved_restoration',
+        'The owner deferred every second-job variable on 2026-09-30 and restored them on 2026-11-12 for the agent Secondary activity: "whatever I said about second job variables, forget about that".',
+        'Keep an active contract and output schema with the rules of the primary counterpart industrycat_isic and the second-job guidance page.',
     ),
     'industrycat10_2': (
-        'approved_deferral',
-        'The owner deferred every second-job variable on 2026-09-30: "Lets not code secondary employment for now".',
-        'Keep industrycat10_2 missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at 0950e05.',
+        'approved_restoration',
+        'The owner deferred every second-job variable on 2026-09-30 and restored them on 2026-11-12 for the agent Secondary activity: "whatever I said about second job variables, forget about that".',
+        'Keep an active contract and output schema with the rules of the primary counterpart industrycat10 and the second-job guidance page.',
     ),
     'occup_orig_2': (
-        'approved_deferral',
-        'The owner deferred every second-job variable on 2026-09-30: "Lets not code secondary employment for now".',
-        'Keep occup_orig_2 missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at 0950e05.',
+        'approved_restoration',
+        'The owner deferred every second-job variable on 2026-09-30 and restored them on 2026-11-12 for the agent Secondary activity: "whatever I said about second job variables, forget about that".',
+        'Keep an active contract and output schema with the rules of the primary counterpart occup_orig and the second-job guidance page.',
     ),
     'occup_isco_2': (
-        'approved_deferral',
-        'The owner deferred every second-job variable on 2026-09-30: "Lets not code secondary employment for now".',
-        'Keep occup_isco_2 missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at 0950e05.',
+        'approved_restoration',
+        'The owner deferred every second-job variable on 2026-09-30 and restored them on 2026-11-12 for the agent Secondary activity: "whatever I said about second job variables, forget about that".',
+        'Keep an active contract and output schema with the rules of the primary counterpart occup_isco and the second-job guidance page.',
     ),
     'occup_2': (
-        'approved_deferral',
-        'The owner deferred every second-job variable on 2026-09-30: "Lets not code secondary employment for now".',
-        'Keep occup_2 missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at 0950e05.',
+        'approved_restoration',
+        'The owner deferred every second-job variable on 2026-09-30 and restored them on 2026-11-12 for the agent Secondary activity: "whatever I said about second job variables, forget about that".',
+        'Keep an active contract and output schema with the rules of the primary counterpart occup and the second-job guidance page.',
     ),
     'whours_2': (
-        'approved_deferral',
-        'The owner deferred every second-job variable on 2026-09-30: "Lets not code secondary employment for now".',
-        'Keep whours_2 missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at 0950e05.',
-    ),
-    'industrycat4_2': (
-        'approved_deferral',
-        'The owner deferred every second-job variable on 2026-09-30: "Lets not code secondary employment for now". industrycat4_2 is the automatic recode of industrycat10_2, which is also deferred.',
-        'Keep industrycat4_2 missing and outside the automatic scope until the owner revisits the second job.',
-    ),
-    'occup_skill_2': (
-        'approved_deferral',
-        'The owner deferred every second-job variable on 2026-09-30: "Lets not code secondary employment for now". occup_skill_2 is the automatic recode of occup_2, which is also deferred.',
-        'Keep occup_skill_2 missing and outside the automatic scope until the owner revisits the second job.',
+        'approved_restoration',
+        'The owner deferred every second-job variable on 2026-09-30 and restored them on 2026-11-12 for the agent Secondary activity: "whatever I said about second job variables, forget about that".',
+        'Keep an active contract and output schema with the rules of the primary counterpart whours and the second-job guidance page.',
     ),
     't_hours_others': (
         'approved_deferral',
@@ -175,9 +172,9 @@ FINDINGS = {
         'Map documented apprentices to non-paid employee code 2 and assess other interns or trainees from their own evidence.',
     ),
     'empstat_2': (
-        'approved_deferral',
-        'The owner deferred every second-job variable on 2026-09-30: "Lets not code secondary employment for now".',
-        'Keep empstat_2 missing and generate no active proposal schema until the owner revisits it. The last active policy is in git at 0950e05.',
+        'approved_restoration',
+        'The owner deferred every second-job variable on 2026-09-30 and restored them on 2026-11-12 for the agent Secondary activity: "whatever I said about second job variables, forget about that".',
+        'Keep an active contract and output schema with the rules of the primary counterpart empstat and the second-job guidance page.',
     ),
     'hsize': (
         'approved_semantic_override',
@@ -866,7 +863,7 @@ def build_document(alignment=None):
             'enriched variable guidance at the pinned catalog-guidance revision',
             'historical 50-survey construction frequencies (descriptive only)',
         ],
-        'scope_rule': '73 initial priorities = 62 initially active + 10 initially excluded as automatic + deferred educat_isced. Audit result = 51 active + 4 true closed-form derivatives + 18 deferred/dependent blanks.',
+        'scope_rule': '73 initial priorities = 62 initially active + 10 initially excluded as automatic + deferred educat_isced. Audit result = 60 active + 6 true closed-form derivatives + 7 deferred/dependent blanks. Two more active pairs, wage_no_compen_2 and unitwage_2, were added on 2026-11-12 and are outside the initial inventory.',
         'summary': summary,
         'rows': rows,
     }
@@ -901,9 +898,10 @@ def render_markdown(document):
         f"- Missing dependency-revision maps rejected: **{s['active_missing_dependency_revisions_rejected']}/{s['active_pairs']}**.",
         f"- Extra dependency-revision entries rejected: **{s['active_extra_dependency_revision_rejected']}/{s['active_pairs']}**.",
         f"- Malformed dependency-revision entries rejected: **{s['active_malformed_dependency_revision_rejected']}/{s['active_pairs']}**.", '',
-        'The four true automatic derivatives are `educat4`, `educat5`, `industrycat4`, and `occup_skill`. Their formulas exist in the official template. `educat_isced` remains deferred by approved decision; `isced_version` is also deferred because it must be blank while `educat_isced` is blank.', '',
+        'The six true automatic derivatives are `educat4`, `educat5`, `industrycat4`, `industrycat4_2`, `occup_skill`, and `occup_skill_2`. Their formulas exist in the official template. `educat_isced` remains deferred by approved decision; `isced_version` is also deferred because it must be blank while `educat_isced` is blank.', '',
         'The four former exclusions `subnatidsurvey`, `t_hours_others`, `t_hours_total`, and `njobs` are deferred. The official template only creates blank placeholders for them. The owner deferred `subnatidsurvey` on 2026-09-30: it needs the official report to see how the results were disaggregated. The owner deferred the other three on the same day: "can we remove t_hours_total and t_hours-others here and njobs?"', '',
-        'The owner also deferred `panel` on 2026-09-30 ("lets ignore panel for now") and every second-job variable ("Lets not code secondary employment for now"): `empstat_2`, `ocusec_2`, `industry_orig_2`, `industrycat_isic_2`, `industrycat10_2`, `occup_orig_2`, `occup_isco_2`, `occup_2`, `whours_2`, and the automatic `industrycat4_2` and `occup_skill_2`.', '',
+        'The owner also deferred `panel` on 2026-09-30 ("lets ignore panel for now"). On the same day he deferred every second-job variable, and on 2026-11-12 he restored them for the agent Secondary activity ("whatever I said about second job variables, forget about that"): `empstat_2`, `ocusec_2`, `industry_orig_2`, `industrycat_isic_2`, `industrycat10_2`, `occup_orig_2`, `occup_isco_2`, `occup_2` and `whours_2` are active pairs again, and `industrycat4_2` and `occup_skill_2` are automatic derivatives again.', '',
+        'The owner added `' + '` and `'.join(ADDED_AFTER_INVENTORY) + '` on 2026-11-12. They have a contract and an output schema, built from the rules of `wage_no_compen` and `unitwage`. They are outside the initial 73-variable inventory, so this audit has no row for them.', '',
         'Runtime capability declarations come from the current compiled contract and output schemas, including shared arithmetic for every numeric output. `runtime_closed_operations` records the actual operation shapes, and `allowed_strategies` includes strategies added during compilation. The historical adapter baseline remains pinned at `9211703240befdfa4da03b7566830b7c08a2f270` for template evidence; it does not date or certify later operations. Legacy expression shapes, donor-mean imputation, and multi-response storage retain explicit review cases. Execution and Python/Stata parity are established by runtime tests, not this structural audit.', '',
         f"Proposal schema `{catalog.PROPOSAL_SCHEMA_VERSION}` separates documentary `related_variables` from executable `dependencies`. A dependency is present only when a proposal condition or expression actually references that GLD output, and `dependency_revisions` binds every such dependency to one approved-result SHA-256 fingerprint. Missing, extra, and malformed revision entries are rejected.", '',
         '## Template labels and value labels', '',

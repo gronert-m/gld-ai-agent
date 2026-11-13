@@ -17,7 +17,7 @@ no agent sees the team's do-file. The steps, in this order:
 3. The start check of the run, with the answer screen (eval_screen.py).
 4. The fit check. The doc map and the run must fit in R requests.
 5. The doc map, as the plan page and its yes make it.
-6. The 9 agents with the second look. Code answers each card ("a", and "k"
+6. The 10 agents with the second look. Code answers each card ("a", and "k"
    after a refusal), and the run shows no end review.
 7. The files. The export writes the do-file of the approved blocks with no
    paid repair, and <results>/proposed.do is a copy of it. Each agent
@@ -162,7 +162,7 @@ def prep_done(copy: Path) -> bool:
 
 
 def run_reservation() -> int:
-    """The most requests of one run: every session of the 9 agents, and one
+    """The most requests of one run: every session of the 10 agents, and one
     find again for each agent."""
     agents = schema_catalog.AGENTS
     return session_limits.max_requests(agents) + sum(

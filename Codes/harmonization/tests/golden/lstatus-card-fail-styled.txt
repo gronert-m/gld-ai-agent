@@ -8,10 +8,13 @@
 [36m║  Labour (LS) 2/3 · lstatus                                       ║[0m
 [36m╚══════════════════════════════════════════════════════════════════╝[0m
 
-  [36mWHAT       [0mLabor status (7-day ref period) (GLD: 1 Employed, 2 Unemployed, 3 Not-in-labor force)
+  [36mWHAT       [0mLabor status (7-day ref period) (GLD: 1 Employed, 2 Unemployed, 3
+  [36m           [0mNot-in-labor force)
+  [36m           [0m
   [36m           [0mproposal: partial
 
   [2m──────────────────────────────────────────────────────────────────[0m
+
   [36mSOURCE     [0msource variable kind            question                            page
   [36m           [0mq1              raw answer      Q1 "Did you work on your farm for   1
   [36m           [0m                                at least one hour?"
@@ -19,11 +22,12 @@
   [36m           [0m                                sale?"
 
   [2m──────────────────────────────────────────────────────────────────[0m
+
   [36mLOGIC      [0mquestionnaire
   [36m           [0m
   [36m           [0m1   [1memployed (1)[0m
-  [36m           [0m      [36m•[0m Q1 "Did you work on your farm for at least one hour?" = Yes, then Q2 "Was
-  [36m           [0m        production mainly for sale?" = Yes
+  [36m           [0m      [36m•[0m Q1 "Did you work on your farm for at least one hour?" = Yes,
+  [36m           [0m        then Q2 "Was production mainly for sale?" = Yes
   [36m           [0m
   [36m           [0motherwise   [1mno labor status[0m
   [36m           [0m
@@ -44,9 +48,11 @@
   [36m           [0m  1 = Yes (questionnaire)
 
   [2m──────────────────────────────────────────────────────────────────[0m
+
   [36mMAP        [0mThe dataset labels could not be read. The full map is in proposal.json.
 
   [2m──────────────────────────────────────────────────────────────────[0m
+
   [36mNUMBERS    [0muniverse       everyone
   [36m           [0mpeople asked   5
   [36m           [0m[33m⚑[0m labor-age rule pending, so approval applies to routing logic only
@@ -54,19 +60,24 @@
   [36m           [0mUnemployed                         1   20.0%
   [36m           [0mOutside the labor force            1   20.0%
   [36m           [0mNo status (no route fits)          1   20.0%
+  [36m           [0mThese shares count rows. Code has no weighted share for this card.
   [36m           [0m---------------------------------------------
   [36m           [0mnot asked (outside the universe)       0
   [36m           [0m  of which answered anyway   not counted
   [36m           [0m
   [36m           [0mroute  result         GLD lstatus  people
   [36m           [0m-      no route fits  . missing         0
-  [36m           [0m[33m⚑[0m Partial result: 0 people have no labor status, because no route supports them
+  [36m           [0m[33m⚑[0m Partial result: 0 people have no labor status, because no route supports
+  [36m           [0m  them
   [36m           [0mA person must review a partial result. It is never approved automatically.
 
   [2m──────────────────────────────────────────────────────────────────[0m
-  [36mNOTES      [0m[36m•[0m [36mlimit[0m   Other employment and unemployment paths omitted from this example.
+
+  [36mNOTES      [0m[36m•[0m [36mlimit[0m   Other employment and unemployment paths omitted from this
+  [36m           [0m          example.
   [36m           [0m
-  [36m           [0m[36m•[0m [36mOwn-use production[0m  Own-use work alone does not establish this employment path.
+  [36m           [0m[36m•[0m [36mOwn-use production[0m  Own-use work alone does not establish this
+  [36m           [0m                      employment path.
 
 [36m────────────────────────────────────────────────────────────────────[0m
   [31m✗ Approval is unavailable for this result[0m
