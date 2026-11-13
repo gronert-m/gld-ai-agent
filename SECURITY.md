@@ -317,6 +317,58 @@ estimate of that question reads the token numbers of the request log, or
 builds the opening of the session on this machine with a runner that signs
 in nowhere and sends nothing.
 
+**The values files of the approved results stay on this machine.** Since
+2026-11-12 the approval of a variable writes the values of its result column
+to `Work/harmonization/approved-values/<variable>.jsonl`. The owner chose
+this on 2026-11-12, so that the export does not compute each result again.
+These files hold row values, as `assembled.dta` does, and they are in the
+same survey folder. The other records of `Work/harmonization` still hold no
+data value. No code puts a values file in a payload, a prompt, a request
+log or the mailbox results. The mailbox copies only the file names of
+`ARTIFACT_NAMES` in `Codes/remote/watch_and_run.py`, and no values file has
+such a name.
+
+**No model tool returns the content of a values file.** A values file is a
+text file outside a Data folder, so the data rule of `inspect_file` did not
+gate it. Since 2026-11-12 one rule gates it:
+`row_values_guard.holds_row_values` in `Codes/readiness`. The rule knows a
+values file by the folder `approved-values` (in any capitals, through a
+link, and a temporary file there) and by its first line (a copy with
+another name). These tools ask the rule:
+
+- The file tools of the readiness chat, the prep chat and the planning
+  agent (`survey_tools.py`). `inspect_file` gives the size, the checksum and
+  the reason, and no content. Every other tool that opens, searches, copies,
+  moves or renames a file refuses it with the reason. `list_files` still
+  shows the name and the size.
+- The document rows that the harmonization agents read
+  (`survey_tools.document_rows`, `questionnaire_log.ddi_rows`).
+- The GLD audit pack and the calc tool (`Codes/tools/safety.py`, `calc.py`,
+  and the guard of the child process in `calc_child.py`).
+- The pipeline and code-change tools (`pipeline_source.py`).
+- `read_file` and the text search of wba (`wba/wba.py`), and the file
+  actions of the web chat (`Codes/chatbot/wba_session.py`), which ask
+  the same check of wba.
+- The Mac app (`Codes/chatbot/mac`): its file tools, its copy and move,
+  the input snapshot and the outputs of its code execution, and its
+  library index. The app has a copy of the rule in
+  `Codes/chatbot/mac/vendor/gld/row_values_guard.py`, and a test keeps the
+  copy the same as the rule. The file list of the Mac app does not show a
+  values file, as it does not show the household list.
+
+A values file also goes when its approval goes. A skip or "set to missing"
+removes the file of the variable. A fresh run deletes nothing: it moves
+the files of the variables that it sets aside to its archive folder, in
+`archive/<stamp>/approved-values`, and the rule knows them there too. The
+next save removes a temporary file that an earlier write left.
+
+Known gaps. Three tools run a shell command with the reach of the account,
+after a yes of the person: `run_command` of wba, `run_shell` of the web
+chat and `run_shell` of the Mac app (host execution). A command can print a
+values file. A person who opens a survey folder can also send a values file
+to the model by hand, as that person can send `assembled.dta`. The tools
+that send values are in the table of section 5.
+
 **The escape hatch is closed.** The older readiness and wba entry points used to
 accept a personal-key provider that sent the same content to a public API off
 the Bank network.

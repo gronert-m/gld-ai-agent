@@ -52,6 +52,7 @@ for _folder in (HERE, HERE.parent / "readiness"):
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
+import approved_values  # noqa: E402
 import checker_layer  # noqa: E402
 import code_built  # noqa: E402
 import constructions  # noqa: E402
@@ -565,6 +566,33 @@ def _save_missing(folder: Path, variable: str, fields: Mapping[str, Any]) -> Pat
         **fields, "reason": proposal_review.MISSING_REASON})
 
 
+def _save_values(survey: Path, variable: str, parent: ParentState, folder: Path,
+                 revision: str, screen: plan_page.Screen) -> None:
+    """Write the values file of an approved automatic variable, so the
+    export does not compute it again (Added 2026-11-12, saved approved
+    values; approved_values.py has the choice of the owner).
+
+    The values come from the pinned formula and the approved parent, as in
+    compute(). The file is written only when they give the approved
+    result_revision. The identity is the one that the export builds for an
+    automatic variable. The records of the card still hold no data value. A
+    write that fails gives one dim line and the approval stays."""
+    if parent.values is None or not isinstance(parent.identity, Mapping):
+        return
+    try:
+        values = constructions.automatic_values(
+            variable, list(parent.values), trusted_record(variable)["formula"])
+    except Exception:  # noqa: BLE001 - the export computes the values again
+        return
+    line = approved_values.save(
+        survey, variable, folder, values,
+        {**parent.identity, "result_revision": revision},
+        approved_values.inputs({parent.name: parent.identity.get("result_revision")}),
+        rewrite=False)
+    if line:
+        screen.dim(line)
+
+
 def automatic_step(survey: Path, variable: str, parent: ParentState, *,
                    inputs: AutomaticInputs, screen: plan_page.Screen,
                    again: bool = False) -> str:
@@ -626,6 +654,7 @@ def automatic_step(survey: Path, variable: str, parent: ParentState, *,
                         "variable": variable, "waits_for": parent.name,
                         "parent_decision": parent.decision,
                         "parent_attempt": parent.attempt})
+                approved_values.forget_variable(survey, variable)
                 screen.mark("flag", f"{variable} skipped for now", whole=True)
                 return "done"
             if folded in {"m", "missing", "set to missing"}:
@@ -633,6 +662,7 @@ def automatic_step(survey: Path, variable: str, parent: ParentState, *,
                     _save_missing(folder, variable, {
                         "waits_for": parent.name, "parent_decision": parent.decision,
                         "parent_attempt": parent.attempt})
+                approved_values.forget_variable(survey, variable)
                 screen.mark("done", proposal_review.MISSING_DONE.format(
                     variable=variable), whole=True)
                 return "done"
@@ -671,6 +701,9 @@ def automatic_step(survey: Path, variable: str, parent: ParentState, *,
                     "variable": variable,
                     "result": _pointer(folder / RESULT),
                     "checker": _pointer(folder / CHECKER)})
+            # A decision with no result: the values of the approval of
+            # before do not stay on the disk (2026-11-12).
+            approved_values.forget_variable(survey, variable)
             screen.mark("flag", f"{variable} skipped for now", whole=True)
             return "done"
         if folded in {"m", "missing", "set to missing"}:
@@ -680,6 +713,7 @@ def automatic_step(survey: Path, variable: str, parent: ParentState, *,
                 _save_missing(folder, variable, {
                     "parent": parent.name, "result": _pointer(folder / RESULT),
                     "checker": _pointer(folder / CHECKER)})
+            approved_values.forget_variable(survey, variable)
             screen.mark("done", proposal_review.MISSING_DONE.format(variable=variable),
                         whole=True)
             return "done"
@@ -707,6 +741,8 @@ def automatic_step(survey: Path, variable: str, parent: ParentState, *,
                     "derivation": _pointer(folder / DERIVATION),
                     "result": _pointer(folder / RESULT),
                     "checker": _pointer(folder / CHECKER)})
+            _save_values(survey, variable, parent, folder,
+                         result["result_revision"], screen)
             screen.mark("done", f"{variable} approved", whole=True)
             return "done"
 

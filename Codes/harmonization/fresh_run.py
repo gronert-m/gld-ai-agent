@@ -788,7 +788,26 @@ def move(plan: SetAside, *, now: Callable[[], datetime] = datetime.now,
         raise FreshRunError(message) from None
     if held is not None:
         held.extend(stayed)
+    _set_values_aside(plan, folder)
     return folder
+
+
+def _set_values_aside(plan: SetAside, folder: Path) -> None:
+    """Move the saved values of the variables that a fresh run set aside to
+    the archive folder, after the move of the saved run.
+
+    Added (2026-11-12, saved approved values). An approval saves the values
+    of its variable in approved-values (approved_values.py). The approval
+    moved to the archive, so its values file moves there too, to
+    <archive>/approved-values. The whole run moves every file of the
+    folder, and one agent moves the files of its variables. Nothing is
+    deleted, as in move(). A values file that does not move stays in place
+    and stops nothing: no export uses it."""
+    import approved_values  # noqa: PLC0415 - it imports modules that import this one
+
+    approved_values.set_aside(
+        plan.work, folder,
+        None if plan.section is None else agent_variables(plan.section))
 
 
 def set_aside_file(work: Path, path: Path, *,

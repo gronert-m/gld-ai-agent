@@ -2775,7 +2775,9 @@ that card gives the same card again while the parent has no approval. It
 asks for the note and opens no **card conversation** (build B4b).
 
 **Approved column.** The result column of an approved variable, kept in
-memory for the rest of the run. No row value goes to disk. A later payload
+memory for the rest of the run. Until 2026-11-12 no row value went to disk.
+Since then, the approval also writes the column to its **values file**, for
+the export only. A later payload
 lists the approval identity, so a proposal can use the result, for example
 the scope "lstatus = 1" of a job variable; the runtime fills the pin of the
 result. The executor and the checker of a later card get the approved
@@ -2787,6 +2789,39 @@ changed"), and the variables that need it wait. The code is
 payload before the cards of the earlier agents, so the payload lists an
 open earlier variable as a **deferred dependency**. The card
 still reads the approved column of the moment it shows.
+
+**Values file.** The file `Work/harmonization/approved-values/<variable>.jsonl`
+with the values of one **approved column** (added 2026-11-12). Before, the
+export computed every approved result again, two times, and that was most
+of its time on a large survey. The owner chose on 2026-11-12 that the
+approval saves the values in the Work folder, and that the export loads
+them. The file stays on the computer, next to `assembled.dta`, which holds
+all the raw data already. It never goes to a model, to a log upload or to
+the mailbox results. The approval of a variable writes the file, and a new
+approval of the variable replaces it. `hsize` and `relationharm` get their
+file at the first export, because their result also depends on the time
+parts of a **rotation panel**. The export uses a values file only when
+five things hold. The file loads. It belongs to the current approved
+attempt, with the same `assembled.dta` and the same payload. Each approved
+input has the result that the approval used. The code that computes results
+did not change. The values give the result revision of the approval. In
+every other case the export computes the variable again, as before, and
+then writes the file. The do-file, `report.md`, `export.json` and the Stata
+check do not change. The code is `approved_values.py`. No model tool
+returns the content of a values file (see **Row values guard**). A skip or
+"set to missing" of the variable removes its file, and a fresh run moves
+the files of the variables that it sets aside to its archive folder.
+
+**Row values guard.** The one rule that tells the model tools that a file
+holds row values (added 2026-11-12): `holds_row_values` in
+`Codes/readiness/row_values_guard.py`. Today it knows the **values file**:
+a file below a folder `approved-values`, and a file whose first line is the
+record of a values file, whatever its name. A tool that asks the rule
+returns no content of such a file. It says that the file holds approved
+values. `inspect_file` also gives the size and the checksum, and
+`list_files` still shows the name. A later file that holds row values gets
+its rule in this module, and every tool that asks the module then guards it
+too.
 
 **Set to missing.** The decision of the key [m] on a card: the person
 decides that the variable is missing in this survey. The attempt keeps the

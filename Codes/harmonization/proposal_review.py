@@ -10086,7 +10086,21 @@ def save_skip(
     }, _notes_at_decision(root))
     path = _artifact_path(root, SKIP_RECORD)
     _write_json_immutable(path, record)
+    _forget_values(root)
     return path
+
+
+def _forget_values(root: Path) -> None:
+    """Remove the values file of the variable of one attempt, after a
+    decision with no result (a skip, set to missing).
+
+    Added (2026-11-12, saved approved values). An approval of before saved
+    the values of the variable in Work/harmonization/approved-values. The
+    new decision replaces that approval, so the values do not stay on the
+    disk. When the approval comes back, the run saves them again."""
+    import approved_values  # noqa: PLC0415 - it imports modules that import this one
+
+    approved_values.forget(root)
 
 
 # CHANGED (2026-10-26, set to missing): the keys of missing.json beside the
@@ -10216,6 +10230,7 @@ def save_missing(
     }, _notes_at_decision(root))
     path = _artifact_path(root, MISSING_RECORD)
     _write_json_immutable(path, record)
+    _forget_values(root)
     return path
 
 

@@ -300,6 +300,62 @@ as for a whole proposal with the same change.
 
 ---
 
+## The export does not compute unchanged results again (hash: this commit)
+
+What changed: when you approve a variable, the tool now also saves the
+values of its result in a **values file**, in
+`Work/harmonization/approved-values`. The export loads these values. It
+computes a variable again only when its values file is not usable. That is
+one of these cases:
+
+- The file is missing or damaged.
+- `assembled.dta` changed.
+- An approved input of the variable has a new result.
+- The variable has a new approval.
+- The code of the tool changed.
+
+After it computes a variable again, the export writes the values file. So a
+survey with approvals of before this change is fast from its second export.
+`hsize` and `relationharm` get their file at the first export.
+
+This changes one rule. Until now the rule was: "No row value goes to
+disk." The owner changed it on 2026-11-12 for this purpose. The values stay
+in the Work folder on your computer, next to `assembled.dta`, which holds
+all the raw data already. They never go to a model, to a log upload or to
+the mailbox results.
+
+Why: the export computed every approved result again in the draft step, and
+one more time for each Stata check. One measure used an invented survey of
+200,000 rows with 11 approved variables. The draft step took 11.3 seconds,
+and the preparation of the Stata check took 10.9 seconds. With the values
+files, the draft step took 2.0 to 2.3 seconds and the preparation took 0.9
+to 1.2 seconds.
+
+What you will see: one dim line after the draft, for example "Approved
+results: 11 variables used saved values, 0 variables computed again." The
+do-file, `report.md`, `export.json` and the Stata check are the same as
+before. If the tool cannot write a values file, one dim line says so, and
+the run or the export goes on.
+
+The chat tools do not show a values file. If you ask a chat to read, search,
+copy or move a file of `approved-values`, the tool answers: "This file holds
+the approved values of a variable, one value for each row of the survey. The
+values stay on this computer, and no tool returns the content of the file."
+`inspect_file` gives the size and the checksum of the file, and `list_files`
+still shows its name. One rule does this for the readiness chat, the prep
+chat, the planning agent, the document rows of the harmonization agents, the
+audit pack, the calc tool, the pipeline tools and wba (see **Row values
+guard** in `GLOSSARY.md`). The web chat and the Mac app in `Codes/chatbot`
+ask the rule too. `SECURITY.md` lists the tools that do not ask the rule:
+the shell commands of wba, of the web chat and of the Mac app.
+
+A values file goes when its approval goes. If you skip a variable or set it
+to missing, the tool removes its values file. A fresh run moves the values
+files of the variables that it sets aside to its archive folder, with the
+saved run. It deletes nothing, as before.
+
+---
+
 ## Chat commands, analysis packages and file recovery (hash: this commit)
 ## The preamble of the do-file fills itself (hash: this commit)
 

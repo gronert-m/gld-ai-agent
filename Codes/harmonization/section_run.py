@@ -4400,9 +4400,12 @@ def run_agent(
         if talk_outdated(variable, attempt) and derive_step(variable, attempt):
             store.discard(variable)
             return approved_columns.CHANGED
+        # CHANGED (2026-11-12, saved approved values): a values file that
+        # code could not write gives one dim line.
         kind, names = approved_columns.adopt(
             survey, payload_of(variable), attempt, store=store,
-            section=section_of(variable), column_loader=loader_of(variable))
+            section=section_of(variable), column_loader=loader_of(variable),
+            note=screen.dim)
         if kind == approved_columns.CHANGED and education_age_copy(attempt):
             # CHANGED (2026-10-08, the education-age rule): an approval of an
             # education result without the rule, now that age and ed_mod_age
@@ -6737,7 +6740,8 @@ def run_agent(
             elif kind == "approve":
                 approved_columns.adopt(
                     survey, payload_of(variable), old, store=store,
-                    section=section_of(variable), column_loader=loader_of(variable))
+                    section=section_of(variable), column_loader=loader_of(variable),
+                    note=screen.dim)
         except (approved_columns.ApprovedColumnsError, run_common.RunError,
                 proposal_review.ProposalReviewError, OSError, ValueError):
             pass
@@ -7431,8 +7435,12 @@ def replay_earlier(
     *,
     state: RunState,
     confirmation: plan_choices.DatasetConfirmation | None = None,
+    note: Callable[[str], None] | None = None,
 ) -> None:
     """Rebuild the approved columns of the agents before one agent (free).
+
+    CHANGED (2026-11-12, saved approved values): ``note`` gets the dim line
+    of a values file that code could not write (approved_columns.adopt).
 
     Added (2026-09-30, B1 run loop). The one-agent command (``--section``)
     needs the approved results of the earlier agents, for example lstatus
@@ -7473,7 +7481,7 @@ def replay_earlier(
                 if not adopt_missing(store, attempt):
                     approved_columns.adopt(
                         survey, payload, attempt, store=store,
-                        section=agent.code, column_loader=loader)
+                        section=agent.code, column_loader=loader, note=note)
                 if variable in store:
                     state.payloads[variable] = payload
                     state.payload_sections[variable] = agent.code
@@ -7487,12 +7495,19 @@ def replay_saved(
     survey: Path, *, state: RunState,
     confirmation: plan_choices.DatasetConfirmation | None = None,
     codes: Sequence[str] | None = None,
+    note: Callable[[str], None] | None = None,
 ) -> None:
     """Reuse current approvals across a tier run and ordinary section runs.
 
     The current variable pointer chooses its payload; an older approval is
     never resurrected. Replaying in the usual variable order supplies the
-    reviewed parents before their children, without a model call or a write.
+    reviewed parents before their children, without a model call.
+
+    CHANGED (2026-11-12, saved approved values): the text said "without a
+    model call or a write". approved_columns.adopt now writes the values
+    file of a variable that has no file of this approval. It writes no
+    other file. ``note`` gets the dim line of a values file that code could
+    not write.
     """
     import run_selection
 
@@ -7548,7 +7563,8 @@ def replay_saved(
                     loaders[payload.revision] = run_common._column_loader(payload)
                 approved_columns.adopt(survey, payload, attempt,
                                        store=state.approved, section=code,
-                                       column_loader=loaders[payload.revision])
+                                       column_loader=loaders[payload.revision],
+                                       note=note)
                 if variable in state.approved:
                     state.payloads[variable] = payload
                     state.payload_sections[variable] = code
@@ -7614,7 +7630,8 @@ def run(
         if with_prerequisites or section == "TIER1":
             import run_selection
 
-            replay_saved(survey, state=state, confirmation=confirmation)
+            replay_saved(survey, state=state, confirmation=confirmation,
+                         note=screen.dim)
             selection = run_selection.plan(
                 tier=1 if section == "TIER1" else None,
                 section=None if section == "TIER1" else section,
@@ -7650,7 +7667,8 @@ def run(
                 if result == "paused":
                     break
         else:
-            replay_earlier(survey, section, state=state, confirmation=confirmation)
+            replay_earlier(survey, section, state=state, confirmation=confirmation,
+                           note=screen.dim)
             result = run_agent(survey, section, screen=screen, state=state,
                                confirmation=confirmation,
                                runner_factory=runner_factory, **injectables)

@@ -656,7 +656,11 @@ independent forms.
 Spec R5: "Give the checker the approved columns that its checks read
 (lstatus, age, the partner of a pair) as trusted context, also inside one
 agent." After [a], the run keeps the approved result column in memory
-(`approved_columns.py`). It never writes a row value. The executor of a later
+(`approved_columns.py`). Until 2026-11-12 it wrote no row value. Since then
+it also writes the column to the values file of the variable,
+`Work/harmonization/approved-values/<variable>.jsonl`, for the export. The
+owner chose this on 2026-11-12. The file stays on the computer and goes to
+no model. The executor of a later
 card gets the approved columns of the parents of its variable
 (`schema_catalog.NEEDS`) and of its declared dependencies. They go into
 `after`, so a check such as the employed universe reads the approved

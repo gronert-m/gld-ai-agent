@@ -21,6 +21,7 @@ for folder in (HERE, HERE.parent / "assembly", HERE.parent / "readiness"):
         sys.path.insert(0, str(folder))
 
 import approved_columns
+import approved_values
 import assembly
 import code_built
 import code_cards
@@ -30,6 +31,7 @@ import preamble as preamble_record
 import proposal_executor
 import proposal_review
 import proposal_runtime
+import questionnaire_extract
 import rotation_panel
 import run_common
 import schema_catalog
@@ -180,6 +182,13 @@ class ExportResult:
     # (variable, name, source column). ``aliases`` is empty from this date,
     # so the Stata check expects no such column.
     copies: tuple[tuple[str, str, str], ...] = ()
+    # Added (2026-11-12, saved approved values): the variables whose result
+    # came from the saved values, the variables that were computed again,
+    # and the dim line of each values file that code could not write. They
+    # are for the screen only. export.json and report.md do not have them.
+    values_used: tuple[str, ...] = ()
+    values_computed: tuple[str, ...] = ()
+    values_notes: tuple[str, ...] = ()
 
 
 def _read(path: Path) -> dict:
@@ -391,19 +400,31 @@ def _automatic_record(survey: Path, variable: str, parents: dict[str, ExportReco
                         result["result_revision"], (parent.variable,)), None
 
 
-def _replay_record(survey: Path, record: ExportRecord,
-                   store: approved_columns.ApprovedColumns, columns: dict):
+def _require_inputs(record: ExportRecord,
+                    store: approved_columns.ApprovedColumns) -> None:
+    """Stop when an approved input of ``record`` is not in the store. The
+    two tests were the first lines of _replay_record. They are a function
+    now (2026-11-12, saved approved values), because a record that uses its
+    saved values must pass them too."""
     if record.proposal is None:
         rule = code_cards.trusted_record(record.variable)
-        parent = store.column(rule["parents"][0])
-        if parent is None:
+        if store.column(rule["parents"][0]) is None:
             raise ExportError("The automatic parent is missing.")
-        values = constructions.automatic_values(record.variable, parent, rule["formula"])
-        revision = proposal_executor._result_revision(values, record.variable)
-        return values, revision
+        return
     missing = store.missing(record.variable, record.proposal)
     if missing:
         raise ExportError("Missing approved inputs: " + ", ".join(missing))
+
+
+def _replay_record(survey: Path, record: ExportRecord,
+                   store: approved_columns.ApprovedColumns, columns: dict):
+    _require_inputs(record, store)
+    if record.proposal is None:
+        rule = code_cards.trusted_record(record.variable)
+        parent = store.column(rule["parents"][0])
+        values = constructions.automatic_values(record.variable, parent, rule["formula"])
+        revision = proposal_executor._result_revision(values, record.variable)
+        return values, revision
     # CHANGED (2026-10-27, check audit): the pin test is gone. It refused an
     # approval that used an earlier result of a parent (a stale approval,
     # decision D4) before any replay, so the do-file stayed a draft, also
@@ -413,6 +434,90 @@ def _replay_record(survey: Path, record: ExportRecord,
     return approved_columns.replay(survey, record.payload, record.attempt,
                                    store=store, section=record.section,
                                    column_loader=lambda: columns)
+
+
+def _values_inputs(survey: Path, record: ExportRecord,
+                   store: approved_columns.ApprovedColumns,
+                   columns: Mapping[str, Any]) -> dict[str, Any]:
+    """What the replay of ``record`` reads today apart from the raw data,
+    the payload and the proposal (Added 2026-11-12, saved approved values).
+
+    For a proposal: the result revision of each approved column that the
+    executor gets (store.inputs_for, the call of approved_columns.replay),
+    and for hsize and relationharm the time parts of a rotation panel, from
+    the function that the replay reads. For an automatic variable: the
+    result revision of its parent."""
+    if record.proposal is None:
+        parent = code_cards.trusted_record(record.variable)["parents"][0]
+        return approved_values.inputs(
+            {parent: (store.identity(parent) or {}).get("result_revision")})
+    pins = store.inputs_for(record.variable, record.proposal).pins
+    period = code_built.household_period_for(
+        survey, record.variable, columns, (record.render or {}).get("column_types"))
+    return approved_values.inputs(pins, period)
+
+
+def _approved_values(survey: Path, record: ExportRecord,
+                     store: approved_columns.ApprovedColumns, columns: dict,
+                     used: list[str], computed: list[str],
+                     notes: list[str] | None = None):
+    """(the values, the result revision) of one approved record: its saved
+    values, or the replay when the saved values are not usable.
+
+    Added (2026-11-12, saved approved values). Owner, 2026-11-12, about the
+    skip of the replay of an unchanged variable: "Yes, i tink #1 is an
+    important thing to do", and then choice "C": the approval saves the
+    values in Work, and the export loads them.
+
+    The saved values are used only when both of these hold. Every other
+    case is the replay of before, with the outcome of before.
+
+    - The approval is not stale (_stale_inputs): each approved input pin
+      equals the current result of that input in the store.
+    - approved_values.load gives the values. Its text lists what it tests:
+      the file, the attempt, the approval identity (so assembled.dta and
+      the payload), the approved inputs of today, the code of today and
+      the approved result_revision.
+
+    A parent with a new result changes the pins, so its children are
+    computed again.
+
+    The saved values of a proposal pass one more test before they are used.
+    The replay reads the payload files through
+    questionnaire_extract._verified_find_inputs, for every proposal but
+    lstatus, and a damaged payload file stops the export there. So this
+    function makes the same call, and a damaged payload file stops the
+    export with the same error.
+
+    ``notes`` is the list for the dim line of a write that failed. With
+    ``notes``, a replay that gives the approved result saves its values, so
+    the next export of an approval of before this change is fast. A stale
+    approval gets no file: its replay runs at each export, as before. The
+    name of the variable goes in ``used`` or in ``computed``."""
+    _require_inputs(record, store)
+    inputs, values = None, None
+    try:
+        if not _stale_inputs(record, store):
+            inputs = _values_inputs(survey, record, store, columns)
+            values = approved_values.load(survey, record.variable, record.attempt,
+                                          record.identity, inputs)
+    except (OSError, ValueError, KeyError, TypeError, run_common.RunError,
+            proposal_review.ProposalReviewError,
+            proposal_runtime.ProposalRuntimeError):
+        inputs, values = None, None
+    if values is not None:
+        if record.proposal is not None and record.variable != "lstatus":
+            questionnaire_extract._verified_find_inputs(record.payload, record.section)
+        used.append(record.variable)
+        return values, record.result_revision
+    computed.append(record.variable)
+    values, revision = _replay_record(survey, record, store, columns)
+    if notes is not None and inputs is not None and revision == record.result_revision:
+        line = approved_values.save(survey, record.variable, record.attempt, values,
+                                    record.identity, inputs)
+        if line:
+            notes.append(line)
+    return values, revision
 
 
 def _stale_inputs(record: ExportRecord,
@@ -478,7 +583,11 @@ def _replay_export(result: ExportResult) -> dict[str, list]:
                 or run_common._sha256(record.attempt / "rendered-block.do") != saved[record.variable]["block_sha256"]:
             raise ExportError(f"The saved {record.variable} artifacts changed after export.")
         current_records[record.variable] = current
-        values, revision = _replay_record(result.survey, record, store, columns)
+        # CHANGED (2026-11-12, saved approved values): a variable with
+        # usable saved values is not computed again. This function still
+        # writes no file.
+        values, revision = _approved_values(result.survey, record, store, columns,
+                                            [], [])
         if revision != record.result_revision:
             raise ExportError(f"The approved {record.variable} result changed.")
         values_by_name[record.variable] = list(values)
@@ -1485,6 +1594,9 @@ def _select(survey: Path, inputs: Any, template: Any, scopes: Mapping[str, Any],
             candidates[variable] = _with_period(survey, candidates[variable], columns)
     store = approved_columns.ApprovedColumns()
     selected = {}
+    values_used: list[str] = []
+    values_computed: list[str] = []
+    values_notes: list[str] = []
     stale: dict[str, list[str]] = {}
     row_key = ()
     visiting = set()
@@ -1518,7 +1630,11 @@ def _select(survey: Path, inputs: Any, template: Any, scopes: Mapping[str, Any],
                                 *proposal_review.approved_inputs(record.attempt)]
                 for dependency in dict.fromkeys(dependencies):
                     select(dependency)
-            values, revision = _replay_record(survey, record, store, columns)
+            # CHANGED (2026-11-12, saved approved values): a variable with
+            # usable saved values is not computed again (_approved_values).
+            values, revision = _approved_values(survey, record, store, columns,
+                                                values_used, values_computed,
+                                                values_notes)
             if revision != record.result_revision:
                 raise ExportError("The approved result changed on replay.")
             # CHANGED (2026-10-27, check audit): a stale approval whose replay
@@ -1775,7 +1891,10 @@ def _export(survey: Path, *, run_dir: Path | None = None,
                         tuple(notes_changed),
                         {name: tuple(inputs) for name, inputs in stale.items()},
                         name_flag=name_flag, form_flags=tuple(form_flags),
-                        helpers=helpers, copies=copies)
+                        helpers=helpers, copies=copies,
+                        values_used=tuple(values_used),
+                        values_computed=tuple(values_computed),
+                        values_notes=tuple(values_notes))
 
 
 def _manifest_record(record: ExportRecord, harmonization: Path, text: str) -> dict:

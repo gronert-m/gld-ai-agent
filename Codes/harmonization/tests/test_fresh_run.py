@@ -45,6 +45,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
+import approved_values  # noqa: E402
 import benchmark_tools  # noqa: E402
 import card_conversation  # noqa: E402
 import file_retry  # noqa: E402
@@ -208,7 +209,15 @@ class TheMoveTests(FreshCase):
         # Owner, 2026-10-03: "when i did the --fresh, the question of
         # fetching the bencharm rates and population was not asked".
         # The other files and the request log still stay.
-        movers = (*fresh_run.RUN_FOLDERS, *fresh_run.FRESH_FILES)
+        #
+        # CHANGED (2026-11-12, saved approved values). The approval of a
+        # variable now saves its values in approved-values, so the fixture
+        # run has these files. A fresh run moves them to the archive with
+        # the cards of their approvals (approved_values.set_aside), and it
+        # deletes none. So the folder counts as a mover here. The assertion
+        # that nothing is deleted and nothing else moves stays as it was.
+        movers = (*fresh_run.RUN_FOLDERS, *fresh_run.FRESH_FILES, approved_values.FOLDER)
+        self.assertTrue(any(name.startswith(approved_values.FOLDER + "/") for name in before))
         moved = {f"{fresh_run.ARCHIVE_FOLDER}/{STAMP}/{name}": digest
                  for name, digest in before.items()
                  if name.split("/")[0] in movers}
@@ -586,8 +595,18 @@ class TheSectionTests(job.JobRunCase):
                                 .read_text(encoding="utf-8"))
             self.assertEqual("DEM", shared["section"])
 
+        # CHANGED (2026-11-12, saved approved values). The values file of
+        # each DEM variable moves to the archive with its card
+        # (approved_values.set_aside). The files of the other agents stay.
+        values = {f"{approved_values.FOLDER}/{name}{approved_values.SUFFIX}"
+                  for name in schema_catalog.agent_variables("DEM")}
+        self.assertTrue(values & set(before))
+        self.assertTrue(any(name.startswith(approved_values.FOLDER + "/") and name not in values
+                            for name in before))
+
         def of_dem(name: str) -> bool:
-            return any(name == entry or name.startswith(entry + "/") for entry in dem)
+            return name in values or any(
+                name == entry or name.startswith(entry + "/") for entry in dem)
 
         expected = {(f"{fresh_run.ARCHIVE_FOLDER}/{STAMP}/{name}" if of_dem(name) else name):
                     digest for name, digest in before.items()}

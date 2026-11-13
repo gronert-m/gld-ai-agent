@@ -44,6 +44,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
+import approved_values  # noqa: E402
 import benchmark_tools  # noqa: E402
 import harmonize  # noqa: E402
 import run_common  # noqa: E402
@@ -918,6 +919,17 @@ class SectionRunTests(unittest.TestCase):
         # the rule to 1 value, so the 2 names count as free text, and every
         # assertion stays. The short case is tested in
         # test_card_talk_followups.TheShortTextTableTests.
+        #
+        # CHANGED (2026-11-12, saved approved values). The test asserted
+        # that no file below Work/harmonization holds a planted value. The
+        # owner chose on 2026-11-12 that the approval saves the values of
+        # the variable in Work (choice "C", approved_values.py has the
+        # words). So the approved column of subnatid1 is now in
+        # approved-values/subnatid1.jsonl, and that file must hold the two
+        # values. The walk stays for every other file of Work/harmonization:
+        # the card, the result records and the logs still hold no value.
+        # The test also asserts that the values folder holds only the files
+        # of the two approved variables, and the walk reads the file of urban.
         script = Script()
         script.proposals["subnatid1"] = lambda: copy_proposal(
             column="respondent_name", conversion="identity")
@@ -926,11 +938,20 @@ class SectionRunTests(unittest.TestCase):
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertIn("copy respondent_name to subnatid1 (identity)", text)
+        values_folder = self.work / approved_values.FOLDER
+        values_file = values_folder / "subnatid1.jsonl"
+        self.assertEqual(
+            [values_file, values_folder / "urban.jsonl"],
+            sorted(path for path in values_folder.rglob("*") if path.is_file()))
+        walked = 0
         for value in ("Alice", "Bob"):
             self.assertNotIn(value, text)
+            self.assertIn(value.encode(), values_file.read_bytes())
             for path in self.work.rglob("*"):
-                if path.is_file():
+                if path.is_file() and path != values_file:
+                    walked += 1
                     self.assertNotIn(value.encode(), path.read_bytes(), str(path))
+        self.assertGreater(walked, 2)
 
     def test_the_plan_page_names_the_geo_run(self):
         lines: list[str] = []

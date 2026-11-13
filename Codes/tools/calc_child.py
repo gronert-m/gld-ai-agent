@@ -46,6 +46,8 @@ The hook raises PermissionError and records the reason for:
 - a read in the folder of a library of NATIVE_LIBRARIES, so code that
   removes the block from sys.modules still cannot load the library;
 - the household list (household_guard), by its name and by its header line;
+- a file that holds row values (row_values_guard), such as a file of
+  Work/harmonization/approved-values, by its folder and by its first line;
 - a new process, the network, ctypes and any SQLite database (an
   in-memory database can ATTACH a file);
 - an import, after the guard is armed, of a module outside the standard
@@ -266,7 +268,8 @@ def block_native_libraries() -> list[tuple[str, str]]:
 
 def make_guard(scratch: str, read_roots: list[str], dataset: str,
                household, root: str = "", masked: bool = False,
-               native: list[tuple[str, str]] | tuple = ()) -> tuple:
+               native: list[tuple[str, str]] | tuple = (),
+               values=None) -> tuple:
     """The audit hook, the list of what it blocked, and its state.
 
     A path in a refusal is shown relative to ``root`` (the survey folder or
@@ -281,7 +284,8 @@ def make_guard(scratch: str, read_roots: list[str], dataset: str,
     reads only the Python installation, and after a typed yes the survey
     (``read_roots``). The scratch folder is not a read root there, because
     the readiness chat writes in it too. ``native`` is the (name, folder)
-    list of block_native_libraries."""
+    list of block_native_libraries. ``values`` is row_values_guard: a read
+    of a file that holds row values is refused (added 2026-11-12)."""
     scratch_n = _norm(scratch)
     library = _library_roots()
     importable = importable_modules()
@@ -350,6 +354,8 @@ def make_guard(scratch: str, read_roots: list[str], dataset: str,
             refuse(f"a read outside {outside}", target)
         if household.refused(target):
             refuse("the household list", target)
+        if values is not None and values.holds_row_values(target):
+            refuse("a file of approved values", target)
 
     def checked(raw, writing: bool) -> None:
         """check_path while the guard is armed, for a native reader or
@@ -759,6 +765,7 @@ def main() -> None:
     if readiness and readiness not in sys.path:
         sys.path.append(readiness)
     import household_guard
+    import row_values_guard
 
     status: dict = {"status": "ok"}
     real_out = sys.stdout
@@ -794,7 +801,8 @@ def main() -> None:
                                       job["dataset"], household_guard,
                                       job.get("root") or "",
                                       masked=bool(job.get("masked")),
-                                      native=native)
+                                      native=native,
+                                      values=row_values_guard)
     stub_fork_exec(state)
     guard_native(state)
     sys.addaudithook(hook)

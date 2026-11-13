@@ -19,7 +19,7 @@ import time
 from jsonschema import Draft202012Validator
 
 from file_tools import FileTools, TOOLS, definition
-from gld_bridge import GLD_TOOLS, ToolRegistry, household_guard, run as run_gld
+from gld_bridge import GLD_TOOLS, ToolRegistry, household_guard, row_values_guard, run as run_gld
 from document_tools import DocumentToolsMixin, DOCUMENT_TOOLS, DOCUMENT_WRITE_NAMES
 from file_moves import (CHUNK_BYTES, copy_file, move_file, _check as transfer_check,
                         _parent_bound, _rename_no_replace)
@@ -74,6 +74,9 @@ class WorkspaceTools(DocumentToolsMixin, FileTools):
         if path.is_relative_to(self.state):
             raise ValueError('App state cannot be read or modified by tools.')
         household_guard.check(relative, path)
+        # A file of approved values holds one value for each row of a survey.
+        # No tool reads, searches, copies or moves it. The folder itself passes.
+        row_values_guard.check(relative, path)
         return path
 
     @contextmanager
@@ -116,6 +119,8 @@ class WorkspaceTools(DocumentToolsMixin, FileTools):
                 raise ValueError('Source changed during the read; retry.')
         if household_guard.starts_with_header(content[:household_guard.FIRST_BYTES]):
             raise household_guard.Refused()
+        if row_values_guard.starts_with_record(content[:row_values_guard.FIRST_BYTES]):
+            raise row_values_guard.Refused()
         return {'exists': True, 'bytes': len(content), 'sha256': hashlib.sha256(content).hexdigest(),
                 'inode': info.st_ino, 'mtime': info.st_mtime_ns, 'mode': stat.S_IMODE(info.st_mode)}, content
 
@@ -231,6 +236,8 @@ class WorkspaceTools(DocumentToolsMixin, FileTools):
                         break
                     if first and household_guard.starts_with_header(block[:household_guard.FIRST_BYTES]):
                         raise household_guard.Refused()
+                    if first and row_values_guard.starts_with_record(block[:row_values_guard.FIRST_BYTES]):
+                        raise row_values_guard.Refused()
                     first = False
                     digest.update(block)
                     view = memoryview(block)
@@ -253,6 +260,8 @@ class WorkspaceTools(DocumentToolsMixin, FileTools):
                     raise ValueError('Destination verification failed; nothing published.')
                 if household_guard.starts_with_header(os.pread(fd, household_guard.FIRST_BYTES, 0)):
                     raise household_guard.Refused()
+                if row_values_guard.starts_with_record(os.pread(fd, row_values_guard.FIRST_BYTES, 0)):
+                    raise row_values_guard.Refused()
                 if source_fd is not None and self._stamp(os.fstat(source_fd)) != source_stamp:
                     raise ValueError('Source changed during stream publication; nothing published.')
                 recheck()

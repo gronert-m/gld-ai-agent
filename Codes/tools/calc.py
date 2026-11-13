@@ -54,6 +54,7 @@ import safety  # noqa: E402 - it appends Codes/readiness to sys.path
 READINESS = Path(safety._READINESS)
 
 import household_guard  # noqa: E402
+import row_values_guard  # noqa: E402
 import pipeline_source  # noqa: E402
 import runlog  # noqa: E402
 
@@ -885,6 +886,10 @@ class Calculator:
             target = self._target(path)
         except household_guard.Refused:
             return self._done(call, "refused", household_guard.REFUSAL,
+                              answer="refused")
+        except row_values_guard.Refused:
+            # The path names a file that holds row values (2026-11-12).
+            return self._done(call, "refused", row_values_guard.REASON,
                               answer="refused")
         except ValueError as exc:
             return self._done(call, "refused",

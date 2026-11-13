@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import textwrap
 
+import approved_values
 import export_do
 import export_verify
 import session_limits
@@ -154,6 +155,16 @@ def run(survey: Path, screen, *, stata_exe: str | None = None,
         event("draft_created", candidate=str(result.path))
         screen.line(f"Draft: {result.path}")
         screen.line(f"Run folder: {root}")
+        # Added (2026-11-12, saved approved values): one dim line with the
+        # count of the variables that used their saved values and of the
+        # variables that were computed again. A values file that code could
+        # not write gets one dim line too, and the export goes on.
+        used = getattr(result, "values_used", ())
+        computed = getattr(result, "values_computed", ())
+        if used or computed:
+            _dim(screen, approved_values.count_line(len(used), len(computed)))
+        for note in getattr(result, "values_notes", ()):
+            _dim(screen, note)
         # CHANGED (2026-10-28, readable export): the flags of the plain form,
         # for example a render that failed. A flag does not stop the export.
         # Owner, 2026-10-26: "checks flag, never block".
