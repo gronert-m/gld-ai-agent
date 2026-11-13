@@ -362,7 +362,6 @@ a side effect ask you first, so the plain command above does the whole run.
 | `--no-convert` | never offer the conversion |
 | `--no-docs` | never call a model, and never move a document |
 | `--no-chat` | run the checks and stop |
-| `--auto` | run each step with no question. The flag is your consent for the conversion, the billable model calls, the filing of the documents and the copy of `Doc`. No agent and no chat opens |
 | `--sign-in app` or `--sign-in desktop` | answer the sign-in question of step 5c with no prompt |
 
 Two steps cost something, so both are gated:
@@ -378,18 +377,6 @@ Pass `--docs-live` when you already know you want the model calls and do not
 want the question, for example in a script. A run whose input is closed, as a
 scheduled run's usually is, skips the billable steps. A scheduled run should
 pass `--no-docs` (or `--docs-live`) so it never has to ask.
-
-`--auto` runs the whole command with no question. One block at the start,
-`AUTO`, lists the paid steps that the run can start, with their request
-limits. Each question still prints, with its automatic answer after it.
-`--no-convert` and `--no-docs` still turn their step off. No agent and no
-chat opens. A question that needs a real choice gets no answer: the run
-lists it at the end under `POINTS FOR A PERSON` and ends with exit code 4.
-`harmonization-prep --auto` works in the same way. It builds the profile,
-adds and writes the labels, and runs the classification, the key search
-and the duplicate step. It does not send a file that looks like a data
-export with respondent rows, and it does not choose the keep rule of a
-merge. A request of the remote mailbox cannot carry `--auto`.
 
 ## Step 9 - What a full run does, in order
 

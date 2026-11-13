@@ -121,16 +121,6 @@ in full with its answer, the --force point, the closing, the blocks and
 the files written. GLD_SCREEN=long keeps the long screens described in
 the steps above.
 
---auto runs the whole command with no question (added 2026-11-12). The
-flag is the consent: each question of the vertical screen prints with its
-automatic answer (auto_run.py), so the run builds the profile, adds and
-writes the labels, and runs each billable step. One block at the start
-lists the paid steps with their request limits. No agent opens. A file
-that looks like a data export is not sent, and one line names it. Each
---no flag still turns its step off. A question that needs a real choice,
-such as the keep rule of a merge, gets no answer, and the run lists it at
-the end under "POINTS FOR A PERSON" and ends with exit code 4.
-
 --profiles-only builds the profile workbook alone. --fresh-workbook
 rebuilds it without the labels and notes of the earlier workbook.
 --workbook names the workbook the accepted labels go into, and
@@ -180,7 +170,6 @@ HERE = Path(__file__).resolve().parent
 CODES = HERE.parent
 sys.path.insert(0, str(HERE))
 
-import auto_run  # noqa: E402
 import prep_screen  # noqa: E402
 import runlog  # noqa: E402
 import ui  # noqa: E402
@@ -681,13 +670,6 @@ def _ask_about_exports(survey: Path, prep_dir: Path, book: Path, sources,
         how = (NO_KEYBOARD if answer is None
                else "confirmed" if answer else "not confirmed")
     _record_answer(_prep_log(prep_dir, survey), question, approved, how)
-    if auto_run.on() and not approved:
-        # --auto never includes them: a yes can send respondent rows.
-        names = ", ".join(Path(note.ref).name for note in flagged)
-        left = (f"--auto left out {names}: a file that looks like a data "
-                "export is not sent to the model. To include it, run "
-                "harmonization-prep without --auto and answer yes.")
-        say("   " + left, left)
     if approved:
         included, failure = _label_sources(
             survey, book, include=[note.ref for note in flagged])
@@ -2522,18 +2504,6 @@ def main(argv: list[str] | None = None) -> int:
                              "and each best key keeps its duplicates")
     parser.add_argument("--no-chat", action="store_true",
                         help="run the steps and stop; do not open the agent")
-    parser.add_argument("--auto", action="store_true",
-                        help="run each step with no question. This flag IS "
-                             "the consent: the run builds the profile, adds "
-                             "and writes the labels, and runs each billable "
-                             "step (the labels, the classification, the key "
-                             "search and the duplicates). No agent opens. A "
-                             "file that looks like a data export with "
-                             "respondent rows is never sent. Each --no flag "
-                             "still turns its step off. A point that needs "
-                             "a person, such as the keep rule of a merge, "
-                             "goes on a list at the end, and the exit code "
-                             "is then 4")
     parser.add_argument("--chat-only", action="store_true",
                         help="open the harmonization-prep agent on a survey "
                              "that already has the reports. It runs no step, "
@@ -2554,17 +2524,9 @@ def main(argv: list[str] | None = None) -> int:
                         assemble_live=None, profile_live=None,
                         duplicates_live=None)
     args = parser.parse_args(argv)
-    # Only the flag --auto starts an automatic run. A mark that is left in
-    # the environment must not answer a paid question in a normal run.
-    if not args.auto:
-        os.environ.pop(auto_run.ENV, None)
-        os.environ.pop(auto_run.ENV_POINTS, None)
     if args.chat_only and (args.profiles_only or args.no_chat):
         parser.error("--chat-only cannot be combined with --profiles-only or "
                      "--no-chat")
-    if args.auto and args.chat_only:
-        parser.error("--auto cannot be combined with --chat-only: a run "
-                     "with --auto opens no agent")
     if args.profiles_only and (args.labels_live or args.apply_proposed_labels
                                or args.classify_live or args.assemble_live
                                or args.duplicates_live):
@@ -2618,13 +2580,7 @@ def main(argv: list[str] | None = None) -> int:
     # vertical blocks of prep_screen, by hand too. Until then only the
     # pilot (GLD_PILOT=1) printed the short form. The long screens stay
     # behind GLD_SCREEN=long (prep_screen.long_form).
-    if args.auto:
-        # Added (2026-11-12, --auto): the command line is the consent.
-        # Each question gets its automatic answer (auto_run), no agent
-        # opens, and the run uses the vertical screen.
-        auto_run.start()
-        args.no_chat = True
-    view = (None if prep_screen.long_form() and not args.auto
+    view = (None if prep_screen.long_form()
             else prep_screen.PilotView(survey, durable_out_root))
     try:
         with short_output_path(durable_out_root,
@@ -2638,115 +2594,11 @@ def main(argv: list[str] | None = None) -> int:
             # The view goes only to a run inside the pilot, so the
             # four-argument form of _run_prep stays the form of a run by
             # hand.
-            code = _run_prep(args, survey, out_root, durable_out_root,
+            return _run_prep(args, survey, out_root, durable_out_root,
                              **({"view": view} if view is not None else {}))
-            if args.auto:
-                code = _auto_end(code, view)
-            return code
     except ShortPathError as exc:
         print(f"Preparation failed: {durable_text(exc)}", file=sys.stderr)
         return 1
-    finally:
-        if args.auto:
-            auto_run.finish()
-
-
-def _auto_start(args: argparse.Namespace, view, backend: str | None) -> None:
-    """The AUTO block of a run with --auto, before the first step: each
-    paid step that the run can start, with its request limit. Added
-    (2026-11-12, --auto). A --no flag wins for its step, and the block
-    says so."""
-    paid: list[str] = []
-    notes: list[str] = []
-    profile = getattr(args, "profile_live", None) is not False
-    labels = profile and getattr(args, "labels_live", None) is not False
-    classify = getattr(args, "classify_live", None) is not False
-    assemble = classify and getattr(args, "assemble_live", None) is not False
-    duplicates = assemble and \
-        getattr(args, "duplicates_live", None) is not False
-    if backend is None:
-        notes.append("There is no model connection, so no paid step runs.")
-    else:
-        try:
-            from readiness_blocks import _calls_each  # noqa: PLC0415
-
-            each = _calls_each()
-        except Exception:  # noqa: BLE001 - the figure of the committed config
-            each = 6
-        paid.append("the document check again, only when its last record "
-                    f"is not clean: 1 to {each} model calls for each new "
-                    "document.")
-        if labels:
-            paid.append("the labels from the documents: batches of 20 "
-                        "variables at most. The step stops after 3 failed "
-                        "batches in a row. When the step lists no "
-                        "document in Doc/Questionnaires and Doc/Technical, "
-                        "the label proposals run in its place: "
-                        f"{_proposal_call_limit()} model calls at most.")
-        if classify:
-            paid.append("the dataset classification: 1 model call, or 6 "
-                        "at most with retries.")
-        module = assembly_module() if assemble else None
-        if module is not None:
-            keys, dup = module.key_agent, module.duplicate_agent
-            paid.append(
-                "the search for the unique IDs and the joins: at most "
-                f"{keys.REQUESTS_PER_DATASET + keys.MAX_TOOL_ROUNDS_PER_TURN}"
-                " model calls for each dataset, and "
-                f"{keys.MAX_TOOL_ROUNDS_PER_TURN} more for each join.")
-            if duplicates:
-                paid.append(
-                    "the duplicates: at most "
-                    f"{dup.REQUESTS_PER_DATASET + dup.MAX_TOOL_ROUNDS_PER_TURN}"
-                    " model calls for each dataset that keeps duplicates.")
-    for flag, given in (
-            ("--no-profile", not profile),
-            ("--no-labels", profile and not labels),
-            ("--no-classify", not classify),
-            ("--no-assemble", classify and not assemble),
-            ("--no-duplicates", assemble and not duplicates)):
-        if given:
-            notes.append(f"You gave {flag}, so that step does not run.")
-    notes.append("The profile workbook, the label writes and the Stata "
-                 "runs are free steps. They run with no question too.")
-    notes.append("A file that looks like a data export with respondent "
-                 "rows is not sent to the model.")
-    auto_run.start_block(view.b, paid, notes)
-
-
-def _proposal_call_limit() -> int:
-    """The model calls that the label proposals can make in one run: the
-    total limit of their adapter (propose_from_documents.build_adapter
-    reads the same figure from classifier_config)."""
-    try:
-        docreview = str(CODES / "docreview")
-        if docreview not in sys.path:
-            sys.path.insert(0, docreview)
-        import classifier_config  # noqa: PLC0415
-
-        return int(classifier_config.default_config()
-                   .cost.max_total_model_calls)
-    except Exception:  # noqa: BLE001 - the figure of the committed config
-        return 300
-
-
-def _auto_end(code: int, view) -> int:
-    """The end of a run with --auto: the points for a person under one
-    heading, and the exit code. Added (2026-11-12, --auto). A step that
-    failed, a stop of the run and a NOT READY verdict are points too."""
-    failed = [f"{step}: {finding}" for mark, step, finding, _ in _PREP_BOARD
-              if mark == "FAIL"]
-    failed += [str(text) for text in getattr(view, "stops", [])]
-    if getattr(view, "verdict_ready", None) is False:
-        # The same point as harmonization-readiness --auto gives, so a
-        # caller with no person never reads exit code 0 as READY.
-        failed.append("The verdict is NOT READY. The open items above "
-                      "need a person.")
-    if code and not failed and not auto_run.points():
-        failed.append(f"The run ended with exit code {code}. The lines "
-                      "above give the reason.")
-    emit = view.b.emit if view is not None else print
-    return auto_run.show_end(emit, failed) or code
 
 
 def _run_prep(args: argparse.Namespace, survey: Path, out_root: Path,
@@ -3443,8 +3295,6 @@ def _pilot_end(args: argparse.Namespace, view, survey: Path,
         done = bool(view.progress.prep_done(work))
     except Exception:  # noqa: BLE001 - the verdict is then NOT READY
         done = False
-    # The end of a run with --auto reads the verdict here (_auto_end).
-    view.verdict_ready = done
     opener = None
     if done and not args.no_chat and backend is not None \
             and not prep_screen.pilot_mode():
@@ -3570,8 +3420,6 @@ def _run_blocks(args: argparse.Namespace, survey: Path, out_root: Path,
     backend = detect_model_backend()
     if backend is None:
         view.no_connection()
-    if getattr(args, "auto", False):
-        _auto_start(args, view, backend)
     # The courtesy check: a recorded state that is not clean makes both
     # checks run again first, so the rule decides on fresh records.
     courtesy = run_courtesy_check(args, survey, metadata_dir, docreview_dir,

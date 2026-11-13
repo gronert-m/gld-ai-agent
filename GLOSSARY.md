@@ -197,13 +197,6 @@ the doc check. Nothing is overwritten, and the older file does not change.
 The answer and the log name the new name. `back` moves the file back under
 its own name. A taken name outside an archive folder is still refused.
 
-**Automatic run.** A run of `harmonization-readiness` or
-`harmonization-prep` with `--auto`. The flag is the consent, so no question
-waits for a person: each question gets its automatic answer. A **point for
-a person** is a question that needs a real choice, a step that failed or a
-NOT READY verdict. The run lists the points at its end and then ends with
-exit code 4.
-
 **Promotion.** The step after the doc check ends PROCEED. After one typed
 yes, it copies the settled `Doc` of the master folder (`_M`) into the
 `Doc` of the adaptation folder, the harmonized `_A_GLD` folder beside it.

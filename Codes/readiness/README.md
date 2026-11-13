@@ -620,26 +620,6 @@ up front, so it runs the model steps without asking, which is what a script
 wants. A run whose input is closed, as a scheduled run's usually is, skips
 them; pass `--no-docs` to be certain.
 
-`--auto` (added 2026-11-12) runs `harmonization-readiness` or
-`harmonization-prep` with no question. The flag is the consent. The table
-of the automatic answers is in `auto_run.py`:
-
-| Question | Automatic answer |
-|---|---|
-| a "Type yes to ..." question, a "(y/n)" action of doc-review | yes |
-| a choice list ("Type all, ...") | all |
-| an agent question, the chat at the end | Enter: nothing opens |
-| the files that look like data exports with respondent rows | Enter: they are left out, and one line names them |
-| the move of a source file after a conversion that gave no `.dta`, the keep rule of a merge, the missing ReadMe, a document year that does not match | Enter, and the point goes on the end list |
-| a question that the table does not know | the end of input, and the point goes on the end list |
-
-The `AUTO` block at the start lists the paid steps with their request
-limits. A `--no-...` flag wins for its step, and the block says so. The run
-lists each point that needs a person, each failed step and a NOT READY
-verdict under `POINTS FOR A PERSON`, and the exit code is then 4. The run
-logs name the flag as the actor of each answer. `--auto` always uses the
-vertical screen. A request of the remote mailbox cannot carry `--auto`.
-
 Doc-review: the classifier runs through the maifactory gateway with the
 bank token, and it needs WB_TEAM_NAME. The gateway is the only model route.
 There is no personal-key route, and no personal API key is read. Without

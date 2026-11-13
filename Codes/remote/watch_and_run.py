@@ -1217,11 +1217,6 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
             # can skip itself honestly instead of being killed mid-run.
             env = {**os.environ,
                    "GLD_RUN_TIMEOUT_SECONDS": str(timeout_seconds)}
-            # A request cannot carry --auto. The marks of an automatic
-            # run answer yes to a billable question, so they never go
-            # from the shell of the watcher to the command.
-            env.pop("GLD_AUTO", None)
-            env.pop("GLD_AUTO_POINTS", None)
             if streamed:
                 completed = run_capture(
                     command, console_path, timeout=timeout_seconds, env=env,

@@ -136,11 +136,6 @@ class RunLog:
         work, and losing the note about it must not lose the work too.
         """
         entry: dict[str, Any] = {"at": utc_now(), "run": self.run_id, "kind": kind}
-        if actor == "person" and os.environ.get("GLD_AUTO", "") == "1":
-            # A run with --auto has no person at the keyboard: the flag
-            # gave the answer (auto_run.py). Added 2026-11-12.
-            actor = "flag"
-            details["how"] = "--auto was given"
         if outcome != "done":
             entry["outcome"] = outcome
         if actor != "pipeline":

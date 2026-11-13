@@ -58,7 +58,6 @@ CODES = HERE.parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-import auto_run  # noqa: E402
 import blocks  # noqa: E402
 import child_screen  # noqa: E402
 import fresh_checks  # noqa: E402
@@ -1214,63 +1213,6 @@ def verdict(run: Run, doc_dir: Path | None) -> Any:
 # ---------------------------------------------------------------------------
 
 
-def auto_start(run: Run, doc_dir: Path | None, backend: str | None) -> None:
-    """The AUTO block of a run with --auto, before the first step: each
-    paid step that the run can start, with its request limit. Added
-    (2026-11-12, --auto). A --no flag wins for its step, and the block
-    says so."""
-    args = run.args
-    paid: list[str] = []
-    notes: list[str] = []
-    if backend is None:
-        notes.append("There is no model connection, so no paid step runs.")
-    if args.docs_live is False:
-        notes.append("You gave --no-docs, so the document check and the "
-                     "document map do not run.")
-    elif backend is not None and doc_dir is None:
-        notes.append("No Doc folder was found, so no paid step runs.")
-    elif backend is not None:
-        try:
-            mapper = _docmap()
-            answers, most, again = (int(mapper.ANSWERS_PER_GROUP),
-                                    int(mapper.MAX_STEP_CALLS),
-                                    int(mapper.SERVER_RETRIES))
-        except Exception:  # noqa: BLE001 - the figures of the committed code
-            answers, most, again = 3, 60, 1
-        paid = [f"the document check: 1 to {_calls_each()} model calls for "
-                "each document that it sends.",
-                f"the document map: 1 to {answers} model calls for each "
-                f"group of pages, {most} at most. A call that fails on the "
-                f"server goes {again} more time."]
-    if args.convert is False:
-        notes.append("You gave --no-convert, so the run converts nothing.")
-    notes.append("The conversion, the moves of the documents and the "
-                 "copy of Doc are free steps. They run with no question "
-                 "too.")
-    auto_run.start_block(run.view, paid, notes)
-
-
-def auto_end(run: Run, readiness: Any) -> int:
-    """The end of a run with --auto: the points for a person under one
-    heading, and the exit code. Added (2026-11-12, --auto)."""
-    failed: list[str] = []
-    if not isinstance(run.report, dict):
-        failed.append("data-check wrote no fresh report.")
-    if run.conversion_failed:
-        failed.append(run.conversion_failed[0].upper()
-                      + run.conversion_failed[1:] + ".")
-    if run.docs_done and not run.ran_docs:
-        failed.append(f"doc-review exited with code {run.doc_code}.")
-    if run.doc_code == 1:
-        failed.append("doc-review: a file failed to move.")
-    if "failed" in run.map_line:
-        failed.append(run.map_line[0].upper() + run.map_line[1:] + ".")
-    if not getattr(readiness, "ready", False):
-        failed.append("The verdict is NOT READY. The open items above "
-                      "need a person.")
-    return auto_run.show_end(run.view.emit, failed)
-
-
 def _undo_last(run: Run) -> bool:
     """Back: undo the last answer and forget it. False at the first
     question, or when the last answer cannot be undone."""
@@ -1369,9 +1311,6 @@ def run_blocks(args: argparse.Namespace, survey: Path, out_root: Path,
         if rr.sign_in_or_flag(args, run_settle, view.flag):
             backend = None
 
-    auto = bool(getattr(args, "auto", False))
-    if auto:
-        auto_start(run, find_doc_dir(survey), backend)
     _data_check(run)
     data_block(run)
     plan_conversion(run)
@@ -1407,10 +1346,7 @@ def run_blocks(args: argparse.Namespace, survey: Path, out_root: Path,
         view.dim(rerun.said)
 
     ask_map(run, doc_dir, backend)
-    readiness = verdict(run, doc_dir)
-    if auto:
-        # No chat opens. The run ends on the points for a person.
-        return auto_end(run, readiness)
+    verdict(run, doc_dir)
     return _chat(run, doc_dir, backend)
 
 

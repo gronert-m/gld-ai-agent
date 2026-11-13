@@ -86,16 +86,6 @@ need. The two steps that have a side effect ask before they act:
     script wants. A run whose input is closed, as a scheduled run's usually
     is, skips it; pass --no-docs to be certain.
 
---auto runs the whole command with no question (added 2026-11-12). The
-flag is the consent: each question of the vertical screen prints with its
-automatic answer (auto_run.py), so the run converts the files, runs the
-billable document check and the billable document map, files the
-documents and copies Doc into the adaptation folder. One block at the
-start lists the paid steps with their request limits. No agent and no
-chat opens. --no-convert and --no-docs still turn their step off. A
-question that needs a real choice gets no answer, and the run lists it at
-the end under "POINTS FOR A PERSON" and ends with exit code 4.
-
 That model step, the data agent and the chat use one route: the World
 Bank gateway. It needs WB_TEAM_NAME (the classifier signs in with the bank
 token, model from MAIFACTORY_MODEL). Without WB_TEAM_NAME, data-check and
@@ -1424,16 +1414,6 @@ def main() -> None:
                              "moves no document")
     parser.add_argument("--no-chat", action="store_true",
                         help="run the checks and stop; do not open the chat")
-    parser.add_argument("--auto", action="store_true",
-                        help="run each step with no question. This flag IS "
-                             "the consent: the run converts the files, "
-                             "runs the billable document check and the "
-                             "billable document map, files the documents "
-                             "and copies Doc into the adaptation folder. "
-                             "No agent and no chat opens. --no-convert and "
-                             "--no-docs still turn their step off. A point "
-                             "that needs a person goes on a list at the "
-                             "end, and the exit code is then 4")
     parser.add_argument("--no-install", action="store_true",
                         help="fail on a missing package instead of installing it")
     gateway_sign_in.add_flag(parser)
@@ -1448,11 +1428,6 @@ def main() -> None:
     # question that the default has to ask.
     parser.set_defaults(convert=None, docs_live=None)
     args = parser.parse_args()
-    # Only the flag --auto starts an automatic run. A mark that is left in
-    # the environment must not answer a paid question in a normal run.
-    if not args.auto:
-        os.environ.pop("GLD_AUTO", None)
-        os.environ.pop("GLD_AUTO_POINTS", None)
 
     if args.configure:
         gld_settings.configure()
@@ -1480,28 +1455,14 @@ def main() -> None:
     docreview_dir = out_root / "docreview"
     metadata_dir.mkdir(parents=True, exist_ok=True)
 
-    if args.auto:
-        # Added (2026-11-12, --auto): the command line is the consent.
-        # Each question gets its automatic answer (auto_run), no chat
-        # opens, and the run uses the vertical screen.
-        import auto_run  # noqa: PLC0415
-
-        auto_run.start()
-        args.no_chat = True
-
     # CHANGED (2026-10-02, screens build, option B1): the vertical screen
     # of readiness_blocks is the default. The long screens below stay
     # behind GLD_SCREEN=long.
-    if args.auto or \
-            os.environ.get("GLD_SCREEN", "").strip().casefold() != "long":
+    if os.environ.get("GLD_SCREEN", "").strip().casefold() != "long":
         import readiness_blocks  # noqa: PLC0415
 
-        try:
-            raise SystemExit(readiness_blocks.run_blocks(
-                args, survey, out_root, metadata_dir, docreview_dir))
-        finally:
-            if args.auto:
-                auto_run.finish()
+        raise SystemExit(readiness_blocks.run_blocks(
+            args, survey, out_root, metadata_dir, docreview_dir))
 
     def data_consent(question: str, approved: bool) -> None:
         """One consent entry in the data log. Never stops the run.
