@@ -301,6 +301,40 @@ as for a whole proposal with the same change.
 ---
 
 ## Chat commands, analysis packages and file recovery (hash: this commit)
+## The preamble of the do-file fills itself (hash: this commit)
+
+What changed: the run has a new step after the last card and before the
+draft do-file, the **preamble** step. It fills the first lines of the
+do-file. Code fills the sample sizes from the approved `hhid` and `pid`, the
+first and the last month of the data collection from the approved
+`int_month` and `int_year`, and the ICLS, ISCED, ISCO and ISIC versions from
+their approved cards. One agent then reads the documents of the survey for
+the other fields: the months when the data has none, the statistics office,
+the sampling method, the geographic coverage, the currency, the study ID and
+the national classifications of occupations and industries. It gives the
+document and the page of each answer, and it has at most 10 requests. The
+application is "Stata 19" and the author is the World Bank Jobs Group. When
+no document gives the sampling method, the field reads "Two-stage sampling
+design". When no document names the office, the field reads "National
+Statistics Office of" and the country code. The other open fields stay "Not
+filled in".
+
+Why: the preamble of each do-file was empty after the export, and a person
+filled it by hand from the same data and documents.
+
+What you will see: a numbered list of the preamble fields, each with its
+value and where it comes from (the data, an approved card, a document and
+its page, a default, or you). Press Enter to accept it, or type the number
+of a field and its new value. The answers go to
+`Work/harmonization/preamble.json`, and a later export uses them and shows
+the list again only when the data gives a new value. With `--export-do` and
+no saved preamble, one question comes first: "Type yes to fill the preamble
+from the documents (Enter fills it from the data and the defaults):". The
+run page names the step and its 10 requests. A survey that has no saved
+preamble exports as before. The agent gets the documents and the field list
+only. It gets no data value and no count.
+
+## Chat commands, analysis packages and file recovery (hash: e32dcf0)
 
 What changed: both chat versions have a separate host-execution option for
 general shell commands, Python network access, extra package installation and

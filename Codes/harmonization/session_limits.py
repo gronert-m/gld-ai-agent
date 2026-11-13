@@ -25,6 +25,11 @@ MAX_SESSION_REQUESTS = 10
 # Automatic do-file finalization has one shared repair session per full test run.
 MAX_EXPORT_REQUESTS = MAX_SESSION_REQUESTS
 MAX_EXPORT_REPAIRS = 3
+# Added (2026-11-12, preamble): the one session that fills the preamble of
+# the do-file from the documents of the survey (preamble.DocumentSession).
+# It comes before the draft do-file. It has the limit of every session, and
+# max_requests does not count it, as it does not count the repair session.
+MAX_PREAMBLE_REQUESTS = MAX_SESSION_REQUESTS
 MAX_EXPORT_NO_PROGRESS = 3
 # One questionnaire read (the lstatus reader) or one section find.
 # CHANGED (2026-10-20, find limit): a find of a section and the LS

@@ -26,6 +26,7 @@ import code_built
 import code_cards
 import constructions
 import payload_builder
+import preamble as preamble_record
 import proposal_executor
 import proposal_review
 import proposal_runtime
@@ -1435,14 +1436,18 @@ def export_survey(survey: Path, *, run_dir: Path | None = None,
         raise ExportError(f"Export could not read the saved survey ({type(error).__name__}): {error}") from error
 
 
-def _export(survey: Path, *, run_dir: Path | None = None,
-            saved: Mapping[str, str] | None = None) -> ExportResult:
-    folder = _candidate_folder(survey, run_dir)
-    inputs = payload_builder._assembly_inputs(survey)
-    template = template_adapter.Template.from_path()
-    scopes = schema_catalog.catalog_scopes()
-    initial_controls = _selection_paths(survey, scopes, inputs, {})
-    initial_snapshot = control_snapshot(initial_controls)
+def _select(survey: Path, inputs: Any, template: Any, scopes: Mapping[str, Any],
+            only: tuple[str, ...] | None = None):
+    """Select and replay the current approvals of the survey, in the order
+    of their dependencies.
+
+    Added (2026-11-12, preamble): the selection of _export, as a function,
+    so that the preamble step reads the same approved columns
+    (preamble_facts). The code did not change. ``only`` names the
+    variables to select, with the variables that they read. None selects
+    every block of the template, as _export does. It returns (pending, the
+    raw columns, the store, the selected records, the stale approvals, the
+    row key, the shared payload of the first candidate or None)."""
     candidates, pending = {}, {}
     shared_by_name = {}
     for variable in template.blocks:
@@ -1536,8 +1541,49 @@ def _export(survey: Path, *, run_dir: Path | None = None,
             visiting.discard(variable)
             finished.add(variable)
 
-    for variable in template.blocks:
+    for variable in (template.blocks if only is None else only):
         select(variable)
+    return (pending, columns, store, selected, stale, row_key,
+            next(iter(shared_by_name.values()), None))
+
+
+def preamble_facts(survey: Path) -> dict[str, Any]:
+    """What the preamble step (preamble.py) reads from the saved survey.
+
+    Added (2026-11-12, preamble). "values" holds the approved result column
+    of each variable of preamble.VARIABLES that has one, from the selection
+    of the export (_select). "rows" is the row count of the assembled data.
+    "locals" are the locals of section 1.2, and "name" is the file name of
+    the do-file. "shared" is the shared payload of one approved variable,
+    for the document list, or None. The values stay in memory. Owner,
+    2026-11-12: "The sample size and individual, those are things you can
+    get from HHID and PID."."""
+    survey = Path(survey).resolve()
+    inputs = payload_builder._assembly_inputs(survey)
+    _pending, columns, store, selected, _stale, _row_key, shared = _select(
+        survey, inputs, template_adapter.Template.from_path(),
+        schema_catalog.catalog_scopes(), only=preamble_record.VARIABLES)
+    values = {name: list(store.column(name)) for name in preamble_record.VARIABLES
+              if name in selected and store.column(name) is not None}
+    stata_dir = survey_paths.find_stata_dir(survey)
+    locals_ = (setup_locals(template_locals.lines(stata_dir, inputs.dataset.parent)[0])
+               if stata_dir is not None else {})
+    return {"values": values, "rows": len(next(iter(columns.values()), ())),
+            "locals": locals_,
+            "name": output_name(locals_, survey)[0] if locals_ else "",
+            "shared": shared}
+
+
+def _export(survey: Path, *, run_dir: Path | None = None,
+            saved: Mapping[str, str] | None = None) -> ExportResult:
+    folder = _candidate_folder(survey, run_dir)
+    inputs = payload_builder._assembly_inputs(survey)
+    template = template_adapter.Template.from_path()
+    scopes = schema_catalog.catalog_scopes()
+    initial_controls = _selection_paths(survey, scopes, inputs, {})
+    initial_snapshot = control_snapshot(initial_controls)
+    pending, columns, store, selected, stale, row_key, _shared = _select(
+        survey, inputs, template, scopes)
     _defer_reverse_template_dependencies(selected, pending, template)
     # CHANGED (2026-10-28, readable export): each approved block gets its
     # form in the do-file (_plain_record). The saved approval does not
@@ -1648,6 +1694,14 @@ def _export(survey: Path, *, run_dir: Path | None = None,
     # in". It read "Not populated by exporter".
     # Owner, 2026-10-28: "Avoid ai sounding comments or prose."
     preamble = re.sub(r"\[[^\]\n]*\]", "Not filled in", preamble)
+    # CHANGED (2026-11-12, preamble): a survey with a saved preamble
+    # (Work/harmonization/preamble.json, preamble.py) gets each field of the
+    # record on the line of its tag. A survey with no record keeps the
+    # preamble of before. Owner, 2026-11-12: "a stage where it autofills the
+    # preamble".
+    saved_preamble = preamble_record.load(survey)
+    if saved_preamble is not None:
+        preamble = preamble_record.write(preamble, saved_preamble)
     text = preamble + text[preamble_end:]
     # CHANGED (2026-10-26, set to missing): a variable set to missing is a
     # decision, as a skip is, so it does not make the candidate a draft.

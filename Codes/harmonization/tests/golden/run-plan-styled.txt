@@ -33,6 +33,8 @@
   [2mautomatically: at most 10 extra requests and 3 repair drafts; stop after 3 consecutive requests[0m
   [2mwithout progress.[0m
   [2mIf finalization cannot finish, the draft and report stay in Work.[0m
+  [2mBefore the draft, one agent fills the preamble of the do-file from the documents: at most 10[0m
+  [2mbillable requests. The run shows the preamble, and you accept it or change a field.[0m
 
 [36m── the questionnaires that each find attaches ──────────────────────[0m
   LFS-Household-Roster.pdf    9 pages

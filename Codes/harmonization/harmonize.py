@@ -731,18 +731,35 @@ def _leaving_out_unreadable(function: Callable) -> Callable:
 
 @_leaving_out_unreadable
 def export_command(survey: Path, screen: plan_page.Screen, *,
-                   stata_exe: str | None = None) -> int:
-    """Finalize saved approvals, with bounded repair when Stata checks fail."""
-    import export_run
+                   stata_exe: str | None = None,
+                   ask_documents: bool = True) -> int:
+    """Finalize saved approvals, with bounded repair when Stata checks fail.
 
+    CHANGED (2026-11-12, preamble): the preamble step (preamble.step) comes
+    before the draft do-file. It fills the preamble, shows it and saves
+    Work/harmonization/preamble.json. With ``ask_documents`` it asks one
+    question before its paid documents step. Owner, 2026-11-12: "a stage
+    where it autofills the preamble"."""
+    import export_run
+    import preamble
+
+    try:
+        preamble.step(survey, screen, ask_first=ask_documents)
+    except KeyboardInterrupt:
+        screen.mark("flag", preamble.INTERRUPTED_LINE, whole=True)
+        return INTERRUPTED
     return export_run.run(survey, screen, stata_exe=stata_exe)
 
 
 def finish_export(survey: Path, screen: plan_page.Screen) -> int:
-    """Finalize the do-file after all whole-survey variable cards are done."""
+    """Finalize the do-file after all whole-survey variable cards are done.
+
+    CHANGED (2026-11-12, preamble): the run page named the documents step
+    of the preamble (plan_page.EXPORT_PLAN), so the step asks no question
+    before it."""
     screen.blank()
     screen.line("You have reached the last GLD variable.")
-    return export_command(survey, screen)
+    return export_command(survey, screen, ask_documents=False)
 
 
 # CHANGED (2026-10-05, option B): continue_with_lstatus is gone. It ran the

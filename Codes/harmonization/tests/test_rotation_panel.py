@@ -1530,6 +1530,9 @@ class TheSurveyInProgressRunTests(test_keys.KeysRunCase):
                 answer = "a"
             elif prompt.startswith(("hhid >", "pid >")):
                 answer = "a"
+            elif prompt.startswith("Press Enter to accept the preamble"):
+                # Added (2026-11-12, preamble): Enter accepts the preamble.
+                answer = ""
             elif prompt.startswith("Type a number") and steps and steps[0][0] == "number":
                 answer = number_of(steps.pop(0)[1])
             elif prompt.startswith("Type a name") and steps and steps[0][0] == "name":
@@ -1601,7 +1604,10 @@ class TheSurveyInProgressRunTests(test_keys.KeysRunCase):
         self.assertEqual(0, code, text)
         # The resume question named the rules, and yes made no request.
         self.assertIn("  A code update changed the rules of hhid and hsize.", lines)
-        self.assertEqual([], script.sessions)
+        # CHANGED (2026-11-12, preamble): the export of the whole run starts
+        # with the documents step of the preamble, so the run has that one
+        # session. The line asserted that the run had no session.
+        self.assertEqual(["preamble_task"], script.kinds())
         self.assertIn("0 requests, 0 tokens", text)
         # The keys keep the approved form, the card does not show, and one
         # flag line says so.
@@ -1630,7 +1636,10 @@ class TheSurveyInProgressRunTests(test_keys.KeysRunCase):
         code, lines, script = self.front_door()
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
-        self.assertEqual([], script.sessions)
+        # CHANGED (2026-11-12, preamble): the export of the whole run starts
+        # with the documents step of the preamble, so the run has that one
+        # session. The line asserted that the run had no session.
+        self.assertEqual(["preamble_task"], script.kinds())
         # The other direction: the keys card had no decision, so code built
         # it again with the rule of now, and the card shows the new form
         # with no line of an earlier form.
@@ -1658,7 +1667,10 @@ class TheSurveyInProgressRunTests(test_keys.KeysRunCase):
             ("number", "hhid"), ("number", "pid"), ("name", "hhid")))
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
-        self.assertEqual([], script.sessions)
+        # CHANGED (2026-11-12, preamble): the export of the whole run starts
+        # with the documents step of the preamble, so the run has that one
+        # session. The line asserted that the run had no session.
+        self.assertEqual(["preamble_task"], script.kinds())
         hhid, pid = self.single_cards(lines, "hhid"), self.single_cards(lines, "pid")
         self.assertEqual((2, 1), (len(hhid), len(pid)), text)
         for card in hhid + pid:
@@ -1695,7 +1707,10 @@ class TheSurveyInProgressRunTests(test_keys.KeysRunCase):
             code, lines, script = self.front_door()
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
-        self.assertEqual([], script.sessions)
+        # CHANGED (2026-11-12, preamble): the export of the whole run starts
+        # with the documents step of the preamble, so the run has that one
+        # session. The line asserted that the run had no session.
+        self.assertEqual(["preamble_task"], script.kinds())
         cards = self.keys_cards(lines)
         self.assertEqual(1, len(cards), text)
         self.assertEqual(1, cards[0].count(f"flag {self.LINE}"), cards[0])
@@ -1718,7 +1733,10 @@ class TheSurveyInProgressRunTests(test_keys.KeysRunCase):
         code, lines, script = self.front_door(reopen=(("name", "hhid"),))
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
-        self.assertEqual([], script.sessions)
+        # CHANGED (2026-11-12, preamble): the export of the whole run starts
+        # with the documents step of the preamble, so the run has that one
+        # session. The line asserted that the run had no session.
+        self.assertEqual(["preamble_task"], script.kinds())
         self.assertIn("0 requests, 0 tokens", text)
         self.assertNotIn("form of an earlier run", text)
         cards = self.keys_cards(lines)
@@ -1737,6 +1755,7 @@ class TheSurveyInProgressRunTests(test_keys.KeysRunCase):
         code, lines, script = self.front_door(reopen=(("number", "hhid"),))
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
+        # The second run saved the preamble, so this run has no session.
         self.assertEqual([], script.sessions)
         hhid += self.single_cards(lines, "hhid")
         self.assertEqual(2, len(hhid), text)

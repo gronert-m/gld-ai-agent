@@ -245,6 +245,10 @@ EXPORT_PLAN = (
     f"{session_limits.MAX_EXPORT_REPAIRS} repair drafts; stop after "
     f"{session_limits.MAX_EXPORT_NO_PROGRESS} consecutive requests without progress.",
     "If finalization cannot finish, the draft and report stay in Work.",
+    # Added (2026-11-12, preamble): the documents step of the preamble.
+    "Before the draft, one agent fills the preamble of the do-file from the "
+    f"documents: at most {session_limits.MAX_PREAMBLE_REQUESTS} billable requests. The run shows the "
+    "preamble, and you accept it or change a field.",
 )
 # CHANGED (2026-10-02, the fresh run): the third answer at the resume prompt
 # (fresh_run.ANSWER). Owner, 2026-10-02: "yes --fresh would be good.. put

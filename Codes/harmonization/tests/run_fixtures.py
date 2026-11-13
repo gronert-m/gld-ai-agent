@@ -338,6 +338,13 @@ class RunScript:
         return [("submit_questionnaire_extract",
                  extract(document, universe=self.universe))]
 
+    def preamble(self, opening):
+        """The documents step of the preamble (Added 2026-11-12, preamble):
+        no document gives a field."""
+        return [("submit_preamble", {"answers": [
+            {"field": item["field"], "found": False, "value": None,
+             "document_id": None, "page": None} for item in opening["fields"]]})]
+
     def talk(self, opening, first):
         """One turn of a card conversation (B4b item 13). ``first`` is its
         opening. By default the turn submits the proposal of the card's
@@ -436,7 +443,9 @@ class ScriptedRunner:
             # ("harmonization_specialist_task").
             answer = {"section_find_task": self.script.find,
                       "section_fill_task": self.script.fill,
-                      "questionnaire_read_task": self.script.read}[kind]
+                      "questionnaire_read_task": self.script.read,
+                      # Added (2026-11-12, preamble): the documents step.
+                      "preamble_task": self.script.preamble}[kind]
             calls = answer(opening)
         self.record["requests"] += 1
         outcomes = []

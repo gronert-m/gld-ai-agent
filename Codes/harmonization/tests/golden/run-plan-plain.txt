@@ -31,6 +31,8 @@
 11:23:45 automatically: at most 10 extra requests and 3 repair drafts; stop after 3 consecutive requests
 11:23:45 without progress.
 11:23:45 If finalization cannot finish, the draft and report stay in Work.
+11:23:45 Before the draft, one agent fills the preamble of the do-file from the documents: at most 10
+11:23:45 billable requests. The run shows the preamble, and you accept it or change a field.
 
 -- the questionnaires that each find attaches ----------------------
 11:23:45 LFS-Household-Roster.pdf    9 pages

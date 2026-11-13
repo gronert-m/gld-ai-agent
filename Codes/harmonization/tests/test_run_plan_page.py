@@ -114,6 +114,16 @@ two lines "each agent: one questionnaire read and one fill; at most 300" and
 "requests in all for harmonization sessions" become ten lines (lines 12 to
 21 of the plain file and lines 14 to 23 of the styled file). The prompt
 keeps its words.
+
+CHANGED (2026-11-12, preamble): the two goldens changed once more. Owner,
+2026-11-12: "a stage where it autofills the preamble". The finalization
+text of the page (plan_page.EXPORT_PLAN) has one more paragraph, which
+names the documents step of the preamble and its 10 requests. The new
+goldens were made with write_golden_files() and checked by diff: only the
+two lines "Before the draft, one agent fills the preamble of the do-file
+from the documents: at most 10" and "billable requests. The run shows the
+preamble, and you accept it or change a field." are new (lines 34 and 35 of
+the plain file and lines 36 and 37 of the styled file).
 """
 from __future__ import annotations
 

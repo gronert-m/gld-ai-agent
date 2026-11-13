@@ -4354,6 +4354,24 @@ repair is a flag, in `log_flags` of `repair-summary.json`. A candidate that
 passes Stata still goes to Programs. A log that cannot be saved still stops
 the repair.
 
+**Preamble.** The first lines of the do-file, before the code: the program
+name, the application, the authors, the country and the survey, the months
+of the data collection, the source of the dataset, the sample sizes, the
+sampling method, the geographic coverage, the currency and the versions of
+the classifications. The **preamble step** fills it before the **do-file
+export**. Code fills what the saved run gives: the sample sizes from the
+approved `hhid` and `pid`, the months from the approved `int_month` and
+`int_year`, and the ICLS, ISCED, ISCO and ISIC versions from their approved
+cards. One agent reads the documents of the survey for the other fields,
+with at most 10 requests, and gives the document and the page of each
+answer. A field that neither gives gets its default ("Stata 19", "Two-stage
+sampling design", "National Statistics Office of" and the country code) or
+stays "Not filled in". The screen shows each field with its value and its
+source, and the person accepts the preamble or changes a field. The record
+is `Work/harmonization/preamble.json`. A later export uses the record, and
+it shows the screen again only when the data gives a new value. No data
+value and no count goes to the agent. Added (2026-11-12, preamble).
+
 ## The fidelity run
 
 > Removed on harmonization-2 (2026-09-25). The code that the terms of
