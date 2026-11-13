@@ -98,6 +98,34 @@ the do-file does not change.
 
 ---
 
+## The do-file keeps no copy of a raw column under a new name (hash: this commit)
+
+What changed: the export of the do-file no longer makes a copy of a raw
+column under a new name, for example `industry_major_source`. An approved
+card can still ask for such a copy. The export ignores the request: the block
+of the variable has no copy line, and the final file holds only the GLD
+variables. The approvals and their saved code do not change. A variable with
+the name of a raw column, for example `age`, gets the same values as before.
+The export still makes its hidden copy of such a raw column and drops it
+before the final file.
+
+Why: the export of GHA_2025_QLFS stopped at the last step with "Do-file
+export stopped: Preserved source aliases collide across approved blocks:
+industry_major_source". Two approved cards of the industry variables asked
+for a copy with the same name. Each card is checked alone, so no check saw
+the two names before the export. The owner decided that the last step only
+puts together the code of the cards.
+
+What you will see: the export no longer stops for the name of a copy. The
+do-file has no `clonevar <new name> = <raw column>` line of a card, and the
+final file has no such column. `report.md` says in one line how many copies
+the export left out, with their names. `export.json` names them for each
+block. A survey whose cards ask for no copy gets the same do-file and the
+same `export.json` as before. The card form still has the part that asks for
+a copy. Its removal is on the later list.
+
+---
+
 ## Chat commands, analysis packages and file recovery (hash: this commit)
 
 What changed: both chat versions have a separate host-execution option for

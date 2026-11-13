@@ -575,10 +575,18 @@ class TestFullExportStata(unittest.TestCase):
         _, approved_meta = verify._read(result.dataset_path)
         self.assertEqual("Individual age", final_meta.column_names_to_labels["age"])
         self.assertEqual("Labor status", final_meta.column_names_to_labels["lstatus"])
-        self.assertEqual(approved_meta.column_names_to_labels["age"],
-                         final_meta.column_names_to_labels["age_orig"])
-        self.assertEqual(approved_meta.variable_value_labels.get("age", {}),
-                         final_meta.variable_value_labels.get("age_orig", {}))
+        # CHANGED (2026-11-12, no source copies): the final file holds no
+        # copy of the raw age, and each column is a GLD variable. The test
+        # asserted that the column age_orig had the variable label and the
+        # value labels of the raw age. Owner, 2026-11-12: "the final step
+        # should only just be consolidating all the code that's produced in
+        # every variable card."
+        import template_adapter  # noqa: PLC0415
+        self.assertIn("age", approved_meta.column_names_to_labels)
+        self.assertNotIn("age_orig", final_meta.column_names)
+        self.assertLessEqual({name for name in final_meta.column_names
+                              if not name.startswith("_gld_export_")},
+                             set(template_adapter.Template.from_path().blocks))
         target = verify.publish_export(result)
         self.assertEqual(result.path.read_bytes(), target.read_bytes())
         self.assertNotIn(verify.ROW_TOKEN, target.read_text())

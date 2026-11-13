@@ -76,6 +76,19 @@ REVIEWER_WORDS = "Coded by the reviewer"
 # prose."
 RAW_LABELS_COMMENT = "* Move aside the raw value labels that have a GLD label name"
 AGE_PENDING = "* Education-age correction waits for the approved age and ed_mod_age"
+# Added (2026-11-12, no source copies): the do-file makes no copy of a source
+# column under a new name. An approved proposal can ask for one
+# (preserve_and_compare.preserved_names), and before, its block held
+# "clonevar <name> = <source>" and the final keep line kept the name. Two
+# approved blocks with one name stopped the export: "Preserved source aliases
+# collide across approved blocks: industry_major_source". Owner, 2026-11-12:
+# "the final step should only just be consolidating all the code that's
+# produced in every variable card. It's that simple." The approvals and their
+# saved blocks do not change. export.json names the copies of each block
+# with COPIES_REASON, and report.md has COPIES_LINE.
+COPIES_REASON = "the final file holds only the GLD variables"
+COPIES_LINE = ("The final file holds only the GLD variables. The export left out "
+               "{count} of source columns: {names}.")
 
 
 class ExportError(RuntimeError):
@@ -105,11 +118,21 @@ class ExportRecord:
     form_reason: str = ""
     plain_block: str = ""
     render: Mapping[str, Any] | None = None
+    # Added (2026-11-12, no source copies): the copies of source columns
+    # (name, source column) whose line the do-file leaves out of this block
+    # (_without_copies).
+    left_out: tuple[tuple[str, str], ...] = ()
 
     def do_file_block(self) -> str:
         """The block text that the do-file uses (Added 2026-10-28, readable
-        export)."""
-        return self.plain_block if self.form == FORM_PLAIN else self.block
+        export).
+
+        CHANGED (2026-11-12, no source copies): the text has no line of
+        ``left_out``. ``block`` and ``plain_block`` keep their bytes."""
+        text = self.plain_block if self.form == FORM_PLAIN else self.block
+        for name, source in self.left_out:
+            text = _copy_line(name, source).sub("", text)
+        return text
 
 
 @dataclass(frozen=True)
@@ -151,6 +174,11 @@ class ExportResult:
     # Added (2026-10-28, readable export): the helper columns of the export
     # (_raw_<name> and _hold_<name>). A repair may not name them.
     helpers: tuple[str, ...] = ()
+    # Added (2026-11-12, no source copies): the copies of source columns
+    # that the approved blocks asked for and the final file does not hold:
+    # (variable, name, source column). ``aliases`` is empty from this date,
+    # so the Stata check expects no such column.
+    copies: tuple[tuple[str, str, str], ...] = ()
 
 
 def _read(path: Path) -> dict:
@@ -648,17 +676,77 @@ def _placeholder(template: template_adapter.Template, variable: str, reason: str
                        list(notes or []), "\t", after=2)
 
 
-def _preservations(records: tuple[ExportRecord, ...], raw: tuple[str, ...],
-                   template: template_adapter.Template) -> dict[str, str]:
-    result = {}
+def _preserved_pairs(record: ExportRecord) -> list[tuple[str, str]]:
+    """The copies of source columns that the proposal of ``record`` asks
+    for: (name, source column), each one time."""
+    entries = (record.proposal or {}).get("preserve_and_compare", {}).get("preserved_names", [])
+    return list(dict.fromkeys((entry["name"], entry["source_id"]) for entry in entries))
+
+
+def _copy_line(name: str, source: str) -> re.Pattern:
+    """The line of a block that copies ``source`` to ``name``."""
+    return re.compile(rf"(?m)^[ \t]*clonevar[ \t]+{re.escape(name)}[ \t]*=[ \t]*"
+                      rf"{re.escape(source)}[ \t]*(?:\r?\n|\Z)")
+
+
+def _code_names(text: str, name: str) -> bool:
+    """True when a code line of ``text`` names the column ``name``."""
+    pattern = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])")
+    return any(pattern.search(line) for line in text.splitlines()
+               if not line.lstrip().startswith("*"))
+
+
+def _without_copies(records: tuple[ExportRecord, ...], raw: tuple[str, ...],
+                    template: template_adapter.Template) -> tuple[ExportRecord, ...]:
+    """The records, each with the copies of source columns that the do-file
+    leaves out of its block (ExportRecord.left_out).
+
+    CHANGED (2026-11-12, no source copies): this takes the place of
+    _preservations, which gave the names for the final keep line and stopped
+    the export when two approved blocks used one name, or when a name was
+    the name of a column of the assembly or of a GLD variable. Now the
+    do-file has no "clonevar <name> = <source>" line of a proposal, and the
+    final keep line names only the GLD variables. So no such name can
+    collide, and nothing stops. Owner, 2026-11-12: "the final step should
+    only just be consolidating all the code that's produced in every
+    variable card."
+
+    A block whose target has the name of a column of the assembly needs no
+    copy to run. The export restores the raw column before the block
+    (_compose, "* <name> starts from the raw <name>"), the block builds its
+    result from it, and the last lines of the block drop the raw column and
+    give the result its name.
+
+    One line stays: a copy whose name a code line of an approved block
+    still reads, for example an old saved block of hsize that reads
+    year_src. That column is a helper. The final keep line does not name
+    it, so the final file does not hold it. This holds only for a name that
+    is no column of the assembly and no GLD variable, because any other
+    block reads such a name as that column."""
+    pairs = {record.variable: _preserved_pairs(record) for record in records}
+    if not any(pairs.values()):
+        return records
+    bare = []
     for record in records:
-        entries = (record.proposal or {}).get("preserve_and_compare", {}).get("preserved_names", [])
-        for entry in entries:
-            name, source = entry["name"], entry["source_id"]
-            if name in raw or name in template.blocks or name in result:
-                raise ExportError("Preserved source aliases collide across approved blocks: " + name)
-            result[name] = source
-    return result
+        text = record.do_file_block()
+        for name, source in pairs[record.variable]:
+            text = _copy_line(name, source).sub("", text)
+        bare.append(text)
+    fixed = {*raw, *template.blocks}
+    found = []
+    for record in records:
+        left = tuple((name, source) for name, source in pairs[record.variable]
+                     if name in fixed or not any(_code_names(text, name) for text in bare))
+        found.append(replace(record, left_out=left) if left else record)
+    return tuple(found)
+
+
+def _copies_line(copies: tuple[tuple[str, str, str], ...]) -> str:
+    """The line of report.md about the copies of source columns that the
+    final file does not hold (COPIES_LINE)."""
+    names = ", ".join(f"{name} ({variable})" for variable, name, _source in copies)
+    count = "1 copy" if len(copies) == 1 else f"{len(copies)} copies"
+    return COPIES_LINE.format(count=count, names=names)
 
 
 def dataset_label_names(dataset: Path) -> set[str] | None:
@@ -903,7 +991,9 @@ def _restores(template, records, columns, aliases) -> tuple[dict[str, str],
     column of the assembly with a GLD name (_raw_<name>), and for each
     approved block the hold of each raw source that it restores
     (_hold_<name>). A name that a column, a GLD name, an alias or another
-    helper holds gets a number.
+    helper holds gets a number. CHANGED (2026-11-12, no source copies):
+    ``aliases`` holds only the names of the copies whose line stays in a
+    block (_without_copies).
 
     CHANGED (2026-10-28, readable export): the helpers were the tempvars
     gld_export_raw_N and gld_export_hold_N. Owner, 2026-10-26: "that's
@@ -927,7 +1017,8 @@ def _restores(template, records, columns, aliases) -> tuple[dict[str, str],
 
 def _raw_sources(record: ExportRecord) -> set[str]:
     """The raw columns that the proposal of ``record`` reads: its sources
-    that are no derived source, and the sources of its preserved names.
+    that are no derived source, and the sources of its preserved names
+    whose line stays in the block.
 
     CHANGED (2026-11-04, check round 1 of the build): the time parts of a
     rotation panel count too (render["household_period"]). The blocks of
@@ -939,8 +1030,11 @@ def _raw_sources(record: ExportRecord) -> set[str]:
     proposal = record.proposal or {}
     found = {source["id"] for source in proposal.get("sources", [])
              if source.get("kind") != "derived_source"}
-    found.update(entry["source_id"] for entry in
-                 proposal.get("preserve_and_compare", {}).get("preserved_names", []))
+    # CHANGED (2026-11-12, no source copies): the source of a copy counts
+    # only when the line of the copy stays in the block. A line that the
+    # do-file leaves out reads nothing.
+    found.update(source for name, source in _preserved_pairs(record)
+                 if (name, source) not in record.left_out)
     found.update(str(column) for column, _width in _period_of(record))
     return found
 
@@ -1065,14 +1159,16 @@ def _compose(template, records, pending, columns, setup, assembly_body, aliases,
                 return match[1] + "\n" + AGE_PENDING + "\n" + match[3]
             return match[0]
         text = re.sub(pattern, pending_age, text, flags=re.S)
-    suffix = "" if not aliases else " " + " ".join(aliases)
+    # CHANGED (2026-11-12, no source copies): the final keep line and the
+    # order line name only the GLD variables. Before, they also named each
+    # copy of a source column that a proposal asked for. ``aliases`` now
+    # only reserves names for the helpers (_restores).
     drop = ("* Drop the raw copies\ndrop " + " ".join(raw_names.values()) + "\n"
             if raw_names else "")
     text, count = re.subn(r"(?m)^([ \t]*keep countrycode [^\n]+)$",
-                         lambda m: drop + FINAL_KEEP_MARKER + "\n" + m[1] + suffix, text)
+                         lambda m: drop + FINAL_KEEP_MARKER + "\n" + m[1], text)
     if count != 1:
         raise ExportError("The pinned template has no unique final keep command.")
-    text = re.sub(r"(?m)^([ \t]*order countrycode [^\n]+)$", lambda m: m[1] + suffix, text)
     save = 'save "`path_output\'/`out_file\'", replace'
     if text.count(save) != 1:
         raise ExportError("The pinned template has no unique final save command.")
@@ -1455,8 +1551,21 @@ def _export(survey: Path, *, run_dir: Path | None = None,
             form_flags.append(flag)
     records = tuple(selected.values())
     raw_names = tuple(columns)
-    aliases = _preservations(records, raw_names, template)
-    raw_helpers, holds = _restores(template, records, raw_names, aliases)
+    # CHANGED (2026-11-12, no source copies): the do-file makes no copy of
+    # a source column under a new name, so no name can stop the export
+    # (_without_copies). ``aliases`` is empty: the final file holds only the
+    # GLD variables, and the Stata check expects no other column.
+    # ``read_copies`` holds the names of the copies that a block still
+    # reads. They are helpers, and the final keep line drops them.
+    records = _without_copies(records, raw_names, template)
+    selected = {record.variable: record for record in records}
+    aliases: dict[str, str] = {}
+    copies = tuple((record.variable, name, source) for record in records
+                   for name, source in _preserved_pairs(record))
+    read_copies = {name: source for record in records
+                   for name, source in _preserved_pairs(record)
+                   if (name, source) not in record.left_out}
+    raw_helpers, holds = _restores(template, records, raw_names, read_copies)
     helpers = tuple(sorted({*raw_helpers.values(),
                             *(hold for found in holds.values() for hold in found.values())}))
     stata_dir = survey_paths.find_stata_dir(survey)
@@ -1507,7 +1616,7 @@ def _export(survey: Path, *, run_dir: Path | None = None,
                 notes_changed.append(variable)
         if found:
             notes[variable] = found
-    text = _compose(template, records, pending, raw_names, setup, body, aliases, notes,
+    text = _compose(template, records, pending, raw_names, setup, body, read_copies, notes,
                     label_names=dataset_label_names(inputs.dataset))
     output_dirs = ((output_home, output_home / "Data", Path(output))
                    if output_home is not None else ())
@@ -1602,6 +1711,7 @@ def _export(survey: Path, *, run_dir: Path | None = None,
                    for name, inputs in stale.items()], ""]
                 if stale else []),
               *_form_report(records, form_flags),
+              *([_copies_line(copies), ""] if copies else []),
               *([f"The assembly part opens the saved assembled.dta, because {body_reason}.", ""] if body_reason else []),
               "The survey setup and compact assembly precede the approved blocks. The pinned template's final cleanup and save follow them."]
     report_path.write_text("\n".join(report) + "\n", encoding="utf-8")
@@ -1611,7 +1721,7 @@ def _export(survey: Path, *, run_dir: Path | None = None,
                         tuple(notes_changed),
                         {name: tuple(inputs) for name, inputs in stale.items()},
                         name_flag=name_flag, form_flags=tuple(form_flags),
-                        helpers=helpers)
+                        helpers=helpers, copies=copies)
 
 
 def _manifest_record(record: ExportRecord, harmonization: Path, text: str) -> dict:
@@ -1634,6 +1744,15 @@ def _manifest_record(record: ExportRecord, harmonization: Path, text: str) -> di
             "dofile_block_sha256": _block_sha256(text, record.variable)}
     if record.form == FORM_SAVED:
         item["form_reason"] = record.form_reason
+    # CHANGED (2026-11-12, no source copies): the copies of source columns
+    # whose line the do-file leaves out of this block, with the reason. So
+    # a saved block that the do-file writes with no such line says so:
+    # block_sha256 is the saved block, and dofile_block_sha256 is the block
+    # of the do-file. A block with no such line keeps its keys.
+    if record.left_out:
+        item["copies_left_out"] = [{"name": name, "source_id": source}
+                                   for name, source in record.left_out]
+        item["copies_left_out_reason"] = COPIES_REASON
     return item
 
 
