@@ -21,14 +21,17 @@ for folder in (HERE, HERE.parent / "assembly", HERE.parent / "readiness"):
         sys.path.insert(0, str(folder))
 
 import approved_columns
+import approved_values
 import assembly
 import code_built
 import code_cards
 import constructions
 import payload_builder
+import preamble as preamble_record
 import proposal_executor
 import proposal_review
 import proposal_runtime
+import questionnaire_extract
 import rotation_panel
 import run_common
 import schema_catalog
@@ -76,6 +79,19 @@ REVIEWER_WORDS = "Coded by the reviewer"
 # prose."
 RAW_LABELS_COMMENT = "* Move aside the raw value labels that have a GLD label name"
 AGE_PENDING = "* Education-age correction waits for the approved age and ed_mod_age"
+# Added (2026-11-12, no source copies): the do-file makes no copy of a source
+# column under a new name. An approved proposal can ask for one
+# (preserve_and_compare.preserved_names), and before, its block held
+# "clonevar <name> = <source>" and the final keep line kept the name. Two
+# approved blocks with one name stopped the export: "Preserved source aliases
+# collide across approved blocks: industry_major_source". Owner, 2026-11-12:
+# "the final step should only just be consolidating all the code that's
+# produced in every variable card. It's that simple." The approvals and their
+# saved blocks do not change. export.json names the copies of each block
+# with COPIES_REASON, and report.md has COPIES_LINE.
+COPIES_REASON = "the final file holds only the GLD variables"
+COPIES_LINE = ("The final file holds only the GLD variables. The export left out "
+               "{count} of source columns: {names}.")
 
 
 class ExportError(RuntimeError):
@@ -105,11 +121,21 @@ class ExportRecord:
     form_reason: str = ""
     plain_block: str = ""
     render: Mapping[str, Any] | None = None
+    # Added (2026-11-12, no source copies): the copies of source columns
+    # (name, source column) whose line the do-file leaves out of this block
+    # (_without_copies).
+    left_out: tuple[tuple[str, str], ...] = ()
 
     def do_file_block(self) -> str:
         """The block text that the do-file uses (Added 2026-10-28, readable
-        export)."""
-        return self.plain_block if self.form == FORM_PLAIN else self.block
+        export).
+
+        CHANGED (2026-11-12, no source copies): the text has no line of
+        ``left_out``. ``block`` and ``plain_block`` keep their bytes."""
+        text = self.plain_block if self.form == FORM_PLAIN else self.block
+        for name, source in self.left_out:
+            text = _copy_line(name, source).sub("", text)
+        return text
 
 
 @dataclass(frozen=True)
@@ -151,6 +177,18 @@ class ExportResult:
     # Added (2026-10-28, readable export): the helper columns of the export
     # (_raw_<name> and _hold_<name>). A repair may not name them.
     helpers: tuple[str, ...] = ()
+    # Added (2026-11-12, no source copies): the copies of source columns
+    # that the approved blocks asked for and the final file does not hold:
+    # (variable, name, source column). ``aliases`` is empty from this date,
+    # so the Stata check expects no such column.
+    copies: tuple[tuple[str, str, str], ...] = ()
+    # Added (2026-11-12, saved approved values): the variables whose result
+    # came from the saved values, the variables that were computed again,
+    # and the dim line of each values file that code could not write. They
+    # are for the screen only. export.json and report.md do not have them.
+    values_used: tuple[str, ...] = ()
+    values_computed: tuple[str, ...] = ()
+    values_notes: tuple[str, ...] = ()
 
 
 def _read(path: Path) -> dict:
@@ -362,19 +400,31 @@ def _automatic_record(survey: Path, variable: str, parents: dict[str, ExportReco
                         result["result_revision"], (parent.variable,)), None
 
 
-def _replay_record(survey: Path, record: ExportRecord,
-                   store: approved_columns.ApprovedColumns, columns: dict):
+def _require_inputs(record: ExportRecord,
+                    store: approved_columns.ApprovedColumns) -> None:
+    """Stop when an approved input of ``record`` is not in the store. The
+    two tests were the first lines of _replay_record. They are a function
+    now (2026-11-12, saved approved values), because a record that uses its
+    saved values must pass them too."""
     if record.proposal is None:
         rule = code_cards.trusted_record(record.variable)
-        parent = store.column(rule["parents"][0])
-        if parent is None:
+        if store.column(rule["parents"][0]) is None:
             raise ExportError("The automatic parent is missing.")
-        values = constructions.automatic_values(record.variable, parent, rule["formula"])
-        revision = proposal_executor._result_revision(values, record.variable)
-        return values, revision
+        return
     missing = store.missing(record.variable, record.proposal)
     if missing:
         raise ExportError("Missing approved inputs: " + ", ".join(missing))
+
+
+def _replay_record(survey: Path, record: ExportRecord,
+                   store: approved_columns.ApprovedColumns, columns: dict):
+    _require_inputs(record, store)
+    if record.proposal is None:
+        rule = code_cards.trusted_record(record.variable)
+        parent = store.column(rule["parents"][0])
+        values = constructions.automatic_values(record.variable, parent, rule["formula"])
+        revision = proposal_executor._result_revision(values, record.variable)
+        return values, revision
     # CHANGED (2026-10-27, check audit): the pin test is gone. It refused an
     # approval that used an earlier result of a parent (a stale approval,
     # decision D4) before any replay, so the do-file stayed a draft, also
@@ -384,6 +434,90 @@ def _replay_record(survey: Path, record: ExportRecord,
     return approved_columns.replay(survey, record.payload, record.attempt,
                                    store=store, section=record.section,
                                    column_loader=lambda: columns)
+
+
+def _values_inputs(survey: Path, record: ExportRecord,
+                   store: approved_columns.ApprovedColumns,
+                   columns: Mapping[str, Any]) -> dict[str, Any]:
+    """What the replay of ``record`` reads today apart from the raw data,
+    the payload and the proposal (Added 2026-11-12, saved approved values).
+
+    For a proposal: the result revision of each approved column that the
+    executor gets (store.inputs_for, the call of approved_columns.replay),
+    and for hsize and relationharm the time parts of a rotation panel, from
+    the function that the replay reads. For an automatic variable: the
+    result revision of its parent."""
+    if record.proposal is None:
+        parent = code_cards.trusted_record(record.variable)["parents"][0]
+        return approved_values.inputs(
+            {parent: (store.identity(parent) or {}).get("result_revision")})
+    pins = store.inputs_for(record.variable, record.proposal).pins
+    period = code_built.household_period_for(
+        survey, record.variable, columns, (record.render or {}).get("column_types"))
+    return approved_values.inputs(pins, period)
+
+
+def _approved_values(survey: Path, record: ExportRecord,
+                     store: approved_columns.ApprovedColumns, columns: dict,
+                     used: list[str], computed: list[str],
+                     notes: list[str] | None = None):
+    """(the values, the result revision) of one approved record: its saved
+    values, or the replay when the saved values are not usable.
+
+    Added (2026-11-12, saved approved values). Owner, 2026-11-12, about the
+    skip of the replay of an unchanged variable: "Yes, i tink #1 is an
+    important thing to do", and then choice "C": the approval saves the
+    values in Work, and the export loads them.
+
+    The saved values are used only when both of these hold. Every other
+    case is the replay of before, with the outcome of before.
+
+    - The approval is not stale (_stale_inputs): each approved input pin
+      equals the current result of that input in the store.
+    - approved_values.load gives the values. Its text lists what it tests:
+      the file, the attempt, the approval identity (so assembled.dta and
+      the payload), the approved inputs of today, the code of today and
+      the approved result_revision.
+
+    A parent with a new result changes the pins, so its children are
+    computed again.
+
+    The saved values of a proposal pass one more test before they are used.
+    The replay reads the payload files through
+    questionnaire_extract._verified_find_inputs, for every proposal but
+    lstatus, and a damaged payload file stops the export there. So this
+    function makes the same call, and a damaged payload file stops the
+    export with the same error.
+
+    ``notes`` is the list for the dim line of a write that failed. With
+    ``notes``, a replay that gives the approved result saves its values, so
+    the next export of an approval of before this change is fast. A stale
+    approval gets no file: its replay runs at each export, as before. The
+    name of the variable goes in ``used`` or in ``computed``."""
+    _require_inputs(record, store)
+    inputs, values = None, None
+    try:
+        if not _stale_inputs(record, store):
+            inputs = _values_inputs(survey, record, store, columns)
+            values = approved_values.load(survey, record.variable, record.attempt,
+                                          record.identity, inputs)
+    except (OSError, ValueError, KeyError, TypeError, run_common.RunError,
+            proposal_review.ProposalReviewError,
+            proposal_runtime.ProposalRuntimeError):
+        inputs, values = None, None
+    if values is not None:
+        if record.proposal is not None and record.variable != "lstatus":
+            questionnaire_extract._verified_find_inputs(record.payload, record.section)
+        used.append(record.variable)
+        return values, record.result_revision
+    computed.append(record.variable)
+    values, revision = _replay_record(survey, record, store, columns)
+    if notes is not None and inputs is not None and revision == record.result_revision:
+        line = approved_values.save(survey, record.variable, record.attempt, values,
+                                    record.identity, inputs)
+        if line:
+            notes.append(line)
+    return values, revision
 
 
 def _stale_inputs(record: ExportRecord,
@@ -449,7 +583,11 @@ def _replay_export(result: ExportResult) -> dict[str, list]:
                 or run_common._sha256(record.attempt / "rendered-block.do") != saved[record.variable]["block_sha256"]:
             raise ExportError(f"The saved {record.variable} artifacts changed after export.")
         current_records[record.variable] = current
-        values, revision = _replay_record(result.survey, record, store, columns)
+        # CHANGED (2026-11-12, saved approved values): a variable with
+        # usable saved values is not computed again. This function still
+        # writes no file.
+        values, revision = _approved_values(result.survey, record, store, columns,
+                                            [], [])
         if revision != record.result_revision:
             raise ExportError(f"The approved {record.variable} result changed.")
         values_by_name[record.variable] = list(values)
@@ -648,23 +786,113 @@ def _placeholder(template: template_adapter.Template, variable: str, reason: str
                        list(notes or []), "\t", after=2)
 
 
-def _preservations(records: tuple[ExportRecord, ...], raw: tuple[str, ...],
-                   template: template_adapter.Template) -> dict[str, str]:
-    result = {}
+def _preserved_pairs(record: ExportRecord) -> list[tuple[str, str]]:
+    """The copies of source columns that the proposal of ``record`` asks
+    for: (name, source column), each one time."""
+    entries = (record.proposal or {}).get("preserve_and_compare", {}).get("preserved_names", [])
+    return list(dict.fromkeys((entry["name"], entry["source_id"]) for entry in entries))
+
+
+def _copy_line(name: str, source: str) -> re.Pattern:
+    """The line of a block that copies ``source`` to ``name``."""
+    return re.compile(rf"(?m)^[ \t]*clonevar[ \t]+{re.escape(name)}[ \t]*=[ \t]*"
+                      rf"{re.escape(source)}[ \t]*(?:\r?\n|\Z)")
+
+
+def _code_names(text: str, name: str) -> bool:
+    """True when a code line of ``text`` names the column ``name``."""
+    pattern = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])")
+    return any(pattern.search(line) for line in text.splitlines()
+               if not line.lstrip().startswith("*"))
+
+
+def _without_copies(records: tuple[ExportRecord, ...], raw: tuple[str, ...],
+                    template: template_adapter.Template) -> tuple[ExportRecord, ...]:
+    """The records, each with the copies of source columns that the do-file
+    leaves out of its block (ExportRecord.left_out).
+
+    CHANGED (2026-11-12, no source copies): this takes the place of
+    _preservations, which gave the names for the final keep line and stopped
+    the export when two approved blocks used one name, or when a name was
+    the name of a column of the assembly or of a GLD variable. Now the
+    do-file has no "clonevar <name> = <source>" line of a proposal, and the
+    final keep line names only the GLD variables. So no such name can
+    collide, and nothing stops. Owner, 2026-11-12: "the final step should
+    only just be consolidating all the code that's produced in every
+    variable card."
+
+    A block whose target has the name of a column of the assembly needs no
+    copy to run. The export restores the raw column before the block
+    (_compose, "* <name> starts from the raw <name>"), the block builds its
+    result from it, and the last lines of the block drop the raw column and
+    give the result its name.
+
+    One line stays: a copy whose name a code line of an approved block
+    still reads, for example an old saved block of hsize that reads
+    year_src. That column is a helper. The final keep line does not name
+    it, so the final file does not hold it. This holds only for a name that
+    is no column of the assembly and no GLD variable, because any other
+    block reads such a name as that column."""
+    pairs = {record.variable: _preserved_pairs(record) for record in records}
+    if not any(pairs.values()):
+        return records
+    bare = []
     for record in records:
-        entries = (record.proposal or {}).get("preserve_and_compare", {}).get("preserved_names", [])
-        for entry in entries:
-            name, source = entry["name"], entry["source_id"]
-            if name in raw or name in template.blocks or name in result:
-                raise ExportError("Preserved source aliases collide across approved blocks: " + name)
-            result[name] = source
-    return result
+        text = record.do_file_block()
+        for name, source in pairs[record.variable]:
+            text = _copy_line(name, source).sub("", text)
+        bare.append(text)
+    fixed = {*raw, *template.blocks}
+    found = []
+    for record in records:
+        left = tuple((name, source) for name, source in pairs[record.variable]
+                     if name in fixed or not any(_code_names(text, name) for text in bare))
+        found.append(replace(record, left_out=left) if left else record)
+    return tuple(found)
 
 
-def _raw_labels(template):
-    """Move conflicting raw label definitions aside without relabeling sources."""
+def _copies_line(copies: tuple[tuple[str, str, str], ...]) -> str:
+    """The line of report.md about the copies of source columns that the
+    final file does not hold (COPIES_LINE)."""
+    names = ", ".join(f"{name} ({variable})" for variable, name, _source in copies)
+    count = "1 copy" if len(copies) == 1 else f"{len(copies)} copies"
+    return COPIES_LINE.format(count=count, names=names)
+
+
+def dataset_label_names(dataset: Path) -> set[str] | None:
+    """The names of the value labels that a .dta holds, or None when code
+    cannot read its header. It reads the header only and no data value."""
+    import pyreadstat  # noqa: PLC0415 - loaded only at the export
+
+    for options in ({}, {"encoding": "WINDOWS-1252"}):
+        try:
+            meta = pyreadstat.read_dta(str(dataset), metadataonly=True, **options)[1]
+        except UnicodeDecodeError:
+            continue
+        except Exception:  # noqa: BLE001 - an unknown header keeps the label step
+            return None
+        return {str(name) for name in (meta.value_labels or {})} \
+            | {str(name) for name in (meta.variable_to_label or {}).values() if name}
+    return None
+
+
+def _raw_labels(template, present: set[str] | None = None):
+    """The lines that move a raw value label aside when it has the name of a
+    GLD value label, so that the label definition of the template does not
+    stop Stata.
+
+    CHANGED (2026-11-12): the step is written only for the label names that
+    assembled.dta holds (``present``). A survey with no such name gets no
+    step, which is the normal case. Before, every do-file had the loop over
+    all GLD label names. Owner, 2026-11-12: "Thats completely unnecessary in
+    my opinion". With ``present`` None, code could not read the header, and
+    the loop covers every GLD label name, as before."""
     names = sorted(set(re.findall(r"(?m)^\s*(?:label|la)\s+(?:define|de)\s+(\w+)",
                                    template.text)))
+    if present is not None:
+        names = [name for name in names if name in present]
+    if not names:
+        return []
     # CHANGED (2026-10-28, readable export): the comment reads like a comment
     # of a GLD harmonizer. It read "* Preserve raw value labels before the GLD
     # label definitions."
@@ -873,7 +1101,9 @@ def _restores(template, records, columns, aliases) -> tuple[dict[str, str],
     column of the assembly with a GLD name (_raw_<name>), and for each
     approved block the hold of each raw source that it restores
     (_hold_<name>). A name that a column, a GLD name, an alias or another
-    helper holds gets a number.
+    helper holds gets a number. CHANGED (2026-11-12, no source copies):
+    ``aliases`` holds only the names of the copies whose line stays in a
+    block (_without_copies).
 
     CHANGED (2026-10-28, readable export): the helpers were the tempvars
     gld_export_raw_N and gld_export_hold_N. Owner, 2026-10-26: "that's
@@ -897,7 +1127,8 @@ def _restores(template, records, columns, aliases) -> tuple[dict[str, str],
 
 def _raw_sources(record: ExportRecord) -> set[str]:
     """The raw columns that the proposal of ``record`` reads: its sources
-    that are no derived source, and the sources of its preserved names.
+    that are no derived source, and the sources of its preserved names
+    whose line stays in the block.
 
     CHANGED (2026-11-04, check round 1 of the build): the time parts of a
     rotation panel count too (render["household_period"]). The blocks of
@@ -909,8 +1140,11 @@ def _raw_sources(record: ExportRecord) -> set[str]:
     proposal = record.proposal or {}
     found = {source["id"] for source in proposal.get("sources", [])
              if source.get("kind") != "derived_source"}
-    found.update(entry["source_id"] for entry in
-                 proposal.get("preserve_and_compare", {}).get("preserved_names", []))
+    # CHANGED (2026-11-12, no source copies): the source of a copy counts
+    # only when the line of the copy stays in the block. A line that the
+    # do-file leaves out reads nothing.
+    found.update(source for name, source in _preserved_pairs(record)
+                 if (name, source) not in record.left_out)
     found.update(str(column) for column, _width in _period_of(record))
     return found
 
@@ -966,7 +1200,7 @@ def _block_sha256(text: str, variable: str) -> str | None:
 
 
 def _compose(template, records, pending, columns, setup, assembly_body, aliases,
-             notes=None):
+             notes=None, label_names=None):
     """CHANGED (2026-10-27, do-file notes): ``notes`` maps a variable to its
     do-file notes. Each block of the variable gets them: an approved block
     after its open tag, and a placeholder after its placeholder line.
@@ -983,7 +1217,7 @@ def _compose(template, records, pending, columns, setup, assembly_body, aliases,
     selected = {record.variable: record for record in records}
     collisions = set(columns).intersection(template.blocks)
     raw_names, holds = _restores(template, records, columns, aliases)
-    clone_lines = _raw_labels(template)
+    clone_lines = _raw_labels(template, label_names)
     if raw_names:
         clone_lines += ["* Keep a copy of each raw column with a GLD name",
                         *[f"clonevar {raw} = {name}" for name, raw in raw_names.items()]]
@@ -1021,7 +1255,7 @@ def _compose(template, records, pending, columns, setup, assembly_body, aliases,
     end = text.index("/*%%", text.index(template_locals.HEAD_13))
     text = (text[:start] + "\n".join(setup) + "\n\n" + template_locals.HEAD_13 + "\n\n"
             + assembly_body.rstrip() + "\n" + ASSEMBLY_END + "\n"
-            + "\n".join(clone_lines) + "\n\n" + text[end:])
+            + ("\n".join(clone_lines) + "\n\n" if clone_lines else "\n") + text[end:])
     # The runtime deliberately leaves this optional correction pending until
     # both age inputs are approved; a Stata missing threshold sorts above age.
     # CHANGED (2026-10-28, readable export): the comment reads like a comment
@@ -1035,14 +1269,16 @@ def _compose(template, records, pending, columns, setup, assembly_body, aliases,
                 return match[1] + "\n" + AGE_PENDING + "\n" + match[3]
             return match[0]
         text = re.sub(pattern, pending_age, text, flags=re.S)
-    suffix = "" if not aliases else " " + " ".join(aliases)
+    # CHANGED (2026-11-12, no source copies): the final keep line and the
+    # order line name only the GLD variables. Before, they also named each
+    # copy of a source column that a proposal asked for. ``aliases`` now
+    # only reserves names for the helpers (_restores).
     drop = ("* Drop the raw copies\ndrop " + " ".join(raw_names.values()) + "\n"
             if raw_names else "")
     text, count = re.subn(r"(?m)^([ \t]*keep countrycode [^\n]+)$",
-                         lambda m: drop + FINAL_KEEP_MARKER + "\n" + m[1] + suffix, text)
+                         lambda m: drop + FINAL_KEEP_MARKER + "\n" + m[1], text)
     if count != 1:
         raise ExportError("The pinned template has no unique final keep command.")
-    text = re.sub(r"(?m)^([ \t]*order countrycode [^\n]+)$", lambda m: m[1] + suffix, text)
     save = 'save "`path_output\'/`out_file\'", replace'
     if text.count(save) != 1:
         raise ExportError("The pinned template has no unique final save command.")
@@ -1309,14 +1545,23 @@ def export_survey(survey: Path, *, run_dir: Path | None = None,
         raise ExportError(f"Export could not read the saved survey ({type(error).__name__}): {error}") from error
 
 
-def _export(survey: Path, *, run_dir: Path | None = None,
-            saved: Mapping[str, str] | None = None) -> ExportResult:
-    folder = _candidate_folder(survey, run_dir)
-    inputs = payload_builder._assembly_inputs(survey)
-    template = template_adapter.Template.from_path()
-    scopes = schema_catalog.catalog_scopes()
-    initial_controls = _selection_paths(survey, scopes, inputs, {})
-    initial_snapshot = control_snapshot(initial_controls)
+def _select(survey: Path, inputs: Any, template: Any, scopes: Mapping[str, Any],
+            only: tuple[str, ...] | None = None):
+    """Select and replay the current approvals of the survey, in the order
+    of their dependencies.
+
+    Added (2026-11-12, preamble): the selection of _export, as a function,
+    so that the preamble step reads the same approved columns
+    (preamble_facts). The code did not change. ``only`` names the
+    variables to select, with the variables that they read. None selects
+    every block of the template, as _export does. It returns (pending, the
+    raw columns, the store, the selected records, the stale approvals, the
+    row key, the shared payload of the first candidate or None, the saved
+    values).
+
+    CHANGED (2026-11-12, join of release 24): the last item is the saved
+    values of the selection, (values_used, values_computed, values_notes).
+    _export gives them to ExportResult (saved approved values)."""
     candidates, pending = {}, {}
     shared_by_name = {}
     for variable in template.blocks:
@@ -1354,6 +1599,9 @@ def _export(survey: Path, *, run_dir: Path | None = None,
             candidates[variable] = _with_period(survey, candidates[variable], columns)
     store = approved_columns.ApprovedColumns()
     selected = {}
+    values_used: list[str] = []
+    values_computed: list[str] = []
+    values_notes: list[str] = []
     stale: dict[str, list[str]] = {}
     row_key = ()
     visiting = set()
@@ -1387,7 +1635,11 @@ def _export(survey: Path, *, run_dir: Path | None = None,
                                 *proposal_review.approved_inputs(record.attempt)]
                 for dependency in dict.fromkeys(dependencies):
                     select(dependency)
-            values, revision = _replay_record(survey, record, store, columns)
+            # CHANGED (2026-11-12, saved approved values): a variable with
+            # usable saved values is not computed again (_approved_values).
+            values, revision = _approved_values(survey, record, store, columns,
+                                                values_used, values_computed,
+                                                values_notes)
             if revision != record.result_revision:
                 raise ExportError("The approved result changed on replay.")
             # CHANGED (2026-10-27, check audit): a stale approval whose replay
@@ -1410,8 +1662,51 @@ def _export(survey: Path, *, run_dir: Path | None = None,
             visiting.discard(variable)
             finished.add(variable)
 
-    for variable in template.blocks:
+    for variable in (template.blocks if only is None else only):
         select(variable)
+    return (pending, columns, store, selected, stale, row_key,
+            next(iter(shared_by_name.values()), None),
+            (values_used, values_computed, values_notes))
+
+
+def preamble_facts(survey: Path) -> dict[str, Any]:
+    """What the preamble step (preamble.py) reads from the saved survey.
+
+    Added (2026-11-12, preamble). "values" holds the approved result column
+    of each variable of preamble.VARIABLES that has one, from the selection
+    of the export (_select). "rows" is the row count of the assembled data.
+    "locals" are the locals of section 1.2, and "name" is the file name of
+    the do-file. "shared" is the shared payload of one approved variable,
+    for the document list, or None. The values stay in memory. Owner,
+    2026-11-12: "The sample size and individual, those are things you can
+    get from HHID and PID."."""
+    survey = Path(survey).resolve()
+    inputs = payload_builder._assembly_inputs(survey)
+    _pending, columns, store, selected, _stale, _row_key, shared, _values = _select(
+        survey, inputs, template_adapter.Template.from_path(),
+        schema_catalog.catalog_scopes(), only=preamble_record.VARIABLES)
+    values = {name: list(store.column(name)) for name in preamble_record.VARIABLES
+              if name in selected and store.column(name) is not None}
+    stata_dir = survey_paths.find_stata_dir(survey)
+    locals_ = (setup_locals(template_locals.lines(stata_dir, inputs.dataset.parent)[0])
+               if stata_dir is not None else {})
+    return {"values": values, "rows": len(next(iter(columns.values()), ())),
+            "locals": locals_,
+            "name": output_name(locals_, survey)[0] if locals_ else "",
+            "shared": shared}
+
+
+def _export(survey: Path, *, run_dir: Path | None = None,
+            saved: Mapping[str, str] | None = None) -> ExportResult:
+    folder = _candidate_folder(survey, run_dir)
+    inputs = payload_builder._assembly_inputs(survey)
+    template = template_adapter.Template.from_path()
+    scopes = schema_catalog.catalog_scopes()
+    initial_controls = _selection_paths(survey, scopes, inputs, {})
+    initial_snapshot = control_snapshot(initial_controls)
+    (pending, columns, store, selected, stale, row_key, _shared,
+     (values_used, values_computed, values_notes)) = _select(
+        survey, inputs, template, scopes)
     _defer_reverse_template_dependencies(selected, pending, template)
     # CHANGED (2026-10-28, readable export): each approved block gets its
     # form in the do-file (_plain_record). The saved approval does not
@@ -1425,8 +1720,21 @@ def _export(survey: Path, *, run_dir: Path | None = None,
             form_flags.append(flag)
     records = tuple(selected.values())
     raw_names = tuple(columns)
-    aliases = _preservations(records, raw_names, template)
-    raw_helpers, holds = _restores(template, records, raw_names, aliases)
+    # CHANGED (2026-11-12, no source copies): the do-file makes no copy of
+    # a source column under a new name, so no name can stop the export
+    # (_without_copies). ``aliases`` is empty: the final file holds only the
+    # GLD variables, and the Stata check expects no other column.
+    # ``read_copies`` holds the names of the copies that a block still
+    # reads. They are helpers, and the final keep line drops them.
+    records = _without_copies(records, raw_names, template)
+    selected = {record.variable: record for record in records}
+    aliases: dict[str, str] = {}
+    copies = tuple((record.variable, name, source) for record in records
+                   for name, source in _preserved_pairs(record))
+    read_copies = {name: source for record in records
+                   for name, source in _preserved_pairs(record)
+                   if (name, source) not in record.left_out}
+    raw_helpers, holds = _restores(template, records, raw_names, read_copies)
     helpers = tuple(sorted({*raw_helpers.values(),
                             *(hold for found in holds.values() for hold in found.values())}))
     stata_dir = survey_paths.find_stata_dir(survey)
@@ -1477,7 +1785,8 @@ def _export(survey: Path, *, run_dir: Path | None = None,
                 notes_changed.append(variable)
         if found:
             notes[variable] = found
-    text = _compose(template, records, pending, raw_names, setup, body, aliases, notes)
+    text = _compose(template, records, pending, raw_names, setup, body, read_copies, notes,
+                    label_names=dataset_label_names(inputs.dataset))
     output_dirs = ((output_home, output_home / "Data", Path(output))
                    if output_home is not None else ())
     if output_dirs:
@@ -1508,6 +1817,14 @@ def _export(survey: Path, *, run_dir: Path | None = None,
     # in". It read "Not populated by exporter".
     # Owner, 2026-10-28: "Avoid ai sounding comments or prose."
     preamble = re.sub(r"\[[^\]\n]*\]", "Not filled in", preamble)
+    # CHANGED (2026-11-12, preamble): a survey with a saved preamble
+    # (Work/harmonization/preamble.json, preamble.py) gets each field of the
+    # record on the line of its tag. A survey with no record keeps the
+    # preamble of before. Owner, 2026-11-12: "a stage where it autofills the
+    # preamble".
+    saved_preamble = preamble_record.load(survey)
+    if saved_preamble is not None:
+        preamble = preamble_record.write(preamble, saved_preamble)
     text = preamble + text[preamble_end:]
     # CHANGED (2026-10-26, set to missing): a variable set to missing is a
     # decision, as a skip is, so it does not make the candidate a draft.
@@ -1571,6 +1888,7 @@ def _export(survey: Path, *, run_dir: Path | None = None,
                    for name, inputs in stale.items()], ""]
                 if stale else []),
               *_form_report(records, form_flags),
+              *([_copies_line(copies), ""] if copies else []),
               *([f"The assembly part opens the saved assembled.dta, because {body_reason}.", ""] if body_reason else []),
               "The survey setup and compact assembly precede the approved blocks. The pinned template's final cleanup and save follow them."]
     report_path.write_text("\n".join(report) + "\n", encoding="utf-8")
@@ -1580,7 +1898,10 @@ def _export(survey: Path, *, run_dir: Path | None = None,
                         tuple(notes_changed),
                         {name: tuple(inputs) for name, inputs in stale.items()},
                         name_flag=name_flag, form_flags=tuple(form_flags),
-                        helpers=helpers)
+                        helpers=helpers, copies=copies,
+                        values_used=tuple(values_used),
+                        values_computed=tuple(values_computed),
+                        values_notes=tuple(values_notes))
 
 
 def _manifest_record(record: ExportRecord, harmonization: Path, text: str) -> dict:
@@ -1603,6 +1924,15 @@ def _manifest_record(record: ExportRecord, harmonization: Path, text: str) -> di
             "dofile_block_sha256": _block_sha256(text, record.variable)}
     if record.form == FORM_SAVED:
         item["form_reason"] = record.form_reason
+    # CHANGED (2026-11-12, no source copies): the copies of source columns
+    # whose line the do-file leaves out of this block, with the reason. So
+    # a saved block that the do-file writes with no such line says so:
+    # block_sha256 is the saved block, and dofile_block_sha256 is the block
+    # of the do-file. A block with no such line keeps its keys.
+    if record.left_out:
+        item["copies_left_out"] = [{"name": name, "source_id": source}
+                                   for name, source in record.left_out]
+        item["copies_left_out_reason"] = COPIES_REASON
     return item
 
 

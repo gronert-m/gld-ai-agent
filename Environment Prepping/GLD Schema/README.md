@@ -62,27 +62,33 @@ and instructions does this particular agent receive?”
 
 The module folders contain many more narrative pages than the current generated
 catalog. There are 176 VAR pages across the repository, while this catalog covers
-an audited 73-variable priority inventory:
+75 variables: an audited 73-variable priority inventory and two variables that
+the owner added on 2026-11-12 (wage_no_compen_2 and unitwage_2):
 
-- **51 active variables** have both a contract and an output schema.
-- **4 automatic derivatives** are calculated by closed formulas in the official
+- **62 active variables** have both a contract and an output schema.
+- **6 automatic derivatives** are calculated by closed formulas in the official
   template and do not need an agent proposal: educat4, educat5, industrycat4,
-  and occup_skill.
-- **18 variables are deferred**: educat_isced, isced_version, subnatidsurvey,
-  panel, the nine second-job variables (empstat_2, ocusec_2, industry_orig_2,
-  industrycat_isic_2, industrycat10_2, occup_orig_2, occup_isco_2, occup_2 and
-  whours_2), the automatic industrycat4_2 and occup_skill_2, and
-  t_hours_total, t_hours_others and njobs. isced_version stays blank while
-  educat_isced is deferred. The owner deferred subnatidsurvey on 2026-09-30,
-  because it needs the official report to see how the results were
-  disaggregated. On the same day, the owner deferred panel ("lets ignore
-  panel for now"), every second-job variable ("Lets not code secondary
-  employment for now"), and the hours and job count ("can we remove
-  t_hours_total and t_hours-others here and njobs?").
+  occup_skill, industrycat4_2 and occup_skill_2.
+- **7 variables are deferred**: educat_isced, isced_version, subnatidsurvey,
+  panel, t_hours_total, t_hours_others and njobs. isced_version stays blank
+  while educat_isced is deferred. The owner deferred subnatidsurvey on
+  2026-09-30, because it needs the official report to see how the results
+  were disaggregated. On the same day, the owner deferred panel ("lets ignore
+  panel for now") and the hours and job count ("can we remove t_hours_total
+  and t_hours-others here and njobs?").
+- **The second job.** On 2026-09-30 the owner deferred every second-job
+  variable ("Lets not code secondary employment for now"). On 2026-11-12 he
+  restored them for the agent Secondary activity ("whatever I said about
+  second job variables, forget about that"). The 11 second-job variables are
+  empstat_2, ocusec_2, whours_2, industry_orig_2, industrycat_isic_2,
+  industrycat10_2, occup_orig_2, occup_isco_2, occup_2, wage_no_compen_2 and
+  unitwage_2. Each one has the policy of its primary counterpart with the
+  names changed, and its own VAR page gives the guidance of its contract.
+  They use the isic_version and the isco_version of the primary job.
 
 The active list is defined by schema-policies.json. The automatic and deferred
 lists are defined by schema-sources.json. The generator refuses overlapping
-groups or a total other than 73.
+groups or a total other than 75.
 
 Four variables were once treated as automatic, but the official template
 contains placeholders for them rather than complete formulas: subnatidsurvey,
@@ -282,7 +288,7 @@ summarizes the design but does not replace the JSON Schema.
 ## Output schema anatomy
 
 The output schema is the complete format for one agent proposal. Every one of
-the 51 output schemas requires the same 17 top-level fields. Arrays may be empty
+the 62 output schemas requires the same 17 top-level fields. Arrays may be empty
 and some objects may be empty when that is the honest answer, but the fields
 must still be present.
 
@@ -842,7 +848,7 @@ remains. ISCO does not use a section-letter fallback.
 
 ## Questionnaire behavior
 
-All 51 output schemas include questions and bindings arrays.
+All 62 output schemas include questions and bindings arrays.
 
 Eight variables may use question_id directly in executable conditions or
 expressions:
@@ -961,7 +967,7 @@ schema_catalog.py performs these steps:
 6. add the allowed strategy shapes and any specialized domain;
 7. compile contract guards into the standalone output schema;
 8. remove stale generated schemas for inactive variables; and
-9. write the 51 contract/output pairs.
+9. write the 62 contract/output pairs.
 
 The payload builder later:
 
@@ -1107,7 +1113,8 @@ gives the fill no thesaurus match, so the fill runs as it did before.
 
 ## Limits to remember
 
-- The catalog covers 73 priority variables, not every VAR page.
+- The catalog covers 75 variables (73 priority variables and the wage pair of
+  the second job), not every VAR page.
 - x-gld prose is knowledge and review duty, not machine proof.
 - A historical percentage does not authorize a strategy.
 - A source column name does not establish conceptual alignment.

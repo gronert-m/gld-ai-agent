@@ -106,14 +106,22 @@ REPO = Path(__file__).resolve().parents[2]
 
 
 def agent_variables() -> list[tuple[str, str]]:
+    """The variables of the reuse plan with the code of their agent.
+
+    CHANGED (2026-11-12, section 10): the plan holds no second-job variable,
+    so the pages and the files of harmonize-compare stay as they are. The
+    run gives a variable with no plan entry to its agent (find and fill), so
+    the agent Secondary activity always runs its own find and fill."""
     return [(variable, agent.code) for agent in schema_catalog.AGENTS
-            for variable in agent.variables]
+            for variable in agent.variables
+            if variable not in schema_catalog.SECOND_JOB]
 
 
 def gld_names() -> set[str]:
     names = {variable for variable, _ in agent_variables()}
-    for children in schema_catalog.AUTOMATIC_AFTER.values():
-        names.update(children)
+    for parent, children in schema_catalog.AUTOMATIC_AFTER.items():
+        if parent in names:
+            names.update(children)
     return names
 
 

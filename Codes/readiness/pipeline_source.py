@@ -35,6 +35,7 @@ import stat
 from pathlib import Path
 
 import household_guard
+import row_values_guard
 from short_paths import resolved as _plain_resolve
 
 # The repository root is the folder that holds Codes. This file lives in
@@ -188,6 +189,10 @@ def rule_refusal(parts: tuple[str, ...], is_dir: bool) -> str | None:
         return None
     if not is_dir and household_guard.named(parts[-1]):
         return household_guard.REFUSAL
+    # CHANGED (2026-11-12, saved approved values): a file that holds row
+    # values is refused by its folder, wherever the folder is.
+    if not is_dir and row_values_guard.in_folder("/".join(parts)):
+        return row_values_guard.REASON
     lowered = [part.lower() for part in parts]
     if lowered[0] == "runs":
         return _RUNS_REASON
@@ -303,6 +308,10 @@ def _load_text(path: Path) -> str:
     # reads no more bytes: it looks at the bytes read above.
     if household_guard.starts_with_header(data):
         raise Refused(household_guard.REFUSAL)
+    # A copy of a values file with another name is refused by its first
+    # line (2026-11-12). The check looks at the bytes read above.
+    if row_values_guard.starts_with_record(data):
+        raise Refused(row_values_guard.REASON)
     if not path.suffix:
         try:
             text = data.decode("utf-8-sig")

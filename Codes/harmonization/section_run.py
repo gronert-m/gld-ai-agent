@@ -4,7 +4,7 @@ Added (2026-09-30, GEO section run). The owner's go-ahead: "Ok i would rather
 build that now than use a variable session."
 
 CHANGED (2026-09-30, B1 run loop): this module runs one agent of the agent
-table (schema_catalog.AGENTS). survey_run.py runs the 9 agents in order with
+table (schema_catalog.AGENTS). survey_run.py runs the 10 agents in order with
 run_agent(). The one-agent command is for tests and reruns:
 
     python3 Codes/harmonization/harmonize.py <survey folder> --section GEO
@@ -275,6 +275,7 @@ import proposal_runtime  # noqa: E402
 import proposal_transport  # noqa: E402
 import questionnaire_extract  # noqa: E402
 import resume_scan  # noqa: E402
+import reference_payload  # noqa: E402 - Added (2026-11-12, reference payload)
 import reuse_cards  # noqa: E402
 import route_chain  # noqa: E402
 import run_common  # noqa: E402
@@ -388,6 +389,14 @@ DERIVE_REFUSED = proposal_review.DERIVE_REFUSED
 DERIVE_FLAG = ("Code could not derive {variable} from {detail}: {reason}. This "
                "card shows the agent's proposal.")
 DERIVE_LOGIC = "code could not derive {variable} from {detail}: {reason}"
+# Added (2026-11-12, the talk on a derived card): the NOTES flag of the card
+# that code derives again, when the card of before was a result of the talk
+# and the approved detailed variable or its version has a new result. The
+# attempt of the talk stays in its folder.
+DERIVED_AGAIN_FLAG = ("Code derived {variable} again, for example after a new "
+                      "approved result of {detail} or {version}. Your change "
+                      "of {variable} in the talk is not in this result. [s] "
+                      "opens the talk to make the change again.")
 # CHANGED (2026-10-27, check audit): the origin of the free copy of an
 # approved model proposal whose new run gave another result (adopt,
 # changed_copy), and its NOTES flag. [a] approves the new result with no
@@ -635,10 +644,19 @@ SKIPPED_MANY = ("{count} cards were {skipped}. They show again now, in run order
 # head and the prompt, each folded at the line limit (ask_folded). It was one
 # prompt of 119 columns that did not wrap.
 REVIEW_HEAD = "Would you like to review other variables, approved or set to missing?"
-REVIEW_QUESTION = "Type a name, or press Enter to make the do-file: "
+REVIEW_QUESTION = "Type a name or a number, or press Enter to make the do-file: "
+# Added (2026-11-12, the list of all cards): the list above the question of a
+# review. Owner, 2026-11-12: "when it shows me in the end which variable cards
+# to go back to, i should be able to see all the variable cards. It doesnt
+# show all of them". Before, the names showed only after an unknown name.
+REVIEW_LIST = "The cards of this run ({count}):"
+REVIEW_WORDS = {"approved": "approved", "missing": "set to missing",
+                "skipped": "skipped", "open": "no decision",
+                "unresolved": "unresolved"}
+REVIEW_EARLIER = "decided in an earlier run"
 # Added (2026-10-28, the section run): the prompt of a --section run and a
 # tier 1 run (section_end), which make no do-file after the question.
-REVIEW_SECTION = "Type a name, or press Enter to end the run: "
+REVIEW_SECTION = "Type a name or a number, or press Enter to end the run: "
 REVIEW_NAMES = "Type one of these names: "
 NO_CARD = "{variable} has no card in this run."
 KEPT_SAME = "{variable} keeps its approval: its numbers did not change."
@@ -873,13 +891,31 @@ def benchmark_table(screen: plan_page.Screen, state: RunState) -> None:
     lines = [line(BENCHMARK_HEAD, head=True), *(line(row) for row in rows)]
     missing = [name for name in benchmark_tools.SHARE_INPUTS
                if not any(value is not None for value in state.approved.column(name) or [])]
+    # CHANGED (2026-11-04, benchmark weights): a weight that is blank in
+    # every row gives the one message of every screen, which names the
+    # column, and a weight that is blank in part of the rows gives a flag
+    # with the count of those rows. Before, an approved weight of blanks
+    # gave "-" in the column ours with no line. Owner, 2026-11-04: "Yes
+    # please do the weights fix adn the spacing".
+    weight = state.approved.column("weight")
+    blank = weight is not None and benchmark_tools.weight_all_blank(weight)
+    if blank:
+        missing = [name for name in missing if name != "weight"]
+    flags: list[str] = []
     if missing:
-        text = BENCHMARK_INPUTS.format(names=approved_columns.names_text(missing),
-                                       verb="is" if len(missing) == 1 else "are")
-        lines += [""] + [screen.c("y", screen.marks["flag"]) + " " + piece if number == 0
-                         else "  " + piece for number, piece in enumerate(
-                             textwrap.wrap(text, proposal_review.LINE_LIMIT
-                                           - proposal_review.CARD_LABEL - 6))]
+        flags.append(BENCHMARK_INPUTS.format(names=approved_columns.names_text(missing),
+                                             verb="is" if len(missing) == 1 else "are"))
+    if blank:
+        flags.append(benchmark_tools.WEIGHT_BLANK)
+    elif weight is not None and benchmark_tools.weight_blank_rows(weight):
+        flags.append(benchmark_tools.weight_part_words(
+            benchmark_tools.weight_blank_rows(weight)))
+    for index, text in enumerate(flags):
+        lines += ([""] if index == 0 else []) + [
+            screen.c("y", screen.marks["flag"]) + " " + piece if number == 0
+            else "  " + piece for number, piece in enumerate(
+                textwrap.wrap(text, proposal_review.LINE_LIMIT
+                              - proposal_review.CARD_LABEL - 6))]
     # The block starts with one blank line and the thin rule (_block).
     proposal_review._block(screen, "BENCHMARKS", lines)
 
@@ -887,6 +923,10 @@ def benchmark_table(screen: plan_page.Screen, state: RunState) -> None:
 def review_question(screen: plan_page.Screen, state: RunState, *,
                     prompt: str = REVIEW_QUESTION) -> str:
     """The third part of the end of the run: the question of a review.
+
+    CHANGED (2026-11-12, the list of all cards): the list of every card of
+    the run, with its decision, shows above the question each time, and a
+    number opens a card as its name does.
 
     A name opens the card of that variable with its keys. The new decision
     replaces the old one, and the later cards that read the variable run
@@ -902,6 +942,20 @@ def review_question(screen: plan_page.Screen, state: RunState, *,
         if not names:
             return "done"
         screen.blank()
+        # Every card of the run, in run order, with its decision. A number
+        # or a name opens the card.
+        screen.line(REVIEW_LIST.format(count=len(names)))
+        number_width, name_width = len(str(len(names))), max(map(len, names))
+        for number, name in enumerate(names, 1):
+            item = state.reviews[name]
+            try:
+                found = item.outcome()
+            except Exception:  # noqa: BLE001 - the list still shows the name
+                found = "open"
+            words = REVIEW_WORDS.get(found, str(found))
+            if item.earlier:
+                words += ", " + REVIEW_EARLIER
+            screen.line(f"  {number:>{number_width}} {name:<{name_width}}   {words}")
         answer = ask_folded(screen, REVIEW_HEAD, prompt)
         if answer is None:
             screen.end_prompt_line()
@@ -909,6 +963,8 @@ def review_question(screen: plan_page.Screen, state: RunState, *,
         typed = proposal_review._terminal_text(answer).strip()
         if not typed:
             return "done"
+        if typed.isdigit() and 1 <= int(typed) <= len(names):
+            typed = names[int(typed) - 1]
         match = next((name for name in names if name.casefold() == typed.casefold()),
                      None)
         if match is None:
@@ -1434,6 +1490,51 @@ def _load_or_build_payload(
            if deferred_dependencies else {}))
 
 
+# Added (2026-11-12, reference payload): the lines of a run with a reference.
+REFERENCE_FAILED = ("The run could not read the reference {name} ({error}). It runs "
+                    "with no reference.")
+REFERENCE_COLUMNS = ("{variable}: the find gave no source. The fill gets {columns} from "
+                     "the reference {name}.")
+FIND_FAILED_REFERENCE = ("The {agent} find gave no valid result. Its variables go to the "
+                         "fill with the columns of the reference {name}.")
+
+
+def reference_of(survey: Path, state: Any, screen: plan_page.Screen | None = None
+                 ) -> Mapping[str, Any] | None:
+    """The reference payload of the run, or None for a run with no reference.
+
+    Added (2026-11-12, reference payload). Owner, 2026-11-12: "it will only
+    create the reference packet only if the survehy is the same, i.e., LFS,
+    and the year is not more than 3 years ago" and "it iwll only look at the
+    year immediately before it". Code looks for the reference once for each
+    run, builds the payload with no model call, saves it as
+    Work/harmonization/reference-payload.json of the target, and says one
+    line. Each agent of the run then reads the held payload. A reference
+    that code cannot read gives one flag line, and the run goes on with no
+    reference."""
+    if hasattr(state, "reference"):
+        return state.reference
+    state.reference = None
+    try:
+        found = reference_payload.find_reference(survey)
+    except Exception:  # noqa: BLE001 - a run with no reference
+        found = None
+    if found is None:
+        return None
+    try:
+        payload = reference_payload.build(found)
+        reference_payload.save(run_common._harmonization_root(survey), payload)
+    except Exception as error:  # noqa: BLE001 - the flag, then the run of before
+        if screen is not None:
+            screen.mark("flag", REFERENCE_FAILED.format(
+                name=found["name"], error=type(error).__name__), whole=True)
+        return None
+    state.reference = payload
+    if screen is not None:
+        screen.dim(reference_payload.run_line(payload))
+    return payload
+
+
 def _verified_records(payload: payload_builder.PayloadBuild, section: str):
     """The shared payload, the tasks and the categorical profile, after the
     manifest check and the categorical profile hash check (the find's own
@@ -1652,6 +1753,20 @@ def _copied_attempt(
     if looked is not None:
         section_session._atomic_json(copy_root / proposal_review.SECOND_LOOK_FILE,
                                      looked, root=root)
+    # CHANGED (2026-11-12, reference payload): and the match record of the
+    # same proposal, so its card keeps the reference lines of NOTES.
+    matched = reference_payload.read_record(attempt)
+    if matched is not None:
+        section_session._atomic_json(copy_root / reference_payload.MATCH_NAME,
+                                     matched, root=root)
+    # CHANGED (2026-11-12, section 10): and the record of the primary card
+    # of a second-job proposal, so the copy keeps the flag of a primary card
+    # that changed.
+    if (attempt / reference_payload.PRIMARY_NAME).is_file():
+        section_session._atomic_json(
+            copy_root / reference_payload.PRIMARY_NAME,
+            run_common._read_json(attempt / reference_payload.PRIMARY_NAME,
+                                  "primary card record"), root=root)
     section_session._atomic_json(attempts.parent / "current.json", {
         "schema_version": "1.0",
         "variable": variable,
@@ -3268,6 +3383,10 @@ def run_agent(
         raise SectionRunError(f"The {section} selection contains another agent's variables.")
     if not variables:
         return "done"
+    # CHANGED (2026-11-12, reference payload): the reference of the run, once
+    # for each run. With no reference this is None and the agent runs as
+    # before.
+    reference = reference_of(survey, state, screen)
     # CHANGED (2026-10-05, option B): the agent whose find code builds from
     # the questionnaire read (LS). It replaces the route variable of the
     # agent (lstatus).
@@ -3281,6 +3400,10 @@ def run_agent(
     # CHANGED (2026-10-02, benchmarks): compute_shares reads the approved
     # weight and age of the run from this store.
     benchmark_tools.bind_store(survey, store)
+    # CHANGED (2026-11-04, benchmark weights): the weighted share tool reads
+    # the draft store of the run: an approved column, else the draft. Owner,
+    # 2026-11-04: "Just do the one weighted share tool for the agents."
+    benchmark_tools.bind_drafts(survey, getattr(state, "drafts", None))
     # CHANGED (2026-10-04, checks): count_where and household_check read the
     # approved results of the run, and the survey of the prep key, from this
     # binding. Owner, 2026-10-04: "ok do 1 and 2".
@@ -3644,6 +3767,55 @@ def run_agent(
             before_find=lambda: live.step("find", child_screen.WAITING),
             **say_option(find, questionnaire_extract.find_or_load),
             **dim_option(find, questionnaire_extract.find_or_load))
+
+    def reference_fallback(found: Mapping[str, Any],
+                           names: Sequence[str]) -> Mapping[str, Any]:
+        """``found``, where each of ``names`` with no source gets the columns
+        of its reference block that assembled.dta holds with the same name
+        and label (Added 2026-11-12, reference payload).
+
+        A name has no source when the find has no entry for it (the Find
+        failed) or when its entry says no_source. With the columns in its
+        entry, the variable stays in the Fill. Owner, 2026-11-12: "if you
+        only have fill and fill uses the packet from find, and find does not
+        run there, then fill does not run for that variable". A variable
+        with no such column keeps its entry, so its unresolved card stays.
+        With no reference, ``found`` is the same object."""
+        if reference is None or not names:
+            return found
+        shared = _verified_records(payload, section)[0]
+        columns = {str(row.get("name") or row.get("variable")):
+                   str(row.get("variable_label") or "")
+                   for row in shared.get("columns") or [] if isinstance(row, Mapping)}
+        entries = reference_payload.fallback_entries(reference, names, found, columns)
+        if not entries:
+            return found
+        result = dict(found)
+        result["shortlist"] = {**dict(found.get("shortlist") or {}), **entries}
+        held.setdefault("reference_fallback", set()).update(entries)
+        live.close()
+        for name, entry in entries.items():
+            one = len(entry["columns"]) == 1
+            screen.dim(REFERENCE_COLUMNS.format(
+                variable=name, name=reference["reference_survey"],
+                columns=("the column " if one else "the columns ")
+                + reference_payload._listed(entry["columns"])))
+        return result
+
+    def reference_versions() -> dict[str, Any]:
+        """The value of isic_version and isco_version of this year, for each
+        one that has an approved result in the run (Added 2026-11-12,
+        reference payload). Code sets these versions from the codes of this
+        year at their cards, so a first run has none yet."""
+        found: dict[str, Any] = {}
+        for name in schema_catalog.CODE_DERIVED:
+            if name not in store:
+                continue
+            values = {str(value).strip() for value in store.column(name) or []
+                      if value is not None and str(value).strip()}
+            if len(values) == 1:
+                found[name] = values.pop()
+        return found
 
     def reuse_inputs() -> Mapping[str, Any]:
         """Known assessed sources bypass Find; their construction still needs review."""
@@ -4228,9 +4400,20 @@ def run_agent(
         missing puts its all-missing column in the store, with no replay."""
         if adopt_missing(store, attempt):
             return approved_columns.ADDED
+        # CHANGED (2026-11-12, the talk on a derived card): an approved
+        # result of the talk on a derived card does not stay in silence
+        # after the detailed variable or its version got a new approved
+        # result. Code derives the variable again, and the new card has the
+        # flag DERIVED_AGAIN_FLAG and no decision.
+        if talk_outdated(variable, attempt) and derive_step(variable, attempt):
+            store.discard(variable)
+            return approved_columns.CHANGED
+        # CHANGED (2026-11-12, saved approved values): a values file that
+        # code could not write gives one dim line.
         kind, names = approved_columns.adopt(
             survey, payload_of(variable), attempt, store=store,
-            section=section_of(variable), column_loader=loader_of(variable))
+            section=section_of(variable), column_loader=loader_of(variable),
+            note=screen.dim)
         if kind == approved_columns.CHANGED and education_age_copy(attempt):
             # CHANGED (2026-10-08, the education-age rule): an approval of an
             # education result without the rule, now that age and ed_mod_age
@@ -4306,10 +4489,14 @@ def run_agent(
             screen.dim(f"Reason: {reason}.", 4)
         if quiet:
             screen.dim(FIND_AGAIN_SKIPPED)
+        # CHANGED (2026-11-12, reference payload): with a reference, the card
+        # also names the columns that the reference used (used_text gives ""
+        # with no reference).
         for name in names:
             unresolved(name, "find_failed",
                        f"The {section} find gave no valid result"
-                       + (f": {reason}." if reason else "."))
+                       + (f": {reason}." if reason else ".")
+                       + reference_payload.used_text(reference, name))
 
     def set_aside(error: BaseException) -> Path | None:
         """Move the saved find or extract that ``error`` names into a new
@@ -4444,12 +4631,27 @@ def run_agent(
             # so the yes clears it.
             held.pop("find", None)
             held.pop("read_error", None)
-        held["find_failed_names"] = set(unknown)
-        if unknown:
-            find_failed(unknown, error,
+        # CHANGED (2026-11-12, reference payload): a variable of the failed
+        # Find whose reference block has a column in assembled.dta gets that
+        # column as its entry and stays in the Fill (reference_fallback).
+        # Only the others get the find_failed card. With no reference,
+        # ``rescued`` is empty and the cards are the cards of before.
+        rescued = dict(reference_fallback(
+            {"questions": [], "shortlist": {}}, unknown)["shortlist"])
+        lost = [name for name in unknown if name not in rescued]
+        held["find_failed_names"] = set(lost)
+        if lost:
+            find_failed(lost, error,
                         quiet=bool(held.pop("find_again_asked", False)))
-        if known.intersection(names):
-            return reuse_cards.merge_find(None, assessed)
+        elif unknown:
+            held.pop("find_again_asked", None)
+            live.close()
+            screen.mark("flag", FIND_FAILED_REFERENCE.format(
+                agent=section, name=reference["reference_survey"]), whole=True)
+        if rescued or known.intersection(names):
+            found = dict(reuse_cards.merge_find(None, assessed))
+            found["shortlist"] = {**dict(found.get("shortlist") or {}), **rescued}
+            return found
         return None
 
     def open_without_proposal(variable: str) -> bool:
@@ -4542,6 +4744,25 @@ def run_agent(
         ``given`` for every fill, after covering, so each variable of the
         batch has an entry."""
         found = the_find() if given is None else given
+        # CHANGED (2026-11-12, reference payload): the payload entries of the
+        # variables of this fill go with the find, and the fill session puts
+        # them into its evidence. With no reference, the find is the same
+        # object.
+        if reference is not None:
+            found = reference_payload.with_payload(
+                found, reference, names, versions=reference_versions(),
+                fallback=held.get("reference_fallback", ()))
+        # CHANGED (2026-11-12, section 10): the card of the primary
+        # counterpart of each second-job variable of this fill, as it is now
+        # in this run (approved or a draft). A batch with no second-job
+        # variable keeps the same find. A primary card with no proposal gives
+        # one line, and its variable has the normal fill.
+        found, none_lines = reference_payload.with_primary(
+            found, run_common._harmonization_root(survey), names)
+        if none_lines:
+            live.close()
+            for line in none_lines:
+                screen.dim(line)
         # CHANGED (2026-10-06, Escape stops one variable): the key source of
         # the fill and its help line, when the fill takes them and stdin is
         # a terminal.
@@ -4604,7 +4825,9 @@ def run_agent(
             # CHANGED (2026-10-04, find variables): every fill gets an entry
             # for each of its variables (covering), also a fill that the
             # card loop starts. Before, every variable was in the find.
-            given = covering(found, names)
+            # CHANGED (2026-11-12, reference payload): a no_source entry
+            # gets the columns of the reference block (reference_fallback).
+            given = reference_fallback(covering(found, names), names)
         failed, stop, stopped = the_fill(names, note, given, step)
         for variable in names:
             remember_reuse(variable, state_of(variable)[0])
@@ -4750,10 +4973,14 @@ def run_agent(
         return result
 
     def code_rule(variable: str) -> bool:
-        """True when code rules decide the card of ``variable``, so [s] asks
-        no agent: isic_version, isco_version, hsize, and industrycat10 and
-        occup when the detailed variable is approved (Added 2026-10-20, the
-        waiting cards)."""
+        """True when code makes the card of ``variable``: isic_version,
+        isco_version, hsize, and industrycat10 and occup when the detailed
+        variable is approved (Added 2026-10-20, the waiting cards). While
+        such a card waits for a parent, [s] asks no agent.
+
+        CHANGED (2026-11-12, the talk on a derived card): the words "so [s]
+        asks no agent" held for every card of these variables. Now they
+        hold only for a card that waits (conversation_for)."""
         if variable in schema_catalog.CODE_DERIVED \
                 or variable in schema_catalog.CODE_COUNTED:
             return True
@@ -4825,7 +5052,15 @@ def run_agent(
         of a variable that code makes gets waits_converse while it waits.
         Before, [s] kept the note on every "waits for" card, and only the
         lstatus card got one line (waits_converse). Owner, 2026-10-20,
-        issue 4 option A: "Yes do this"."""
+        issue 4 option A: "Yes do this".
+
+        CHANGED (2026-11-12, the talk on a derived card): [s] opens the talk
+        on the card of industrycat10 and of occup that code derived from
+        the approved detailed variable, as on every other card that code
+        computed. Before, [s] kept the note there, and the note ran the same
+        code again. A change that the runtime accepts stays (talk_stays).
+        Owner, 2026-11-12: "There ahould be spawn agent option for
+        industrycat10 and occup"."""
         origin = _origin(attempt)
         waiting = waited_names(variable, attempt) if origin == WAITS_FOR else []
         # CHANGED (2026-10-04, build D2a): hsize too, because code counts it.
@@ -4834,12 +5069,17 @@ def run_agent(
         # approved.
         # CHANGED (2026-10-27, the card agent marks): a card that code
         # computed opens the talk (below), also a version and the count of
-        # hsize. A card that waits keeps the line of waits_converse, and a
-        # broad variable whose detailed variable is approved keeps no talk,
-        # because derive_step builds it again from the detailed variable on
-        # the next pass, so a change of the talk would not stay.
+        # hsize. A card that waits keeps the line of waits_converse.
+        # CHANGED (2026-11-12, the talk on a derived card): the derived card
+        # of industrycat10 and of occup opens the talk too. It kept no talk,
+        # because derive_step built the variable again on the next pass. Now
+        # a change of the talk stays (talk_stays). The "waits for" card of
+        # these two variables keeps its behavior: the line while it waits,
+        # and the note when the parent is approved now, so code derives the
+        # variable with no model call.
         if code_rule(variable) and not fallback_card(attempt) \
-                and (waiting or variable in schema_catalog.CODE_INPUTS):
+                and (waiting or (origin == WAITS_FOR
+                                 and variable in schema_catalog.CODE_INPUTS)):
             return waits_converse(variable, waiting) if waiting else None
         # CHANGED (2026-10-05, the minimum ages from the data): the card of a
         # minimum age that code took from the data opens the conversation,
@@ -4966,7 +5206,8 @@ def run_agent(
                   if options else review_card)
         # CHANGED (2026-10-27, the card agent marks): the local-failure card
         # gets the talk too, when the review takes it (design section 5.3).
-        # [s] then starts the resolve turn with the safe failure text. A
+        # [s] then starts the resolve turn with the safe failure text
+        # (since 2026-11-12, after an empty Enter in the first chat box). A
         # failed attempt of code keeps the note: its [s] fill gets the source
         # columns of the code proposal (the find check of 2026-10-04).
         failure_options: dict[str, Any] = {}
@@ -5013,7 +5254,11 @@ def run_agent(
             state.attempt = attempt
             kind = decided(state_record)
             if kind == "approve":
-                if variable in store:
+                # CHANGED (2026-11-12, the talk on a derived card): an
+                # approved result of the talk on a derived card goes to
+                # adopt again when the detailed variable got a new approved
+                # result in this pass, after the replay of the approvals.
+                if variable in store and not talk_outdated(variable, attempt):
                     return "done"
                 outcome = adopt(variable, attempt)
                 if outcome in {approved_columns.CHANGED, approved_columns.WAITS}:
@@ -5091,7 +5336,12 @@ def run_agent(
             # S7 (B2): industrycat10 and occup by code when the detailed
             # variable and its version are approved. Else the model's broad
             # map is the card (the broad fallback).
+            # CHANGED (2026-11-12, the talk on a derived card): a result of
+            # the talk on the derived card stays (talk_stays), so the change
+            # of the person wins over the result of code. Before, code built
+            # the variable again here.
             if variable in schema_catalog.CODE_INPUTS and derive_source(attempt) \
+                    and not talk_stays(variable, attempt) \
                     and derive_step(variable, attempt):
                 continue
             # CHANGED (2026-10-26, cards at the end): in the whole run, a
@@ -5656,6 +5906,48 @@ def run_agent(
             return isinstance(task.get("strategy"), str) and bool(task["strategy"])
         return False
 
+    def talk_stays(variable: str, attempt: Path | None) -> bool:
+        """True when the current attempt of industrycat10 or occup is a
+        result of the talk on its derived card, and the approved detailed
+        variable and its version still have the results that the derived
+        card used (result.json approved_inputs of that card).
+
+        Added (2026-11-12, the talk on a derived card). Owner, 2026-11-12:
+        "There ahould be spawn agent option for industrycat10 and occup".
+        Code then does not derive the variable again, as a version and
+        hsize keep a result of the talk. A new approved result of the
+        detailed variable or of its version ends this: code derives the
+        variable again, and the card has the flag DERIVED_AGAIN_FLAG. A
+        detailed variable or a version with no approval now changes
+        nothing."""
+        card = proposal_review.talk_card(attempt)
+        if card is None:
+            return False
+        detail = schema_catalog.CODE_INPUTS[variable]
+        used = proposal_review.approved_inputs(card)
+        # CHANGED (2026-11-13, join of release 24): the version comes from
+        # schema_catalog.version_variable, as in derive_step, so a derived
+        # card of the second job (industrycat10_2, occup_2) gets the version
+        # of the primary job. code_built.VERSION_OF holds only the detailed
+        # codes of the primary job and gave a KeyError for
+        # industrycat_isic_2 and occup_isco_2.
+        version = schema_catalog.version_variable(detail)
+        for name in (detail, *([version] if version else [])):
+            identity = store.identity(name)
+            if identity is not None \
+                    and identity.get("result_revision") != used.get(name):
+                return False
+        return True
+
+    def talk_outdated(variable: str, attempt: Path | None) -> bool:
+        """True when the current attempt of industrycat10 or occup is a
+        result of the talk on its derived card, and the detailed variable
+        or its version has a new approved result since that card (Added
+        2026-11-12, the talk on a derived card)."""
+        return variable in schema_catalog.CODE_INPUTS \
+            and proposal_review.talk_card(attempt) is not None \
+            and not talk_stays(variable, attempt)
+
     def fallback_card(attempt: Path | None) -> bool:
         """True for a card of the derivation fallback: the origin
         DERIVE_REFUSED, or the cannot_run card of its copy of the agent's
@@ -5710,9 +6002,20 @@ def run_agent(
         """S7: industrycat10 or occup by code from the approved detailed
         variable and its approved version. It returns True when it wrote an
         attempt, and False for the broad fallback (no approved detailed
-        code: the model's proposal is the card, decision B2-D27)."""
+        code: the model's proposal is the card, decision B2-D27).
+
+        CHANGED (2026-11-12, the talk on a derived card): when the attempt
+        behind the new card is a result of the talk on the derived card of
+        before, the new card gets the flag DERIVED_AGAIN_FLAG. The card
+        loop calls this step for such an attempt only after a new approved
+        result of the detailed variable or of its version (talk_stays)."""
         detail_name = schema_catalog.CODE_INPUTS[variable]
-        version_name = code_built.VERSION_OF[detail_name]
+        # CHANGED (2026-11-12, section 10): the version of a detailed code of
+        # the second job is the version of the primary job
+        # (schema_catalog.version_variable). The rule of the broad group is
+        # the rule of the primary counterpart.
+        version_name = schema_catalog.version_variable(detail_name)
+        primary = schema_catalog.primary_of(variable)
         if detail_name not in store:
             return False
         if version_name not in store:
@@ -5720,7 +6023,7 @@ def run_agent(
             return True
         versions = {value for value in store.column(version_name) or []
                     if isinstance(value, str) and value}
-        allowed = (schema_catalog.ISIC_VERSIONS if variable == "industrycat10"
+        allowed = (schema_catalog.ISIC_VERSIONS if primary == "industrycat10"
                    else schema_catalog.ISCO_DERIVED_VERSIONS)
         # CHANGED (2026-10-20, the derivation fallback): each case where
         # code cannot derive the variable gives cannot_derive, with the
@@ -5732,7 +6035,7 @@ def run_agent(
         version = versions.pop()
         if version not in allowed:
             cannot_derive(variable, attempt, code_built.ISCO_RULE_LIMIT
-                          if variable == "occup" else
+                          if primary == "occup" else
                           f"the approved {version_name} is not an ISIC version")
             return True
         detail = proposal_of(state_of(detail_name)[0])
@@ -5748,12 +6051,17 @@ def run_agent(
             cannot_derive(variable, attempt, f"the assembled data holds {variable} "
                           f"and {variable}_src")
             return True
+        fields: dict[str, Any] = {}
+        if model_root is not None:
+            fields["model_attempt"] = model_root.name
+        if proposal_review.talk_card(model_root) is not None:
+            fields["flag"] = DERIVED_AGAIN_FLAG.format(
+                variable=variable, detail=detail_name, version=version_name)
         try:
             code_built.write_code_attempt(
                 survey, payload, variable, proposal, section=section,
                 basis=code_built.derived_basis(variable, version),
-                fields={"model_attempt": model_root.name} if model_root is not None
-                else None)
+                fields=fields or None)
         except (ValueError, run_common.RunError) as error:
             # CHANGED (2026-10-20, the derivation fallback): the reason is
             # the message of the refusal, not only the error class. Owner,
@@ -6463,7 +6771,8 @@ def run_agent(
             elif kind == "approve":
                 approved_columns.adopt(
                     survey, payload_of(variable), old, store=store,
-                    section=section_of(variable), column_loader=loader_of(variable))
+                    section=section_of(variable), column_loader=loader_of(variable),
+                    note=screen.dim)
         except (approved_columns.ApprovedColumnsError, run_common.RunError,
                 proposal_review.ProposalReviewError, OSError, ValueError):
             pass
@@ -6581,18 +6890,31 @@ def run_agent(
             return reopen(variable, None, restore=True)
         if kind != "approve":
             return "kept"
+        # CHANGED (2026-11-12, the talk on a derived card): an approved
+        # result of the talk on a derived card gets no copy after a new
+        # result of the detailed variable or of its version. The card loop
+        # derives the variable again, with its flag (adopt).
+        again = talk_outdated(variable, attempt)
         try:
-            copy_root = _carried_attempt(survey, payload_of(variable), attempt,
-                                         section=section_of(variable),
-                                         variable=variable, marker=REOPENED_FROM)
+            copy_root = None if again else _carried_attempt(
+                survey, payload_of(variable), attempt,
+                section=section_of(variable), variable=variable,
+                marker=REOPENED_FROM)
         except (proposal_runtime.ProposalRuntimeError,
                 proposal_transport.ProposalTransportError,
                 run_common.RunError, section_session.SectionSessionError,
                 payload_builder.PayloadBuildError, KeyError, TypeError, ValueError):
             copy_root = None
         store.discard(variable)
+        # CHANGED (2026-11-12, section 10): a second-job card whose primary
+        # card changed after it was built does not keep its approval in
+        # silence, even with the same numbers. Its card shows with the flag
+        # (reference_payload.primary_lines).
+        changed_primary = copy_root is not None \
+            and reference_payload.primary_changed(copy_root)
         try:
             if copy_root is not None and (copy_root / "proposal.json").is_file() \
+                    and not changed_primary \
                     and keep_approval(variable, attempt, copy_root, state_record):
                 live.close()
                 screen.dim(KEPT_SAME.format(variable=variable))
@@ -6623,6 +6945,20 @@ def run_agent(
         partner = schema_catalog.VERSION_PARTNERS.get(variable)
         if partner:
             found.add(partner)
+        # CHANGED (2026-11-12, the talk on a derived card): a result of the
+        # talk on a derived card follows the detailed variable and its
+        # version, also when its proposal reads neither.
+        detail = schema_catalog.CODE_INPUTS.get(variable)
+        if detail and proposal_review.talk_card(attempt) is not None:
+            # CHANGED (2026-11-13, join of release 24): the version comes
+            # from schema_catalog.version_variable, as in talk_stays.
+            version = schema_catalog.version_variable(detail)
+            found |= {detail, *([version] if version else [])}
+        # CHANGED (2026-11-12, section 10): a second-job card reads the card
+        # of its primary counterpart, as a card reads its parent.
+        primary = schema_catalog.SECOND_JOB.get(variable)
+        if primary:
+            found.add(primary)
         return bool(found & set(names))
 
     def outcome_of(variable: str) -> str:
@@ -7050,13 +7386,23 @@ def run_agent(
                 # question (covering), and no new find runs. Before, every
                 # variable was in the find.
                 found = covering(found, needed)
+                # CHANGED (2026-11-12, reference payload): a variable that
+                # the find marks no_source keeps its place in the fill when
+                # assembled.dta holds a column of its reference block
+                # (reference_fallback). With none, its no_source card stays,
+                # and the card also names the columns that the reference
+                # used. With no reference, nothing changes.
+                found = reference_fallback(found, needed)
                 for variable in list(batch):
                     entry = found["shortlist"][variable]
                     if entry.get("no_source"):
                         batch.remove(variable)
+                        used = reference_payload.used_text(reference, variable)
                         # CHANGED (2026-10-22, reuse review fix): an
                         # assessed no_source entry gives its LOGIC line.
-                        unresolved(variable, "no_source", entry.get("reason"),
+                        unresolved(variable, "no_source",
+                                   (str(entry.get("reason") or "").rstrip() + used)
+                                   if used else entry.get("reason"),
                                    **({"logic": entry["logic"]}
                                       if isinstance(entry.get("logic"), str) else {}))
                 # CHANGED (2026-10-21, tier 1 in one run): one fill for
@@ -7135,8 +7481,12 @@ def replay_earlier(
     *,
     state: RunState,
     confirmation: plan_choices.DatasetConfirmation | None = None,
+    note: Callable[[str], None] | None = None,
 ) -> None:
     """Rebuild the approved columns of the agents before one agent (free).
+
+    CHANGED (2026-11-12, saved approved values): ``note`` gets the dim line
+    of a values file that code could not write (approved_columns.adopt).
 
     Added (2026-09-30, B1 run loop). The one-agent command (``--section``)
     needs the approved results of the earlier agents, for example lstatus
@@ -7177,7 +7527,7 @@ def replay_earlier(
                 if not adopt_missing(store, attempt):
                     approved_columns.adopt(
                         survey, payload, attempt, store=store,
-                        section=agent.code, column_loader=loader)
+                        section=agent.code, column_loader=loader, note=note)
                 if variable in store:
                     state.payloads[variable] = payload
                     state.payload_sections[variable] = agent.code
@@ -7191,12 +7541,19 @@ def replay_saved(
     survey: Path, *, state: RunState,
     confirmation: plan_choices.DatasetConfirmation | None = None,
     codes: Sequence[str] | None = None,
+    note: Callable[[str], None] | None = None,
 ) -> None:
     """Reuse current approvals across a tier run and ordinary section runs.
 
     The current variable pointer chooses its payload; an older approval is
     never resurrected. Replaying in the usual variable order supplies the
-    reviewed parents before their children, without a model call or a write.
+    reviewed parents before their children, without a model call.
+
+    CHANGED (2026-11-12, saved approved values): the text said "without a
+    model call or a write". approved_columns.adopt now writes the values
+    file of a variable that has no file of this approval. It writes no
+    other file. ``note`` gets the dim line of a values file that code could
+    not write.
     """
     import run_selection
 
@@ -7252,7 +7609,8 @@ def replay_saved(
                     loaders[payload.revision] = run_common._column_loader(payload)
                 approved_columns.adopt(survey, payload, attempt,
                                        store=state.approved, section=code,
-                                       column_loader=loaders[payload.revision])
+                                       column_loader=loaders[payload.revision],
+                                       note=note)
                 if variable in state.approved:
                     state.payloads[variable] = payload
                     state.payload_sections[variable] = code
@@ -7318,7 +7676,8 @@ def run(
         if with_prerequisites or section == "TIER1":
             import run_selection
 
-            replay_saved(survey, state=state, confirmation=confirmation)
+            replay_saved(survey, state=state, confirmation=confirmation,
+                         note=screen.dim)
             selection = run_selection.plan(
                 tier=1 if section == "TIER1" else None,
                 section=None if section == "TIER1" else section,
@@ -7354,7 +7713,8 @@ def run(
                 if result == "paused":
                     break
         else:
-            replay_earlier(survey, section, state=state, confirmation=confirmation)
+            replay_earlier(survey, section, state=state, confirmation=confirmation,
+                           note=screen.dim)
             result = run_agent(survey, section, screen=screen, state=state,
                                confirmation=confirmation,
                                runner_factory=runner_factory, **injectables)

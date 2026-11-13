@@ -125,6 +125,7 @@ import readiness_chat  # noqa: E402
 import route_chain  # noqa: E402
 import section_session  # noqa: E402
 import session_limits  # noqa: E402
+import talk_transcript  # noqa: E402 - Added (2026-11-12, session record)
 from section_session import SectionSessionError  # noqa: E402
 
 VARIABLE = "lstatus"
@@ -230,6 +231,26 @@ def _docmap_use() -> Any:
     return docmap_use
 
 
+def _map_sections(agent: str, variables: Sequence[str] | None) -> list | None:
+    """The sections of the document map that a bundled agent reads, or None
+    for an agent with a section of its own.
+
+    Tier 1 reads the sections of the agents of its variables. The agent
+    Secondary activity (Added 2026-11-12, section 10) has no section of its
+    own in the document map: the map prompt keeps its nine agents, so a
+    stored map stays valid. It reads the sections of the primary
+    counterparts of its variables: main job, industry, occupation and wage.
+    """
+    catalog = section_session.schema_catalog
+    second = agent in catalog.AGENT_CODES and any(
+        name in catalog.SECOND_JOB for name in catalog.agent_variables(agent))
+    if agent != "TIER1" and not second:
+        return None
+    names = list(variables or ()) or (list(catalog.agent_variables(agent)) if second else [])
+    return list(dict.fromkeys(
+        catalog.agent_of(catalog.primary_of(name)) for name in names))
+
+
 def map_slice(survey: Path | str, documents: Any,
               agent: str, variables: Sequence[str] | None = None
               ) -> dict[str, Any] | None:
@@ -239,12 +260,11 @@ def map_slice(survey: Path | str, documents: Any,
     and its prompt keep their bytes. An error gives None."""
     try:
         use = _docmap_use()
-        if agent != "TIER1":
+        sections = _map_sections(agent, variables)
+        if sections is None:
             return use.slice_for(survey, documents, agent)
-        sections = list(dict.fromkeys(
-            section_session.schema_catalog.agent_of(name) for name in variables or []))
         slices = [found for code in sections if code is not None
-                  for found in [use.slice_for(survey, documents, code, extra_agent="TIER1")]
+                  for found in [use.slice_for(survey, documents, code, extra_agent=agent)]
                   if found is not None]
         if not slices:
             return None
@@ -275,10 +295,8 @@ def _recall_check(survey: Path | str, documents: Any, agent: str,
     2026-10-06, document map): code compares its cited pages and facts with
     the stored maps and writes docmap/recall.jsonl. It never stops a run."""
     try:
-        sections = None
-        if agent == "TIER1" and isinstance(result, Mapping):
-            sections = list(dict.fromkeys(section_session.schema_catalog.agent_of(name)
-                                          for name in result.get("shortlist", {})))
+        sections = _map_sections(agent, list(result.get("shortlist", {}))) \
+            if isinstance(result, Mapping) else None
         records = _docmap_use().recall_check(survey, documents, agent, result,
                                             source=source, sections=sections)
         for record in records:
@@ -745,7 +763,10 @@ class QuestionnaireReadSession:
             offered=documents.pdf_ids if documents is not None else (),
             attached=documents.attached if documents is not None else None,
             block_maps=getattr(documents, "block_maps", None),
-            map_folder=getattr(documents, "map_folder", None))
+            map_folder=getattr(documents, "map_folder", None),
+            # CHANGED (2026-11-12, document search): the saved page texts.
+            text_folder=section_session.page_text_index.folder_beside(
+                getattr(documents, "map_folder", None)))
         self.provider.progress = lambda text: self._tell(action=text)
         self.page_counts = section_session.questionnaire_page_counts(holder)
         self.attached = (documents.attached if documents is not None
@@ -807,16 +828,24 @@ class QuestionnaireReadSession:
         # with a map slice (prompt_for_map).
         # CHANGED (2026-10-08, s-start-speed): the build is the sign-in start
         # step (section_session.build_signed_in).
+        system = section_session.prompt_for_tools(
+            section_session.prompt_for_section(
+                prompt_for_map(self.PROMPT_PATH.read_text(encoding="utf-8"),
+                               self.document_map is not None),
+                getattr(self, "section", None),
+                getattr(self, "variables", None)), self.tools)
         self.runner = section_session.build_signed_in(
             build, self._tell, self._prep_started,
-            "company", section_session.prompt_for_tools(
-                section_session.prompt_for_section(
-                    prompt_for_map(self.PROMPT_PATH.read_text(encoding="utf-8"),
-                                   self.document_map is not None),
-                    getattr(self, "section", None),
-                    getattr(self, "variables", None)), self.tools),
+            "company", system,
             self.tools, self.dispatch, observer=self._observe_request,
         )
+        # Added (2026-11-12, session record): every step of the read or
+        # the find goes to its transcript file. It changes no request.
+        self.transcript = talk_transcript.record_session(
+            self.runner, output_root, agent=self.AGENT, session_id=attempt_id,
+            survey_id=survey_id, section=shared_payload.get("section"),
+            system=system, tools=self.tools, prompt_name=self.PROMPT_PATH.name,
+            request_limit=self.MAX_REQUESTS)
         section_session.set_prompt_cache_key(
             self.runner,
             section_session.prompt_cache_key(survey_id, self.cache_name))
@@ -1185,10 +1214,18 @@ class QuestionnaireReadSession:
             found = self.provider.search(arguments)
             asked = arguments.get("document_ids") \
                 if isinstance(arguments, Mapping) else None
-            self._read_key(("search", document_text.fold(
-                arguments.get("query")),
-                tuple(sorted(asked)) if isinstance(asked, list) else None,
-                arguments.get("max_results", 12)))
+            # CHANGED (2026-11-12, document search): a search with a
+            # pattern has its own key, and a search that code refused (a
+            # bad pattern) is no progress.
+            pattern = arguments.get("pattern")
+            if found.get("status") == "refused":
+                self._stalled = True
+            else:
+                self._read_key(("search", document_text.fold(
+                    arguments.get("query")),
+                    tuple(sorted(asked)) if isinstance(asked, list) else None,
+                    arguments.get("max_results", 12),
+                    *(() if pattern is None else (str(pattern),))))
             return section_session._canonical_json(found)
         if name == "read_blocks" and self.provider.handles(name):
             self._tell(action="reading " + ", ".join(str(x) for x in arguments.get("block_ids", [])))

@@ -128,8 +128,13 @@ SEARCH_WDI_TOOL = "search_wdi"
 RECORD_TOOL = "record_comparison"
 SEARCH_TOOLS = {SEARCH_ILOSTAT_TOOL: ("ilostat", "ILOSTAT"),
                 SEARCH_WDI_TOOL: ("wdi", "WDI")}
+# Added (2026-11-04, benchmark weights): the one weighted share tool of the
+# agents (weighted_share_table). Owner, 2026-11-04: "Just do the one
+# weighted share tool for the agents." Every session with lookup_benchmark
+# gets it: the fill, the second look and the card talk.
+WEIGHTED_TOOL = "weighted_shares"
 TOOL_NAMES = frozenset({LOOKUP_TOOL, SHARES_TOOL, REPORT_TOOL, SEARCH_ILOSTAT_TOOL,
-                        SEARCH_WDI_TOOL, RECORD_TOOL})
+                        SEARCH_WDI_TOOL, RECORD_TOOL, WEIGHTED_TOOL})
 # The comparison tools. CHANGED (2026-10-08, no word triggers): every
 # message of the [s] conversation gets them, and the token question comes at
 # the first of them that the agent calls (card_conversation). They came only
@@ -233,6 +238,28 @@ NEEDS_APPROVAL = "{names} {verb} no approval in this run, so ours cannot use {th
 # The flag of a row whose year is not the survey year (owner, 2026-10-03: "If
 # not vailable taht year, it uses the nearest year by default but flags it").
 OURS_LINE = "ours: the result of this card, with the approved weight"
+# Added (2026-11-04, benchmark weights): the one message of a weight that is
+# blank, or 0 or less, in every row. Every screen shows these words: the
+# NUMBERS block, the COMPARE block, the BENCHMARKS table and the before and
+# after lines of a second look. Before, the screens said "fewer than 30
+# people with a weight", "no one in the people aged minlaborage or older"
+# or "The approved weight is missing" for the same state. Owner,
+# 2026-11-04: "Yes please do the weights fix adn the spacing".
+# CHANGED (2026-11-04, check round 1): the words name a weight of 0 or less
+# too. A weight of 0 in every row said "blank in every row" before.
+WEIGHT_BLANK = ("The column weight is blank, or 0 or less, in every row, so code "
+                "gives no weighted figure.")
+# The flag of a weight that is blank, or 0 or less, in part of the rows
+# (weight_part_words). The weighted figures leave those rows out, as the GLD
+# rule leaves a blank weight out of the universe.
+WEIGHT_PART = ("{rows} a blank weight or a weight of 0 or less, so the weighted "
+               "figures leave them out.")
+# Added (2026-11-04, benchmark weights): the answer of the weighted share
+# tool when the weight has no draft and no approval. No count of rows takes
+# the place of a population figure.
+NO_WEIGHT_SHARE = ("The weight has no draft or approval, so code gives no weighted "
+                   "share. A count of rows is not comparable with a published figure.")
+NO_RESULT_SHARE = "{variable} has no draft and no approved result in this run."
 
 # The words of a lookup in the live line.
 _ACTION = {LOOKUP_TOOL: "looking up {indicator}",
@@ -240,7 +267,8 @@ _ACTION = {LOOKUP_TOOL: "looking up {indicator}",
            REPORT_TOOL: "checking a figure of the official report",
            SEARCH_ILOSTAT_TOOL: "searching the ILOSTAT catalogue",
            SEARCH_WDI_TOOL: "searching the WDI catalogue",
-           RECORD_TOOL: "recording a comparison of {variable}"}
+           RECORD_TOOL: "recording a comparison of {variable}",
+           WEIGHTED_TOOL: "computing the weighted shares of {variable}"}
 
 # The doc-review types and the name tags of an official report (owner
 # addition 5: "doc-review type annual_report or quarterly_report, names _AR-,
@@ -380,7 +408,11 @@ class RunContext:
     (2026-10-03, compare): ``start`` sets it True with no question; a test
     can register a context with False. ``store`` is the
     store of the approved columns of the run (section_run.RunState), bound
-    by bind_store."""
+    by bind_store.
+
+    CHANGED (2026-11-04, benchmark weights): ``drafts`` is the draft store
+    of the run (draft_results.DraftStore), bound by bind_drafts. The
+    weighted share tool reads it: an approved column, else the draft."""
 
     survey: Path
     folder: Path
@@ -389,6 +421,7 @@ class RunContext:
     lookups: bool
     opener: Any = None
     store: Any = None
+    drafts: Any = None
 
     @property
     def cache(self) -> Path:
@@ -448,6 +481,18 @@ def bind_store(survey: Path | str, store: Any) -> None:
         return
     if found is not None:
         found.store = store
+
+
+def bind_drafts(survey: Path | str, drafts: Any) -> None:
+    """Give the run context of the survey the draft store of the run, for
+    the weighted share tool (Added 2026-11-04, benchmark weights). Nothing
+    happens when the run asked no benchmark question."""
+    try:
+        found = _RUNS.get(_key(_folder(survey)))
+    except Exception:  # noqa: BLE001 - a folder outside the layout has none
+        return
+    if found is not None:
+        found.drafts = drafts
 
 
 # ---------------------------------------------------------------------------
@@ -761,6 +806,36 @@ def card_shares_schema(variable: str, *, coding: Mapping[str, Any] | None
     }
 
 
+def weighted_schema() -> dict[str, Any]:
+    """The schema of weighted_shares (Added 2026-11-04, benchmark weights):
+    one GLD variable of the run, and the universe of _ours_schema with no
+    codes."""
+    universe = {key: value for key, value in _ours_schema()["properties"].items()
+                if key != "codes"}
+    return {
+        "name": WEIGHTED_TOOL,
+        "description": (
+            "Compute the weighted share of each value of one GLD variable of this "
+            "run, with the approved weight, or with the weight draft when the "
+            "weight has no approval. The variable is its approved result, or its "
+            "draft. The universe is among (null for every value that is not "
+            "blank, or a list of codes), an age group (age_min, age_max) and a "
+            "sex. Example: the unemployment rate is the share of code 2 of lstatus "
+            "among [1, 2], age_min 15. The answer names the weight column and "
+            "counts the rows with a blank weight. A universe needs at least "
+            f"{MIN_SHARE_ROWS} people with a weight. Compare a published figure "
+            "only with a share of this tool."),
+        "input_schema": {
+            "type": "object",
+            "properties": {"variable": {"type": "string", "minLength": 1,
+                                        "maxLength": 64},
+                           **universe},
+            "required": ["variable"],
+            "additionalProperties": False,
+        },
+    }
+
+
 def record_schema(variable: str, reports: Mapping[str, str]) -> dict[str, Any]:
     """The schema of record_comparison (Added 2026-10-03, compare)."""
     return {
@@ -976,9 +1051,9 @@ def _codes_text(codes: Sequence[Any]) -> str:
     return ", ".join(str(code) for code in codes)
 
 
-def ours_words(variable: str, spec: Mapping[str, Any]) -> str:
-    """"lstatus 2 among 1, 2, aged 15+, both sexes" (Added 2026-10-03,
-    compare)."""
+def _people_words(spec: Mapping[str, Any]) -> list[str]:
+    """["aged 15+", "both sexes"]: the age group and the sex of a spec, as
+    ours_words names them (Added 2026-11-04, benchmark weights)."""
     low, high = spec.get("age_min"), spec.get("age_max")
     if low is None and high is None:
         ages = "all ages"
@@ -988,7 +1063,16 @@ def ours_words(variable: str, spec: Mapping[str, Any]) -> str:
         ages = f"aged {high} and under"
     else:
         ages = f"aged {low} to {high}"
-    sex = {"male": "men", "female": "women"}.get(str(spec.get("sex")), "both sexes")
+    return [ages, {"male": "men", "female": "women"}.get(str(spec.get("sex")), "both sexes")]
+
+
+def ours_words(variable: str, spec: Mapping[str, Any]) -> str:
+    """"lstatus 2 among 1, 2, aged 15+, both sexes" (Added 2026-10-03,
+    compare).
+
+    CHANGED (2026-11-04, benchmark weights): the age group and the sex come
+    from _people_words, with no change to the words."""
+    ages, sex = _people_words(spec)
     among = spec.get("among")
     whole = "every code" if among is None else _codes_text(among)
     return (f"{variable} {_codes_text(spec.get('codes') or [])} among {whole}, "
@@ -1072,6 +1156,12 @@ class SessionBenchmarks:
             and (found.lookups or self.reports))
         self.report_offered = (self.shares_offered and bool(self.reports)
                                and self.card is None)
+        # CHANGED (2026-11-04, benchmark weights): the weighted share tool
+        # comes with lookup_benchmark, so an agent that can look up a
+        # published figure can also compute the weighted figure of ours.
+        # Owner, 2026-11-04: "Just do the one weighted share tool for the
+        # agents."
+        self.weighted_offered = self.lookup_offered
         self.state = {name: _Variable() for name in self.variables}
         self.saved: set[str] = set()
 
@@ -1096,6 +1186,10 @@ class SessionBenchmarks:
             tools.append(shares_schema(self.compared, self._enumerated()))
         if self.report_offered:
             tools.append(report_schema(self.compared, self.reports))
+        # CHANGED (2026-11-04, benchmark weights): the weighted share tool
+        # comes last, so the other tools keep their order.
+        if self.weighted_offered:
+            tools.append(weighted_schema())
         return tools
 
     def new_message(self) -> None:
@@ -1115,9 +1209,14 @@ class SessionBenchmarks:
         arguments = arguments if isinstance(arguments, Mapping) else {}
         indicator = benchmarks.lookup_series(arguments.get("indicator"))
         variable = arguments.get("variable")
+        # CHANGED (2026-11-04, benchmark weights): the weighted share tool
+        # names any GLD variable of the run, not only one of this session.
+        named = variable in self.variables or (
+            name == WEIGHTED_TOOL and isinstance(variable, str)
+            and variable.replace("_", "").isalnum() and len(variable) <= 64)
         return _ACTION.get(name, "checking a benchmark").format(
             indicator=indicator["id"] if indicator else "a value",
-            variable=variable if variable in self.variables else "a coding")
+            variable=variable if named else "a coding")
 
     def dispatch(self, name: str, arguments: Any) -> tuple[str, tuple | None]:
         """(the reply, the progress key or None). A refusal has no key, so
@@ -1135,7 +1234,44 @@ class SessionBenchmarks:
             return self._record(arguments)
         if name == REPORT_TOOL and self.report_offered:
             return self._report(arguments)
+        if name == WEIGHTED_TOOL and self.weighted_offered:
+            return self._weighted(arguments)
         return _refused("This session does not offer that tool."), None
+
+    # -- weighted_shares (Added 2026-11-04, benchmark weights) ---------------
+
+    def _weighted(self, arguments: Mapping[str, Any]) -> tuple[str, tuple | None]:
+        """One call of weighted_shares: the weighted share of each value of
+        one GLD variable of the run (weighted_share_table).
+
+        The store is the draft store of the run (an approved column, else
+        the draft), or the approved columns when the run bound no draft
+        store. In a session of one card, the card's variable reads the
+        result of the card (card_values). A new answer is progress once,
+        also the answer that the weight is missing. A refusal is no
+        progress."""
+        variable = arguments.get("variable")
+        if not isinstance(variable, str) or not variable.strip():
+            return _refused("Name one GLD variable of this run."), None
+        variable = variable.strip()
+        spec = {key: arguments[key] for key in OURS_FIELDS
+                if key != "codes" and key in arguments}
+        store = self.ctx.drafts if self.ctx.drafts is not None else self.ctx.store
+        if self.card is not None and variable == self.card.variable:
+            values = self.card.values
+        elif store is not None and variable in store \
+                and store.column(variable) is not None:
+            def values() -> Sequence[Any]:
+                return store.column(variable)
+        else:
+            return _refused(NO_RESULT_SHARE.format(variable=variable[:64])), None
+        record = weighted_share_table(store, values, variable, spec)
+        if record["status"] == "refused":
+            return _refused(record["reason"]), None
+        # A new draft of the variable (a second look) gives a new answer.
+        revision = getattr(store, "revision", None)
+        held = revision(variable) if callable(revision) else None
+        return _json(record), (WEIGHTED_TOOL, variable, _json(spec), str(held))
 
     # -- lookup_benchmark --------------------------------------------------
 
@@ -1855,15 +1991,206 @@ def card_count(store: Any, values: Callable[[], Sequence[Any]], variable: str,
             "blank_rows": sums["blank_rows"], "spec": sums["spec"]}, None
 
 
+def card_tally(store: Any, values: Callable[[], Sequence[Any]], variable: str,
+               spec: Mapping[str, Any] | None = None
+               ) -> tuple[dict[str, Any] | None, str | None]:
+    """(the weighted count of each code of a result, None) or (None, a
+    refusal).
+
+    Added (2026-11-04, benchmark weights) for the column "weighted" of the
+    NUMBERS block and for the weighted share tool. Owner, 2026-11-04: "Yes
+    please do the weights fix adn the spacing". The rows, the order and the
+    refusals are the ones of card_share (_card_sums): a person counts with a
+    weight above 0, in the universe of ``spec`` (among, the age group and
+    the sex; None is every code, every age and both sexes). One pass gives
+    "codes" ({code: [people, weighted count]}, by the form of _code),
+    "among" (the weighted count of every code), "people" (the people with a
+    code and a weight), "no_weight_rows" (the people with a code and a blank
+    weight, or a weight of 0 or less), "blank" and "blank_rows" (the people
+    with a blank result) and "spec". The counts are not rounded, and they
+    stay in memory."""
+    tally: dict[Any, list] = {}
+    asked = {**(spec or {}), "codes": []}
+    asked.setdefault("among", None)
+    sums, refusal = _card_sums(store, values, variable, asked, tally=tally)
+    if sums is None:
+        return None, refusal
+    return {"codes": tally, "among": sums["total"], "blank": sums["blank"],
+            "blank_rows": sums["blank_rows"], "people": sums["people"],
+            "no_weight_rows": sums["no_weight_rows"], "spec": sums["spec"]}, None
+
+
+def _code_labels(variable: str) -> dict[Any, str] | None:
+    """{code: label} of the GLD codes of one variable, from its contract, or
+    None for a variable that is not a variable of codes (a number or a
+    text). The weighted share tool gives no share of such a value, so no
+    value of one person reaches a model."""
+    import checker_layer  # noqa: PLC0415
+
+    record = checker_layer.contract(variable) or {}
+    knowledge = record.get("x-gld") if isinstance(record, Mapping) else None
+    knowledge = knowledge if isinstance(knowledge, Mapping) else {}
+    found: dict[Any, str] = {}
+    for item in knowledge.get("value_labels") or []:
+        if isinstance(item, Mapping) and "value" in item:
+            found[_code(item["value"])] = str(item.get("label") or "").strip()
+    if not found and knowledge.get("data_type") not in {
+            "categorical_unordered", "categorical_ordered", "binary"}:
+        return None
+    return found
+
+
+# The label of the share of every text outside the GLD codes, which the
+# weighted share tool never lists one by one.
+OTHER_TEXT = "a text outside the GLD codes"
+NOT_CODES = "{variable} is not a variable of codes, so code gives no share of its values."
+# Added (2026-11-04, benchmark weights, check round 1): the refusal of a text
+# in codes or among that is not a GLD code of the variable.
+NOT_A_CODE = ("A text that is not a GLD code of {variable} gets no share. Name only the "
+              "GLD codes in codes and among.")
+
+
+def code_share_refusal(variable: str, spec: Mapping[str, Any] | None = None) -> str | None:
+    """None when code can give a weighted share of ``variable`` for
+    ``spec``, else the plain reason (Added 2026-11-04, benchmark weights,
+    check round 1).
+
+    It is the one rule of weighted_shares and of the figure of "recreated"
+    of a second look. A variable that is not a variable of codes (a number,
+    a free text, hhid or pid) gets NOT_CODES. A text in codes or among that
+    is not a GLD code of the variable gets NOT_A_CODE. Without this rule, a
+    share of one typed text or of one person id told a model whether that
+    value was in the data. Owner, 2026-11-04: "Yes please do the weights
+    fix adn the spacing"."""
+    labels = _code_labels(variable)
+    if labels is None:
+        return NOT_CODES.format(variable=variable)
+    for key in ("codes", "among"):
+        named = (spec or {}).get(key)
+        for value in named if isinstance(named, list) else []:
+            code = _code(value)
+            if isinstance(code, str) and code not in labels:
+                return NOT_A_CODE.format(variable=variable)
+    return None
+
+
+def weight_words(store: Any) -> str:
+    """"the approved weight" or "the draft weight": the weight that the
+    store gives (Added 2026-11-04, benchmark weights)."""
+    source = getattr(store, "source", None)
+    held = source("weight") if callable(source) else "approved"
+    return "the draft weight" if held == "draft" else "the approved weight"
+
+
+def weighted_share_table(store: Any, values: Callable[[], Sequence[Any]], variable: str,
+                         spec: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The weighted share of each value of one result, for a universe, or
+    the plain reason why code gives none.
+
+    Added (2026-11-04, benchmark weights): the answer of weighted_shares and
+    the figure of "recreated" of a second look. Owner, 2026-11-04: "Just do
+    the one weighted share tool for the agents." The weighting is the one of
+    card_share (card_tally): the column weight of ``store``, a person with a
+    weight above 0, and at least MIN_SHARE_ROWS people. "status" is
+    "computed" with "shares" (the code, its label and its percent), "weight"
+    in words, "weight_column", "people" and "blank_weight_rows"; "no_weight"
+    or "blank_weight" with "line" (no figure at all); or "refused" with
+    "reason". A share of rows never takes the place of a weighted share.
+    A variable that is not a variable of codes is refused, and every text
+    outside the GLD codes makes one share, OTHER_TEXT, so no value of one
+    person is in the answer.
+
+    CHANGED (2026-11-04, benchmark weights, check round 1): the refusals
+    come from code_share_refusal, the rule that "recreated" uses too. A
+    text in among that is not a GLD code is refused as well."""
+    refusal = code_share_refusal(variable, spec)
+    if refusal is not None:
+        return {"status": "refused", "variable": variable, "reason": refusal}
+    labels = _code_labels(variable) or {}
+    weight = store.column("weight") if store is not None and "weight" in store else None
+    if weight is None:
+        return {"status": "no_weight", "variable": variable, "line": NO_WEIGHT_SHARE}
+    if weight_all_blank(weight):
+        return {"status": "blank_weight", "variable": variable, "weight_column": "weight",
+                "line": WEIGHT_BLANK}
+    tally, refusal = card_tally(store, values, variable, spec)
+    if tally is None:
+        return {"status": "refused", "variable": variable, "reason": refusal}
+    order = list(labels)
+    parts: dict[Any, float] = {}
+    for code, (_people, part) in tally["codes"].items():
+        key = OTHER_TEXT if isinstance(code, str) and code not in labels else code
+        parts[key] = parts.get(key, 0.0) + part
+
+    def place(code: Any) -> tuple[int, str]:
+        return (order.index(code), "") if code in order else (len(order), str(code))
+
+    shares = []
+    for code in sorted(parts, key=place):
+        percent = round(100.0 * parts[code] / tally["among"], 1)
+        if code == OTHER_TEXT:
+            shares.append({"code": None, "label": OTHER_TEXT, "percent": percent})
+            continue
+        item = {"code": code, "percent": percent}
+        if labels.get(code):
+            item["label"] = labels[code]
+        shares.append(item)
+    canonical = tally["spec"]
+    whole = canonical.get("among")
+    universe = ", ".join([
+        f"every value of {variable} that is not blank" if whole is None
+        else f"{variable} {_codes_text(whole)}", *_people_words(canonical)])
+    return {"status": "computed", "variable": variable, "universe": universe,
+            "weight": weight_words(store), "weight_column": "weight",
+            "people": tally["people"], "blank_weight_rows": tally["no_weight_rows"],
+            "shares": shares}
+
+
+def weight_blank_rows(column: Sequence[Any] | None) -> int:
+    """The rows of a weight column whose weight is blank, or 0 or less
+    (Added 2026-11-04, benchmark weights). card_share leaves these rows
+    out."""
+    count = 0
+    for value in column or []:
+        share = _number(value)
+        if share is None or share <= 0:
+            count += 1
+    return count
+
+
+def weight_all_blank(column: Sequence[Any] | None) -> bool:
+    """True when a weight column has rows and every weight is blank, or 0
+    or less (Added 2026-11-04, benchmark weights). Code then gives no
+    weighted figure, and the screens say WEIGHT_BLANK."""
+    return bool(column) and weight_blank_rows(column) == len(column)
+
+
+def weight_part_words(rows: int) -> str:
+    """The flag of a weight that is blank in ``rows`` rows (Added
+    2026-11-04, benchmark weights), for example "12 rows have a blank weight
+    or a weight of 0 or less, so the weighted figures leave them out." """
+    return WEIGHT_PART.format(rows=f"{rows:,} row has" if rows == 1 else f"{rows:,} rows have")
+
+
 def _card_sums(store: Any, values: Callable[[], Sequence[Any]], variable: str,
-               spec: Any, *, blank_where: tuple[str, Any] | None = None
+               spec: Any, *, blank_where: tuple[str, Any] | None = None,
+               tally: dict[Any, float] | None = None
                ) -> tuple[dict[str, Any] | None, str | None]:
     """The weighted sums of card_share and card_count, or (None, a refusal).
 
     Added (2026-10-25, benchmark counts): the body of card_share, with no
     change to its sums or its refusals. It also counts the people with a
     blank result: every one of them, or, with ``blank_where`` (card_count),
-    only the people whose approved column has the code."""
+    only the people whose approved column has the code.
+
+    CHANGED (2026-11-04, benchmark weights): a weight that is blank, or 0 or
+    less, in every row gives the refusal WEIGHT_BLANK. Before, it gave "The
+    group holds fewer than 30 people with a weight", and the screens did not
+    name the weight. ``tally`` (card_tally) gets the people and the weighted
+    count of each code in the same pass, and ``codes`` can then be empty.
+    "no_weight_rows" counts the people of the universe with a code and a
+    blank weight, or a weight of 0 or less; the sums leave them out, as
+    before. The sums of a call with no tally do not change."""
     if not isinstance(spec, Mapping):
         typed = not isinstance(spec, bool) and _number(spec) is not None
         return None, TYPED_OURS if typed else (
@@ -1872,7 +2199,7 @@ def _card_sums(store: Any, values: Callable[[], Sequence[Any]], variable: str,
         return None, TYPED_OURS
     codes = spec.get("codes")
     among = spec.get("among")
-    if not isinstance(codes, list) or not codes or len(codes) > 30:
+    if not isinstance(codes, list) or (not codes and tally is None) or len(codes) > 30:
         return None, f"Give 1 to 30 codes of {variable} in codes."
     if among is not None and (not isinstance(among, list) or not among
                               or len(among) > 60):
@@ -1910,6 +2237,8 @@ def _card_sums(store: Any, values: Callable[[], Sequence[Any]], variable: str,
     male = store.column("male") if "male" in needed else None
     if any(item is not None and len(item) != len(column) for item in (weight, age, male)):
         return None, "The approved columns and the result of the card do not have the same rows."
+    if weight_all_blank(weight):
+        return None, WEIGHT_BLANK
     # The column of blank_where, or None when the store does not hold it with
     # the rows of the result: then the sums give no blank count.
     other = wanted_other = None
@@ -1919,10 +2248,13 @@ def _card_sums(store: Any, values: Callable[[], Sequence[Any]], variable: str,
         if other is not None and len(other) != len(column):
             other = None
     part = total = blank = 0.0
-    people = rows = blank_rows = 0
+    people = rows = blank_rows = no_weight = 0
     for index, value in enumerate(column):
         share = _number(weight[index])
-        if share is None or share <= 0:
+        weighted = share is not None and share > 0
+        # A row with no weight adds nothing to the sums. With a tally, the
+        # row still counts in no_weight when it is in the universe.
+        if not weighted and tally is None:
             continue
         if age is not None:
             years = _number(age[index])
@@ -1932,6 +2264,10 @@ def _card_sums(store: Any, values: Callable[[], Sequence[Any]], variable: str,
         if male is not None and _code(male[index]) != (1 if sex == "male" else 0):
             continue
         code = _code(value)
+        if not weighted:
+            if code is not None and (whole is None or code in whole):
+                no_weight += 1
+            continue
         if code is None:
             if blank_where is None or (other is not None
                                        and _code(other[index]) == wanted_other):
@@ -1942,6 +2278,10 @@ def _card_sums(store: Any, values: Callable[[], Sequence[Any]], variable: str,
             continue
         people += 1
         total += share
+        if tally is not None:
+            held = tally.setdefault(code, [0, 0.0])
+            held[0] += 1
+            held[1] += share
         if code in wanted:
             part += share
             rows += 1
@@ -1952,7 +2292,8 @@ def _card_sums(store: Any, values: Callable[[], Sequence[Any]], variable: str,
                  "among": None if whole is None else sorted(whole, key=str),
                  "age_min": low, "age_max": high, "sex": sex}
     known = blank_where is None or other is not None
-    return {"part": part, "total": total, "rows": rows,
+    return {"part": part, "total": total, "rows": rows, "people": people,
+            "no_weight_rows": no_weight,
             "blank": blank if known else None,
             "blank_rows": blank_rows if known else None, "spec": canonical}, None
 
@@ -2194,4 +2535,7 @@ __all__ = [
     "clear", "context", "for_session", "needs_fetch", "register", "report_documents",
     "start", "CardBinding", "COMPARE_TOOLS", "RECORD_TOOL",
     "card_values", "record_stamp", "card_share", "card_count",
+    "card_tally", "weight_all_blank", "weight_blank_rows", "weight_part_words",
+    "WEIGHT_BLANK", "WEIGHT_PART", "WEIGHTED_TOOL", "NO_WEIGHT_SHARE", "bind_drafts",
+    "weighted_share_table", "weighted_schema", "weight_words",
 ]

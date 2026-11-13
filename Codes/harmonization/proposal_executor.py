@@ -1924,7 +1924,9 @@ def _numbers_summary(variable: str, values: Sequence[Any]) -> dict[str, Any]:
         summary["values"] = [{"value": _plain(number), "rows": counts[number]}
                              for number in distinct]
         return summary
-    rule = NUMBER_BANDS.get(variable, _ANY_NUMBER)
+    # CHANGED (2026-11-12, section 10): a second-job variable has the bands
+    # of its primary counterpart (whours_2, wage_no_compen_2).
+    rule = NUMBER_BANDS.get(schema_catalog.primary_of(variable), _ANY_NUMBER)
     bands = [[label, 0, low, low_in, high, high_in]
              for label, low, low_in, high, high_in in rule["bands"]]
     flags = [[label, 0, low, low_in, high, high_in, kind]

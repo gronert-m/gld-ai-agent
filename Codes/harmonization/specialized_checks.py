@@ -780,11 +780,16 @@ def _labor(run):
 def _arrangement(run):
     _employed(run)
     if run.variable.endswith('_2'):
+        # CHANGED (2026-11-12, section 10): a review line, never a stop. It
+        # was "blocked" with no mask and "fail" for a row outside the mask,
+        # and no caller gives a mask, so no second-job card could get [a].
+        # A check gives a flag and the person decides. Owner, 2026-10-26:
+        # "Stop being so anal."
         job = run.context.get('second_job_mask')
         if job is None or len(job) != run.n:
-            run.add('second_job_universe', 'blocked', 'A documented second-job universe is required.')
+            run.add('second_job_universe', 'review', 'Check that only a person with a second job has a value.')
         else:
-            run.count('second_job_universe', sum(not missing(v) and eligible is not True for v, eligible in zip(run.values, job)), 'Second-job characteristics require confirmed second-job membership.')
+            run.count('second_job_universe', sum(not missing(v) and eligible is not True for v, eligible in zip(run.values, job)), 'Second-job characteristics require confirmed second-job membership.', review=True)
 
 
 def _binary(run):
@@ -911,8 +916,12 @@ def _hours(run):
 
 def _wage(run):
     _employed(run)
+    # CHANGED (2026-11-12, section 10): the wage pair of the job of the
+    # variable: wage_no_compen_2 and unitwage_2 for the second job.
+    amount = schema_catalog.second_job_name(run.variable, 'wage_no_compen')
     cols = None if _first_of_pair(run, 'wage_unit_pair') else \
-        run.columns('wage_no_compen', 'unitwage', check='wage_unit_pair')
+        run.columns(amount, schema_catalog.second_job_name(run.variable, 'unitwage'),
+                    check='wage_unit_pair')
     if cols:
         # CHANGED (2026-10-01, B2 new constructions, stage 3): the statistics
         # of wage_no_compen for each pay period, for the unitwage card
@@ -921,7 +930,7 @@ def _wage(run):
         run.count('wage_unit_pair', sum(not missing(amount) and missing(unit) for amount, unit in zip(*cols)), 'A reported wage amount needs its reference-period unit.',
                   wage_by_unit=_wage_by_unit(cols))
         run.count('unit_without_amount', sum(missing(amount) and not missing(unit) for amount, unit in zip(*cols)), 'A unit without an amount requires review.', review=True)
-    if run.variable == 'wage_no_compen':
+    if run.variable == amount:
         # CHANGED (2026-10-02, lighter checks): a review (PLAUSIBILITY_CHECKS).
         _range(run, 'wage_nonnegative', 0, review=True)
         # CHANGED (2026-10-27, check audit): exact_wage_preservation is gone.

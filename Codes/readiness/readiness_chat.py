@@ -51,6 +51,7 @@ import code_change
 import gld_settings
 import household_guard
 import prep_paths
+import row_values_guard
 import reply_rules
 import survey_tools as survey_tools_mod
 import ui
@@ -1393,6 +1394,10 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
             # CHANGED (2026-10-03, household list): a tool asked for
             # household-heads.csv. The model gets the one plain line.
             return household_guard.REFUSAL
+        except row_values_guard.Refused:
+            # A tool asked for a file that holds row values (2026-11-12).
+            # The model gets the one plain line that says why.
+            return row_values_guard.REASON
         except Exception as exc:  # surfaced to the model, never crashes the chat
             return f"tool {name} failed: {type(exc).__name__}: {exc}"
 
@@ -1816,6 +1821,92 @@ def _show_interim(interim, text) -> None:
         pass
 
 
+def _transcribe(transcript, step: str, fields) -> None:
+    """Give one step of a turn to ``transcript``, the transcript hook of the
+    runner (ChatRunner.set_transcript).
+
+    Added (2026-11-12, talk transcript). Owner, 2026-11-12: "i want all the
+    information sent back by the AI as instructions or tools recorded
+    somewhere". The step is "model_reply" (the text and the tool calls of
+    one reply, with the arguments as the model wrote them) or "tool_result"
+    (the answer that one call got). ``fields`` builds the step, and it runs
+    only when a hook is set. The hook reads the reply that the turn already
+    holds. It sends nothing and changes no request, so it uses no token.
+    With no hook, or with a hook that fails, the turn behaves exactly as
+    before."""
+    if transcript is None:
+        return
+    try:
+        transcript({"step": step, **fields()})
+    except Exception:  # noqa: BLE001 - the transcript is a convenience
+        pass
+
+
+def _part_texts(parts) -> str:
+    """The texts of the parts of one reply item, joined by a line feed. A
+    part is a text or an object with ``text``."""
+    if isinstance(parts, str):
+        return parts
+    texts = []
+    for part in parts or []:
+        text = part if isinstance(part, str) else _field(part, "text")
+        if isinstance(text, str) and text:
+            texts.append(text)
+    return "\n".join(texts)
+
+
+def _other_items(items) -> list[dict]:
+    """Each item of a Responses reply that is no message and no function
+    call, for the transcript. A reasoning item is one of them.
+
+    Added (2026-11-12, session record). Owner, 2026-11-12: "I need to see
+    exactly everything". Each entry has the type of the item. It has
+    ``summary`` and ``text`` when the reply gives them. No request of this
+    runner asks for a reasoning summary, so a reasoning item usually comes
+    with an empty summary, and the entry then has its type only.
+    ``encrypted_characters`` is the length of an encrypted reasoning text;
+    the text itself cannot be read and stays out."""
+    found = []
+    for item in items:
+        kind = getattr(item, "type", None)
+        if kind in ("message", "function_call"):
+            continue
+        entry = {"type": str(kind)}
+        for name in ("summary", "content"):
+            words = _part_texts(_field(item, name))
+            if words:
+                entry["summary" if name == "summary" else "text"] = words
+        hidden = _field(item, "encrypted_content")
+        if isinstance(hidden, str) and hidden:
+            entry["encrypted_characters"] = len(hidden)
+        found.append(entry)
+    return found
+
+
+def _reasoning_count(usage) -> dict:
+    """{"reasoning_tokens": n} when the usage of a reply reports the
+    reasoning tokens, else {}. Added (2026-11-12, session record)."""
+    count = _usage_numbers(usage).get("reasoning_tokens")
+    return {} if count is None else {"reasoning_tokens": count}
+
+
+def _queued_steps(transcript, control, documents=None) -> None:
+    """Give the transcript what the runtime adds to the next request: the
+    files that wait (by name and size, the hook drops the bytes) and the
+    notes that wait, in full. Added (2026-11-12, session record). It reads
+    the two lists and changes neither."""
+    if transcript is None or control is None:
+        return
+    if documents:
+        _transcribe(transcript, "documents", lambda: {
+            "request_no": (_request_number(control) or 0) + 1,
+            "documents": list(documents)})
+    elif documents is None and control.pending_notes:
+        _transcribe(transcript, "note", lambda: {
+            "request_no": (_request_number(control) or 0) + 1,
+            "text": "\n".join(control.pending_notes)})
+
+
 def _output_text(items) -> str:
     """The output_text blocks of the message items of a Responses reply."""
     parts = []
@@ -1829,7 +1920,8 @@ def _output_text(items) -> str:
 
 
 def turn_openai(client, model, messages, tools, dispatch, *, control=None,
-                observer=None, retries=None, interim=None) -> str:
+                observer=None, retries=None, interim=None,
+                transcript=None) -> str:
     """One user turn against the OpenAI protocol (the bank gateway).
 
     ``messages`` here is OpenAI-shaped: the system prompt is messages[0] and
@@ -1857,11 +1949,18 @@ def turn_openai(client, model, messages, tools, dispatch, *, control=None,
     CHANGED (2026-10-29, token log): a reply whose choice the turn cannot
     read (for example a reply with usage and no choice) gets its line in
     the token log before the error leaves the turn.
+
+    CHANGED (2026-11-12, talk transcript): ``transcript``, when given, gets
+    each reply of the model and each tool answer in full (_transcribe). With
+    no hook the turn behaves exactly as before.
     """
     oa_tools = to_openai_tools(tools)
     names = _tool_names(tools)
     repair_openai(messages)
     if control is not None and control.pending_documents:
+        # CHANGED (2026-11-12, session record): the files that go with the
+        # first request of the turn, by name and size.
+        _queued_steps(transcript, control, control.pending_documents)
         messages.append(document_message(control.pending_documents, transport="chat"))
         control.pending_documents.clear()
     # CHANGED (2026-10-20, find limit): the round cap follows the request
@@ -1917,6 +2016,26 @@ def turn_openai(client, model, messages, tools, dispatch, *, control=None,
         finish = getattr(choice, "finish_reason", None)
         stopped = finish == "length"
         truncated = observer is not None and stopped
+        # CHANGED (2026-11-12, talk transcript): the reply as it came.
+        # CHANGED (2026-11-12, session record): a chat completion has no
+        # reasoning item. Some gateways put the reasoning text on the
+        # message (reasoning_content); it goes into the step when it is
+        # there, with the reasoning tokens of the usage.
+        _transcribe(transcript, "model_reply", lambda: {
+            "request_no": _request_number(control), "status": finish,
+            "text": msg.content or "",
+            "tool_calls": [
+                {"call_id": getattr(call, "id", None),
+                 "name": getattr(getattr(call, "function", None), "name", None),
+                 "arguments": getattr(getattr(call, "function", None),
+                                      "arguments", None)}
+                for call in msg.tool_calls or []],
+            "other_items": [
+                {"type": "reasoning", "text": words}
+                for words in [_part_texts(
+                    getattr(msg, "reasoning_content", None)
+                    or getattr(msg, "reasoning", None))] if words],
+            **_reasoning_count(usage)})
         if not msg.tool_calls:
             _notify(observer, request_record(
                 request_no=_request_number(control),
@@ -1976,6 +2095,11 @@ def turn_openai(client, model, messages, tools, dispatch, *, control=None,
                 output = f"tool {name} failed: {type(exc).__name__}: {exc}"
                 outcome = "failed"
             outcomes.append(outcome)
+            # CHANGED (2026-11-12, talk transcript): the answer of the call.
+            _transcribe(transcript, "tool_result", lambda: {
+                "request_no": _request_number(control),
+                "call_id": getattr(call, "id", None), "name": name,
+                "outcome": outcome, "output": output})
             if isinstance(output, ToolResult):
                 documents.extend(output.documents)
             messages.append(
@@ -1997,6 +2121,8 @@ def turn_openai(client, model, messages, tools, dispatch, *, control=None,
         # CHANGED (2026-10-01, B4b item 28): a note that the observer queued
         # goes to the next request as one user message.
         if control is not None and control.pending_notes:
+            # CHANGED (2026-11-12, session record): the note in full.
+            _queued_steps(transcript, control)
             messages.append({"role": "user",
                              "content": "\n".join(control.pending_notes)})
             control.pending_notes.clear()
@@ -2089,7 +2215,7 @@ def _create_response(client, kwargs, control, observer, names,
 
 def turn_responses(client, model, state, tools, dispatch, *, control=None,
                    observer=None, prompt_cache_key=None, retries=None,
-                   interim=None) -> str:
+                   interim=None, transcript=None) -> str:
     """One user turn against the OpenAI Responses protocol.
 
     This is the API the bank's own sample code calls, so it is the default
@@ -2126,12 +2252,19 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None,
     CHANGED (2026-10-27, the card agent): ``interim``, when given, gets the
     output text of a reply that also holds function calls, before the calls
     run. With no hook the turn behaves exactly as before.
+
+    CHANGED (2026-11-12, talk transcript): ``transcript``, when given, gets
+    each reply of the model and each tool answer in full (_transcribe). With
+    no hook the turn behaves exactly as before.
     """
     oa_tools = to_responses_tools(tools)
     names = _tool_names(tools)
     server_state = state.get("mode", "server") != "client"
     repair_responses(state)
     if control is not None and control.pending_documents:
+        # CHANGED (2026-11-12, session record): the files that go with the
+        # first request of the turn, by name and size.
+        _queued_steps(transcript, control, control.pending_documents)
         state["input"].append(document_message(control.pending_documents, transport="responses"))
         control.pending_documents.clear()
     # CHANGED (2026-10-20, find limit): the round cap follows the request
@@ -2192,6 +2325,20 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None,
         truncated = status == "incomplete"
         reason = (_field(getattr(resp, "incomplete_details", None), "reason")
                   if truncated else None)
+        # CHANGED (2026-11-12, talk transcript): the reply as it came.
+        # CHANGED (2026-11-12, session record): an item that is no message
+        # and no call (a reasoning item) goes with its type, and with its
+        # summary and text when the reply gives them (_other_items). The
+        # step also has the reasoning tokens when the usage reports them.
+        _transcribe(transcript, "model_reply", lambda: {
+            "request_no": _request_number(control), "status": status,
+            "text": getattr(resp, "output_text", None) or _output_text(items),
+            "tool_calls": [{"call_id": getattr(call, "call_id", None),
+                            "name": getattr(call, "name", None),
+                            "arguments": getattr(call, "arguments", None)}
+                           for call in calls],
+            "other_items": _other_items(items),
+            **_reasoning_count(usage)})
 
         if not calls:
             text = getattr(resp, "output_text", None)
@@ -2259,6 +2406,11 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None,
                 output = f"tool {name} failed: {type(exc).__name__}: {exc}"
                 outcome = "failed"
             outcomes.append(outcome)
+            # CHANGED (2026-11-12, talk transcript): the answer of the call.
+            _transcribe(transcript, "tool_result", lambda: {
+                "request_no": _request_number(control),
+                "call_id": getattr(call, "call_id", None), "name": name,
+                "outcome": outcome, "output": output})
             if isinstance(output, ToolResult):
                 documents.extend(output.documents)
             state["input"].append({
@@ -2276,6 +2428,8 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None,
         # CHANGED (2026-10-01, B4b item 28): a note that the observer queued
         # goes to the next request as one user message.
         if control is not None and control.pending_notes:
+            # CHANGED (2026-11-12, session record): the note in full.
+            _queued_steps(transcript, control)
             state["input"].append({"role": "user", "content": [
                 {"type": "input_text", "text": "\n".join(control.pending_notes)}]})
             control.pending_notes.clear()
@@ -2524,6 +2678,8 @@ class ChatRunner:
         self.recovered = 0
         self.refreshed = 0
         self.repaired = 0
+        # Added (2026-11-12, session record): the turns of this runner.
+        self._turns = 0
         self._baseline = dict(SESSION_USAGE)
 
     def set_observer(self, observer) -> bool:
@@ -2548,6 +2704,35 @@ class ChatRunner:
             return False
         self._watch["interim"] = hook
         return True
+
+    def set_transcript(self, hook, *, turns: bool = False) -> bool:
+        """Give ``hook(step)`` each reply of the model and each tool answer
+        of the later turns, in full (_transcribe).
+
+        Added (2026-11-12, talk transcript): the card talk writes them to
+        its transcript file. None removes the hook. Returns False when this
+        runner has no holder for it (a custom runner); nothing changes then.
+
+        CHANGED (2026-11-12, session record): the hook also gets the files
+        and the notes that the runtime adds to a request ("documents" and
+        "note"). With ``turns`` True it also gets the text of each turn
+        ("sent"), the record of each request ("request", the record that
+        the observer gets) and the reply of each turn ("turn_end"). The
+        sessions of the harmonization run set it so
+        (talk_transcript.record_session). The card talk writes these three
+        steps itself and keeps ``turns`` False."""
+        if self._watch is None:
+            return False
+        self._watch["transcript"] = hook
+        self._watch["transcript_turns"] = bool(turns) and hook is not None
+        return True
+
+    def _turn_step(self, step: str, **fields) -> None:
+        """One step of a turn for the transcript hook, when the hook asked
+        for the turns (set_transcript). Added (2026-11-12, session
+        record). It sends nothing and never raises."""
+        if self._watch is not None and self._watch.get("transcript_turns"):
+            _transcribe(self._watch.get("transcript"), step, lambda: fields)
 
     def set_prep_start(self, started: float) -> bool:
         """Count prep_seconds of request 1 from ``started``, a time on
@@ -2674,7 +2859,25 @@ class ChatRunner:
         can send its context again. The retry then sends that message
         alone, because the items that wait in the history belong to
         the lost chain. Without ``retry_text`` the retry is as before.
+
+        CHANGED (2026-11-12, session record): the turn is _run_turn, the
+        code of before. A transcript hook that asked for the turns gets the
+        text of the turn, the text of a retry and the reply (_turn_step).
+        A turn that ends with an error gives the hook the class name of
+        the error, never its text, and the error goes up as before.
         """
+        try:
+            reply = self._run_turn(text, retry_text)
+        except BaseException as error:
+            self._turn_step("turn_error", error_type=type(error).__name__)
+            raise
+        self._turn_step("turn_end", reply="" if reply is None else str(reply))
+        return reply
+
+    def _run_turn(self, text: str, retry_text=None) -> str:
+        self._turns += 1
+        self._turn_step("sent", kind="opening" if self._turns == 1 else "message",
+                        number=self._turns, text=text)
         if self._repair is not None:
             self.repaired += int(self._repair() or 0)
         # CHANGED (2026-10-01, B4b item 28): a note of an earlier turn that
@@ -2694,6 +2897,7 @@ class ChatRunner:
                 self.refreshed += 1
                 if self._repair is not None:
                     self.repaired += int(self._repair() or 0)
+                self._turn_step("sent", kind="retry_after_sign_in", text=text)
                 return self._turn(text)
             if self._recover is not None and self._recover(exc):
                 # The gateway forgot the conversation chain. The recover
@@ -2702,7 +2906,10 @@ class ChatRunner:
                 if retry_text is not None:
                     fresh = retry_text()
                     self._history[:] = [{"role": "user", "content": fresh}]
+                    self._turn_step("sent", kind="retry_after_lost_chain",
+                                    text=fresh)
                     return self._turn(fresh)
+                self._turn_step("sent", kind="retry_after_lost_chain", text=text)
                 return self._turn(text)
             raise
 
@@ -2789,6 +2996,11 @@ def build_runner(provider: str, system_text: str, tools, dispatch, *,
                     and record.get("request_no") == 1):
                 start["given"] = True
                 record = {**record, **start_fields(start, control.first_sent)}
+            # CHANGED (2026-11-12, session record): the same record goes to
+            # a transcript hook that asked for the turns.
+            if watch.get("transcript_turns"):
+                _transcribe(watch.get("transcript"), "request",
+                            lambda: dict(record))
             given(record)
         return tell
 
@@ -2800,6 +3012,7 @@ def build_runner(provider: str, system_text: str, tools, dispatch, *,
         run_turn = lambda text: turn_openai(
             box["client"], model, messages, tools, dispatch, control=control,
             observer=observed(), retries=watch, interim=watch.get("interim"),
+            transcript=watch.get("transcript"),
         )
         history = messages
         repair = lambda: repair_openai(messages)
@@ -2822,6 +3035,7 @@ def build_runner(provider: str, system_text: str, tools, dispatch, *,
             observer=observed(),
             prompt_cache_key=watch.get("prompt_cache_key"),
             retries=watch, interim=watch.get("interim"),
+            transcript=watch.get("transcript"),
         )
         repair = lambda: repair_responses(state)
 

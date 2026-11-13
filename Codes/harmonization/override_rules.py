@@ -815,19 +815,36 @@ def column_formats(shared: Any) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
-def question_lines(texts: Iterable[str], width: int = 76) -> list[str]:
+# Added (2026-11-04, card spacing): the widest line of a rule of the
+# question. It is the prose width of the card, proposal_review.PROSE_WIDTH.
+# This module cannot import proposal_review, because proposal_review imports
+# this module. The width was 76.
+QUESTION_WIDTH = 72
+# Added (2026-11-04, card spacing): the indent of the number of a rule.
+QUESTION_INDENT = "  "
+
+
+def question_lines(texts: Iterable[str], width: int = QUESTION_WIDTH) -> list[str]:
     """The lines of the question before its prompt: the head line, then
     each rule with its number. A long rule wraps under its first letter, and
-    no word is cut."""
+    no word is cut.
+
+    CHANGED (2026-11-04, card spacing): a blank line follows the head line
+    and each rule, so a blank line separates two rules and the last rule
+    from the prompt. The number of a rule starts two columns in, and a rule
+    wraps at QUESTION_WIDTH. Owner, 2026-11-04: "Need more white space in
+    that card. Its all packed text." The record of the question leaves out
+    the blank lines (request_record)."""
     texts = [str(text) for text in texts]
     lines = [QUESTION_ONE if len(texts) == 1
-             else QUESTION_MANY.format(count=len(texts))]
+             else QUESTION_MANY.format(count=len(texts)), ""]
     for number, text in enumerate(texts, start=1):
-        lead = f"{number}. "
+        lead = f"{QUESTION_INDENT}{number}. "
         pieces = textwrap.wrap(text, max(20, width - len(lead)),
                                break_long_words=False, break_on_hyphens=False) or [text]
         lines.append(lead + pieces[0])
         lines += [" " * len(lead) + piece for piece in pieces[1:]]
+        lines.append("")
     return lines
 
 
@@ -902,12 +919,16 @@ def request_record(*, request_id: str, card: Mapping[str, Any], message_number: 
                    faults: list[Mapping[str, Any]], texts: list[str], notes: list[str],
                    question: list[str], held_sha256: str) -> dict[str, Any]:
     """The override_request record: the rules of the question and the exact
-    lines that the card showed."""
+    lines that the card showed.
+
+    CHANGED (2026-11-04, card spacing): the record leaves out the blank
+    lines of the question (question_lines). They are white space on the
+    card, and the schema asks for a text in each line."""
     return {"schema_version": RECORD_VERSION, "kind": "override_request",
             "request_id": request_id, "at": utc_now(), "card": dict(card),
             "message_number": max(int(message_number or 1), 1),
             "blocks": _blocks(faults, texts, notes),
-            "question": [str(line)[:600] for line in question],
+            "question": [str(line)[:600] for line in question if str(line).strip()],
             "held_draft_sha256": held_sha256, "mode": MODE}
 
 
@@ -1068,6 +1089,15 @@ CONDITION_ROWS = {
         "text": ("The GLD contract of occup_isco asks for a crosswalk when the "
                  "crosswalk is available."),
         "rule": "asks for a crosswalk when the crosswalk is available"},
+    # CHANGED (2026-11-12, section 10): the same rule of the second-job codes.
+    ("industrycat_isic_2", "allOf/0/allOf/0"): {
+        "text": ("The GLD contract of industrycat_isic_2 asks for a crosswalk "
+                 "when the crosswalk is available."),
+        "rule": "asks for a crosswalk when the crosswalk is available"},
+    ("occup_isco_2", "allOf/0/allOf/0"): {
+        "text": ("The GLD contract of occup_isco_2 asks for a crosswalk when the "
+                 "crosswalk is available."),
+        "rule": "asks for a crosswalk when the crosswalk is available"},
 }
 
 # Each refusal site of schema_catalog._validate_references, by the code text
@@ -1214,8 +1244,9 @@ CHECKER_LINES = {
     # So the table has no row for them. They had a "blocked" row each.
     ("specialized_checks.py", "paired_interval", "fail"): ("rule", (), None),
     ("specialized_checks.py", "person_key", "blocked"): ("context", (), None),
-    ("specialized_checks.py", "second_job_universe", "blocked"): ("not_applicable", (), None),
-    ("specialized_checks.py", "second_job_universe", "fail"): ("not_applicable", (), None),
+    # CHANGED (2026-11-12, section 10): second_job_universe gives review
+    # now, and a review line leaves [a] open. So the table has no row for
+    # it. It had a "blocked" row and a "fail" row.
     ("specialized_checks.py", "subnatidsurvey_design", "blocked"): ("context", (), None),
     ("specialized_checks.py", "subnatidsurvey_design", "fail"): ("rule", (), None),
     ("specialized_checks.py", "wage_unit_pair", "fail"): ("rule", (), None),

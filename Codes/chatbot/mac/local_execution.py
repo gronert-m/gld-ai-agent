@@ -535,7 +535,7 @@ class ExecutionTools:
 
     @contextmanager
     def _stage_artifact_inputs(self, job, requests, snapshot, deadline):
-        from gld_bridge import household_guard
+        from gld_bridge import household_guard, row_values_guard
 
         ids = [r['artifact_id'] for r in requests if 'artifact_id' in r]
         if not ids:
@@ -566,9 +566,12 @@ class ExecutionTools:
                         info = os.fstat(source.fileno())
                         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size != record['bytes']:
                             raise ValueError('Artifact staging changed.')
+                        first = source.read(max(household_guard.FIRST_BYTES, row_values_guard.FIRST_BYTES))
                         if household_guard.named(record['basename']) or household_guard.starts_with_header(
-                                source.read(household_guard.FIRST_BYTES)):
+                                first[:household_guard.FIRST_BYTES]):
                             raise household_guard.Refused()
+                        if row_values_guard.starts_with_record(first):
+                            raise row_values_guard.Refused()
                 self._durable_metadata(record['artifact_id'])
                 inputs.append({k: record[k] for k in ('artifact_id', 'basename', 'bytes', 'sha256', 'source_scopes')})
                 inputs[-1]['path'] = str(path)
@@ -668,7 +671,7 @@ class ExecutionTools:
         ])
 
     def _snapshot(self, job, requests):
-        from gld_bridge import household_guard
+        from gld_bridge import household_guard, row_values_guard
 
         total, count, skipped = 0, 0, 0
         deadline = _deadline(self.limits.snapshot_seconds)
@@ -696,6 +699,13 @@ class ExecutionTools:
                     raise household_guard.Refused()
                 skipped += 1
                 return
+            # A file below approved-values holds one value for each row of a
+            # survey, so the snapshot leaves it out. The folder itself passes.
+            if row_values_guard.in_folder(original):
+                if explicit:
+                    raise row_values_guard.Refused()
+                skipped += 1
+                return
             info = os.stat(name, dir_fd=fd, follow_symlinks=False)
             if (info.st_dev, info.st_ino) in protected_ids:
                 if explicit:
@@ -719,9 +729,16 @@ class ExecutionTools:
                         raise ValueError('Input file changed during snapshot.')
                     # The existing guard's header matcher runs on the SAME no-follow
                     # descriptor we will copy; no pathname reopen/race bypass.
-                    if household_guard.starts_with_header(reader.read(household_guard.FIRST_BYTES)):
+                    first = reader.read(max(household_guard.FIRST_BYTES, row_values_guard.FIRST_BYTES))
+                    if household_guard.starts_with_header(first[:household_guard.FIRST_BYTES]):
                         if explicit:
                             raise household_guard.Refused()
+                        skipped += 1
+                        return
+                    # A copy of a values file with another name has its first line.
+                    if row_values_guard.starts_with_record(first):
+                        if explicit:
+                            raise row_values_guard.Refused()
                         skipped += 1
                         return
                     reader.seek(0)
@@ -1075,7 +1092,7 @@ class ExecutionTools:
             self.approval_wait_seconds += time.monotonic() - start
 
     def _artifacts(self, job):
-        from gld_bridge import household_guard
+        from gld_bridge import household_guard, row_values_guard
 
         artifacts, skipped, count = [], 0, 0
         # Called only after the process is reaped; fd-relative opens still refuse
@@ -1106,7 +1123,9 @@ class ExecutionTools:
                             checked = os.fstat(source.fileno())
                             if not stat.S_ISREG(checked.st_mode) or checked.st_nlink != 1 or checked.st_ino != info.st_ino:
                                 raise ValueError('Artifact changed during inspection.')
-                            if household_guard.starts_with_header(source.read(household_guard.FIRST_BYTES)):
+                            first = source.read(max(household_guard.FIRST_BYTES, row_values_guard.FIRST_BYTES))
+                            if (household_guard.starts_with_header(first[:household_guard.FIRST_BYTES])
+                                    or row_values_guard.starts_with_record(first)):
                                 skipped += 1
                                 continue
                             source.seek(0)
@@ -1172,7 +1191,7 @@ class ExecutionTools:
 
     @contextmanager
     def _open_artifact(self, artifact_id, task_id, *, allow_previous=False, _retained=False):
-        from gld_bridge import household_guard
+        from gld_bridge import household_guard, row_values_guard
 
         if self.artifact_store is not None and not _retained:
             if self._closed or task_id != self.task_id:
@@ -1186,9 +1205,12 @@ class ExecutionTools:
                     raise ValueError('Artifact metadata changed.')
                 self._durable_metadata(artifact_id, originating_task=not allow_previous)
                 self._check_control()
+                first = source.read(max(household_guard.FIRST_BYTES, row_values_guard.FIRST_BYTES))
                 if household_guard.named(metadata['basename']) or household_guard.starts_with_header(
-                        source.read(household_guard.FIRST_BYTES)):
+                        first[:household_guard.FIRST_BYTES]):
                     raise household_guard.Refused()
+                if row_values_guard.starts_with_record(first):
+                    raise row_values_guard.Refused()
                 source.seek(0)
                 yield metadata, source
             return
@@ -1202,9 +1224,12 @@ class ExecutionTools:
                 if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
                         or before.st_size != metadata['bytes'] or _exceeds(before.st_size, self.limits.file_bytes)):
                     raise ValueError('Artifact changed or is not a safe regular file.')
+                first = source.read(max(household_guard.FIRST_BYTES, row_values_guard.FIRST_BYTES))
                 if household_guard.named(relative.name) or household_guard.starts_with_header(
-                        source.read(household_guard.FIRST_BYTES)):
+                        first[:household_guard.FIRST_BYTES]):
                     raise household_guard.Refused()
+                if row_values_guard.starts_with_record(first):
+                    raise row_values_guard.Refused()
                 source.seek(0)
                 digest, remaining = hashlib.sha256(), before.st_size
                 while remaining:

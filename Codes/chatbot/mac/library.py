@@ -14,6 +14,13 @@ import threading
 import tempfile
 import zipfile
 
+# The rule of the files that hold row values, from the vendored GLD tools. The
+# library indexes no file of approved values, so a search returns no value.
+_VENDOR = str(Path(__file__).resolve().parent / 'vendor' / 'gld')
+if _VENDOR not in sys.path:
+    sys.path.append(_VENDOR)
+import row_values_guard  # noqa: E402
+
 SUPPORTED = {'.pdf', '.docx', '.pptx', '.xlsx', '.txt', '.md', '.csv'}
 SKIP_DIRS = {'node_modules', '__pycache__', '.git', '.venv', '.local'}
 # Compatibility for upload/execution callers outside the local file tools.
@@ -376,7 +383,8 @@ class Library:
         try:
             resolved = path.resolve(strict=True)
             return (resolved.is_relative_to(self.root) and not resolved.is_relative_to(self.excluded)
-                    and not path.is_symlink() and not any(p.startswith('.') for p in path.relative_to(self.root).parts))
+                    and not path.is_symlink() and not any(p.startswith('.') for p in path.relative_to(self.root).parts)
+                    and not row_values_guard.holds_row_values(path, resolved))
         except (OSError, ValueError):
             return False
 

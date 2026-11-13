@@ -236,10 +236,14 @@ def ddi_rows(path: Path | str) -> Any:
     output"."""
     import survey_tools  # noqa: PLC0415
     import household_guard  # noqa: PLC0415  (beside survey_tools)
+    import row_values_guard  # noqa: PLC0415  (beside survey_tools)
 
     target = Path(path)
     if household_guard.refused(target, target.absolute()):
         return survey_tools.DocumentRows((), household_guard.REFUSAL, False)
+    # A file that holds row values gives no rows either (2026-11-12).
+    if row_values_guard.holds_row_values(target, target.absolute()):
+        return survey_tools.DocumentRows((), row_values_guard.REASON, False)
     codebook, reason = read_codebook(path)
     if codebook is None:
         return survey_tools.DocumentRows(

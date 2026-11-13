@@ -2778,9 +2778,54 @@ FIRST_BLOCK = "WHAT"
 # The width of the thin rule before every other block. With the styled
 # indent of 2 it ends at column 68, where the end rule of the card ends.
 BLOCK_RULE_WIDTH = 66
-# The widest text of a block line: the screen width less the label column
-# and the styled indent (Added 2026-10-26, screen layout).
-BLOCK_TEXT_WIDTH = LINE_LIMIT - CARD_LABEL - 2
+# Added (2026-11-04, card spacing): the widest prose of a card block, in
+# columns. The fold helpers wrap prose at its words within this width. It
+# was 84. Owner, 2026-11-04: "Need more white space in that card. Its all
+# packed text."
+PROSE_WIDTH = 72
+# CHANGED (2026-11-04, card spacing): the widest prose line of a block: the
+# prose and 2 columns for a bullet or for the indent of a wrapped line. It
+# was LINE_LIMIT - CARD_LABEL - 2 (86). The bullets of NOTES and the lines
+# of WHAT wrap at this width.
+BLOCK_TEXT_WIDTH = PROSE_WIDTH + 2
+# Added (2026-11-04, card spacing): the widest table line or code line of a
+# block: the screen width less the label column and the styled indent. A
+# table and a line of code keep the width of before, so their columns stay
+# in place. Only a longer line wraps.
+TABLE_TEXT_WIDTH = LINE_LIMIT - CARD_LABEL - 2
+# Added (2026-11-04, card spacing): the blocks that hold prose only. A long
+# line of these blocks wraps at BLOCK_TEXT_WIDTH. WHAT gives the label and
+# the values of the GLD contract on one line, which can be 200 columns.
+PROSE_BLOCKS = (FIRST_BLOCK,)
+# Added (2026-11-04, card spacing): the lines that start a new group inside
+# a block, by the label of the block. A blank line comes before each of
+# them, so the groups of a block have white space between them. WHAT: the
+# line "computed by code" and the line "proposal: ..." (proposal_lines).
+# LOGIC: the record key and the padding of the keys card, and the basis of
+# a card. "computed by code" must be the whole line, because the WHAT text
+# of an automatic card ends with "computed by code from the approved ...",
+# and a wrapped line of that text can start with these words.
+GROUP_STARTS = {
+    "WHAT": re.compile(r"(computed by code$|proposal: )"),
+    "LOGIC": re.compile(r"(record key = |each part padded |basis: )"),
+}
+
+
+def block_groups(label: str, lines: Sequence[str]) -> list[str]:
+    """The lines of one block with a blank line before each line that
+    starts a new group (GROUP_STARTS). The first line of the block and a
+    line after a blank line get no blank line.
+
+    Added (2026-11-04, card spacing). Owner, 2026-11-04: "Need more white
+    space in that card. Its all packed text"."""
+    starts = GROUP_STARTS.get(label)
+    shown: list[str] = []
+    for text in lines:
+        if starts is not None and shown and shown[-1] != "" \
+                and starts.match(_ESCAPE.sub("", str(text)).strip()):
+            shown.append("")
+        shown.append(text)
+    return shown
 
 
 def _block(screen: plan_page.Screen, label: str, lines: Sequence[str]) -> None:
@@ -2803,23 +2848,34 @@ def _block(screen: plan_page.Screen, label: str, lines: Sequence[str]) -> None:
     CHANGED (2026-10-26, screen layout): one blank line comes before the
     thin rule, so two blocks have white space between them. Owner,
     2026-10-26: "I want the outputs in the screen to have some white
-    space"."""
-    if label == FIRST_BLOCK:
-        screen.blank()
-    else:
-        screen.blank()
+    space".
+
+    CHANGED (2026-11-04, card spacing): one blank line also comes after the
+    thin rule, so the label has white space above it. A blank line comes
+    before each group of the block that GROUP_STARTS names (block_groups).
+    A long line of WHAT wraps at BLOCK_TEXT_WIDTH, so the prose stays
+    narrow. Owner, 2026-11-04: "Need more white space in that card. Its all
+    packed text"."""
+    screen.blank()
+    if label != FIRST_BLOCK:
         screen.line(screen.c("dim", screen.marks["hline"] * BLOCK_RULE_WIDTH))
+        screen.blank()
     # CHANGED (2026-10-26, screen layout): a line with no color that is wider
     # than the block wraps at its words, and the next line starts under its
     # first letter (the screen rules S3 and S6). The WHAT line of a variable
     # with many codes was one line of 200 columns.
+    # CHANGED (2026-11-04, card spacing): the room of a line is
+    # BLOCK_TEXT_WIDTH in a block of prose (PROSE_BLOCKS). In the other
+    # blocks it stays TABLE_TEXT_WIDTH, because a table or a line of code
+    # keeps its width. The fold helpers wrap the prose of those blocks.
+    room = BLOCK_TEXT_WIDTH if label in PROSE_BLOCKS else TABLE_TEXT_WIDTH
     shown: list[str] = []
-    for text in lines or ["none"]:
-        if "\x1b" in text or len(text) <= BLOCK_TEXT_WIDTH:
+    for text in block_groups(label, list(lines or ["none"])):
+        if "\x1b" in text or len(text) <= room:
             shown.append(text)
             continue
         indent = len(text) - len(text.lstrip(" "))
-        shown += textwrap.wrap(text.strip(), BLOCK_TEXT_WIDTH - indent,
+        shown += textwrap.wrap(text.strip(), room - indent,
                                initial_indent=" " * indent,
                                subsequent_indent=" " * indent,
                                break_on_hyphens=False) or [text]
@@ -2917,11 +2973,22 @@ def card_box(screen: plan_page.Screen, survey: Any,
     screen.box("\n".join(title_lines(card_title(variables))))
 
 
-def _fold(text: str, width: int = LINE_LIMIT - CARD_LABEL - 4) -> list[str]:
-    return textwrap.wrap(_terminal_text(text), width=width) or [""]
+def _fold(text: str, width: int = PROSE_WIDTH) -> list[str]:
+    """One text of prose, wrapped at its words on lines of at most
+    ``width`` columns.
+
+    CHANGED (2026-11-04, card spacing): a line holds at most PROSE_WIDTH
+    (72) columns, also when ``width`` is wider. The default was
+    LINE_LIMIT - CARD_LABEL - 4 (84). A narrower ``width`` stays. A word
+    with a hyphen, such as ISCO-08, stays on one line, as in the other wrap
+    helpers of the card (_block, bullet_lines, _wrap_at). Owner,
+    2026-11-04: "Need more white space in that card. Its all packed
+    text"."""
+    return textwrap.wrap(_terminal_text(text), width=min(width, PROSE_WIDTH),
+                         break_on_hyphens=False) or [""]
 
 
-def _note(text: str, width: int = LINE_LIMIT - CARD_LABEL - 4) -> list[str]:
+def _note(text: str, width: int = PROSE_WIDTH) -> list[str]:
     """One note, folded at words on as many card lines as it needs.
 
     Added (2026-10-01, B2 new constructions, stage 3): late addition L3 of
@@ -2965,7 +3032,10 @@ NOTE_TAGS = ("needed", "limit", "basis", "version basis", "Stata", "routes",
 SHORT_TAG = 6
 TAG_COLUMN = 8
 LONG_TAG = 20
-NOTE_WIDTH = LINE_LIMIT - CARD_LABEL - 4
+# CHANGED (2026-11-04, card spacing): a bullet line holds the bullet and at
+# most PROSE_WIDTH columns of text (BLOCK_TEXT_WIDTH). It was LINE_LIMIT -
+# CARD_LABEL - 4 (84).
+NOTE_WIDTH = BLOCK_TEXT_WIDTH
 # The tags of the points of the REUSE block, and the column of their text.
 REUSE_TAGS = ("recommendation", "reference", "why", "source", "change",
               "new source", "run")
@@ -3973,7 +4043,12 @@ def _question_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
 ROUTE_TEXT = 4
 ROUTE_BULLET = 6
 ROUTE_SUB = 10
-LOGIC_WIDTH = LINE_LIMIT - CARD_LABEL - 4
+# CHANGED (2026-11-04, card spacing): the routes are prose, so they wrap at
+# PROSE_WIDTH. It was LINE_LIMIT - CARD_LABEL - 4 (84).
+LOGIC_WIDTH = PROSE_WIDTH
+# Added (2026-11-04, card spacing): the widest line of a data condition of
+# LOGIC. A condition is code, so it keeps the width of before.
+CODE_WIDTH = LINE_LIMIT - CARD_LABEL - 4
 
 
 def _route_head(screen: plan_page.Screen, number: str, result: str) -> str:
@@ -4159,8 +4234,12 @@ def _data_route(screen: plan_page.Screen, number: str, target: str,
     lines = ["", *(_set_by_you(screen, first, LOGIC_WIDTH) if directed else first)]
     if meaning:
         lines += _wrap_at(meaning, ROUTE_TEXT, " " * ROUTE_TEXT)
+    # CHANGED (2026-11-04, card spacing): an alternative is a data
+    # condition, a line of code, so it keeps the width of before
+    # (CODE_WIDTH). The words of the agent above it are prose (LOGIC_WIDTH).
     for index, text in enumerate(alternatives):
-        lines += _wrap_at(("or " if index else "") + text, text_at, head)
+        lines += _wrap_at(("or " if index else "") + text, text_at, head,
+                          width=CODE_WIDTH)
     return lines
 
 
@@ -4273,6 +4352,10 @@ def _number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     categories = [(_terminal_text(item.get("label")), _count(item.get("rows")))
                   for item in summary["distribution"]
                   if isinstance(item, Mapping) and item.get("code") is not None]
+    # CHANGED (2026-11-04, benchmark weights): the code of each row, for the
+    # column "weighted".
+    codes = [item.get("code") for item in summary["distribution"]
+             if isinstance(item, Mapping) and item.get("code") is not None]
     missing = sum(_count(item.get("rows")) for item in summary["distribution"]
                   if isinstance(item, Mapping) and item.get("code") is None)
     construction = proposal.get("construction")
@@ -4300,7 +4383,8 @@ def _number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         between=_arithmetic_number_lines(screen, proposal, diagnostics),
         head=_labor_age_lines(screen, proposal,
                               gate if isinstance(gate, Mapping) else {}),
-        universe=_scope_words(proposal))
+        universe=_scope_words(proposal),
+        weighted=weighted_numbers(VARIABLE, result), codes=codes)
     if other:
         lines.append(_flagged(screen, unexpected_mark(checker),
                               f"Unexpected labor-status values: "
@@ -4457,6 +4541,130 @@ def _share(count: int, asked: int) -> float:
     return round(100 * count / asked, 1) if asked else 0.0
 
 
+# Added (2026-11-04, benchmark weights): the weighted share next to the share
+# of rows in the NUMBERS block of a category card. Owner, 2026-11-04: "Yes
+# please do the weights fix adn the spacing", after the audit found that the
+# block showed shares of rows, with no word about the weight, right above the
+# weighted COMPARE block (CARD-RULES.md section 2). The weighted share uses
+# the approved weight in the same way as COMPARE (benchmark_tools.card_tally,
+# the rules of card_share): a person counts with a weight above 0, and the
+# base is the people with a value. A card with no weighted share keeps the
+# shares of rows and gets one plain line that says so.
+NUMBERS_COUNT_HEAD = "count"
+NUMBERS_ROWS_HEAD = "rows"
+NUMBERS_WEIGHTED_HEAD = "weighted"
+ROWS_LINE = "These shares count rows."
+ROWS_NO_WEIGHT = f"{ROWS_LINE} No approved weight exists yet."
+ROWS_NOT_COMPUTED = f"{ROWS_LINE} Code has no weighted share for this card."
+# CHANGED (2026-11-04, check round 1): the line of the blank rows names the
+# two bases and the count of the blank rows. It was "The weighted shares
+# leave out the blank rows.", and a reader could take the whole gap between
+# the columns as the effect of the weight. Owner, 2026-11-04: "Yes please do
+# the weights fix adn the spacing".
+WEIGHTED_NO_BLANK = ("The column rows counts the {rows} blank {noun} in its total. "
+                     "The column weighted leaves them out, as COMPARE does.")
+# Added (2026-11-04, check round 1): the line of a card with both rows of
+# other values. Code cannot split their weight, so each row shows "-".
+WEIGHTED_OTHERS = ("The two rows of other values have no weighted share each, "
+                   "because code cannot split their weight. Together they have "
+                   "{percent}%.")
+# The state of a card whose weighted counts code did not compute in this
+# process (stored_compare.numbers_of gives None).
+NOT_COMPUTED_NUMBERS: Mapping[str, Any] = {"state": "not_computed"}
+_NOT_COMPUTED = NOT_COMPUTED_NUMBERS
+
+
+def weighted_numbers(variable: Any, result: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The weighted counts of the NUMBERS block of one category card
+    (stored_compare.weighted_numbers, kept by stored_compare.refresh before
+    the card shows), or the state "not_computed" (Added 2026-11-04,
+    benchmark weights)."""
+    try:
+        import stored_compare  # noqa: PLC0415 - it imports benchmark_tools
+    except Exception:  # noqa: BLE001 - the card then says that it has no weighted share
+        return _NOT_COMPUTED
+    found = stored_compare.numbers_of(variable, result.get("result_revision"))
+    return found if isinstance(found, Mapping) else _NOT_COMPUTED
+
+
+def _weighted_cells(record: Mapping[str, Any], codes: Sequence[Any], other: int,
+                    directed: int) -> dict[str, Any]:
+    """The weighted share of each code row, of the row of the other values
+    and of the row of the values set by the person, from a record of
+    weighted_numbers (Added 2026-11-04, benchmark weights). The other values
+    are every weighted value outside ``codes``. When the card has both other
+    rows, code cannot split their weight, so both get no share."""
+    import benchmark_tools  # noqa: PLC0415
+
+    found = record.get("codes") if isinstance(record.get("codes"), Mapping) else {}
+    among = record.get("among")
+    if not isinstance(among, (int, float)) or isinstance(among, bool) or among <= 0:
+        return {"codes": [None] * len(codes), "other": None, "directed": None,
+                "both": None}
+
+    def percent(part: float) -> float:
+        return round(100.0 * part / among, 1)
+
+    keys = [benchmark_tools._code(code) for code in codes]
+    parts = [float((found.get(key) or [0, 0.0])[1]) for key in keys]
+    rest = max(float(among) - sum(parts), 0.0)
+    both = bool(other) and bool(directed)
+    return {"codes": [percent(part) for part in parts],
+            "other": None if both or not other else percent(rest),
+            "directed": None if both or not directed else percent(rest),
+            # CHANGED (2026-11-04, check round 1): the share of the two rows
+            # of other values together, for the line WEIGHTED_OTHERS.
+            "both": percent(rest) if both else None}
+
+
+def _weighted_lines(screen: plan_page.Screen, record: Mapping[str, Any],
+                    blank: int, cells: Mapping[str, Any] | None = None) -> list[str]:
+    """The lines under the rows of NUMBERS that say what the shares are
+    (Added 2026-11-04, benchmark weights). A weighted card says that the
+    weighted shares leave out the blank rows (when it has any), and flags
+    the people with a value and a blank weight. Another card says that its
+    shares count rows, and why it has no weighted share.
+
+    CHANGED (2026-11-04, check round 1): the line of the blank rows names
+    the two bases and the count (WEIGHTED_NO_BLANK). ``cells`` is the
+    record of _weighted_cells: with both rows of other values, one line
+    gives their share together (WEIGHTED_OTHERS). A weighted record with no
+    cells (the codes do not match the rows) gets ROWS_NOT_COMPUTED, as the
+    block then shows no column "weighted"."""
+    import benchmark_tools  # noqa: PLC0415
+
+    state = record.get("state")
+    if state == "weighted" and cells is not None:
+        lines = []
+        if cells.get("both") is not None:
+            lines += _fold(WEIGHTED_OTHERS.format(percent=f"{cells['both']:.1f}"),
+                           _TABLE_WIDTH)
+        if blank:
+            lines += _fold(WEIGHTED_NO_BLANK.format(
+                rows=f"{blank:,}", noun="row" if blank == 1 else "rows"), _TABLE_WIDTH)
+        rows = record.get("no_weight_rows")
+        if isinstance(rows, int) and not isinstance(rows, bool) and rows > 0:
+            lines += _flag_fold(screen, benchmark_tools.weight_part_words(rows))
+        return lines
+    if state == "none":
+        text = ROWS_NO_WEIGHT
+    elif state == "blank":
+        text = f"{ROWS_LINE} {benchmark_tools.WEIGHT_BLANK}"
+    elif state == "refused" and record.get("reason"):
+        text = f"{ROWS_LINE} {_terminal_text(record['reason']).strip()}"
+    else:
+        text = ROWS_NOT_COMPUTED
+    return _fold(text, _TABLE_WIDTH)
+
+
+def _weighted_text(value: Any) -> str:
+    """One cell of the column "weighted", 11 columns wide: "67.1%", or "-"
+    with no share."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return f"{value:>10.1f}%"
+    return f"{'-':>11}"
+
+
 # CHANGED (2026-10-09, the lstatus group): the words of the people outside
 # each lstatus group, by the code of the group. The flag of the people
 # outside the group who answered anyway and the review lines of the three
@@ -4534,11 +4742,23 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
                       pending: bool = False,
                       group_answers: bool = True,
                       directed: int = 0,
+                      weighted: Mapping[str, Any] | None = None,
+                      codes: Sequence[Any] = (),
                       ) -> list[str]:
     """The universe block: the fact lines of the universe and the people
     asked, the rows inside the universe, the ``between`` lines, then the
     line, "not asked" and "answered anyway" (not on a card whose universe
     is everyone when both counts are zero).
+
+    CHANGED (2026-11-04, benchmark weights): ``weighted`` is the record of
+    weighted_numbers of a category card, and ``codes`` the code of each
+    category row. A weighted record adds a head line ("count", "rows",
+    "weighted") and the column "weighted" next to the share of rows, with
+    "-" for the blank row. Any other record keeps the rows of before and
+    adds one plain line under them that says that the shares count rows
+    (_weighted_lines). None (a card that is not a category card) changes
+    nothing. Owner, 2026-11-04: "Yes please do the weights fix adn the
+    spacing".
 
     ``categories`` holds the label and the count of each category row.
     ``other`` counts the values outside the GLD codes. ``missing`` is the
@@ -4584,6 +4804,11 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
     """
     if before is not None and directed:
         other, directed = other + directed, 0
+    # CHANGED (2026-11-04, benchmark weights): the weighted share of each row.
+    cells = None
+    if isinstance(weighted, Mapping) and weighted.get("state") == "weighted" \
+            and len(codes) == len(categories):
+        cells = _weighted_cells(weighted, codes, _count(other), _count(directed))
     held = diagnostics.get(_TEMPLATE_UNIVERSE) if group_answers else None
     rule = held.get("rule") if isinstance(held, Mapping) else None
     group_code = rule[2] if isinstance(rule, list) and len(rule) == 3 else None
@@ -4596,6 +4821,8 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
     broken = asked < 0 or blank < 0
     asked, blank = max(asked, 0), max(blank, 0)
     rows = [(label, _count(count)) for label, count in categories]
+    shares: list[Any] = (list(cells["codes"]) if cells is not None
+                         else [None] * len(rows))
     earlier: list[int] | None = None
     if before is not None:
         earlier = [_count(count) for count in before[0]]
@@ -4603,11 +4830,14 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
         broken = broken or earlier_blank < 0 or len(earlier) != len(rows)
     if other or (before is not None and before[1]):
         rows.append((_OTHER_VALUES, _count(other)))
+        shares.append(cells["other"] if cells is not None and other else None)
         if earlier is not None:
             earlier.append(_count(before[1]))
     if directed:
         rows.append((_DIRECTED_VALUES, _count(directed)))
+        shares.append(cells["directed"] if cells is not None else None)
     rows.append((blank_label, blank))
+    shares.append(None)
     if earlier is not None:
         earlier.append(max(earlier_blank, 0))
         if sum(earlier) != asked:
@@ -4641,21 +4871,32 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
         + (_fact("", UNIVERSE_PENDING) if pending else []) \
         + _fact(_asked_name(proposal), f"{asked:,}")
     lines += list(head)
+    # CHANGED (2026-11-04, benchmark weights): a weighted card has the column
+    # "weighted" after the share of rows, and its share column is "rows".
+    extra = len(_weighted_text(None)) if cells is not None else 0
     if earlier is not None and len(earlier) == len(rows):
         lines.append(f"{_HEAD_TABLE:<{width}}{'before':>10}{'after':>10}"
-                     f"{'share':>8}")
+                     + (f"{NUMBERS_ROWS_HEAD:>8}{NUMBERS_WEIGHTED_HEAD:>{extra}}"
+                        if cells is not None else f"{'share':>8}"))
         # CHANGED (2026-10-27, card no cuts): a long label wraps inside its
         # column (_cell), and the counts stay on its first line. It was cut
         # with "..." at the column width. The label of a code wraps under
         # its first letter after the code (_number_hang).
-        for (label, count), was in zip(rows, earlier):
+        for (label, count), was, part in zip(rows, earlier, shares):
             lines += _cell_row([(_cell(label, width - 1, _number_hang(label)), width), (
-                [f"{was:>10,}{count:>10,}  {_share(count, asked):>5.1f}%"], None)])
+                [f"{was:>10,}{count:>10,}  {_share(count, asked):>5.1f}%"
+                 + (_weighted_text(part) if cells is not None else "")], None)])
     else:
-        for label, count in rows:
+        if cells is not None:
+            lines.append(f"{'':<{width}}{NUMBERS_COUNT_HEAD:>10}{NUMBERS_ROWS_HEAD:>8}"
+                         f"{NUMBERS_WEIGHTED_HEAD:>{extra}}")
+        for (label, count), part in zip(rows, shares):
             # A label keeps at least one space before its count column.
             lines += _cell_row([(_cell(label, width - 1, _number_hang(label)), width), (
-                [f"{count:>10,}  {_share(count, asked):>5.1f}%"], None)])
+                [f"{count:>10,}  {_share(count, asked):>5.1f}%"
+                 + (_weighted_text(part) if cells is not None else "")], None)])
+    if weighted is not None:
+        lines += _weighted_lines(screen, weighted, blank, cells)
     lines += list(between)
     answered = diagnostics.get(_ANSWERED_ANYWAY)
     # CHANGED (2026-10-02, card cuts): on a card whose universe is everyone,
@@ -4665,7 +4906,7 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
     # Owner, 2026-10-02: "Yes to the four options in screen report".
     if not (_everyone(proposal) and not applied and outside == 0
             and answered == 0 and _summary_count(answered)):
-        lines.append("-" * (width + 19 + (10 if earlier is not None else 0)))
+        lines.append("-" * (width + 19 + (10 if earlier is not None else 0) + extra))
         lines.append(f"{_NOT_ASKED}{outside:>8,}")
         if not _summary_count(answered):
             lines.append(f"  {_ANSWERED_WORDS}{'not counted':>14}")
@@ -5191,7 +5432,11 @@ def blocking_lines(screen: plan_page.Screen,
 def fail_lines(screen: plan_page.Screen, text: str) -> list[str]:
     """One fail line of a check, wrapped at words, never cut. The text keeps
     the width of the old cut (LINE_LIMIT - 4) after the mark (Added
-    2026-10-09, the lstatus group)."""
+    2026-10-09, the lstatus group).
+
+    CHANGED (2026-11-04, card spacing): the text is prose, so _fold wraps
+    it at PROSE_WIDTH (72) after the mark. Owner, 2026-11-04: "Need more
+    white space in that card. Its all packed text"."""
     return flag_fold(screen, "fail", text, LINE_LIMIT - 4)
 
 
@@ -5713,7 +5958,9 @@ def labor_rule_lines(variable: str) -> list[str]:
 # rule in one line, then the version with its match share, then only the
 # codes that match no list." Owner, 2026-09-30: "Why do we need to see the
 # codes for industry and occupation?" and then "Yes".
-CLASSIFICATION_CARD = ("industrycat_isic", "occup_isco")
+# CHANGED (2026-11-12, section 10): the second-job codes get the same card.
+CLASSIFICATION_CARD = ("industrycat_isic", "occup_isco",
+                       "industrycat_isic_2", "occup_isco_2")
 UNMATCHED_SHOWN = 12
 BROAD_FALLBACK = "broad fallback: no detailed code"
 
@@ -5736,7 +5983,13 @@ def fixed_rule_lines(variable: str) -> list[str]:
     Added (2026-10-01, B2 new constructions, stage 3): late addition L2 of
     the B1 free simulation. The unitwage card said "every row in scope gets
     5 (Monthly)", but NUMBERS showed blanks, because the block adds the line
-    `replace unitwage = . if mi(wage_no_compen)`."""
+    `replace unitwage = . if mi(wage_no_compen)`.
+
+    CHANGED (2026-11-04, card spacing): a line is prose, so it wraps at
+    PROSE_WIDTH (_fold). A long line, such as the line of
+    "labor_age_known" for underemployment, now takes two LOGIC lines. It was
+    one line of up to 80 columns. Owner, 2026-11-04: "Need more white space
+    in that card. Its all packed text"."""
     try:
         try:
             from . import template_adapter  # noqa: PLC0415
@@ -5745,7 +5998,7 @@ def fixed_rule_lines(variable: str) -> list[str]:
         rules = template_adapter.fixed_rules(variable)
     except (ImportError, ValueError, OSError):
         return []
-    lines = []
+    lines: list[str] = []
     for rule in rules:
         if rule[0] == "ne":
             lines.append(f"template line: {variable} is blank where {rule[1]} "
@@ -5758,7 +6011,7 @@ def fixed_rule_lines(variable: str) -> list[str]:
         elif rule[0] == "labor_age_known":
             lines.append(f"template line: {variable} is blank where age < "
                          "minlaborage and age is known")
-    return lines
+    return [piece for line in lines for piece in _fold(line)]
 
 
 def _crosswalk_lines(screen: plan_page.Screen, held: Mapping[str, Any],
@@ -5907,10 +6160,14 @@ def _variable_logic_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     # CHANGED (2026-10-20, the derivation fallback): the copy of the agent's
     # proposal after code could not derive the variable has no such line,
     # because the detailed code is approved. Its NOTES flag gives the reason.
+    # CHANGED (2026-11-12, the talk on a derived card): a result of the talk
+    # on the derived card has no such line too, because the detailed code is
+    # approved. NOTES names the message of the person.
     if variable in schema_catalog.CODE_INPUTS and isinstance(construction, Mapping) \
             and construction.get("operation") not in ("isic_broad_group",
                                                       "isco_major_group") \
-            and _task_record(root).get("origin") != DERIVE_REFUSED:
+            and _task_record(root).get("origin") != DERIVE_REFUSED \
+            and talk_card(root) is None:
         lines = [BROAD_FALLBACK, *lines]
     if isinstance(construction, Mapping):
         lines += labor_rule_lines(variable) + fixed_rule_lines(variable)
@@ -6946,10 +7203,16 @@ def _household_size_lines(variable: str,
     return lines
 
 
-def _wage_unit_lines(checker: Mapping[str, Any] | None) -> list[str]:
+def _wage_unit_lines(checker: Mapping[str, Any] | None,
+                     variable: str = "unitwage") -> list[str]:
     """The statistics of wage_no_compen for each pay period, on the unitwage
     card (CARD-RULES.md section 4: "the summary statistics, per pay period
-    in unitwage"). The pay period is approved only on this card (B1 D6)."""
+    in unitwage"). The pay period is approved only on this card (B1 D6).
+
+    CHANGED (2026-11-12, section 10): ``variable`` names the unit of the
+    card, so the card of unitwage_2 shows "wage_no_compen_2 by unitwage_2".
+    The card of unitwage keeps its bytes."""
+    amount = schema_catalog.PAIRS.get(variable, "wage_no_compen")
     metrics = _finding_metrics(checker, "wage_unit_pair")
     units = metrics.get("wage_by_unit") if isinstance(metrics, Mapping) else None
     if not isinstance(units, list) or not units:
@@ -6962,11 +7225,11 @@ def _wage_unit_lines(checker: Mapping[str, Any] | None) -> list[str]:
                for item in items]
     widths = [max([9, *(len(row[index]) + 1 for row in numbers)])
               for index in range(len(_NUMBER_STATS))]
-    lines = [f"{'wage_no_compen by unitwage':<26}{'rows':>8}"
+    lines = [f"{f'{amount} by {variable}':<26}{'rows':>8}"
              + "".join(f"{word:>{width}}" for word, width in zip(
                  ("mean", "median", "min", "max", "SD"), widths))]
     for item, row in zip(items, numbers):
-        label = _gld_value("unitwage", item.get("code"))
+        label = _gld_value(variable, item.get("code"))
         lines += _cell_row([([""], 2), (_cell(label, 23), 24), (
             [f"{_count(item.get('rows')):>8,}"
              + "".join(f"{text:>{width}}" for text, width in zip(row, widths))], None)])
@@ -7067,6 +7330,10 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
     head: list[str] = []
     other = directed = 0
     before = None
+    # CHANGED (2026-11-04, benchmark weights): a card of codes gets the
+    # column "weighted" (_universe_numbers). Another form keeps its rows.
+    weighted: Mapping[str, Any] | None = None
+    codes: list[Any] = []
     if form == "counts" and isinstance(summary.get("values"), list):
         # CHANGED (2026-10-02, short text table): a short text result
         # (at most 12 values of at most 30 characters) gets one row for
@@ -7088,6 +7355,9 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
         missing = sum(item["rows"] for item in summary["distribution"]
                       if item["code"] is None)
         other = _count(summary["unexpected_rows"])
+        codes = [item["code"] for item in summary["distribution"]
+                 if item["code"] is not None]
+        weighted = weighted_numbers(variable, result)
         # CHANGED (2026-10-03, household list): the codes before the head
         # rule give the "before" column. Owner, 2026-10-03: "I thinks its
         # better to present it like that before the code and after the
@@ -7117,7 +7387,7 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
                                       + _arithmetic_number_lines(
                                           screen, proposal, diagnostics)),
         head=head, before=before, universe=universe, pending=pending,
-        directed=directed)
+        directed=directed, weighted=weighted, codes=codes)
     lines = _head_number_lines(screen, diagnostics, root=root,
                                result=result) + lines
     if form == "codes" and other:
@@ -7136,7 +7406,8 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
     # upper bound with a counts form, the wage statistics of each pay period
     # on the unitwage card, and the comparison of a derived broad variable.
     return (lines + _pair_lines(screen, variable, checker)
-            + (_wage_unit_lines(checker) if variable == "unitwage" else [])
+            + (_wage_unit_lines(checker, variable)
+               if schema_catalog.primary_of(variable) == "unitwage" else [])
             + _broad_comparison_lines(screen, proposal, checker))
 
 
@@ -7513,6 +7784,11 @@ ROUTE_NOUNS = {
     "firmsize_u": ("firm size", "size"),
     "wage_no_compen": ("wage amount", "amount"),
 }
+# CHANGED (2026-11-12, section 10): a second-job variable takes the words of
+# its primary counterpart.
+ROUTE_NOUNS.update({second: ROUTE_NOUNS[primary]
+                    for second, primary in schema_catalog.SECOND_JOB.items()
+                    if primary in ROUTE_NOUNS})
 # The two columns of the data table: the data condition, then the GLD map.
 _ROUTE_DATA_WIDTHS = (29, 20)
 # The questionnaire table of the mockup: the chain, then the conclusion.
@@ -7815,9 +8091,13 @@ def chain_step_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                              f"{_count(other.get('rows')):,} answered")
             # A line breaks between two answers, never inside one. The
             # parts hold counts, codes and names that are terminal safe.
+            # CHANGED (2026-11-04, card spacing): the answers are prose, so
+            # they wrap at PROSE_WIDTH, as the lines of _fold above. It was
+            # room - 2 (82). Owner, 2026-11-04: "Need more white space in
+            # that card. Its all packed text."
             lines += ["  " + piece.replace("\x00", " ") for piece in textwrap.wrap(
                 "; ".join(_terminal_text(part).replace(" ", "\x00")
-                          for part in parts), room - 2) or [""]]
+                          for part in parts), min(room - 2, PROSE_WIDTH)) or [""]]
             outside = _count(record.get("outside_rows"))
             anyway = _count(record.get("answered_anyway"))
             share = round(100.0 * anyway / outside, 1) if outside else 0.0
@@ -8283,11 +8563,15 @@ def route_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     # the flag line counts only the other values (directed_other_rows).
     directed = directed_other_rows(proposal, summary, checker)
     other = _count(summary["unexpected_rows"]) - directed
+    # CHANGED (2026-11-04, benchmark weights): the column "weighted".
     lines = _universe_numbers(
         screen, shown, total=summary["total_rows"], diagnostics=diagnostics,
         categories=categories, other=other, directed=directed,
         missing=missing, blank_label=blank_label,
-        universe=group if status == "applied" else words)
+        universe=group if status == "applied" else words,
+        weighted=weighted_numbers(variable, result),
+        codes=[item["code"] for item in summary["distribution"]
+               if item["code"] is not None])
     lines += _route_table(shown, diagnostics, describe=lambda route, value:
                           _route_result_words(variable, route, value))
     lines += _miss_lines(screen, proposal, diagnostics)
@@ -8743,6 +9027,10 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     # come last, so the person sees what the do-file will say before the
     # decision.
     notes = notes + do_file_note_lines(root)
+    # CHANGED (2026-11-12, reference payload): the lines of the match record
+    # of a run with a reference come first: the note, the extent, each
+    # difference and the version check. An attempt with no record adds none.
+    notes = reference_note_lines(root) + notes
     # CHANGED (2026-10-16, resume change): a card that the resume kept for
     # the rebuilt inputs flags the old rules and a changed number.
     notes = carried_notes(screen, root, task) + notes
@@ -9018,6 +9306,31 @@ def _task_record(root: Path) -> dict[str, Any]:
         return {}
 
 
+def talk_card(root: Path | None) -> Path | None:
+    """The card from code on which the talk gave the attempt ``root``: the
+    attempt from code at the end of the conversation_of links of task.json.
+    None when ``root`` is no result of a talk on a card that code computed,
+    for example the proposal of the fill, or a result of the talk on the
+    broad fallback card.
+
+    Added (2026-11-12, the talk on a derived card). Owner, 2026-11-12:
+    "There ahould be spawn agent option for industrycat10 and occup". The
+    run keeps such a result of industrycat10 or occup in place of the
+    result that code derives (section_run, talk_stays)."""
+    for _link in range(100):
+        if root is None:
+            return None
+        task = _task_record(root)
+        name = task.get("conversation_of")
+        if task.get("origin") is not None or not isinstance(name, str) \
+                or not name or "/" in name or name == "..":
+            return None
+        root = Path(root).parent / name
+        if _task_record(root).get("origin") == CODE_BUILT:
+            return root
+    return None
+
+
 def conversation_note(task: Mapping[str, Any]) -> str:
     """The message of the person that the card conversation followed, for
     the NOTES line SET_BY_YOU, or "" when the card names no message.
@@ -9179,8 +9492,11 @@ def _render_unresolved_review(screen: plan_page.Screen, root: Path,
         result = _read_result(root) if variable in MINIMUM_AGE_VARIABLES else None
     except (ProposalReviewError, OSError, ValueError):
         result = None
-    _block(screen, "LOGIC", [logic] + data_minimum_lines(screen, proposal, result,
-                                                         unresolved=True))
+    # CHANGED (2026-11-04, card spacing): the reason is prose, so it wraps
+    # at PROSE_WIDTH (_fold). It was one line, which the block wrapped at
+    # 86 columns.
+    _block(screen, "LOGIC", _fold(logic) + data_minimum_lines(screen, proposal, result,
+                                                              unresolved=True))
     notes: list[str] = []
     for item in proposal.get("limitations") or []:
         if not isinstance(item, Mapping):
@@ -9316,6 +9632,9 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str,
     # CHANGED (2026-10-27, do-file notes): the do-file notes of lstatus come
     # last, as on every card.
     notes = notes + do_file_note_lines(root)
+    # CHANGED (2026-11-12, reference payload): the lines of the match record
+    # come first, as on the card of another variable.
+    notes = reference_note_lines(root) + notes
     # CHANGED (2026-10-01, B4b item 28): the last-request line comes first.
     # CHANGED (2026-10-28, second look): the lines of a second look come
     # before it, so NOTES starts with them.
@@ -9781,7 +10100,21 @@ def save_skip(
     }, _notes_at_decision(root))
     path = _artifact_path(root, SKIP_RECORD)
     _write_json_immutable(path, record)
+    _forget_values(root)
     return path
+
+
+def _forget_values(root: Path) -> None:
+    """Remove the values file of the variable of one attempt, after a
+    decision with no result (a skip, set to missing).
+
+    Added (2026-11-12, saved approved values). An approval of before saved
+    the values of the variable in Work/harmonization/approved-values. The
+    new decision replaces that approval, so the values do not stay on the
+    disk. When the approval comes back, the run saves them again."""
+    import approved_values  # noqa: PLC0415 - it imports modules that import this one
+
+    approved_values.forget(root)
 
 
 # CHANGED (2026-10-26, set to missing): the keys of missing.json beside the
@@ -9911,6 +10244,7 @@ def save_missing(
     }, _notes_at_decision(root))
     path = _artifact_path(root, MISSING_RECORD)
     _write_json_immutable(path, record)
+    _forget_values(root)
     return path
 
 
@@ -10091,6 +10425,28 @@ def notes_stamp(attempt_root: Path | str) -> str | None:
         return _sha256(path) if path is not None and path.is_file() else None
     except (OSError, ProposalReviewError):
         return None
+
+
+def reference_note_lines(attempt_root: Path | str) -> list[str]:
+    """The NOTES lines of the match record of a card attempt
+    (reference_payload.MATCH_NAME): the note of the agent, the extent of the
+    match, one sentence for each difference and the version check. A flag of
+    the record is a FlagNote. [] for an attempt with no record, so the card
+    of a run with no reference does not change. Added (2026-11-12, reference
+    payload)."""
+    import reference_payload  # noqa: PLC0415
+
+    # CHANGED (2026-11-12, section 10): a second-job card also names the
+    # primary card that it was built from, and flags a primary card that
+    # changed after (reference_payload.primary_lines). The match record of
+    # such a card has the primary card as its reference.
+    record = reference_payload.read_record(attempt_root)
+    lines = reference_payload.card_lines(record) if record is not None else []
+    try:
+        lines = lines + reference_payload.primary_lines(attempt_root)
+    except (OSError, ValueError):
+        pass
+    return [FlagNote(text) if kind == "flag" else text for kind, text in lines]
 
 
 def do_file_note_lines(attempt_root: Path | str) -> list[str]:
@@ -10364,7 +10720,9 @@ def review_failed_attempt(
     CHANGED (2026-10-27, the card agent marks): ``converse`` is the card
     talk that the run gives, or None. With a talk, [s] opens it, and the
     talk starts the resolve turn at once with the safe failure text as its
-    issue (design section 5.3). A revised proposal returns "revised". With
+    issue (design section 5.3). CHANGED (2026-11-12, chat box first): the
+    chat box comes first, and an empty Enter in it starts the resolve turn
+    (card_conversation.talk). A revised proposal returns "revised". With
     None, [s] keeps the note and the retry of before."""
     root = _attempt_root(attempt_root)
     failure = _read_local_failure(root)

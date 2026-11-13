@@ -7,7 +7,7 @@ agents in order, with one card per variable (survey_run.py). This module
 only draws the plan page; it does not run that next stage itself.
 
 CHANGED (2026-09-30, B1 run loop): the page of the whole run (whole_run)
-gives the 9 agents with their variable counts, the paid sessions, the
+gives the 10 agents with their variable counts, the paid sessions, the
 maximum request count and the two waiting lists. The owner approved the
 layout in the B1 spec (R8, "sure"). The labor-status page stays for the
 lstatus tests and for ``--section LS``; the section page stays for the
@@ -245,6 +245,10 @@ EXPORT_PLAN = (
     f"{session_limits.MAX_EXPORT_REPAIRS} repair drafts; stop after "
     f"{session_limits.MAX_EXPORT_NO_PROGRESS} consecutive requests without progress.",
     "If finalization cannot finish, the draft and report stay in Work.",
+    # Added (2026-11-12, preamble): the documents step of the preamble.
+    "Before the draft, one agent fills the preamble of the do-file from the "
+    f"documents: at most {session_limits.MAX_PREAMBLE_REQUESTS} billable requests. The run shows the "
+    "preamble, and you accept it or change a field.",
 )
 # CHANGED (2026-10-02, the fresh run): the third answer at the resume prompt
 # (fresh_run.ANSWER). Owner, 2026-10-02: "yes --fresh would be good.. put
@@ -994,7 +998,7 @@ class PlanPage:
 
         For a section run: whether a saved attempt of one of its variables
         exists. For the whole run: whether a saved attempt of one of the
-        variables of the 9 agents exists. CHANGED (2026-10-05, option B):
+        variables of the 10 agents exists. CHANGED (2026-10-05, option B):
         the page of the whole run includes a page with no section that
         starts a run (the_run); it asked for a saved lstatus attempt."""
         try:
