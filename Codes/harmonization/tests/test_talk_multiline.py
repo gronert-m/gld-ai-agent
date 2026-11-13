@@ -119,6 +119,44 @@ class TheTerminalScreenTests(unittest.TestCase):
                       card_conversation.TALK_PLACEHOLDER)
         self.assertFalse(screen.asking)
 
+    def test_the_first_box_of_an_unresolved_card_has_its_own_texts(self):
+        # Added (2026-11-12, chat box first). Owner, 2026-11-12: "it doesnt
+        # let me ask a question... it just auto-prompts for me". In the
+        # first box of an unresolved card an empty Enter starts the agent,
+        # so the box and the one-line question say that, and they do not
+        # say that Enter ends the talk.
+        screen = self.screen()
+        seen = []
+
+        def ask_message(prompt, **kwargs):
+            seen.append((prompt, kwargs))
+            return ""
+
+        with mock.patch.object(ui, "multiline_ready", return_value=True), \
+                mock.patch.object(ui, "ask_message", side_effect=ask_message):
+            self.assertEqual("", card_conversation._talk_message(
+                screen, True, first_unresolved=True))
+        self.assertEqual([(card_conversation.RESOLVE_QUESTION,
+                           {"color": False,
+                            "placeholder": card_conversation.RESOLVE_PLACEHOLDER})],
+                         seen)
+        self.assertEqual("Ask the agent about this card, or press Enter and "
+                         "the agent tries to resolve it",
+                         card_conversation.RESOLVE_PLACEHOLDER)
+        self.assertEqual(card_conversation.RESOLVE_PLACEHOLDER + ": ",
+                         card_conversation.RESOLVE_QUESTION)
+        self.assertNotIn("end", card_conversation.RESOLVE_PLACEHOLDER)
+        # A screen that is no terminal asks the same question in one line.
+        asked = []
+        plain = self.screen(ask=lambda prompt: asked.append(prompt) or "")
+        with mock.patch.object(ui, "ask_message",
+                               side_effect=AssertionError("ask_message")):
+            self.assertEqual("", card_conversation._talk_message(
+                plain, False, first_unresolved=True))
+            self.assertEqual("", card_conversation._talk_message(plain, False))
+        self.assertEqual([card_conversation.RESOLVE_QUESTION,
+                          card_conversation.TALK_QUESTION], asked)
+
     def test_the_end_of_input_gives_none(self):
         screen = self.screen()
         with mock.patch.object(ui, "multiline_ready", return_value=True), \

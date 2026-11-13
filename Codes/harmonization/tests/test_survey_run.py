@@ -786,7 +786,12 @@ class LaborStatusAgentTests(rf.RunCase):
         # CHANGED (2026-10-27, check audit): Enter ("") skips the retry
         # question of the failed read first, so no second read runs. Owner,
         # 2026-10-26: "Stop being so anal".
-        code, lines, _held = self.run_ls(script, "", "s", "a", "k", "k")
+        # CHANGED (2026-11-12, chat box first): [s] opens the chat box
+        # first, so the answers hold one more "" after "s": the Enter in
+        # the empty first box, which starts the resolve turn. The checks are
+        # as before. Owner, 2026-11-12: "it doesnt let me ask a question...
+        # it just auto-prompts for me".
+        code, lines, _held = self.run_ls(script, "", "s", "", "a", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(1, len(reads))
@@ -1024,7 +1029,12 @@ class FailedLstatusSessionTests(rf.RunCase):
         # approves a review result at once. Owner, 2026-10-01: "Can we also
         # remove the checker in the output? we dont need that". The spec:
         # "The "Type reviewed" prompt goes away."
-        code, lines, held = self.run_ls(script, "a", "s", NOTE, "a", "a")
+        # CHANGED (2026-11-12, chat box first): [s] opens the chat box
+        # first, so the answers hold one more "" after "s": the Enter in
+        # the empty first box, which starts the resolve turn. NOTE is the
+        # second message, as before. Owner, 2026-11-12: "it doesnt let me
+        # ask a question... it just auto-prompts for me".
+        code, lines, held = self.run_ls(script, "a", "s", "", NOTE, "a", "a")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual([], held)

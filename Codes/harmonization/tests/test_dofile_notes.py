@@ -458,6 +458,14 @@ class NotesRunCase(rf.RunCase):
                 return None
             if prompt.startswith(card_conversation.TALK_QUESTION):
                 answer = typed.pop(0) if typed else ""
+            # CHANGED (2026-11-12, chat box first): [s] on an unresolved
+            # card opens the chat box first. This helper presses Enter in
+            # that empty first box, which starts the resolve turn, so
+            # ``talks`` holds the messages after it, as before. Owner,
+            # 2026-11-12: "it doesnt let me ask a question... it just
+            # auto-prompts for me".
+            elif prompt.startswith(card_conversation.RESOLVE_QUESTION):
+                answer = ""
             elif prompt.startswith(section_run.REVIEW_QUESTION):
                 answer = reviews.pop(0) if reviews else ""
             else:

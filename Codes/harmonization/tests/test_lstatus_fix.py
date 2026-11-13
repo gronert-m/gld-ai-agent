@@ -692,7 +692,12 @@ class TheReadRuleTests(LsCase):
         # typed message, and one conversation. The test typed MINIMUM and
         # asserted two conversations. Owner, 2026-10-26: "Yes please" (on an
         # unresolved card [s] resolves it).
-        code, lines, _prompts = self.run_ls(again, "s", "a", "k", "k")
+        # CHANGED (2026-11-12, chat box first): [s] opens the chat box
+        # first, so the answers hold one more "" after "s": the Enter in
+        # the empty first box, which starts the resolve turn. The checks are
+        # as before. Owner, 2026-11-12: "it doesnt let me ask a question...
+        # it just auto-prompts for me".
+        code, lines, _prompts = self.run_ls(again, "s", "", "a", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertNotIn("questionnaire_read_task", again.kinds())

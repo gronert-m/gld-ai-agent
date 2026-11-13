@@ -348,7 +348,13 @@ class IssueCardTests(WeightRunCase):
         script.talk_with = lambda opening, first: []
         with fault_at_fingerprint(proposal_runtime.ProposalRuntimeError(message)):
             # [s], then Enter ends the talk, and the card comes back for [k].
-            code, lines, held = self.sur(script, *BEFORE_WEIGHT, "s", "", "k", "k", "k")
+            # CHANGED (2026-11-12, chat box first): [s] opens the chat box
+            # first, so the answers hold one more "" after "s": the Enter
+            # in the empty first box, which starts the resolve turn. The
+            # second "" ends the talk, as before, and the checks are as
+            # before. Owner, 2026-11-12: "it doesnt let me ask a
+            # question... it just auto-prompts for me".
+            code, lines, held = self.sur(script, *BEFORE_WEIGHT, "s", "", "", "k", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual([], held)

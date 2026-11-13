@@ -941,6 +941,15 @@ unless the rule names a card.
      card `s` starts at once with no typed message. A part that the person
      directed carries an evidence item of kind `person_instruction`.
      Owner, 2026-10-26: "Yes please".
+   - CHANGED (2026-11-12, chat box first): on an unresolved card `s` opens
+     the chat box first, as on every other card. The box says "Ask the
+     agent about this card, or press Enter and the agent tries to resolve
+     it". A typed message is the first message of the talk. An empty Enter
+     in this first box starts the agent on the card with no typed message,
+     as `s` did before. The end of input ends the talk. In every later box
+     an empty line ends the talk. This holds on the local-failure card
+     too. Owner, 2026-11-12: "it doesnt let me ask a question... it just
+     auto-prompts for me".
    - CHANGED (2026-10-27, the card agent marks): LOGIC shows the dim words
      "set by you" at the end of each mapping row, route and construction
      line that the person directed. The words are no flag: they have no
@@ -988,7 +997,8 @@ unless the rule names a card.
    - CHANGED (2026-10-27, the card agent marks): `s` opens the talk on a
      card that code computed (also a version and the count of hsize), and
      on the local-failure card, where the agent starts at once with the
-     failure text as its issue. A broad variable that code derives from an
+     failure text as its issue (since 2026-11-12, after an empty Enter in
+     the first chat box). A broad variable that code derives from an
      approved detailed variable keeps no talk, because code builds it again.
    - A message that asks about an **earlier year** (a year in reach, or a
      word of do-file, do file, dofile, earlier year, previous year, earlier

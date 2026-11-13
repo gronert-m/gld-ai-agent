@@ -249,12 +249,25 @@ harmonization, not you." So:
   is checked by proposal_transport._person_evidence.
 - On an unresolved card, [s] starts the resolve turn at once, with no typed
   message: the opening holds ``resolve`` in place of the message, and the
-  session has no person, so no part can carry the mark.
+  session has no person, so no part can carry the mark. CHANGED
+  (2026-11-12, chat box first): [s] opens the chat box first, and an empty
+  Enter in that first box starts the resolve turn (see below).
 - A later [s] on the same variable in the same run gets the earlier turns
   in ``earlier_messages`` (_RECENT, in memory only).
 - A card that waits for a parent can change: the submit runs, and the
   dependency check decides. The opening keeps ``waits_for``.
 - The classification tool accepts every column of the assembled dataset.
+
+CHANGED (2026-11-12, chat box first). Owner, 2026-11-12: "When I have a
+card and there is no proposa, i spawn an agent and it doesnt let me ask a
+question... it just auto-prompts for me". On an unresolved card, [s] now
+opens the chat box first, as on every other card. A typed message is the
+first message of the talk: it gets its number, the card log has its
+person_message, and the opening holds the card facts with the reason and
+the findings of the card. An empty Enter in this first box starts the
+resolve turn of before (RESOLVE_LINE), and the end of input ends the talk
+with nothing sent. The box says so (RESOLVE_QUESTION, RESOLVE_PLACEHOLDER).
+In every later box an empty line ends the talk.
 
 CHANGED (2026-10-27, do-file notes). Owner, 2026-10-27: "in the spawn agent,
 I should be able to say, hey, add this comment on the do file. Not say or
@@ -337,6 +350,14 @@ STOPPED = "The conversation stopped: {reason}."
 # runtime rule of the talk and the rule of the fill that it replaces, and
 # the reference that code writes for a mark of a message of the person.
 RESOLVE_LINE = "The agent starts on this card now. Esc stops it."
+# The question and the grey text of the first chat box of an unresolved
+# card. Added (2026-11-12, chat box first). Only in this box does an empty
+# Enter start the resolve turn, so the two texts say that. Every other box
+# keeps TALK_QUESTION and TALK_PLACEHOLDER.
+RESOLVE_QUESTION = ("Ask the agent about this card, or press Enter and the "
+                    "agent tries to resolve it: ")
+RESOLVE_PLACEHOLDER = ("Ask the agent about this card, or press Enter and "
+                       "the agent tries to resolve it")
 RESOLVE_KEPT = ("The card stays unresolved. Type an instruction, or press "
                 "Enter to end the talk.")
 PERSON_LINE = ("A meaning, a mapping, a rule or a value that the person "
@@ -2213,7 +2234,8 @@ def terminal_screen(screen: Any) -> bool:
     return getattr(screen, "reads_terminal", False) is True
 
 
-def _talk_message(screen: Any, terminal: bool) -> str | None:
+def _talk_message(screen: Any, terminal: bool, *, first_unresolved: bool = False
+                  ) -> str | None:
     """The typed message of the talk, or None at the end of input.
 
     Added (2026-10-16, multi-line messages). On the terminal screen of a
@@ -2228,15 +2250,21 @@ def _talk_message(screen: Any, terminal: bool) -> str | None:
     paste give a new line. The empty box shows TALK_PLACEHOLDER. Ctrl+C
     and Esc Esc clear the draft. Ctrl+C no longer stops the run at the
     question: Ctrl-Break does (Windows), and Ctrl+D in an empty box ends
-    the talk."""
+    the talk.
+
+    CHANGED (2026-11-12, chat box first): ``first_unresolved`` is True for
+    the first box of an unresolved card. The question and the grey text are
+    then RESOLVE_QUESTION and RESOLVE_PLACEHOLDER, on every screen."""
     import ui  # noqa: PLC0415 - Codes/readiness
 
+    question = RESOLVE_QUESTION if first_unresolved else TALK_QUESTION
+    placeholder = RESOLVE_PLACEHOLDER if first_unresolved else TALK_PLACEHOLDER
     if not (terminal and ui.multiline_ready()):
-        return screen.ask(TALK_QUESTION, color=QUESTION_COLOR)
+        return screen.ask(question, color=QUESTION_COLOR)
     screen.asking = True
     try:
-        answer = ui.ask_message(TALK_QUESTION, color=bool(screen.styled),
-                                placeholder=TALK_PLACEHOLDER)
+        answer = ui.ask_message(question, color=bool(screen.styled),
+                                placeholder=placeholder)
     except EOFError:
         answer = None
     screen.asking = False
@@ -2344,10 +2372,11 @@ def talk(
     revised proposal: its attempt is then the current attempt. False when
     the person ended the conversation or a turn failed.
 
-    An empty line or the end of input ends it. A Ctrl-C at the question
-    goes up. CHANGED (2026-10-02, stop one message): a cut while the agent
-    works on a message cancels that message only (CUT_LINE), and the
-    question comes again. CHANGED (2026-10-02, Escape stops one message):
+    An empty line or the end of input ends it (the first box of an
+    unresolved card has its own rule for the empty line, see 2026-11-12
+    below). A Ctrl-C at the question goes up. CHANGED (2026-10-02, stop one
+    message): a cut while the agent works on a message cancels that message
+    only (CUT_LINE), and the question comes again. CHANGED (2026-10-02, Escape stops one message):
     Escape makes the cut (KEYS gives the key source of each message). A
     Ctrl-C while the agent works goes up as a KeyboardInterrupt. The next
     message waits until the request of the cut message ends, with the dim
@@ -2386,7 +2415,12 @@ def talk(
     the new limitations as bullets (_show_changes), then REVISED. On an
     unresolved card (resolve_facts) the first turn starts at once with no
     typed message (RESOLVE_LINE); when it ends with no accepted proposal,
-    the talk prints RESOLVE_KEPT and the chat box comes back. The turns of
+    the talk prints RESOLVE_KEPT and the chat box comes back. CHANGED
+    (2026-11-12, chat box first): the chat box comes first on an unresolved
+    card too. Owner, 2026-11-12: "it doesnt let me ask a question... it
+    just auto-prompts for me". A typed message in that first box is the
+    first message of the talk, with no resolve turn. An empty Enter in it
+    starts the resolve turn, and the end of input ends the talk. The turns of
     the talk go to _RECENT, so a later [s] on the same variable in the same
     run gets them. ``waits_for`` (waits_facts) goes into the opening of a
     card that waits; a change runs, and the dependency check decides.
@@ -2413,7 +2447,9 @@ def talk(
     key = _recent_key(survey, variable)
     turns: list[dict[str, Any]] = [dict(turn) for turn in _RECENT.get(key, [])]
     resolve = _card_resolve(card_root, waits_for)
-    # True until the resolve turn of an unresolved card starts.
+    # CHANGED (2026-11-12, chat box first): True for the first chat box of
+    # an unresolved card only. An empty Enter in that box starts the resolve
+    # turn. Before, the resolve turn started with no chat box.
     resolve_due = resolve is not None
     # CHANGED (2026-10-27, do-file notes): the saved do-file notes of the
     # variable, or None for a card with no variable folder.
@@ -2484,24 +2520,26 @@ def talk(
     terminal = terminal_screen(screen)
     while True:
         message: str | None
-        if resolve_due:
-            resolve_due = False
-            # CHANGED (2026-10-27, the card agent): the resolve turn of an
-            # unresolved card starts at once. The key [s] already says
-            # "(billable)". Only the first turn has no typed message.
+        first_unresolved, resolve_due = resolve_due, False
+        answer = _talk_message(screen, terminal,
+                               first_unresolved=first_unresolved)
+        if answer is None:
+            screen.end_prompt_line()
+            return False
+        message = answer.strip()
+        # CHANGED (2026-10-04, lstatus fix A1, F5): a message with no
+        # printable character (an Escape and Enter) ends the talk as an
+        # empty line does.
+        if not proposal_review._terminal_text(message).strip():
+            if not first_unresolved:
+                return False
+            # CHANGED (2026-11-12, chat box first): the person sent the
+            # first box of an unresolved card empty, so the agent tries to
+            # resolve the card with no typed message. Before, this turn
+            # started at [s] with no chat box (2026-10-27, the card agent).
             message = None
             screen.dim(RESOLVE_LINE)
         else:
-            answer = _talk_message(screen, terminal)
-            if answer is None:
-                screen.end_prompt_line()
-                return False
-            message = answer.strip()
-            # CHANGED (2026-10-04, lstatus fix A1, F5): a message with no
-            # printable character (an Escape and Enter) ends the talk as an
-            # empty line does.
-            if not proposal_review._terminal_text(message).strip():
-                return False
             # CHANGED (2026-10-27, the card agent): no length cap. It
             # printed TOO_LONG above 4,000 characters and sent nothing.
             # CHANGED (2026-10-16, card log step 2): the typed message, in

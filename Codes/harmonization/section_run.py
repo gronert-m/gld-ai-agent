@@ -5100,7 +5100,8 @@ def run_agent(
                   if options else review_card)
         # CHANGED (2026-10-27, the card agent marks): the local-failure card
         # gets the talk too, when the review takes it (design section 5.3).
-        # [s] then starts the resolve turn with the safe failure text. A
+        # [s] then starts the resolve turn with the safe failure text
+        # (since 2026-11-12, after an empty Enter in the first chat box). A
         # failed attempt of code keeps the note: its [s] fill gets the source
         # columns of the code proposal (the find check of 2026-10-04).
         failure_options: dict[str, Any] = {}

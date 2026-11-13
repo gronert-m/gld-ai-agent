@@ -2439,6 +2439,9 @@ in the same turn, with a **status line** for each step. A message has no
 length limit, and the agent can submit and repair as often as it needs
 inside the 10 requests of the message. On an unresolved card the talk
 starts with a **resolve turn** (owner, 2026-10-26: "Yes please").
+CHANGED (2026-11-12): the chat box opens first on an unresolved card too,
+and the **resolve turn** starts only when the person sends that first box
+empty.
 
 **Status line.** One dim line under the label "agent" for each step of the
 agent in a **card conversation**, for example "Reading Labor Form.pdf, page
@@ -2448,9 +2451,14 @@ own short line before its tool calls, that line shows in place of the lines
 of code. A status line goes to no file.
 
 **Resolve turn.** The first turn of a **card conversation** on an
-unresolved card (2026-10-27). It starts at `s`, with no typed message. The
-first message holds `resolve`, the issues that the card shows, in place of
-the message of the person. The agent settles each issue and submits a
+unresolved card (2026-10-27), with no typed message. CHANGED (2026-11-12):
+`s` opens the chat box first, and the turn starts when the person presses
+Enter in the empty first box. Before, it started at `s` with no chat box,
+so the person could not ask a question first (owner, 2026-11-12: "it just
+auto-prompts for me"). A typed message in the first box is a normal first
+message, and no resolve turn runs. In a resolve turn, the first message to
+the agent holds `resolve`, the issues that the card shows, in place of the
+message of the person. The agent settles each issue and submits a
 proposal that runs, or says in one line why no source measures the
 concept. The turn has no person, so no part of its proposal can be a
 **person-directed part**.

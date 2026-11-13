@@ -56,6 +56,27 @@ The card, the approval and the do-file export do not change.
 
 ---
 
+## A card with no proposal lets you ask first (hash: this commit)
+
+What changed: on a card with no proposal that runs, `s` opens the chat box
+first. You can type a question or an instruction, and the agent gets it as
+your first message. If you press Enter in the empty box, the agent tries to
+resolve the card by itself, as `s` did before. This holds only for the
+first box of such a card. In every later box, an empty Enter ends the talk.
+
+Why: before, `s` on such a card started the agent at once, with no chat
+box. You could not ask a question or give an instruction first. Owner,
+2026-11-12: "it doesnt let me ask a question... it just auto-prompts for
+me".
+
+What you will see: after `s`, the box shows "Ask the agent about this
+card, or press Enter and the agent tries to resolve it". After an empty
+Enter, the line "The agent starts on this card now. Esc stops it." shows,
+as before. A card with a proposal does not change. See **resolve turn** in
+[GLOSSARY.md](GLOSSARY.md).
+
+---
+
 ## Chat commands, analysis packages and file recovery (hash: this commit)
 
 What changed: both chat versions have a separate host-execution option for

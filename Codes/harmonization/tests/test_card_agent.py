@@ -521,12 +521,20 @@ class TheStatusLineTests(AgentCase):
 
 
 class TheResolveTurnTests(AgentCase):
-    def test_s_on_an_unresolved_card_starts_the_resolve_turn_at_once(self):
+    def test_an_empty_enter_in_the_first_box_starts_the_resolve_turn(self):
         # (W) No typed message: the opening holds ``resolve`` and no
         # person_message, and an accepted proposal returns the card.
+        # CHANGED (2026-11-12, chat box first): [s] opens the chat box
+        # first, so the answers hold one more "" (the Enter in the empty
+        # first box), and the test has a new name. It was
+        # test_s_on_an_unresolved_card_starts_the_resolve_turn_at_once, with
+        # no answer between "s" and "a". The test also asserts the first
+        # box and its place before RESOLVE_LINE. Every other check is as
+        # before. Owner, 2026-11-12: "it doesnt let me ask a question... it
+        # just auto-prompts for me".
         script = AgentScript({"resolve": [(None, [submit()])]})
         script.no_source = {"subnatid1"}
-        code, lines, text = self.run_geo(script, "yes", "s", "a", "a")
+        code, lines, text = self.run_geo(script, "yes", "s", "", "a", "a")
         self.assertEqual(0, code, text)
         (talk,) = talks(script)
         opening = talk["opening"]
@@ -534,8 +542,13 @@ class TheResolveTurnTests(AgentCase):
         self.assertNotIn("person_message_number", opening)
         self.assertIn(geo.NO_SOURCE_REASON, opening["resolve"]["issues"])
         self.assertIn(card_conversation.RESOLVE_LINE, text)
+        self.assertEqual(1, lines.count(card_conversation.RESOLVE_QUESTION))
+        self.assertLess(lines.index(card_conversation.RESOLVE_QUESTION),
+                        next(number for number, line in enumerate(lines)
+                             if card_conversation.RESOLVE_LINE in line))
+        self.assertEqual(1, talk["requests"])
         self.assertIn(card_conversation.REVISED, text)
-        self.assertNotIn(card_conversation.TALK_QUESTION + "a", text)
+        self.assertNotIn(card_conversation.TALK_QUESTION, text)
         revised = self.case.current("subnatid1")
         task = json.loads((revised / "task.json").read_text())
         self.assertNotIn("human_review_feedback", task)
@@ -563,13 +576,22 @@ class TheResolveTurnTests(AgentCase):
         proposal["construction"]["evidence_refs"] = ["e1", "person-1"]
         script = AgentScript({"resolve": [(None, [submit(proposal)])]})
         script.no_source = {"subnatid1"}
-        code, lines, text = self.run_geo(script, "yes", "s", "", "k", "a")
+        # CHANGED (2026-11-12, chat box first): the answers hold one more ""
+        # after "s", the Enter in the empty first box that starts the
+        # resolve turn. The second "" ends the talk in the next box, as
+        # before. Owner, 2026-11-12: "it just auto-prompts for me".
+        code, lines, text = self.run_geo(script, "yes", "s", "", "", "k", "a")
         self.assertEqual(0, code, text)
         (talk,) = talks(script)
         reply = talk["replies"][0]
         self.assertEqual("repair_required", reply["status"])
         self.assertIn(proposal_transport.PERSON_NO_PERSON, reply["detail"])
         self.assertIn(card_conversation.RESOLVE_KEPT, text)
+        # Only the first box starts the resolve turn. The empty line in the
+        # next box ends the talk, so the talk has one request.
+        self.assertEqual(1, talk["requests"])
+        self.assertEqual(1, text.count(card_conversation.RESOLVE_LINE))
+        self.assertIn(card_conversation.TALK_QUESTION, lines)
         for path in self.work.rglob("proposal.json"):
             self.assertNotIn("person_instruction", path.read_text())
 
@@ -583,6 +605,116 @@ class TheResolveTurnTests(AgentCase):
         self.assertNotIn("resolve", talk["opening"])
         self.assertEqual(QUESTION, talk["opening"]["person_message"])
         self.assertNotIn(card_conversation.RESOLVE_LINE, text)
+        # Added (2026-11-12, chat box first): the box of this card keeps
+        # its question.
+        self.assertIn(card_conversation.TALK_QUESTION + QUESTION, lines)
+        self.assertNotIn(card_conversation.RESOLVE_QUESTION, text)
+
+    def test_an_empty_enter_on_a_card_with_a_proposal_ends_the_talk(self):
+        # (C) Added (2026-11-12, chat box first). The rule of the empty
+        # Enter holds only on an unresolved card. On a model card that runs,
+        # the empty line ends the talk as before, and the agent gets
+        # nothing.
+        script = AgentScript()
+        code, lines, text = self.run_geo(script, "yes", "s", "", "a", "a")
+        self.assertEqual(0, code, text)
+        self.assertEqual([], talks(script))
+        self.assertIn(card_conversation.TALK_QUESTION, lines)
+        self.assertNotIn(card_conversation.RESOLVE_QUESTION, text)
+        self.assertNotIn(card_conversation.RESOLVE_LINE, text)
+        self.assertIn("subnatid1 approved", text)
+
+    def test_a_typed_first_message_on_an_unresolved_card_goes_to_the_agent(self):
+        # (W) Added (2026-11-12, chat box first). Owner, 2026-11-12: "When
+        # I have a card and there is no proposa, i spawn an agent and it
+        # doesnt let me ask a question... it just auto-prompts for me". The
+        # typed message is message 1 of the person. No resolve turn runs
+        # before it or after it, and the empty line in the next box ends
+        # the talk.
+        script = AgentScript()
+        script.no_source = {"subnatid1"}
+        code, lines, text = self.run_geo(script, "yes", "s", QUESTION, "",
+                                         "k", "a")
+        self.assertEqual(0, code, text)
+        (talk,) = talks(script)
+        opening = talk["opening"]
+        self.assertEqual((QUESTION, 1), (opening["person_message"],
+                                         opening["person_message_number"]))
+        self.assertNotIn("resolve", opening)
+        self.assertEqual(1, len(talk["openings"]))
+        self.assertEqual(1, talk["requests"])
+        # The card part of the opening holds the facts of the resolve part.
+        self.assertIn(geo.NO_SOURCE_REASON,
+                      card_conversation.resolve_facts(opening["card"])["issues"])
+        self.assertIn(card_conversation.RESOLVE_QUESTION + QUESTION, lines)
+        self.assertNotIn(card_conversation.RESOLVE_LINE, text)
+        self.assertNotIn(card_conversation.RESOLVE_KEPT, text)
+        self.assertIn(REPLY, text)
+        # The next box is the box of every card.
+        self.assertIn(card_conversation.TALK_QUESTION, lines)
+        self.assertEqual(1, text.count(card_conversation.RESOLVE_QUESTION))
+        # The card log has the message of the person.
+        typed = [json.loads(line) for line in
+                 (self.work / card_log.LOG_NAME).read_text().splitlines()
+                 if json.loads(line)["variable"] == "subnatid1"
+                 and json.loads(line)["event"] == "person_message"]
+        self.assertEqual([QUESTION], [event["payload"]["text"] for event in typed])
+
+    def test_a_typed_first_message_can_direct_the_proposal(self):
+        # (W) Added (2026-11-12, chat box first). The other direction of
+        # test_a_mark_of_the_person_in_the_resolve_turn_is_refused: the
+        # typed first message gives the session a person, so the same mark
+        # "message 1" is accepted, and the card comes back revised.
+        proposal = geo.subnatid1_recode()
+        proposal["evidence"].append({"id": "person-1", "kind": "person_instruction",
+                                     "reference": "message 1", "page": None,
+                                     "quote": None})
+        proposal["construction"]["evidence_refs"] = ["e1", "person-1"]
+        script = AgentScript({BOTH: [(None, [submit(proposal)])]})
+        script.no_source = {"subnatid1"}
+        code, lines, text = self.run_geo(script, "yes", "s", BOTH, "a", "a")
+        self.assertEqual(0, code, text)
+        (talk,) = talks(script)
+        self.assertEqual(BOTH, talk["opening"]["person_message"])
+        self.assertNotIn("resolve", talk["opening"])
+        self.assertEqual("accepted", talk["replies"][0]["status"])
+        self.assertEqual(1, talk["requests"])
+        self.assertNotIn(card_conversation.RESOLVE_LINE, text)
+        self.assertIn(card_conversation.REVISED, text)
+        task = json.loads((self.case.current("subnatid1") / "task.json").read_text())
+        self.assertEqual(BOTH, task["human_review_feedback"])
+        self.assertIn("subnatid1 approved", text)
+
+    def test_the_end_of_input_in_the_first_box_sends_nothing(self):
+        # (C) Added (2026-11-12, chat box first). The input ends at the
+        # first box of an unresolved card: no session starts, no resolve
+        # turn runs, the card log has no message, and the run pauses.
+        script = AgentScript({"resolve": [(None, [submit()])]})
+        script.no_source = {"subnatid1"}
+        code, lines, text = self.run_geo(script, "yes", "s", None)
+        self.assertEqual(2, code, text)
+        self.assertEqual([], talks(script))
+        self.assertIn(card_conversation.RESOLVE_QUESTION, lines)
+        self.assertNotIn(card_conversation.RESOLVE_LINE, text)
+        self.assertNotIn(card_conversation.REVISED, text)
+        log = self.work / card_log.LOG_NAME
+        kinds = [json.loads(line)["event"] for line in
+                 (log.read_text().splitlines() if log.is_file() else [])]
+        for kind in ("person_message", "agent_reply", "revision_accepted"):
+            self.assertNotIn(kind, kinds)
+
+    def test_a_blank_first_message_is_an_empty_enter(self):
+        # (W) Added (2026-11-12, chat box first). A first message of spaces
+        # has no printable character, so it starts the resolve turn, as the
+        # empty Enter does.
+        script = AgentScript({"resolve": [(None, [submit()])]})
+        script.no_source = {"subnatid1"}
+        code, lines, text = self.run_geo(script, "yes", "s", "   ", "a", "a")
+        self.assertEqual(0, code, text)
+        (talk,) = talks(script)
+        self.assertIn("resolve", talk["opening"])
+        self.assertNotIn("person_message", talk["opening"])
+        self.assertIn(card_conversation.RESOLVE_LINE, text)
 
     def test_the_resolve_part_holds_the_texts_of_the_card(self):
         facts = {"origin": None, "reason": None,
@@ -826,7 +958,11 @@ class TheNoLabelTests(unittest.TestCase):
     def test_the_new_texts_hold_no_internal_label(self):
         # 9.4 item 7 runs test_no_plan_labels.py; this test checks the new
         # screen texts of the talk for a build label and an em-dash.
+        # Added (2026-11-12, chat box first): the two texts of the first
+        # box of an unresolved card.
         for text in (card_conversation.REVISED, card_conversation.RESOLVE_LINE,
+                     card_conversation.RESOLVE_QUESTION,
+                     card_conversation.RESOLVE_PLACEHOLDER,
                      card_conversation.RESOLVE_KEPT, card_conversation.PERSON_LINE,
                      card_conversation.TALK_RULE, card_log.RESOLVE_REASON,
                      proposal_transport.PERSON_NO_PERSON,

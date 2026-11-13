@@ -509,7 +509,12 @@ class SectionRunTests(unittest.TestCase):
         # resolves it).
         script = Script()
         script.no_source = {"urban"}
-        code, lines = self.front_door(script, "yes", "a", "s", "k")
+        # CHANGED (2026-11-12, chat box first): [s] opens the chat box
+        # first, so the answers hold one more "" after "s": the Enter in
+        # the empty first box, which starts the resolve turn. The checks are
+        # as before. Owner, 2026-11-12: "it doesnt let me ask a question...
+        # it just auto-prompts for me".
+        code, lines = self.front_door(script, "yes", "a", "s", "", "k")
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual(1, len(self.fills(script)))
         self.assertEqual(1, len(self.talks(script)))
@@ -615,7 +620,12 @@ class SectionRunTests(unittest.TestCase):
         # CHANGED (2026-10-27, check audit): Enter ("") skips the retry
         # question of the failed find first, so one find runs. Owner,
         # 2026-10-26: "Stop being so anal".
-        code, lines = self.front_door(script, "yes", "", "s", "a", "k")
+        # CHANGED (2026-11-12, chat box first): [s] opens the chat box
+        # first, so the answers hold one more "" after "s": the Enter in
+        # the empty first box, which starts the resolve turn. The checks are
+        # as before. Owner, 2026-11-12: "it doesnt let me ask a question...
+        # it just auto-prompts for me".
+        code, lines = self.front_door(script, "yes", "", "s", "", "a", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(1, len(finds))
@@ -658,7 +668,13 @@ class SectionRunTests(unittest.TestCase):
         # CHANGED (2026-10-27, check audit): Enter ("") skips the retry
         # question of the failed find first. Owner, 2026-10-26: "Stop being
         # so anal".
-        code, lines = self.front_door(script, "yes", "", "s", "", "k", "k")
+        # CHANGED (2026-11-12, chat box first): [s] opens the chat box
+        # first, so the answers hold one more "" after "s": the Enter in
+        # the empty first box, which starts the resolve turn. The second ""
+        # ends the talk, as before, and the checks are as before. Owner,
+        # 2026-11-12: "it doesnt let me ask a question... it just
+        # auto-prompts for me".
+        code, lines = self.front_door(script, "yes", "", "s", "", "", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(1, text.count("The GEO find gave no valid result."

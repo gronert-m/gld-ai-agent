@@ -542,7 +542,12 @@ class TheSKeyStartsNoFindTests(unittest.TestCase):
         # CHANGED (2026-10-27, check audit): Enter ("") skips the retry
         # question of the failed find. Owner, 2026-10-26: "Stop being so
         # anal".
-        code, lines = self.case.front_door(script, "yes", "", "s", "a", "k")
+        # CHANGED (2026-11-12, chat box first): [s] opens the chat box
+        # first, so the answers hold one more "" after "s": the Enter in
+        # the empty first box, which starts the resolve turn. The checks are
+        # as before. Owner, 2026-11-12: "it doesnt let me ask a question...
+        # it just auto-prompts for me".
+        code, lines = self.case.front_door(script, "yes", "", "s", "", "a", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(["section_find_task", "card_conversation_task"],

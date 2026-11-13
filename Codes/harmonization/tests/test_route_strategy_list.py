@@ -268,8 +268,13 @@ class TheEduRunTests(automatic_tests.AutomaticRunCase):
         # question mode with no runtime strategy list. The list of the [s]
         # opening that this test checks is in change mode. Owner,
         # 2026-10-06: "yes, we need to fix that [s] code".
+        # CHANGED (2026-11-12, chat box first): [s] opens the chat box
+        # first, so the talk has one more answer, a "" before CHANGE: the
+        # Enter in the empty first box, which starts the resolve turn.
+        # CHANGE is the second message, as before. Owner, 2026-11-12: "it
+        # doesnt let me ask a question... it just auto-prompts for me".
         self.edu_run({"educat7": ["educ"], "educat_orig": ["educ"]},
-                     {"educat7": ["s", "k"], "Ask": [CHANGE, ""]})
+                     {"educat7": ["s", "k"], "Ask": ["", CHANGE, ""]})
         (fill,) = self.openings("section_fill_task")
         self.assertEqual(["educat7", "educat_orig"],
                          [task["variable"] for task in fill["tasks"]["variables"]])

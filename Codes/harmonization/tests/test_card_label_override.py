@@ -62,8 +62,14 @@ class CardLabelOverrideTests(unittest.TestCase):
         script.talk_with = lambda opening, _first: (
             [] if "resolve" in opening
             else [geo.call("urban", geo.urban_recode())])
+        # CHANGED (2026-11-12, chat box first): [s] opens the chat box
+        # first, so the answers hold one more "" after "s": the Enter in
+        # the empty first box, which starts the resolve turn. MESSAGE then
+        # goes to the next box, and the checks are as before. Owner,
+        # 2026-11-12: "it doesnt let me ask a question... it just
+        # auto-prompts for me".
         code, lines = self.case.front_door(
-            script, "yes", "a", "s", MESSAGE, None)
+            script, "yes", "a", "s", "", MESSAGE, None)
         self.assertEqual(2, code, "\n".join(lines))
         attempt = self.case.current("urban")
         self.assertIsNotNone(attempt)

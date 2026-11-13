@@ -10387,7 +10387,9 @@ def review_failed_attempt(
     CHANGED (2026-10-27, the card agent marks): ``converse`` is the card
     talk that the run gives, or None. With a talk, [s] opens it, and the
     talk starts the resolve turn at once with the safe failure text as its
-    issue (design section 5.3). A revised proposal returns "revised". With
+    issue (design section 5.3). CHANGED (2026-11-12, chat box first): the
+    chat box comes first, and an empty Enter in it starts the resolve turn
+    (card_conversation.talk). A revised proposal returns "revised". With
     None, [s] keeps the note and the retry of before."""
     root = _attempt_root(attempt_root)
     failure = _read_local_failure(root)

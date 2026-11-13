@@ -325,8 +325,14 @@ class StoppedCardTests(unittest.TestCase):
         # test typed NOTE and asserted it as the person_message. The limit,
         # its line and the card are as before. Owner, 2026-10-26: "Yes
         # please" (on an unresolved card [s] resolves it).
+        # CHANGED (2026-11-12, chat box first): [s] opens the chat box
+        # first, so the answers hold one more "" after "s": the Enter in
+        # the empty first box, which starts the resolve turn. The second ""
+        # ends the talk, as before, and the checks are as before. Owner,
+        # 2026-11-12: "it doesnt let me ask a question... it just
+        # auto-prompts for me".
         runner = ReadingRunner()
-        code, lines = self.case.run_section(runner, "k", "s", "", "k")
+        code, lines = self.case.run_section(runner, "k", "s", "", "", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(2, len(runner.fills))

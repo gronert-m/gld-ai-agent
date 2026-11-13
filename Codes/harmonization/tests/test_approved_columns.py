@@ -451,7 +451,12 @@ class TheSkippedParentTests(JobRunCase):
         # typed NOTE and asserted two conversations and NOTE as the
         # person_message. Owner, 2026-10-26: "Yes please" (on an unresolved
         # card [s] resolves it).
-        code, lines = case.front_door(script, "yes", "s", "k", "a")
+        # CHANGED (2026-11-12, chat box first): [s] opens the chat box
+        # first, so the answers hold one more "" after "s": the Enter in
+        # the empty first box, which starts the resolve turn. The checks are
+        # as before. Owner, 2026-11-12: "it doesnt let me ask a question...
+        # it just auto-prompts for me".
+        code, lines = case.front_door(script, "yes", "s", "", "k", "a")
         self.assertEqual(0, code, "\n".join(lines))
         kinds = [item.get("opening", {}).get("message_type")
                  for item in script.sessions]
