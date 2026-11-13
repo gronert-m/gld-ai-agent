@@ -693,20 +693,20 @@ class ReferenceRunTests(unittest.TestCase):
             self.assertEqual([], proposal_review.reference_note_lines(
                 self.current(variable)))
 
-    def test_the_fill_prompt_file_has_the_bytes_of_the_base_commit(self):
-        try:
-            old = subprocess.run(
-                ["git", "-C", str(HERE), "show",
-                 f"{BASE_COMMIT}:Codes/harmonization/prompts/section-fill.md"],
-                capture_output=True, check=True).stdout
-        except (OSError, subprocess.CalledProcessError):
-            self.skipTest("The base commit is not in reach of git.")
-        self.assertEqual(old, section_session.FILL_PROMPT.read_bytes())
-        now = old.decode("utf-8")
+    def test_the_fill_prompt_file_holds_no_reference_passage(self):
+        # CHANGED (2026-11-12, join of release 24): the test compared the
+        # fill prompt with the bytes of the base commit e32dcf01. In release
+        # 24 the document search and the weights fix change section-fill.md
+        # on purpose, so the bytes of the base commit no longer hold. The
+        # test now reads the current file. It checks that the file holds no
+        # word and no passage of the reference, and that a fill with a
+        # reference adds only the passage.
+        now = section_session.FILL_PROMPT.read_text(encoding="utf-8")
         self.assertNotIn("reference_harmonization", now)
         # The passage of a fill with a reference goes before the first
         # passage of one section, and no other byte changes.
         passage = section_session.REFERENCE_PROMPT.read_text(encoding="utf-8")
+        self.assertNotIn(passage.strip(), now)
         kept = section_session.prompt_with_reference(now)
         self.assertIn("The evidence holds `reference_harmonization`.", passage)
         self.assertEqual(len(now) + len(passage), len(kept))

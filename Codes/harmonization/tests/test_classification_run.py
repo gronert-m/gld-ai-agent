@@ -308,7 +308,11 @@ def policy(answers):
         # lines now (a blank line before each block, one bullet for each
         # note and each route). It was 200 lines; it is 400. The number of
         # questions does not change.
-        if len(lines) > 400:
+        # CHANGED (2026-11-12, join of release 24): 800 lines. The card
+        # spacing adds blank lines and wraps prose at 72 columns, so a run
+        # with a review at its end prints 444 lines for 11 questions
+        # (test_derived_card_talk). The number of questions does not change.
+        if len(lines) > 800:
             raise AssertionError("The run asked too many questions.")
         return answer
 

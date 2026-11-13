@@ -78,6 +78,10 @@ def size(call) -> int:
 def plain(value):
     """A record with the names of the attempts and the times taken out."""
     text = _ATTEMPT.sub("ATTEMPT", json.dumps(value, sort_keys=True))
+    # CHANGED (2026-11-12, join of release 24): the name of a talk
+    # transcript starts with the UTC time of the talk
+    # (talk_transcript.py), so that time is taken out too.
+    text = re.sub(r"[0-9]{8}-[0-9]{6}-ATTEMPT", "TIME-ATTEMPT", text)
     text = re.sub(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|\+00:00)?", "TIME", text)
     # Each run has its own folder, so the hashes of its payload and files
     # differ. The tests compare each proposal with its own card instead.
