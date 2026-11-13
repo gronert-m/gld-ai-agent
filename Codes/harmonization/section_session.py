@@ -5189,8 +5189,13 @@ class VariableAgentSession:
             # has none too. It refused with "No proposal repair is left. A
             # second repair is allowed only when the first one left fewer
             # errors."
-            if not self.submission_attempted or not bool(
-                    getattr(self.draft, "has_draft", False)):
+            # CHANGED (2026-11-12, patch of the card proposal): a draft with
+            # the proposal of the card (a card talk) takes a patch of that
+            # proposal with no draft that waits. The transport then reads
+            # base_revision and refuses a stale one (StalePatch below).
+            has_base = bool(getattr(self.draft, "has_base", False))
+            if not has_base and (not self.submission_attempted or not bool(
+                    getattr(self.draft, "has_draft", False))):
                 self._made_no_progress()
                 self._refresh_valid_path()
                 return _canonical_json({
@@ -5212,6 +5217,13 @@ class VariableAgentSession:
                 # submission.
                 if self._override_declined(error):
                     return self._declined_reply(error)
+                # Added (2026-11-12, patch of the card proposal): a stale
+                # base_revision changes nothing and is no progress.
+                if isinstance(error, getattr(proposal_transport, "StalePatch", ())):
+                    self._made_no_progress()
+                    self._refresh_valid_path()
+                    return _canonical_json({"status": "refused",
+                                            "reason": str(error)})
                 if self._repair_required(error):
                     self._note_check_failure(error)
                     # CHANGED (2026-10-27, the card agent): in the talk the

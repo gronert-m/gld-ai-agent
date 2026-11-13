@@ -53,6 +53,10 @@
           "type": "string", "minLength": 1, "maxLength": 100000
         },
         "proposal": {"$ref": "#/definitions/pointer"},
+        "patch_of": {
+          "description": "Added 2026-11-12: a revision_submitted of a patch of the proposal of the card (repair_variable_proposal with base_revision 0) says so. A whole proposal and a repair of a refused draft have no such field.",
+          "const": "card_proposal"
+        },
         "cost": {"$ref": "#/definitions/cost"},
         "changed": {
           "description": "What differs from the proposal of the parent attempt. A rebuilt event gives the names of the parts. CHANGED (2026-10-16): a live revision_accepted gives the exact change, one object for each part: the part (for example 'LOGIC row 4'), and for a recode row with a code the source ('q31 == 4') and the GLD values from and to ('. missing', '1 Paid employee'). Codes and labels only, never a data value.",

@@ -480,6 +480,16 @@ WAITS_ROUTE = ("To work on {name} first: stop this run with Ctrl+Break, run "
 # tool of change mode. The agent writes the reason in the request that
 # submits the revision, so it costs no extra call.
 SUBMIT_TOOL = section_session.proposal_transport.TOOL_NAME
+# Added (2026-11-12, patch of the card proposal): the repair tool of the
+# talk also takes a patch of the proposal of the card (base_revision 0).
+# Owner, 2026-11-12: "Ok so lets add the patch thing".
+REPAIR_TOOL = section_session.proposal_transport.REPAIR_TOOL_NAME
+CARD_REVISION = section_session.proposal_transport.CARD_REVISION
+PATCH_DESCRIPTION = (
+    "Change a proposal with a small JSON Patch. Only add, replace and remove "
+    "operations are accepted. base_revision 0 changes the proposal of the "
+    "card. The base_revision of a repair_required answer repairs that draft. "
+    "The runtime checks the result as it checks a whole proposal.")
 REASON_FIELD = card_log.REASON_FIELD
 REASON_SCHEMA = {
     "type": "string", "minLength": 1, "maxLength": 600,
@@ -816,6 +826,11 @@ class CardConversation(section_session.SectionFillSession):
         # CHANGED (2026-10-27, check audit): no slot has that budget now,
         # also in the fill, so the flag talk_budget is gone.
         self._update_slots()
+        # Added (2026-11-12, patch of the card proposal): the proposal of
+        # the card is the base of a patch (repair_variable_proposal with
+        # base_revision 0). A card with no proposal gives no base.
+        for slot in self.slots.values():
+            slot.draft.set_base(self.card_facts.get("proposal"))
         # CHANGED (2026-10-02, stop one message): True after a cut that the
         # runner cannot rewind; talk() then starts a new conversation.
         self.chain_lost = False
@@ -1066,8 +1081,11 @@ class CardConversation(section_session.SectionFillSession):
 
         CHANGED (2026-10-27, the card agent): question mode is gone, so no
         tool goes and request_change does not come."""
-        return [with_talk_fields(tool) if tool.get("name") == SUBMIT_TOOL else tool
-                for tool in tools]
+        # CHANGED (2026-11-12, patch of the card proposal): the repair tool
+        # takes a patch of the proposal of the card too (with_card_patch).
+        return [with_talk_fields(tool) if tool.get("name") == SUBMIT_TOOL
+                else with_card_patch(tool) if tool.get("name") == REPAIR_TOOL
+                else tool for tool in tools]
 
     def _opening_parts(self) -> list[tuple[str, Any]]:
         """The fill opening with its own message type, then the card facts
@@ -1130,7 +1148,10 @@ class CardConversation(section_session.SectionFillSession):
 
         if name == SUBMIT_TOOL:
             return "Submitting the revised proposal"
-        if name == section_session.proposal_transport.REPAIR_TOOL_NAME:
+        if name == REPAIR_TOOL:
+            # CHANGED (2026-11-12, patch of the card proposal).
+            if _card_patch(arguments.get("base_revision")):
+                return "Changing the proposal of the card"
             return "Repairing the revised proposal"
         if name == section_session.CROSSTAB_TOOL:
             columns = names(arguments.get("columns"))
@@ -1382,8 +1403,9 @@ class CardConversation(section_session.SectionFillSession):
         fill as before. Then revision_submitted, and for a refusal
         revision_refused, go to the card log. A call that the session
         stopped writes nothing. Added (2026-10-16, card log step 2)."""
-        if name == SUBMIT_TOOL:
-            arguments = self._take_fields(arguments)
+        # CHANGED (2026-11-12, patch of the card proposal): a patch carries
+        # reason_for_change and reply too.
+        arguments = self._take_fields(arguments)
         log = self._talk_log
         at = card_log.utc_text(datetime.now(timezone.utc))
         try:
@@ -1402,8 +1424,13 @@ class CardConversation(section_session.SectionFillSession):
                       refused: Mapping[str, Any] | None) -> None:
         attempt = self.request_logger.attempt_id
         envelope = {"attempt_id": attempt, "parent": self.card_attempt}
-        log.write("revision_submitted", "model",
-                  card_log.submitted_payload(name, arguments), at=at, **envelope)
+        payload = card_log.submitted_payload(name, arguments)
+        # Added (2026-11-12, patch of the card proposal): the event says
+        # that the call was a patch of the proposal of the card.
+        if name == REPAIR_TOOL and isinstance(arguments, Mapping) \
+                and _card_patch(arguments.get("base_revision")):
+            payload[card_log.PATCH_FIELD] = card_log.PATCH_OF_CARD
+        log.write("revision_submitted", "model", payload, at=at, **envelope)
         if refused is not None:
             log.write("revision_refused", "code", refused, **envelope)
 
@@ -2006,6 +2033,26 @@ def with_talk_fields(tool: Mapping[str, Any]) -> dict[str, Any]:
     if isinstance(schema, dict) and isinstance(schema.get("properties"), dict):
         schema["properties"][REPLY_FIELD] = dict(REPLY_SCHEMA)
     return tool
+
+
+def with_card_patch(tool: Mapping[str, Any]) -> dict[str, Any]:
+    """with_talk_fields of the repair tool, with PATCH_DESCRIPTION and
+    base_revision from 0 (Added 2026-11-12, patch of the card proposal).
+    The repair tool of the fill keeps its bytes."""
+    tool = with_talk_fields(tool)
+    tool["description"] = PATCH_DESCRIPTION
+    schema = tool.get("input_schema")
+    base = schema.get("properties", {}).get("base_revision") \
+        if isinstance(schema, dict) else None
+    if isinstance(base, dict):
+        base["minimum"] = CARD_REVISION
+    return tool
+
+
+def _card_patch(value: Any) -> bool:
+    """True when a base_revision names the proposal of the card."""
+    return isinstance(value, int) and not isinstance(value, bool) \
+        and value == CARD_REVISION
 
 
 # CHANGED (2026-10-27, the card agent): change_schema, the schema of

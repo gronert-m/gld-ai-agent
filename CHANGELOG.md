@@ -311,6 +311,27 @@ the watcher removes the marks of an automatic run (`GLD_AUTO`,
 
 ---
 
+## The card agent can send a small change as a patch (hash: this commit)
+
+What changed: in the card talk ([s]), the agent can change the proposal
+of the card with a patch. The patch holds only the parts that change, for
+example one code of a recode. Code applies the patch to a copy of the
+proposal of the card. Then code runs every check that a whole proposal
+gets, the override question included. If the checks refuse the patch, the
+card keeps its proposal. A patch that names an old revision is refused,
+and nothing changes. The agent can still send a whole proposal, and the
+repair of a refused draft works as before.
+
+Why: before, the agent wrote the whole proposal again for each small
+change. A patch is much shorter, so a small change comes back faster.
+
+What you will see: a small change comes back sooner. The status line says
+"Changing the proposal of the card". The card log marks the submission of
+such a change with `patch_of`. The new card and its records are the same
+as for a whole proposal with the same change.
+
+---
+
 ## Chat commands, analysis packages and file recovery (hash: this commit)
 
 What changed: both chat versions have a separate host-execution option for

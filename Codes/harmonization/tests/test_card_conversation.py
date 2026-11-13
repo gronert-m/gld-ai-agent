@@ -449,8 +449,16 @@ class GeoConversationTests(unittest.TestCase):
         # please" (one session).
         self.assertEqual(["repair_required", "refused"],
                          [reply["status"] for reply in record["replies"]])
-        self.assertEqual("There is no invalid submitted draft to repair.",
-                         record["replies"][1]["reason"])
+        # CHANGED (2026-11-12, patch of the card proposal): the card has a
+        # proposal, so the repair tool of the talk also takes a patch of it
+        # (base_revision 0). A revision of a draft of an earlier message is
+        # now stale, and the refusal names the revision of the card. It was
+        # "There is no invalid submitted draft to repair." The status, the
+        # saved attempts and the card do not change. Owner, 2026-11-12: "Ok
+        # so lets add the patch thing".
+        self.assertEqual(section_session.proposal_transport.STALE_PATCH.format(
+            named=f"revision {record['replies'][0]['base_revision']}", held=""),
+            record["replies"][1]["reason"])
         self.assertEqual(1, len(self.attempts("subnatid1")))
         self.assertNotIn(card_conversation.REVISED, text)
         self.assertEqual(["subnatid1 > s", "subnatid1 > a"],

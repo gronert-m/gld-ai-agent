@@ -220,6 +220,10 @@ KEEP_TEXT = "keep the source code"
 OUTSIDE_TEXT = "outside the codes"
 SUBMIT_TOOL = "submit_variable_proposal"
 REPAIR_TOOL = "repair_variable_proposal"
+# Added (2026-11-12, patch of the card proposal): the optional field of a
+# revision_submitted of a patch of the proposal of the card, and its value.
+PATCH_FIELD = "patch_of"
+PATCH_OF_CARD = "card_proposal"
 # The statuses of a submit or repair reply that refuse the revision.
 _REFUSED = {"repair_required", "repair_failed", "refused"}
 # The check name at the end of a safe check message, for example

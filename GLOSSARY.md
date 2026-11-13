@@ -2529,6 +2529,14 @@ kind, or a form that the card cannot run. y or yes is yes; n, no or Enter
 is no; other text gets one more ask. A no keeps the rule for the rest of
 the message.
 
+**Patch of the card proposal.** A small change that the agent of a **card
+conversation** sends in place of a whole proposal (2026-11-12). It lists
+only the parts that change, as JSON Patch operations, and it names revision
+0, the proposal of the card. Code applies it to a copy and runs every check
+of a whole proposal. If a check refuses it, the card keeps its proposal. A
+patch that names another revision, except the draft that waits for a
+repair, is refused, and nothing changes.
+
 **Do-file note.** A caveat that the person asks for in the **card
 conversation**, in any words, for the block of one variable in the do-file
 (2026-10-27). The agent writes it with the person's meaning and close to
