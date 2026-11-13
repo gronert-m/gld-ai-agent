@@ -416,7 +416,6 @@ saved run. It deletes nothing, as before.
 
 ---
 
-## Chat commands, analysis packages and file recovery (hash: this commit)
 ## The preamble of the do-file fills itself (hash: this commit)
 
 What changed: the run has a new step after the last card and before the
@@ -450,44 +449,8 @@ run page names the step and its 10 requests. A survey that has no saved
 preamble exports as before. The agent gets the documents and the field list
 only. It gets no data value and no count.
 
-## Chat commands, analysis packages and file recovery (hash: e32dcf0)
+---
 
-What changed: both chat versions have a separate host-execution option for
-general shell commands, Python network access, extra package installation and
-opening applications. Host execution runs as your OS account, not inside the
-file sandbox. Ask mode shows the exact action. Mac automatic mode can run
-approved categories without each prompt; read-only mode blocks execution.
-Extra packages go into a separate analysis environment. The installer includes
-statsmodels, SciPy, scikit-learn, Matplotlib and DuckDB.
-
-Why: ordinary analysis and file-management tasks need these capabilities,
-while commands with broad access must not be confused with sandboxed Python.
-
-What you will see: a Host execution checkbox, whole-folder move/copy tools,
-reversible deletion, checkpoints and operation IDs for rollback. Rollback
-refuses later conflicting edits and retains recovery copies of current files.
-It does not undo network calls or arbitrary command effects. The installer
-checks calculations and file recovery using temporary synthetic files.
-See [execution and recovery details](docs/chatbot.md).
-
-## Browser chat on Windows and Mac (hash: 843ae68)
-
-What changed: `wba-chat "<folder>"` and `wba "<folder>" --web` open a local
-browser chat. Both use the gateway, model and App/Desktop sign-in already
-configured for WBA. There is no personal model fallback. Windows uses WBA's
-existing tools and approval rules. Mac keeps the Folder Chat tools and adds
-the shared GLD connection. The installer includes the browser assets and
-checks the chat without calling a model. `gld repair` adds new command
-launchers after updating an older Windows installation.
-
-Why: chat and file work should be available through the Bank connection
-without setting up another set of model credentials.
-
-What you will see: saved chats, tool activity and approval questions in the
-browser. History lives outside the installed code. Windows Stop prevents
-later requests and denies unanswered approvals; an operation already running
-may need to finish. The Windows interface does not yet have all the Mac
-features. See [platform details](docs/chatbot.md).
 ## Population figures next to a benchmark use the weight (hash: pending)
 
 What changed:
@@ -596,6 +559,47 @@ narrower. The words and the numbers are the same. The check lines under
 the verdict also wrap at 72 columns. The COMPARE block and the flag line of
 the BENCHMARKS table at the end of the run keep their own width of 84 and
 82 columns for now.
+
+---
+
+## Chat commands, analysis packages and file recovery (hash: e32dcf0)
+
+What changed: both chat versions have a separate host-execution option for
+general shell commands, Python network access, extra package installation and
+opening applications. Host execution runs as your OS account, not inside the
+file sandbox. Ask mode shows the exact action. Mac automatic mode can run
+approved categories without each prompt; read-only mode blocks execution.
+Extra packages go into a separate analysis environment. The installer includes
+statsmodels, SciPy, scikit-learn, Matplotlib and DuckDB.
+
+Why: ordinary analysis and file-management tasks need these capabilities,
+while commands with broad access must not be confused with sandboxed Python.
+
+What you will see: a Host execution checkbox, whole-folder move/copy tools,
+reversible deletion, checkpoints and operation IDs for rollback. Rollback
+refuses later conflicting edits and retains recovery copies of current files.
+It does not undo network calls or arbitrary command effects. The installer
+checks calculations and file recovery using temporary synthetic files.
+See [execution and recovery details](docs/chatbot.md).
+
+## Browser chat on Windows and Mac (hash: 843ae68)
+
+What changed: `wba-chat "<folder>"` and `wba "<folder>" --web` open a local
+browser chat. Both use the gateway, model and App/Desktop sign-in already
+configured for WBA. There is no personal model fallback. Windows uses WBA's
+existing tools and approval rules. Mac keeps the Folder Chat tools and adds
+the shared GLD connection. The installer includes the browser assets and
+checks the chat without calling a model. `gld repair` adds new command
+launchers after updating an older Windows installation.
+
+Why: chat and file work should be available through the Bank connection
+without setting up another set of model credentials.
+
+What you will see: saved chats, tool activity and approval questions in the
+browser. History lives outside the installed code. Windows Stop prevents
+later requests and denies unanswered approvals; an operation already running
+may need to finish. The Windows interface does not yet have all the Mac
+features. See [platform details](docs/chatbot.md).
 
 ## hhid and pid leave out the time part of a rotation panel (hash: 2d2ecc03)
 

@@ -575,6 +575,14 @@ def show(screen: Any, record: Mapping[str, Any]) -> None:
             screen.line(line)
 
 
+def _question_color() -> str:
+    """The color of a question, as at every other call of screen.ask
+    (plan_page.theme.QUESTION_COLOR). Added (2026-11-13, check of release
+    24). The import waits until a question shows."""
+    import plan_page  # noqa: PLC0415
+    return plan_page.theme.QUESTION_COLOR
+
+
 def review(screen: Any, record: dict[str, Any]) -> dict[str, Any]:
     """Show the preamble and take the changes of the person. Enter and the
     end of input accept it. A number, or a number and a value, changes one
@@ -582,7 +590,7 @@ def review(screen: Any, record: dict[str, Any]) -> dict[str, Any]:
     show(screen, record)
     fields = record["fields"]
     while True:
-        answer = screen.ask(ACCEPT_PROMPT)
+        answer = screen.ask(ACCEPT_PROMPT, color=_question_color())
         if answer is None or not answer.strip():
             return record
         number, _space, value = answer.strip().partition(" ")
@@ -591,7 +599,8 @@ def review(screen: Any, record: dict[str, Any]) -> dict[str, Any]:
             continue
         entry = fields[int(number) - 1]
         if not value.strip():
-            value = screen.ask(VALUE_PROMPT.format(field=entry["field"]))
+            value = screen.ask(VALUE_PROMPT.format(field=entry["field"]),
+                               color=_question_color())
             if value is None:
                 return record
         value = one_line(value)
@@ -631,7 +640,7 @@ def _read_documents(survey: Path, screen: Any, facts: Mapping[str, Any],
     if not session.has_documents:
         return {}, False
     if ask_first:
-        answer = screen.ask(DOCUMENTS_QUESTION)
+        answer = screen.ask(DOCUMENTS_QUESTION, color=_question_color())
         if answer is None or answer.strip().lower() != "yes":
             return {}, False
     screen.line(READING_LINE.format(limit=session_limits.MAX_PREAMBLE_REQUESTS))
