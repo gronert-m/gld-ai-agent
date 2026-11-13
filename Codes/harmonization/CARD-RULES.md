@@ -1000,6 +1000,22 @@ unless the rule names a card.
      failure text as its issue (since 2026-11-12, after an empty Enter in
      the first chat box). A broad variable that code derives from an
      approved detailed variable keeps no talk, because code builds it again.
+   - CHANGED (2026-11-12, the talk on a derived card): `s` opens the talk
+     also on the card of `industrycat10` and of `occup` that code derived
+     from the approved detailed variable. A change that the runtime accepts
+     stays: code does not derive the variable again in the same run or in
+     a later run, and the do-file gets the change. When `industrycat_isic`
+     or `occup_isco`, or its version, gets a new approved result after
+     such a change, code derives the variable again. The new card has no
+     decision, and NOTES says "Code derived <variable> again, for example
+     after a new approved result of <detailed variable> or <version>. Your
+     change of <variable> in the talk is not in this result. [s] opens the
+     talk to make the change again." The attempt of the talk stays in its
+     folder.
+     The card that waits for the version keeps its one line, and a version
+     and hsize do not change. Before, `s` on the derived card asked for a
+     note and ran the same code again. Owner, 2026-11-12: "There ahould be
+     spawn agent option for industrycat10 and occup".
    - A message that asks about an **earlier year** (a year in reach, or a
      word of do-file, do file, dofile, earlier year, previous year, earlier
      GLD, previous GLD) offers the read-only tool `earlier_harmonization`.

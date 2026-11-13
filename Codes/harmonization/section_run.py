@@ -389,6 +389,14 @@ DERIVE_REFUSED = proposal_review.DERIVE_REFUSED
 DERIVE_FLAG = ("Code could not derive {variable} from {detail}: {reason}. This "
                "card shows the agent's proposal.")
 DERIVE_LOGIC = "code could not derive {variable} from {detail}: {reason}"
+# Added (2026-11-12, the talk on a derived card): the NOTES flag of the card
+# that code derives again, when the card of before was a result of the talk
+# and the approved detailed variable or its version has a new result. The
+# attempt of the talk stays in its folder.
+DERIVED_AGAIN_FLAG = ("Code derived {variable} again, for example after a new "
+                      "approved result of {detail} or {version}. Your change "
+                      "of {variable} in the talk is not in this result. [s] "
+                      "opens the talk to make the change again.")
 # CHANGED (2026-10-27, check audit): the origin of the free copy of an
 # approved model proposal whose new run gave another result (adopt,
 # changed_copy), and its NOTES flag. [a] approves the new result with no
@@ -4333,6 +4341,14 @@ def run_agent(
         missing puts its all-missing column in the store, with no replay."""
         if adopt_missing(store, attempt):
             return approved_columns.ADDED
+        # CHANGED (2026-11-12, the talk on a derived card): an approved
+        # result of the talk on a derived card does not stay in silence
+        # after the detailed variable or its version got a new approved
+        # result. Code derives the variable again, and the new card has the
+        # flag DERIVED_AGAIN_FLAG and no decision.
+        if talk_outdated(variable, attempt) and derive_step(variable, attempt):
+            store.discard(variable)
+            return approved_columns.CHANGED
         kind, names = approved_columns.adopt(
             survey, payload_of(variable), attempt, store=store,
             section=section_of(variable), column_loader=loader_of(variable))
@@ -4884,10 +4900,14 @@ def run_agent(
         return result
 
     def code_rule(variable: str) -> bool:
-        """True when code rules decide the card of ``variable``, so [s] asks
-        no agent: isic_version, isco_version, hsize, and industrycat10 and
-        occup when the detailed variable is approved (Added 2026-10-20, the
-        waiting cards)."""
+        """True when code makes the card of ``variable``: isic_version,
+        isco_version, hsize, and industrycat10 and occup when the detailed
+        variable is approved (Added 2026-10-20, the waiting cards). While
+        such a card waits for a parent, [s] asks no agent.
+
+        CHANGED (2026-11-12, the talk on a derived card): the words "so [s]
+        asks no agent" held for every card of these variables. Now they
+        hold only for a card that waits (conversation_for)."""
         if variable in schema_catalog.CODE_DERIVED \
                 or variable in schema_catalog.CODE_COUNTED:
             return True
@@ -4959,7 +4979,15 @@ def run_agent(
         of a variable that code makes gets waits_converse while it waits.
         Before, [s] kept the note on every "waits for" card, and only the
         lstatus card got one line (waits_converse). Owner, 2026-10-20,
-        issue 4 option A: "Yes do this"."""
+        issue 4 option A: "Yes do this".
+
+        CHANGED (2026-11-12, the talk on a derived card): [s] opens the talk
+        on the card of industrycat10 and of occup that code derived from
+        the approved detailed variable, as on every other card that code
+        computed. Before, [s] kept the note there, and the note ran the same
+        code again. A change that the runtime accepts stays (talk_stays).
+        Owner, 2026-11-12: "There ahould be spawn agent option for
+        industrycat10 and occup"."""
         origin = _origin(attempt)
         waiting = waited_names(variable, attempt) if origin == WAITS_FOR else []
         # CHANGED (2026-10-04, build D2a): hsize too, because code counts it.
@@ -4968,12 +4996,17 @@ def run_agent(
         # approved.
         # CHANGED (2026-10-27, the card agent marks): a card that code
         # computed opens the talk (below), also a version and the count of
-        # hsize. A card that waits keeps the line of waits_converse, and a
-        # broad variable whose detailed variable is approved keeps no talk,
-        # because derive_step builds it again from the detailed variable on
-        # the next pass, so a change of the talk would not stay.
+        # hsize. A card that waits keeps the line of waits_converse.
+        # CHANGED (2026-11-12, the talk on a derived card): the derived card
+        # of industrycat10 and of occup opens the talk too. It kept no talk,
+        # because derive_step built the variable again on the next pass. Now
+        # a change of the talk stays (talk_stays). The "waits for" card of
+        # these two variables keeps its behavior: the line while it waits,
+        # and the note when the parent is approved now, so code derives the
+        # variable with no model call.
         if code_rule(variable) and not fallback_card(attempt) \
-                and (waiting or variable in schema_catalog.CODE_INPUTS):
+                and (waiting or (origin == WAITS_FOR
+                                 and variable in schema_catalog.CODE_INPUTS)):
             return waits_converse(variable, waiting) if waiting else None
         # CHANGED (2026-10-05, the minimum ages from the data): the card of a
         # minimum age that code took from the data opens the conversation,
@@ -5148,7 +5181,11 @@ def run_agent(
             state.attempt = attempt
             kind = decided(state_record)
             if kind == "approve":
-                if variable in store:
+                # CHANGED (2026-11-12, the talk on a derived card): an
+                # approved result of the talk on a derived card goes to
+                # adopt again when the detailed variable got a new approved
+                # result in this pass, after the replay of the approvals.
+                if variable in store and not talk_outdated(variable, attempt):
                     return "done"
                 outcome = adopt(variable, attempt)
                 if outcome in {approved_columns.CHANGED, approved_columns.WAITS}:
@@ -5226,7 +5263,12 @@ def run_agent(
             # S7 (B2): industrycat10 and occup by code when the detailed
             # variable and its version are approved. Else the model's broad
             # map is the card (the broad fallback).
+            # CHANGED (2026-11-12, the talk on a derived card): a result of
+            # the talk on the derived card stays (talk_stays), so the change
+            # of the person wins over the result of code. Before, code built
+            # the variable again here.
             if variable in schema_catalog.CODE_INPUTS and derive_source(attempt) \
+                    and not talk_stays(variable, attempt) \
                     and derive_step(variable, attempt):
                 continue
             # CHANGED (2026-10-26, cards at the end): in the whole run, a
@@ -5791,6 +5833,41 @@ def run_agent(
             return isinstance(task.get("strategy"), str) and bool(task["strategy"])
         return False
 
+    def talk_stays(variable: str, attempt: Path | None) -> bool:
+        """True when the current attempt of industrycat10 or occup is a
+        result of the talk on its derived card, and the approved detailed
+        variable and its version still have the results that the derived
+        card used (result.json approved_inputs of that card).
+
+        Added (2026-11-12, the talk on a derived card). Owner, 2026-11-12:
+        "There ahould be spawn agent option for industrycat10 and occup".
+        Code then does not derive the variable again, as a version and
+        hsize keep a result of the talk. A new approved result of the
+        detailed variable or of its version ends this: code derives the
+        variable again, and the card has the flag DERIVED_AGAIN_FLAG. A
+        detailed variable or a version with no approval now changes
+        nothing."""
+        card = proposal_review.talk_card(attempt)
+        if card is None:
+            return False
+        detail = schema_catalog.CODE_INPUTS[variable]
+        used = proposal_review.approved_inputs(card)
+        for name in (detail, code_built.VERSION_OF[detail]):
+            identity = store.identity(name)
+            if identity is not None \
+                    and identity.get("result_revision") != used.get(name):
+                return False
+        return True
+
+    def talk_outdated(variable: str, attempt: Path | None) -> bool:
+        """True when the current attempt of industrycat10 or occup is a
+        result of the talk on its derived card, and the detailed variable
+        or its version has a new approved result since that card (Added
+        2026-11-12, the talk on a derived card)."""
+        return variable in schema_catalog.CODE_INPUTS \
+            and proposal_review.talk_card(attempt) is not None \
+            and not talk_stays(variable, attempt)
+
     def fallback_card(attempt: Path | None) -> bool:
         """True for a card of the derivation fallback: the origin
         DERIVE_REFUSED, or the cannot_run card of its copy of the agent's
@@ -5845,7 +5922,13 @@ def run_agent(
         """S7: industrycat10 or occup by code from the approved detailed
         variable and its approved version. It returns True when it wrote an
         attempt, and False for the broad fallback (no approved detailed
-        code: the model's proposal is the card, decision B2-D27)."""
+        code: the model's proposal is the card, decision B2-D27).
+
+        CHANGED (2026-11-12, the talk on a derived card): when the attempt
+        behind the new card is a result of the talk on the derived card of
+        before, the new card gets the flag DERIVED_AGAIN_FLAG. The card
+        loop calls this step for such an attempt only after a new approved
+        result of the detailed variable or of its version (talk_stays)."""
         detail_name = schema_catalog.CODE_INPUTS[variable]
         version_name = code_built.VERSION_OF[detail_name]
         if detail_name not in store:
@@ -5883,12 +5966,17 @@ def run_agent(
             cannot_derive(variable, attempt, f"the assembled data holds {variable} "
                           f"and {variable}_src")
             return True
+        fields: dict[str, Any] = {}
+        if model_root is not None:
+            fields["model_attempt"] = model_root.name
+        if proposal_review.talk_card(model_root) is not None:
+            fields["flag"] = DERIVED_AGAIN_FLAG.format(
+                variable=variable, detail=detail_name, version=version_name)
         try:
             code_built.write_code_attempt(
                 survey, payload, variable, proposal, section=section,
                 basis=code_built.derived_basis(variable, version),
-                fields={"model_attempt": model_root.name} if model_root is not None
-                else None)
+                fields=fields or None)
         except (ValueError, run_common.RunError) as error:
             # CHANGED (2026-10-20, the derivation fallback): the reason is
             # the message of the refusal, not only the error class. Owner,
@@ -6716,10 +6804,16 @@ def run_agent(
             return reopen(variable, None, restore=True)
         if kind != "approve":
             return "kept"
+        # CHANGED (2026-11-12, the talk on a derived card): an approved
+        # result of the talk on a derived card gets no copy after a new
+        # result of the detailed variable or of its version. The card loop
+        # derives the variable again, with its flag (adopt).
+        again = talk_outdated(variable, attempt)
         try:
-            copy_root = _carried_attempt(survey, payload_of(variable), attempt,
-                                         section=section_of(variable),
-                                         variable=variable, marker=REOPENED_FROM)
+            copy_root = None if again else _carried_attempt(
+                survey, payload_of(variable), attempt,
+                section=section_of(variable), variable=variable,
+                marker=REOPENED_FROM)
         except (proposal_runtime.ProposalRuntimeError,
                 proposal_transport.ProposalTransportError,
                 run_common.RunError, section_session.SectionSessionError,
@@ -6758,6 +6852,12 @@ def run_agent(
         partner = schema_catalog.VERSION_PARTNERS.get(variable)
         if partner:
             found.add(partner)
+        # CHANGED (2026-11-12, the talk on a derived card): a result of the
+        # talk on a derived card follows the detailed variable and its
+        # version, also when its proposal reads neither.
+        detail = schema_catalog.CODE_INPUTS.get(variable)
+        if detail and proposal_review.talk_card(attempt) is not None:
+            found |= {detail, code_built.VERSION_OF[detail]}
         return bool(found & set(names))
 
     def outcome_of(variable: str) -> str:

@@ -5907,10 +5907,14 @@ def _variable_logic_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     # CHANGED (2026-10-20, the derivation fallback): the copy of the agent's
     # proposal after code could not derive the variable has no such line,
     # because the detailed code is approved. Its NOTES flag gives the reason.
+    # CHANGED (2026-11-12, the talk on a derived card): a result of the talk
+    # on the derived card has no such line too, because the detailed code is
+    # approved. NOTES names the message of the person.
     if variable in schema_catalog.CODE_INPUTS and isinstance(construction, Mapping) \
             and construction.get("operation") not in ("isic_broad_group",
                                                       "isco_major_group") \
-            and _task_record(root).get("origin") != DERIVE_REFUSED:
+            and _task_record(root).get("origin") != DERIVE_REFUSED \
+            and talk_card(root) is None:
         lines = [BROAD_FALLBACK, *lines]
     if isinstance(construction, Mapping):
         lines += labor_rule_lines(variable) + fixed_rule_lines(variable)
@@ -9020,6 +9024,31 @@ def _task_record(root: Path) -> dict[str, Any]:
         return _read_json(_artifact_path(root, "task.json"))
     except (ProposalReviewError, OSError, ValueError):
         return {}
+
+
+def talk_card(root: Path | None) -> Path | None:
+    """The card from code on which the talk gave the attempt ``root``: the
+    attempt from code at the end of the conversation_of links of task.json.
+    None when ``root`` is no result of a talk on a card that code computed,
+    for example the proposal of the fill, or a result of the talk on the
+    broad fallback card.
+
+    Added (2026-11-12, the talk on a derived card). Owner, 2026-11-12:
+    "There ahould be spawn agent option for industrycat10 and occup". The
+    run keeps such a result of industrycat10 or occup in place of the
+    result that code derives (section_run, talk_stays)."""
+    for _link in range(100):
+        if root is None:
+            return None
+        task = _task_record(root)
+        name = task.get("conversation_of")
+        if task.get("origin") is not None or not isinstance(name, str) \
+                or not name or "/" in name or name == "..":
+            return None
+        root = Path(root).parent / name
+        if _task_record(root).get("origin") == CODE_BUILT:
+            return root
+    return None
 
 
 def conversation_note(task: Mapping[str, Any]) -> str:

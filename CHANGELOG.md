@@ -126,6 +126,33 @@ a copy. Its removal is on the later list.
 
 ---
 
+## The agent on the industrycat10 and occup cards (hash: this commit)
+
+What changed: `[s] spawn agent` now opens the talk on the card of
+`industrycat10` and of `occup` that code derived from the approved detailed
+code (`industrycat_isic` or `occup_isco`). You can ask a question, ask for a
+change, and set a do-file note there, as on every other card that code
+computed. A change that the agent makes and the run accepts stays. Code does
+not derive the variable again over it, in the same run or in a later run,
+and the do-file gets the change.
+
+Why: on these two cards `[s]` asked for a note and then ran the same code
+again, so the agent could not be reached. The owner asked for the agent on
+both cards.
+
+What you will see: `[s] spawn agent (billable)` on the two derived cards,
+then the talk. After a change, the card shows your change with the line
+"set by you in the conversation". If you later approve another result of
+`industrycat_isic` or `occup_isco` (or of its version), the card of the
+broad variable shows again with the result that code derived from the new
+codes, with no decision and with a flag in NOTES: your change of the talk
+is not in that result, and `[s]` opens the talk to make it again. Your
+earlier change stays in its folder. A card that waits for the version still
+gives its one line, and the cards of the versions and of hsize do not
+change.
+
+---
+
 ## Chat commands, analysis packages and file recovery (hash: this commit)
 
 What changed: both chat versions have a separate host-execution option for
