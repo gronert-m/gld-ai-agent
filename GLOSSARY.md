@@ -3853,6 +3853,45 @@ column of 15, then its value, for example `universe       everyone` and
 variables and the statistics of a number use fact lines. Added on
 2026-10-02 (owner: "Card universe line two lines yes").
 
+**Reference.** In a harmonization run, the earlier year of the same country
+and the same survey that the run uses as its start point. Code picks it at
+the start of the run: the newest earlier year that has a GLD do-file in
+`Programs` and its harmonized `.dta`, at most 3 years before the survey that
+you harmonize. A year with raw data only does not count. The run says one
+line, for example "The reference is GMB_2023_LFS, 2 years before the
+target." A run with no reference is the run of before. Added on 2026-11-12
+(owner: "it will only create the reference packet only if the survehy is
+the same, i.e., LFS, and the year is not more than 3 years ago").
+
+**Reference payload.** What code gives the **fill session** about the
+**reference**, with no model call. It has one entry for each GLD variable
+that the reference do-file has a block for: the code block with its notes,
+the helper lines, the lines that change an input, each input column with its
+role and its variable profile in the reference year, and the run record of
+the reference year when there is one. It also holds the value of `icls_v`,
+`isic_version` and `isco_version` in the reference harmonized `.dta`. An old
+do-file with no run record still gives its blocks. Code saves it once for
+each run as `Work/harmonization/reference-payload.json`. When the find fails
+or finds no source for a variable, code gives the fill the columns of the
+reference block that this year holds with the same name and label. Added on
+2026-11-12.
+
+**Match record.** The file `match-record.json` in the attempt folder of a
+variable with a **reference payload**, beside its proposal. It says how far
+the proposal matches the harmonization of the reference year. The fill agent
+gives the pairs of columns, the judgment of each label (same, semantic or
+different), the match of each input (same, same with differences, semantic
+or none), the result (kept, kept with changes or not used), the version
+check and one note. Code adds the facts of the two profiles: the type
+(string or numeric), if the column is categorical, the distinct counts, and
+the codes that are lost, added, renumbered or relabeled. Code also sets the
+extent: full when every input is the same, partial when at least one input
+matches, else none. The NOTES of the card show the record. A missing or
+invalid record never stops a proposal: the card then says that the agent
+gave no match record. The schema is
+`Codes/harmonization/schemas/match-record.schema.json`. Added on 2026-11-12
+(owner: "we need a schema that describes the extent of the match").
+
 ## The review loop and the simulator
 
 > Removed on harmonization-2 (2026-09-25). The code that the terms of

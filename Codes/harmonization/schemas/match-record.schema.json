@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "match-record.schema.json",
+  "title": "Match record",
+  "description": "The extent of the match between the harmonization of the reference year and the proposal of one GLD variable. The Fill agent gives the pairs, the label judgment, the match, the result, the version check and the note. Code fills the type, the categorical type, the distinct counts, the codes and the extent. The file is match-record.json in the attempt folder, beside proposal.json.",
+  "oneOf": [
+    {"$ref": "#/$defs/match_record"},
+    {"$ref": "#/$defs/not_given"}
+  ],
+  "$defs": {
+    "match_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gld_variable", "reference_survey", "inputs", "version_check",
+                   "extent", "result", "note"],
+      "properties": {
+        "gld_variable": {"type": "string", "minLength": 1},
+        "reference_survey": {"type": "string", "minLength": 1},
+        "inputs": {"type": "array", "items": {"$ref": "#/$defs/input"}},
+        "version_check": {
+          "oneOf": [{"type": "null"}, {"$ref": "#/$defs/version_check"}]
+        },
+        "extent": {
+          "enum": ["full", "partial", "none"],
+          "description": "full: every input has the match same. partial: at least one input has a match. none: no input has a match."
+        },
+        "result": {"enum": ["kept", "kept_with_changes", "not_used"]},
+        "note": {"type": "string", "minLength": 1},
+        "flags": {"type": "array", "items": {"type": "string", "minLength": 1}}
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reference", "target", "match", "name", "label", "type",
+                   "categorical", "distinct_values", "codes"],
+      "properties": {
+        "reference": {"type": "string", "minLength": 1},
+        "target": {"type": ["string", "null"]},
+        "match": {"enum": ["same", "same_with_differences", "semantic", "none"]},
+        "name": {"enum": ["same", "changed"]},
+        "label": {"enum": ["same", "semantic", "different"]},
+        "type": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["reference", "target", "same"],
+          "properties": {
+            "reference": {"enum": ["numeric", "string", null]},
+            "target": {"enum": ["numeric", "string", null]},
+            "same": {"type": "boolean"}
+          }
+        },
+        "categorical": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["reference", "target", "same"],
+          "properties": {
+            "reference": {"type": ["boolean", "null"]},
+            "target": {"type": ["boolean", "null"]},
+            "same": {"type": "boolean"}
+          }
+        },
+        "distinct_values": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["reference", "target"],
+          "properties": {
+            "reference": {"type": ["integer", "null"], "minimum": 0},
+            "target": {"type": ["integer", "null"], "minimum": 0}
+          }
+        },
+        "codes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["lost", "added", "renumbered", "relabeled"],
+          "properties": {
+            "lost": {"type": "array", "items": {"type": "string"}},
+            "added": {"type": "array", "items": {"type": "string"}},
+            "renumbered": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["reference", "target", "label"],
+                "properties": {
+                  "reference": {"type": "string"},
+                  "target": {"type": "string"},
+                  "label": {"type": "string"}
+                }
+              }
+            },
+            "relabeled": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["code", "reference_label", "target_label"],
+                "properties": {
+                  "code": {"type": "string"},
+                  "reference_label": {"type": "string"},
+                  "target_label": {"type": "string"}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "version_check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["standard", "reference_version", "result", "evidence"],
+      "properties": {
+        "standard": {"enum": ["ICLS", "ISIC", "ISCO"]},
+        "reference_version": {"type": ["string", "number", "null"]},
+        "result": {"enum": ["same", "changed", "not_sure"]},
+        "evidence": {"type": "string"}
+      }
+    },
+    "not_given": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gld_variable", "reference_survey", "given", "problem"],
+      "properties": {
+        "gld_variable": {"type": "string", "minLength": 1},
+        "reference_survey": {"type": "string", "minLength": 1},
+        "given": {"const": false},
+        "problem": {"type": "string", "minLength": 1}
+      }
+    }
+  }
+}

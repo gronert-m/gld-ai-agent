@@ -270,6 +270,9 @@ def run(
             summary_line(screen, survey, state)
             return 1
         section_run.replay_saved(survey, state=state, confirmation=confirmation)
+        # CHANGED (2026-11-12, reference payload): the reference of the run,
+        # with its one line. A run with no reference says nothing here.
+        section_run.reference_of(survey, state, screen)
         # CHANGED (2026-10-26, cards at the end): the first pass runs the
         # find and the fills of the 9 agents in order, with no card between
         # them. The second pass shows the cards in the order of before.

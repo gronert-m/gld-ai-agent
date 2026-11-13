@@ -119,6 +119,7 @@ import override_rules  # noqa: E402 - Added (2026-11-04, the override question)
 import proposal_transport  # noqa: E402
 import schema_catalog  # noqa: E402
 import readiness_chat  # noqa: E402
+import reference_payload  # noqa: E402 - Added (2026-11-12, reference payload)
 import route_chain  # noqa: E402
 import session_limits  # noqa: E402
 import source_labels  # noqa: E402
@@ -3105,6 +3106,27 @@ def prompt_for_section(text: str, section: str | None,
         str(text))
 
 
+# Added (2026-11-12, reference payload): the rules of the reference payload
+# are in their own prompt file. prompt_with_reference() puts them into the
+# fill prompt of a fill whose evidence holds the payload. section-fill.md
+# does not change, so a fill with no reference keeps the prompt bytes of
+# before.
+REFERENCE_PROMPT = HERE / "prompts" / "section-fill-reference.md"
+_FIRST_SECTION_MARK = re.compile(r"^<!-- section: ", re.M)
+
+
+def prompt_with_reference(text: str) -> str:
+    """The fill prompt text with the reference passage (Added 2026-11-12,
+    reference payload). The passage goes after the paragraphs about the
+    evidence, before the first passage of one section. A text with no
+    section passage gets it at its end."""
+    passage = REFERENCE_PROMPT.read_text(encoding="utf-8")
+    found = _FIRST_SECTION_MARK.search(str(text))
+    if found is None:
+        return str(text) + passage
+    return str(text)[:found.start()] + passage + str(text)[found.start():]
+
+
 class ValueFreeRequestLog:
     """Append only request metadata already sanitized by readiness_chat."""
 
@@ -4538,6 +4560,34 @@ class VariableAgentSession:
                              root=self.output_root)
             except Exception:  # noqa: BLE001 - the proposal stays
                 pass
+        # CHANGED (2026-11-12, reference payload): the match record of a
+        # variable with a reference entry, beside the proposal
+        # (reference_payload.MATCH_NAME). A failed write leaves no record;
+        # the accepted proposal stays.
+        entry = getattr(self, "reference_entry", None)
+        if isinstance(entry, Mapping):
+            try:
+                survey_name, year = self.reference_survey
+                _atomic_json(
+                    self.proposal_path.parent / reference_payload.MATCH_NAME,
+                    reference_payload.match_record(
+                        entry, getattr(self, "reference_match", None),
+                        self._reference_target, variable=self.variable,
+                        reference_survey=survey_name, reference_year=year),
+                    root=self.output_root)
+            except Exception:  # noqa: BLE001 - the proposal stays
+                pass
+
+    def _reference_target(self, name: str) -> dict[str, Any] | None:
+        """The profile of one column of assembled.dta in the form of the
+        match record, or None for a name that is no column (Added
+        2026-11-12, reference payload)."""
+        try:
+            found = self.profiles.read([name])
+        except SectionSessionError:
+            return None
+        return reference_payload.small_profile(
+            found["columns"][0], found["categories"].get(name))
 
     def _override_entries(self) -> list[dict[str, Any]]:
         """The override entries of the receipt of this acceptance: the
@@ -4609,6 +4659,13 @@ class VariableAgentSession:
             # Another session keeps the envelope rule of before.
             if getattr(self, "thesaurus_offered", False):
                 arguments, self.thesaurus_changes = thesaurus.take_changes(
+                    arguments)
+            # CHANGED (2026-11-12, reference payload): a slot of a fill with
+            # a reference payload takes reference_match out in the same way.
+            # It never refuses: the match record is made after the proposal
+            # is accepted, and a bad value gives the record "not given".
+            if getattr(self, "reference_offered", False):
+                arguments, self.reference_match = reference_payload.take_match(
                     arguments)
             try:
                 proposal, validation = self.draft.submit(arguments)
@@ -5058,9 +5115,16 @@ class SectionFillSession(VariableAgentSession):
         rules after the fill rules.
 
         CHANGED (2026-10-05, option B): the passages of another section are
-        left out (prompt_for_section)."""
-        return prompt_for_section(FILL_PROMPT.read_text(encoding="utf-8"),
-                                  self.section, self.variables)
+        left out (prompt_for_section).
+
+        CHANGED (2026-11-12, reference payload): a fill whose evidence holds
+        the reference payload gets the reference passage
+        (prompt_with_reference). Another fill reads section-fill.md alone,
+        as before."""
+        text = FILL_PROMPT.read_text(encoding="utf-8")
+        if reference_payload.EVIDENCE_KEY in getattr(self, "evidence", {}):
+            text = prompt_with_reference(text)
+        return prompt_for_section(text, self.section, self.variables)
 
     def _person_tools(self) -> list[dict[str, Any]]:
         """The gated tools of a session with a person at the keyboard.
@@ -5295,6 +5359,21 @@ class SectionFillSession(VariableAgentSession):
         for name, slot in self.slots.items():
             slot.thesaurus_offered = bool(found)
             slot.thesaurus_record = records.get(name)
+        # CHANGED (2026-11-12, reference payload): the payload entries of the
+        # batch, which the run puts into the find (reference_payload.
+        # with_payload). With none, the evidence has no such key and the
+        # submit tool has no reference_match, so the request of a run with no
+        # reference keeps its bytes. Each slot keeps the entry of its
+        # variable for the match record of its accepted proposal.
+        reference = find.get(reference_payload.FIND_KEY) \
+            if isinstance(find, Mapping) else None
+        if isinstance(reference, Mapping) and reference.get("variables"):
+            self.evidence[reference_payload.EVIDENCE_KEY] = copy.deepcopy(dict(reference))
+            for name, slot in self.slots.items():
+                slot.reference_offered = True
+                slot.reference_entry = reference["variables"].get(name)
+                slot.reference_survey = (str(reference.get("reference_survey")),
+                                         reference.get("reference_year"))
         self.observed_requests = 0
         self.consecutive_no_progress = 0
         self._request_made_progress = False
@@ -5356,8 +5435,12 @@ class SectionFillSession(VariableAgentSession):
             *([self.calc.schema()] if self.calc is not None else []),
             # CHANGED (2026-10-08, category thesaurus): the optional
             # thesaurus_changes only with thesaurus matches.
+            # CHANGED (2026-11-12, reference payload): the optional
+            # reference_match only with a reference payload.
             proposal_transport.section_tool_schema(
-                names, thesaurus="thesaurus" in self.evidence),
+                names, thesaurus="thesaurus" in self.evidence,
+                **({"reference": True}
+                   if reference_payload.EVIDENCE_KEY in self.evidence else {})),
             proposal_transport.repair_tool_schema(names),
         ]
         # CHANGED (2026-10-07, small [s] context): a subclass keeps a part of

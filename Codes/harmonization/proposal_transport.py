@@ -122,7 +122,8 @@ def tool_schema(variable: str) -> dict[str, Any]:
 
 
 def section_tool_schema(allowed_variables: Iterable[str], *,
-                        thesaurus: bool = False) -> dict[str, Any]:
+                        thesaurus: bool = False,
+                        reference: bool = False) -> dict[str, Any]:
     """Return one stable submit tool for a section's allowed variables.
 
     The enum helps the model, but it is not the security boundary.  Every
@@ -137,13 +138,65 @@ def section_tool_schema(allowed_variables: Iterable[str], *,
     The fill session takes the argument out before the envelope check
     (thesaurus.take_changes), so the proposal and its output schema do not
     change.
+
+    CHANGED (2026-11-12, reference payload): with ``reference`` the tool has
+    the optional property ``reference_match``: what the agent says about the
+    match between the reference year and its proposal. The fill offers it
+    only when its evidence holds the reference payload, so the tool of every
+    other fill keeps its bytes. The fill session takes the argument out
+    before the envelope check (reference_payload.take_match).
     """
     variables = _normalize_allowed_variables(allowed_variables)
     tool = _section_tool(variables)
     if thesaurus:
         tool["input_schema"]["properties"][THESAURUS_CHANGES] = deepcopy(
             _THESAURUS_CHANGES_SCHEMA)
+    if reference:
+        tool["input_schema"]["properties"][REFERENCE_MATCH] = deepcopy(
+            _REFERENCE_MATCH_SCHEMA)
     return tool
+
+
+# Added (2026-11-12, reference payload): the optional submit argument of a
+# fill with a reference payload (section_tool_schema). Code adds the facts of
+# the two profiles and the extent (reference_payload.match_record).
+REFERENCE_MATCH = "reference_match"
+_REFERENCE_MATCH_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "description": (
+        "Give it for a variable that has an entry in "
+        "evidence.reference_harmonization. It says how the proposal matches "
+        "the harmonization of the reference year."
+    ),
+    "required": ["inputs", "result", "note"],
+    "properties": {
+        "inputs": {
+            "type": "array",
+            "description": "One item for each input of the reference block.",
+            "items": {
+                "type": "object",
+                "required": ["reference", "target", "match", "label"],
+                "properties": {
+                    "reference": {"type": "string"},
+                    "target": {"type": ["string", "null"]},
+                    "match": {"enum": ["same", "same_with_differences",
+                                       "semantic", "none"]},
+                    "label": {"enum": ["same", "semantic", "different"]},
+                },
+            },
+        },
+        "version_check": {
+            "type": "object",
+            "required": ["result", "evidence"],
+            "properties": {
+                "result": {"enum": ["same", "changed", "not_sure"]},
+                "evidence": {"type": "string"},
+            },
+        },
+        "result": {"enum": ["kept", "kept_with_changes", "not_used"]},
+        "note": {"type": "string"},
+    },
+}
 
 
 # CHANGED (2026-10-08, category thesaurus): the optional submit argument of a

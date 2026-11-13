@@ -20,6 +20,42 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The harmonization run uses the year before as a reference (hash: this commit)
+
+What changed: the command `harmonization "<survey folder>"` now looks for a
+**reference** at its start. The reference is the newest earlier year of the
+same country and the same survey that is already harmonized to GLD, at most
+3 years before the survey that you harmonize. With a reference, the run
+makes the **reference payload** with no model call: for each GLD variable,
+the code block of the reference do-file with its notes, its helper lines,
+the columns that it reads with their profiles in the reference year, and the
+decisions of the reference year when the reference has run records. The
+fill agent gets the payload of its variables. It checks if each column that
+the find proposed has the same meaning as a column of the reference year.
+It then decides to keep the reference logic, to keep it with changes, or not
+to use it, and it writes the normal proposal. For the labor status, industry
+and occupation variables, the agent first checks if the version of the
+standard changed, and it keeps the reference code only when the version is
+the same. When the find fails or finds no source for a variable, the fill
+still runs for it with the columns of the reference block that this year
+still has. Each variable with a reference gets a **match record** beside its
+proposal.
+
+Why: the owner asked for it on 2026-11-12. The harmonization of the year
+before is the best start point for the next year of the same survey. The
+separate command harmonize-compare was more than this needs.
+
+What you will see: one line at the start of the run, for example "The
+reference is GMB_2023_LFS, 2 years before the target." The NOTES of a card
+then say what the agent kept, for example "Kept from 2023. Code 99 is set to
+missing.", the extent of the match, one sentence for each difference (a
+difference of type always shows), and the result of the version check. A
+flag says when the agent gave no match record. A run with no reference does
+not change: its prompts, its payloads and its files are the same as before.
+The card, the approval and the do-file export do not change.
+
+---
+
 ## Chat commands, analysis packages and file recovery (hash: this commit)
 
 What changed: both chat versions have a separate host-execution option for

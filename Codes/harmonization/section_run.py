@@ -275,6 +275,7 @@ import proposal_runtime  # noqa: E402
 import proposal_transport  # noqa: E402
 import questionnaire_extract  # noqa: E402
 import resume_scan  # noqa: E402
+import reference_payload  # noqa: E402 - Added (2026-11-12, reference payload)
 import reuse_cards  # noqa: E402
 import route_chain  # noqa: E402
 import run_common  # noqa: E402
@@ -1434,6 +1435,51 @@ def _load_or_build_payload(
            if deferred_dependencies else {}))
 
 
+# Added (2026-11-12, reference payload): the lines of a run with a reference.
+REFERENCE_FAILED = ("The run could not read the reference {name} ({error}). It runs "
+                    "with no reference.")
+REFERENCE_COLUMNS = ("{variable}: the find gave no source. The fill gets {columns} from "
+                     "the reference {name}.")
+FIND_FAILED_REFERENCE = ("The {agent} find gave no valid result. Its variables go to the "
+                         "fill with the columns of the reference {name}.")
+
+
+def reference_of(survey: Path, state: Any, screen: plan_page.Screen | None = None
+                 ) -> Mapping[str, Any] | None:
+    """The reference payload of the run, or None for a run with no reference.
+
+    Added (2026-11-12, reference payload). Owner, 2026-11-12: "it will only
+    create the reference packet only if the survehy is the same, i.e., LFS,
+    and the year is not more than 3 years ago" and "it iwll only look at the
+    year immediately before it". Code looks for the reference once for each
+    run, builds the payload with no model call, saves it as
+    Work/harmonization/reference-payload.json of the target, and says one
+    line. Each agent of the run then reads the held payload. A reference
+    that code cannot read gives one flag line, and the run goes on with no
+    reference."""
+    if hasattr(state, "reference"):
+        return state.reference
+    state.reference = None
+    try:
+        found = reference_payload.find_reference(survey)
+    except Exception:  # noqa: BLE001 - a run with no reference
+        found = None
+    if found is None:
+        return None
+    try:
+        payload = reference_payload.build(found)
+        reference_payload.save(run_common._harmonization_root(survey), payload)
+    except Exception as error:  # noqa: BLE001 - the flag, then the run of before
+        if screen is not None:
+            screen.mark("flag", REFERENCE_FAILED.format(
+                name=found["name"], error=type(error).__name__), whole=True)
+        return None
+    state.reference = payload
+    if screen is not None:
+        screen.dim(reference_payload.run_line(payload))
+    return payload
+
+
 def _verified_records(payload: payload_builder.PayloadBuild, section: str):
     """The shared payload, the tasks and the categorical profile, after the
     manifest check and the categorical profile hash check (the find's own
@@ -1652,6 +1698,12 @@ def _copied_attempt(
     if looked is not None:
         section_session._atomic_json(copy_root / proposal_review.SECOND_LOOK_FILE,
                                      looked, root=root)
+    # CHANGED (2026-11-12, reference payload): and the match record of the
+    # same proposal, so its card keeps the reference lines of NOTES.
+    matched = reference_payload.read_record(attempt)
+    if matched is not None:
+        section_session._atomic_json(copy_root / reference_payload.MATCH_NAME,
+                                     matched, root=root)
     section_session._atomic_json(attempts.parent / "current.json", {
         "schema_version": "1.0",
         "variable": variable,
@@ -3268,6 +3320,10 @@ def run_agent(
         raise SectionRunError(f"The {section} selection contains another agent's variables.")
     if not variables:
         return "done"
+    # CHANGED (2026-11-12, reference payload): the reference of the run, once
+    # for each run. With no reference this is None and the agent runs as
+    # before.
+    reference = reference_of(survey, state, screen)
     # CHANGED (2026-10-05, option B): the agent whose find code builds from
     # the questionnaire read (LS). It replaces the route variable of the
     # agent (lstatus).
@@ -3644,6 +3700,55 @@ def run_agent(
             before_find=lambda: live.step("find", child_screen.WAITING),
             **say_option(find, questionnaire_extract.find_or_load),
             **dim_option(find, questionnaire_extract.find_or_load))
+
+    def reference_fallback(found: Mapping[str, Any],
+                           names: Sequence[str]) -> Mapping[str, Any]:
+        """``found``, where each of ``names`` with no source gets the columns
+        of its reference block that assembled.dta holds with the same name
+        and label (Added 2026-11-12, reference payload).
+
+        A name has no source when the find has no entry for it (the Find
+        failed) or when its entry says no_source. With the columns in its
+        entry, the variable stays in the Fill. Owner, 2026-11-12: "if you
+        only have fill and fill uses the packet from find, and find does not
+        run there, then fill does not run for that variable". A variable
+        with no such column keeps its entry, so its unresolved card stays.
+        With no reference, ``found`` is the same object."""
+        if reference is None or not names:
+            return found
+        shared = _verified_records(payload, section)[0]
+        columns = {str(row.get("name") or row.get("variable")):
+                   str(row.get("variable_label") or "")
+                   for row in shared.get("columns") or [] if isinstance(row, Mapping)}
+        entries = reference_payload.fallback_entries(reference, names, found, columns)
+        if not entries:
+            return found
+        result = dict(found)
+        result["shortlist"] = {**dict(found.get("shortlist") or {}), **entries}
+        held.setdefault("reference_fallback", set()).update(entries)
+        live.close()
+        for name, entry in entries.items():
+            one = len(entry["columns"]) == 1
+            screen.dim(REFERENCE_COLUMNS.format(
+                variable=name, name=reference["reference_survey"],
+                columns=("the column " if one else "the columns ")
+                + reference_payload._listed(entry["columns"])))
+        return result
+
+    def reference_versions() -> dict[str, Any]:
+        """The value of isic_version and isco_version of this year, for each
+        one that has an approved result in the run (Added 2026-11-12,
+        reference payload). Code sets these versions from the codes of this
+        year at their cards, so a first run has none yet."""
+        found: dict[str, Any] = {}
+        for name in schema_catalog.CODE_DERIVED:
+            if name not in store:
+                continue
+            values = {str(value).strip() for value in store.column(name) or []
+                      if value is not None and str(value).strip()}
+            if len(values) == 1:
+                found[name] = values.pop()
+        return found
 
     def reuse_inputs() -> Mapping[str, Any]:
         """Known assessed sources bypass Find; their construction still needs review."""
@@ -4306,10 +4411,14 @@ def run_agent(
             screen.dim(f"Reason: {reason}.", 4)
         if quiet:
             screen.dim(FIND_AGAIN_SKIPPED)
+        # CHANGED (2026-11-12, reference payload): with a reference, the card
+        # also names the columns that the reference used (used_text gives ""
+        # with no reference).
         for name in names:
             unresolved(name, "find_failed",
                        f"The {section} find gave no valid result"
-                       + (f": {reason}." if reason else "."))
+                       + (f": {reason}." if reason else ".")
+                       + reference_payload.used_text(reference, name))
 
     def set_aside(error: BaseException) -> Path | None:
         """Move the saved find or extract that ``error`` names into a new
@@ -4444,12 +4553,27 @@ def run_agent(
             # so the yes clears it.
             held.pop("find", None)
             held.pop("read_error", None)
-        held["find_failed_names"] = set(unknown)
-        if unknown:
-            find_failed(unknown, error,
+        # CHANGED (2026-11-12, reference payload): a variable of the failed
+        # Find whose reference block has a column in assembled.dta gets that
+        # column as its entry and stays in the Fill (reference_fallback).
+        # Only the others get the find_failed card. With no reference,
+        # ``rescued`` is empty and the cards are the cards of before.
+        rescued = dict(reference_fallback(
+            {"questions": [], "shortlist": {}}, unknown)["shortlist"])
+        lost = [name for name in unknown if name not in rescued]
+        held["find_failed_names"] = set(lost)
+        if lost:
+            find_failed(lost, error,
                         quiet=bool(held.pop("find_again_asked", False)))
-        if known.intersection(names):
-            return reuse_cards.merge_find(None, assessed)
+        elif unknown:
+            held.pop("find_again_asked", None)
+            live.close()
+            screen.mark("flag", FIND_FAILED_REFERENCE.format(
+                agent=section, name=reference["reference_survey"]), whole=True)
+        if rescued or known.intersection(names):
+            found = dict(reuse_cards.merge_find(None, assessed))
+            found["shortlist"] = {**dict(found.get("shortlist") or {}), **rescued}
+            return found
         return None
 
     def open_without_proposal(variable: str) -> bool:
@@ -4542,6 +4666,14 @@ def run_agent(
         ``given`` for every fill, after covering, so each variable of the
         batch has an entry."""
         found = the_find() if given is None else given
+        # CHANGED (2026-11-12, reference payload): the payload entries of the
+        # variables of this fill go with the find, and the fill session puts
+        # them into its evidence. With no reference, the find is the same
+        # object.
+        if reference is not None:
+            found = reference_payload.with_payload(
+                found, reference, names, versions=reference_versions(),
+                fallback=held.get("reference_fallback", ()))
         # CHANGED (2026-10-06, Escape stops one variable): the key source of
         # the fill and its help line, when the fill takes them and stdin is
         # a terminal.
@@ -4604,7 +4736,9 @@ def run_agent(
             # CHANGED (2026-10-04, find variables): every fill gets an entry
             # for each of its variables (covering), also a fill that the
             # card loop starts. Before, every variable was in the find.
-            given = covering(found, names)
+            # CHANGED (2026-11-12, reference payload): a no_source entry
+            # gets the columns of the reference block (reference_fallback).
+            given = reference_fallback(covering(found, names), names)
         failed, stop, stopped = the_fill(names, note, given, step)
         for variable in names:
             remember_reuse(variable, state_of(variable)[0])
@@ -7050,13 +7184,23 @@ def run_agent(
                 # question (covering), and no new find runs. Before, every
                 # variable was in the find.
                 found = covering(found, needed)
+                # CHANGED (2026-11-12, reference payload): a variable that
+                # the find marks no_source keeps its place in the fill when
+                # assembled.dta holds a column of its reference block
+                # (reference_fallback). With none, its no_source card stays,
+                # and the card also names the columns that the reference
+                # used. With no reference, nothing changes.
+                found = reference_fallback(found, needed)
                 for variable in list(batch):
                     entry = found["shortlist"][variable]
                     if entry.get("no_source"):
                         batch.remove(variable)
+                        used = reference_payload.used_text(reference, variable)
                         # CHANGED (2026-10-22, reuse review fix): an
                         # assessed no_source entry gives its LOGIC line.
-                        unresolved(variable, "no_source", entry.get("reason"),
+                        unresolved(variable, "no_source",
+                                   (str(entry.get("reason") or "").rstrip() + used)
+                                   if used else entry.get("reason"),
                                    **({"logic": entry["logic"]}
                                       if isinstance(entry.get("logic"), str) else {}))
                 # CHANGED (2026-10-21, tier 1 in one run): one fill for

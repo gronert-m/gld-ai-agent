@@ -8743,6 +8743,10 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     # come last, so the person sees what the do-file will say before the
     # decision.
     notes = notes + do_file_note_lines(root)
+    # CHANGED (2026-11-12, reference payload): the lines of the match record
+    # of a run with a reference come first: the note, the extent, each
+    # difference and the version check. An attempt with no record adds none.
+    notes = reference_note_lines(root) + notes
     # CHANGED (2026-10-16, resume change): a card that the resume kept for
     # the rebuilt inputs flags the old rules and a changed number.
     notes = carried_notes(screen, root, task) + notes
@@ -9316,6 +9320,9 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str,
     # CHANGED (2026-10-27, do-file notes): the do-file notes of lstatus come
     # last, as on every card.
     notes = notes + do_file_note_lines(root)
+    # CHANGED (2026-11-12, reference payload): the lines of the match record
+    # come first, as on the card of another variable.
+    notes = reference_note_lines(root) + notes
     # CHANGED (2026-10-01, B4b item 28): the last-request line comes first.
     # CHANGED (2026-10-28, second look): the lines of a second look come
     # before it, so NOTES starts with them.
@@ -10091,6 +10098,22 @@ def notes_stamp(attempt_root: Path | str) -> str | None:
         return _sha256(path) if path is not None and path.is_file() else None
     except (OSError, ProposalReviewError):
         return None
+
+
+def reference_note_lines(attempt_root: Path | str) -> list[str]:
+    """The NOTES lines of the match record of a card attempt
+    (reference_payload.MATCH_NAME): the note of the agent, the extent of the
+    match, one sentence for each difference and the version check. A flag of
+    the record is a FlagNote. [] for an attempt with no record, so the card
+    of a run with no reference does not change. Added (2026-11-12, reference
+    payload)."""
+    import reference_payload  # noqa: PLC0415
+
+    record = reference_payload.read_record(attempt_root)
+    if record is None:
+        return []
+    return [FlagNote(text) if kind == "flag" else text
+            for kind, text in reference_payload.card_lines(record)]
 
 
 def do_file_note_lines(attempt_root: Path | str) -> list[str]:
