@@ -125,6 +125,7 @@ import readiness_chat  # noqa: E402
 import route_chain  # noqa: E402
 import section_session  # noqa: E402
 import session_limits  # noqa: E402
+import talk_transcript  # noqa: E402 - Added (2026-11-12, session record)
 from section_session import SectionSessionError  # noqa: E402
 
 VARIABLE = "lstatus"
@@ -810,16 +811,24 @@ class QuestionnaireReadSession:
         # with a map slice (prompt_for_map).
         # CHANGED (2026-10-08, s-start-speed): the build is the sign-in start
         # step (section_session.build_signed_in).
+        system = section_session.prompt_for_tools(
+            section_session.prompt_for_section(
+                prompt_for_map(self.PROMPT_PATH.read_text(encoding="utf-8"),
+                               self.document_map is not None),
+                getattr(self, "section", None),
+                getattr(self, "variables", None)), self.tools)
         self.runner = section_session.build_signed_in(
             build, self._tell, self._prep_started,
-            "company", section_session.prompt_for_tools(
-                section_session.prompt_for_section(
-                    prompt_for_map(self.PROMPT_PATH.read_text(encoding="utf-8"),
-                                   self.document_map is not None),
-                    getattr(self, "section", None),
-                    getattr(self, "variables", None)), self.tools),
+            "company", system,
             self.tools, self.dispatch, observer=self._observe_request,
         )
+        # Added (2026-11-12, session record): every step of the read or
+        # the find goes to its transcript file. It changes no request.
+        self.transcript = talk_transcript.record_session(
+            self.runner, output_root, agent=self.AGENT, session_id=attempt_id,
+            survey_id=survey_id, section=shared_payload.get("section"),
+            system=system, tools=self.tools, prompt_name=self.PROMPT_PATH.name,
+            request_limit=self.MAX_REQUESTS)
         section_session.set_prompt_cache_key(
             self.runner,
             section_session.prompt_cache_key(survey_id, self.cache_name))

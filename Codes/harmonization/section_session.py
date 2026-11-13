@@ -123,6 +123,7 @@ import readiness_chat  # noqa: E402
 import reference_payload  # noqa: E402 - Added (2026-11-12, reference payload)
 import route_chain  # noqa: E402
 import session_limits  # noqa: E402
+import talk_transcript  # noqa: E402 - Added (2026-11-12, session record)
 import source_labels  # noqa: E402
 import thesaurus  # noqa: E402
 from transport_control import ToolResult  # noqa: E402
@@ -4287,6 +4288,14 @@ class VariableAgentSession:
             raise SectionSessionError(
                 "The model runner refused the required request limit."
             ) from error
+        # Added (2026-11-12, session record): every step of this session
+        # goes to its transcript file. It changes no request. A fill slot
+        # has no runner of its own and gets no file.
+        self.transcript = talk_transcript.record_session(
+            self.runner, self.output_root, agent=agent_name,
+            session_id=attempt_id, survey_id=survey_id,
+            section=self.shared_payload.get("section"), system=arguments[1],
+            tools=self.tools, request_limit=self.REQUEST_LIMIT)
         self._queue_questionnaires()
         self._initial_text = self._opening_text()
 
@@ -5528,6 +5537,9 @@ class SectionFillResult:
 
 
 class SectionFillSession(VariableAgentSession):
+    # Added (2026-11-12, session record): True when the session writes a
+    # session transcript (talk_transcript.record_session).
+    SESSION_RECORD = True
     """One model conversation that fills the variables of one section batch.
 
     Each variable has its own VariableAgentSession slot, with a runner that
@@ -5937,11 +5949,20 @@ class SectionFillSession(VariableAgentSession):
         build = runner_factory or readiness_chat.build_runner
         # CHANGED (2026-10-08, s-start-speed): the build is the sign-in start
         # step (build_signed_in).
+        system = prompt_for_tools(self._prompt_text(), self.tools)
         self.runner = build_signed_in(
             build, self._tell, self._prep_started,
-            "company", prompt_for_tools(self._prompt_text(), self.tools),
+            "company", system,
             self.tools, self.dispatch, observer=self._observe_request,
         )
+        # Added (2026-11-12, session record): every step of the fill goes
+        # to its transcript file. It changes no request. The card talk has
+        # its own transcript (SESSION_RECORD).
+        self.transcript = talk_transcript.record_session(
+            self.runner, self.output_root, agent=self.AGENT_NAME,
+            session_id=batch_id, survey_id=survey_id, section=self.section,
+            system=system, tools=self.tools,
+            request_limit=self.REQUEST_LIMIT) if self.SESSION_RECORD else None
         set_prompt_cache_key(self.runner, prompt_cache_key(survey_id, self.section))
         # CHANGED (2026-10-01, B4a item 2): one retry of a server error.
         set_server_retries(self.runner, session_limits.SERVER_RETRIES)

@@ -83,6 +83,7 @@ import section_session  # noqa: E402
 import session_limits  # noqa: E402
 import source_labels  # noqa: E402
 import stored_compare  # noqa: E402
+import talk_transcript  # noqa: E402 - Added (2026-11-12, session record)
 
 # The names of the two sessions, their message types and their tools.
 LENS_AGENT = "user-lens"
@@ -717,10 +718,18 @@ class Lens:
             "message_type": LENS_TASK, "agent": LENS_AGENT, "section": section,
             "request_limit": self.REQUEST_LIMIT, "lens": dict(part)})
         build = runner_factory or readiness_chat.build_runner
+        system = LENS_PROMPT.read_text(encoding="utf-8")
         self.runner = section_session.build_signed_in(
             build, self._tell, readiness_chat.start_clock(), "company",
-            LENS_PROMPT.read_text(encoding="utf-8"), self.tools, self.dispatch,
+            system, self.tools, self.dispatch,
             observer=self._observe)
+        # Added (2026-11-12, session record): every step of the second
+        # look goes to its transcript file. It changes no request.
+        self.transcript = talk_transcript.record_session(
+            self.runner, output_root, agent=LENS_AGENT, session_id=batch_id,
+            survey_id=survey_id, section=section, system=system,
+            tools=self.tools, prompt_name=LENS_PROMPT.name,
+            request_limit=self.REQUEST_LIMIT)
         section_session.set_prompt_cache_key(
             self.runner, section_session.prompt_cache_key(survey_id, f"{section}-lens"))
         section_session.set_server_retries(self.runner, session_limits.SERVER_RETRIES)

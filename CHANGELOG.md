@@ -212,6 +212,73 @@ run come before it, as before.
 
 ---
 
+## Every agent session keeps a transcript, and a report counts the tokens (hash: this commit)
+
+What changed: three things.
+
+1. Each [s] talk on a card writes a **talk transcript**. It is one file for
+   each talk, in `Work/harmonization/talk-transcripts/<variable>/`.
+2. Each agent session of a harmonization run writes a **session
+   transcript** of the same form, in
+   `Work/harmonization/session-transcripts/<agent>/`. The sessions are the
+   find and the fill of each section, the questionnaire read of the labor
+   status, the session of one variable, the second look, and the repair of
+   the export.
+3. A new command prints a token report from these files.
+
+A transcript holds every step in order: the system prompt in full, each
+tool in full (its name, its description and its input schema), the text
+that the tool sent to the model, each reply of the model with its tool
+calls and their full arguments, the full answer that each tool gave, each
+refusal with its reason, each line and each file that the tool added to a
+request, and the token counts and the seconds of each request. When a reply
+holds a reasoning item, the transcript has its type, its summary or text
+when the model gives one, and the reasoning tokens when the reply reports
+them. A talk transcript also has your message, a message that Escape
+stopped, the stop at the request limit, the stop for no progress, and the
+end of the talk. A file that went to the model goes by its name and its
+size, not by its bytes.
+
+Why: one message can take up to 10 model requests, each with tool calls,
+and a find or a fill can take many more. The **card log** keeps only your
+message, the reply and the proposals, so the work between them was lost.
+Owner, 2026-11-12: "I want to audit everything at some point, how the agent
+thinks and uses tools, and I want it to be more efficient in token use.
+[...] I need to see exactly everything."
+
+What you will see: nothing new on the card. The transcripts use no token.
+They make no model request and change no request, because they write what
+already passes through the tool. The files stay on the computer, and no
+code sends them to a model or to the mailbox. They hold no key, no token of
+the sign-in and no gateway address.
+
+To read a talk, run `python Codes/harmonization/talk_transcript.py "<survey
+folder>" --show <variable>`. To read one session, give the command the
+path of its file. Add `--full` to print each text in full, with the system
+prompt and the tools.
+
+To see where the tokens go, run `python
+Codes/harmonization/talk_transcript.py "<survey folder>" --report`. Add
+`--csv <file>` to get one row for each request. The report is free. For
+each session and for the survey it gives the number of requests, the
+tokens of each request (in, cached, out and reasoning, when the model
+reports them), the seconds of each request, the size of the text that
+every request repeats (the system prompt, the tools and the opening) and
+its share of the input, the requests for each message, and the calls that
+gave nothing: the same page read two times, the same search two times, a
+search with no result, a tool call that the tool refused, and a proposal
+that the tool refused. It ends with the ten largest tool answers. The
+report holds counts, names of tools and the first words of a refusal. It
+holds no text of a tool answer, so you can send it.
+
+The event `agent_reply` of the **card log** names the file of the talk. If
+a transcript cannot be written, the talk prints one dim line and goes on,
+and an agent session goes on with no line. The readiness chat, the prep
+sessions, the comparison of `harmonize-compare` and the evaluation are not
+recorded yet.
+
+---
+
 ## Chat commands, analysis packages and file recovery (hash: this commit)
 
 What changed: both chat versions have a separate host-execution option for

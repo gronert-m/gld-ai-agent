@@ -341,6 +341,7 @@ class RepairSession:
         from section_session import ValueFreeRequestLog
         import readiness_chat
         import session_limits
+        import talk_transcript
         self.request_log = ValueFreeRequestLog(self.root / "repair-requests.jsonl",
             agent="export-repair", variable="export", section="export",
             attempt_id=self.root.name, output_root=self.root)
@@ -351,6 +352,14 @@ class RepairSession:
             self.runner.set_server_retries(session_limits.SERVER_RETRIES)
             self.runner.set_wait_hook(lambda number: self.say(
                 f"Waiting for the repair agent, request {number}…") if number else None)
+            # Added (2026-11-12, session record): every step of the repair
+            # goes to its transcript file below Work/harmonization (the
+            # run folder is full-test-run/<run id>). It changes no request.
+            self.transcript = talk_transcript.record_session(
+                self.runner, self.root.parent.parent, agent="export-repair",
+                session_id=self.root.name,
+                survey_id=Path(self.result.survey).name, system=SYSTEM,
+                tools=TOOLS, request_limit=MAX_REQUESTS)
             def opening():
                 text = self._current_text()
                 return json.dumps({"task": "Repair this saved export without changing approved results.",

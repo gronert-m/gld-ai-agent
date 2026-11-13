@@ -4470,6 +4470,48 @@ Codes/harmonization/card_log.py "<survey folder>" --show <variable>` prints
 it. It is free, sends no model request and writes no file. No card and no
 screen of a run shows it.
 
+**Talk transcript.** The file of one [s] talk on a card, with one line
+for each step of the talk, in order. It is
+`Work/harmonization/talk-transcripts/<variable>/<UTC time>-<card attempt id>.jsonl`.
+A step is the message of the person, the start of a session (the system
+prompt and each tool, in full, with a hash), the text that the tool sent to
+the model, a reply of the model with its tool calls and their arguments,
+the answer of a tool, a line or a file that the tool added to a request,
+the record of a request (its token counts and its seconds), a cut, a stop
+or the end of the talk. A reasoning item of a reply is in it by its type,
+with its summary or text when the model gives one. The **card log** keeps
+the message, the reply and the proposals. The talk transcript keeps the
+requests between them. It uses no token, because it writes what the tool
+already holds and sends nothing. A file that went to the model is in it by
+its name and size only. It holds no key and no token of the sign-in. The
+file stays in the Work folder on the computer. `python
+Codes/harmonization/talk_transcript.py "<survey folder>" --show <variable>`
+prints it, and `--full` prints each text in full. Added on 2026-11-12.
+
+**Session transcript.** The file of one agent session of a harmonization
+run, in the form of the **talk transcript**. It is
+`Work/harmonization/session-transcripts/<agent>/<UTC time>-<session id>.jsonl`.
+The find and the fill of a section, the questionnaire read of the labor
+status, the session of one variable, the second look and the repair of the
+export each write one. A session that makes no request writes no file. It
+uses no token. `python Codes/harmonization/talk_transcript.py "<file>"`
+prints one file. Added on 2026-11-12.
+
+**Token report.** The count of where the tokens of a survey go, made from
+the **talk transcripts** and the **session transcripts**. `python
+Codes/harmonization/talk_transcript.py "<survey folder>" --report` prints
+it, and `--csv <file>` writes one row for each request. For each session
+it gives the requests, their tokens and seconds, the fixed load and the
+calls that gave nothing. It is free and sends no model request. It holds
+counts, names of tools and the first words of a refusal, and no text of a
+tool answer. Added on 2026-11-12.
+
+**Fixed load.** The text that every request of one session repeats: the
+system prompt, the tool list and the opening. The **token report** gives
+its size in characters and its share of the input of the session. The
+share is a count by characters, from the transcript, because the model
+reports tokens for a whole request only. Added on 2026-11-12.
+
 **Reason for change.** One sentence that says why the agent of the [s]
 talk changed a proposal, for example "Paid apprentices are treated as paid
 employees, because the questionnaire says that they get a wage" (an
