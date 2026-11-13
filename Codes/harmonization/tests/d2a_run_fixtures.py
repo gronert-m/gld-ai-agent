@@ -242,7 +242,11 @@ def answer(asked: list[str], lines: list[str], approve=APPROVE):
             reply = "a" if name in approve and name not in asked else "k"
             asked.append(name)
         lines.append(prompt + reply)
-        if len(lines) > 2000:
+        # CHANGED (2026-11-13, join of release 24): 4000 lines, as in
+        # test_whole_run_b2. The run of 10 agents with the card spacing
+        # prints more than 2000 lines. The number of questions does not
+        # change; the guard still stops a run that asks with no end.
+        if len(lines) > 4000:
             raise AssertionError("The run asked too many questions.")
         return reply
 
