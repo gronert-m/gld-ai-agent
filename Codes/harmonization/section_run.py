@@ -644,10 +644,19 @@ SKIPPED_MANY = ("{count} cards were {skipped}. They show again now, in run order
 # head and the prompt, each folded at the line limit (ask_folded). It was one
 # prompt of 119 columns that did not wrap.
 REVIEW_HEAD = "Would you like to review other variables, approved or set to missing?"
-REVIEW_QUESTION = "Type a name, or press Enter to make the do-file: "
+REVIEW_QUESTION = "Type a name or a number, or press Enter to make the do-file: "
+# Added (2026-11-12, the list of all cards): the list above the question of a
+# review. Owner, 2026-11-12: "when it shows me in the end which variable cards
+# to go back to, i should be able to see all the variable cards. It doesnt
+# show all of them". Before, the names showed only after an unknown name.
+REVIEW_LIST = "The cards of this run ({count}):"
+REVIEW_WORDS = {"approved": "approved", "missing": "set to missing",
+                "skipped": "skipped", "open": "no decision",
+                "unresolved": "unresolved"}
+REVIEW_EARLIER = "decided in an earlier run"
 # Added (2026-10-28, the section run): the prompt of a --section run and a
 # tier 1 run (section_end), which make no do-file after the question.
-REVIEW_SECTION = "Type a name, or press Enter to end the run: "
+REVIEW_SECTION = "Type a name or a number, or press Enter to end the run: "
 REVIEW_NAMES = "Type one of these names: "
 NO_CARD = "{variable} has no card in this run."
 KEPT_SAME = "{variable} keeps its approval: its numbers did not change."
@@ -897,6 +906,10 @@ def review_question(screen: plan_page.Screen, state: RunState, *,
                     prompt: str = REVIEW_QUESTION) -> str:
     """The third part of the end of the run: the question of a review.
 
+    CHANGED (2026-11-12, the list of all cards): the list of every card of
+    the run, with its decision, shows above the question each time, and a
+    number opens a card as its name does.
+
     A name opens the card of that variable with its keys. The new decision
     replaces the old one, and the later cards that read the variable run
     again (recalculate). Then the question comes again. An unknown name
@@ -911,6 +924,20 @@ def review_question(screen: plan_page.Screen, state: RunState, *,
         if not names:
             return "done"
         screen.blank()
+        # Every card of the run, in run order, with its decision. A number
+        # or a name opens the card.
+        screen.line(REVIEW_LIST.format(count=len(names)))
+        number_width, name_width = len(str(len(names))), max(map(len, names))
+        for number, name in enumerate(names, 1):
+            item = state.reviews[name]
+            try:
+                found = item.outcome()
+            except Exception:  # noqa: BLE001 - the list still shows the name
+                found = "open"
+            words = REVIEW_WORDS.get(found, str(found))
+            if item.earlier:
+                words += ", " + REVIEW_EARLIER
+            screen.line(f"  {number:>{number_width}} {name:<{name_width}}   {words}")
         answer = ask_folded(screen, REVIEW_HEAD, prompt)
         if answer is None:
             screen.end_prompt_line()
@@ -918,6 +945,8 @@ def review_question(screen: plan_page.Screen, state: RunState, *,
         typed = proposal_review._terminal_text(answer).strip()
         if not typed:
             return "done"
+        if typed.isdigit() and 1 <= int(typed) <= len(names):
+            typed = names[int(typed) - 1]
         match = next((name for name in names if name.casefold() == typed.casefold()),
                      None)
         if match is None:

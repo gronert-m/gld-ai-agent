@@ -130,7 +130,12 @@ class TheAutomaticReviewTests(AutomaticReviewCase):
         code, lines = self.run_all("educat5", "a", "")
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual(2, self.titles(lines, "educat5"))
-        self.assertIn("educat5 approved", "\n".join(lines[-12:]))
+        # CHANGED (2026-11-12, the list of all cards): the list of every card
+        # now shows again after the reopened card, so the line "educat5
+        # approved" is no longer in the last 12 lines. The test looks for it
+        # after the second title of the card, which is the same place.
+        second = len(lines) - 1 - lines[::-1].index(rf.plain_title(["educat5"]))
+        self.assertIn("educat5 approved", "\n".join(lines[second:]))
         self.assertEqual("approve", code_cards.decision(self.record("educat5")))
         self.assertEqual([], self.replaced("educat5"))
         self.assertEqual(["approval"], self.events("educat5"))

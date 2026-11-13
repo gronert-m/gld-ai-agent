@@ -257,8 +257,20 @@ class TheRecordsTests(CodeCase):
         text = "\n".join(again)
         self.assertEqual(0, code, text)
         self.assertEqual(0, self.titles(again, "urban"), text)
-        listed = [line for line in again if re.match(r"\s+\d+ (subnatid1|urban)\s", line)]
+        # CHANGED (2026-11-12, the list of all cards): the end of the run now
+        # lists every card above the question of a review, so subnatid1 and
+        # urban are on that list. The rule of this test is about the list of
+        # the cards of an earlier run, which comes before it. So the test
+        # looks at the lines before the list of all cards, and it also checks
+        # that the new list holds the two variables.
+        head = section_run.REVIEW_LIST.split("(")[0]
+        first = next(index for index, line in enumerate(again) if line.startswith(head))
+        listed = [line for line in again[:first]
+                  if re.match(r"\s+\d+ (subnatid1|urban)\s", line)]
         self.assertEqual([], listed, text)
+        shown = [line.split()[1] for line in again[first:]
+                 if re.match(r"\s+\d+ (subnatid1|urban)\s", line)]
+        self.assertEqual({"subnatid1", "urban"}, set(shown), text)
         # The other direction: the card of age, which the person approved,
         # is on that list.
         self.assertTrue(any(re.match(r"\s+\d+ age\s", line) for line in again), text)

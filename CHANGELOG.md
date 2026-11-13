@@ -192,6 +192,26 @@ reads the pages" and continues.
 
 ---
 
+## The end of the run lists every card (hash: this commit)
+
+What changed: at the end of a run, the question "Would you like to review
+other variables, approved or set to missing?" now has a list above it. The
+list gives every card of the run, in run order, with a number and its
+decision: approved, set to missing, skipped or no decision. A card that an
+earlier run decided says so. You can type the number or the name of a card.
+After you change a card, the list shows again.
+
+Why it changed: the owner, 2026-11-12: "when it shows me in the end which
+variable cards to go back to, i should be able to see all the variable
+cards. It doesnt show all of them". Before, the names showed only after you
+typed a name that the run did not know.
+
+What you will see differently: one list of all cards before the do-file
+step. The list of the skipped cards and the list of the cards of an earlier
+run come before it, as before.
+
+---
+
 ## Chat commands, analysis packages and file recovery (hash: this commit)
 
 What changed: both chat versions have a separate host-execution option for
