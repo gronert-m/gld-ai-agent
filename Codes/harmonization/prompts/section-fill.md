@@ -107,6 +107,12 @@ page read gives the text of the page, and also its image when the text is
 missing or incomplete. Ask with `image` true to see the page itself, for
 example when the text of a grid looks broken.
 <!-- end tool -->
+<!-- tool: search_questionnaire -->
+Search first with `search_questionnaire`. A hit gives the page, the matched
+lines with their line numbers, and the lines around them. Use `pattern` for
+a question number or a code. Read a page only when the lines of the search
+do not answer.
+<!-- end tool -->
 <!-- tool: read_questionnaire_file -->
 Use `read_questionnaire_file` to read a listed file that is not a PDF. Cite
 such a file as page 1. When its text shows a sheet name, write the evidence

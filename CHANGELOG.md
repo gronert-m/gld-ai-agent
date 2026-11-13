@@ -153,6 +153,45 @@ change.
 
 ---
 
+## The document search is faster and gives lines (hash: this commit)
+
+What changed: the search of a questionnaire PDF (`search_questionnaire`)
+has three changes.
+
+1. Code saves the text of the pages of each PDF one time, in the
+   **page text index** of the survey. Every later find, fill and card
+   conversation loads that text. Before, each of them read every page of
+   every PDF again on its first search.
+2. The search ranks its hits. The pages that hold every word come first.
+   When no page holds every word, the pages that hold the most words come
+   back as partial matches, the best first. Before, such a search gave
+   nothing. The agent can also search with a pattern, for a question number
+   or a code. Code refuses a pattern that can run for a long time, and the
+   reply says what to change.
+3. Each hit gives the matched lines with their line numbers and three lines
+   before and after each. Before, a hit gave one piece of text around the
+   first word. A page whose lines a search showed counts as a page that the
+   agent saw, so the find can cite it.
+
+The prompts of the find, the fill and the card conversation tell the agent
+to search first and to read a page only when the lines do not answer.
+
+Why: the owner saw that an agent "look at every page rather than using a
+search function". The search was slow at the start of each session, and it
+often found nothing, so the agents read many pages.
+
+What you will see: the line "searching <file> · page N of M" shows only
+the first time that a document is searched. Later sessions start their
+search at once. On an invented PDF of 200 pages, the first search of a
+later session took 0.01 seconds, and 0.42 seconds before. A real
+questionnaire has heavier pages, so it saves more time. The index is in
+`Work/harmonization-readiness/page-text`. You can delete that folder at
+any time: the next search builds it again. If an index file is damaged,
+the run shows "the saved page text of <file> is not usable · the search
+reads the pages" and continues.
+
+---
+
 ## Chat commands, analysis packages and file recovery (hash: this commit)
 
 What changed: both chat versions have a separate host-execution option for

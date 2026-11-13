@@ -1054,7 +1054,15 @@ class SessionLineTests(DocCase):
         actions = [fields.get("action") for fields in told]
         self.assertIn("searching Long.pdf · page 1 of 30", actions)
         self.assertIn("reading pages 1-2 of Long.pdf", actions)
-        self.assertEqual([], runners[0].replies[0][0]["results"])
+        # CHANGED (2026-11-12, document search): the assertion was that the
+        # search gives no hit. No page holds every word of "nothing of this
+        # kind", but the pages hold "of" and "kind", and such a search now
+        # gives partial matches. The test now asserts that no hit is a full
+        # match and that each hit names only those two words.
+        hits = runners[0].replies[0][0]["results"]
+        self.assertEqual({"partial"}, {hit["match"] for hit in hits})
+        self.assertEqual([["of", "kind"]] * len(hits),
+                         [hit["words"] for hit in hits])
 
     def test_an_image_read_after_a_text_read_is_progress(self):
         # (W) Section 3.1: a page read is new by its page and its form.

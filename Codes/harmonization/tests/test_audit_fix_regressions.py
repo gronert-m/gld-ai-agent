@@ -318,7 +318,17 @@ class LstatusAuditRegressionTests(unittest.TestCase):
         attachment = library.full_attachments()[0]["file_data"].split(",", 1)[1]
         self.assertEqual(original, base64.b64decode(attachment))
         self.assertEqual(1, library.search("ORIGINAL QUESTIONNAIRE TOKEN")["results"][0]["page"])
-        self.assertEqual([], library.search("CHANGED SOURCE TOKEN")["results"])
+        # CHANGED (2026-11-12, document search): the assertion was that the
+        # search for "CHANGED SOURCE TOKEN" gives no hit. A search whose
+        # words are on no single page now gives the pages that hold some of
+        # the words, so the original page comes back for "token". The test
+        # still proves that no text of the changed file is found: the one
+        # hit is partial, holds "token" only, and shows the original line.
+        changed = library.search("CHANGED SOURCE TOKEN")["results"]
+        self.assertEqual([("partial", ["token"], "1> ORIGINAL QUESTIONNAIRE TOKEN")],
+                         [(hit["match"], hit["words"], hit["lines"])
+                          for hit in changed])
+        self.assertNotIn("CHANGED", json.dumps(changed))
         page = json.loads(str(library.read_pages("labor-form", [1])))
         self.assertIn("ORIGINAL QUESTIONNAIRE TOKEN", page["text_pages"][0]["text"])
 

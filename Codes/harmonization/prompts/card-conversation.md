@@ -72,6 +72,12 @@ with its `number`.
 The search and read tools are there in every message. Use them when the
 answer needs a document. Do not read a document when the card facts, the
 evidence or the data tools give the answer.
+<!-- tool: search_questionnaire -->
+Search first with `search_questionnaire`. A hit gives the page, the matched
+lines with their line numbers, and the lines around them. Use `pattern` for
+a question number or a code. Read a page only when the lines of the search
+do not answer.
+<!-- end tool -->
 
 When you answer a question, name the questions, columns, codes, labels
 and counts that you used. Never write a respondent value; give counts,

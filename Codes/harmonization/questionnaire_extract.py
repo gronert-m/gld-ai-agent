@@ -745,7 +745,10 @@ class QuestionnaireReadSession:
             offered=documents.pdf_ids if documents is not None else (),
             attached=documents.attached if documents is not None else None,
             block_maps=getattr(documents, "block_maps", None),
-            map_folder=getattr(documents, "map_folder", None))
+            map_folder=getattr(documents, "map_folder", None),
+            # CHANGED (2026-11-12, document search): the saved page texts.
+            text_folder=section_session.page_text_index.folder_beside(
+                getattr(documents, "map_folder", None)))
         self.provider.progress = lambda text: self._tell(action=text)
         self.page_counts = section_session.questionnaire_page_counts(holder)
         self.attached = (documents.attached if documents is not None
@@ -1185,10 +1188,18 @@ class QuestionnaireReadSession:
             found = self.provider.search(arguments)
             asked = arguments.get("document_ids") \
                 if isinstance(arguments, Mapping) else None
-            self._read_key(("search", document_text.fold(
-                arguments.get("query")),
-                tuple(sorted(asked)) if isinstance(asked, list) else None,
-                arguments.get("max_results", 12)))
+            # CHANGED (2026-11-12, document search): a search with a
+            # pattern has its own key, and a search that code refused (a
+            # bad pattern) is no progress.
+            pattern = arguments.get("pattern")
+            if found.get("status") == "refused":
+                self._stalled = True
+            else:
+                self._read_key(("search", document_text.fold(
+                    arguments.get("query")),
+                    tuple(sorted(asked)) if isinstance(asked, list) else None,
+                    arguments.get("max_results", 12),
+                    *(() if pattern is None else (str(pattern),))))
             return section_session._canonical_json(found)
         if name == "read_blocks" and self.provider.handles(name):
             self._tell(action="reading " + ", ".join(str(x) for x in arguments.get("block_ids", [])))

@@ -1197,6 +1197,18 @@ run also makes a missing map before its first find; the plan page names a
 paid map, and the yes of the page covers it. The code is in
 `Codes/docmap` and `Codes/harmonization/doc_map_step.py`.
 
+**Page text index.** One JSON file for one PDF,
+`Work/harmonization-readiness/page-text/<sha256>.json` (2026-11-12). It
+holds the text of each page, as code extracted it, and nothing else. The
+key is the hash of the file bytes, so a changed file gets a new index. The
+first search of a document writes it, and every later find, fill and card
+conversation loads it and extracts no page. The file also names the
+extraction that made it (the pypdf version and a rule number); an index of
+another extraction is built again. A damaged index, or a write that fails,
+gives one line, and the search then reads the pages as before. The index
+covers only the PDFs that a session may read. The code is in
+`Codes/harmonization/page_text_index.py`.
+
 **Free outline.** The part of a **document map** that code builds from
 the PDF text for free: the pages with text and the pages that need their
 image, the first line of each page, the bookmarks, the printed question
