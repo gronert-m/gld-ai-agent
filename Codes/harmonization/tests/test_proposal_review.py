@@ -303,8 +303,13 @@ class ProposalReviewTests(unittest.TestCase):
         rendered = "\n".join(lines)
         # CHANGED (2026-09-29, card keys): the owner's wording of the
         # partial line.
+        # CHANGED (2026-11-04, card spacing): the flag wraps at 72 columns,
+        # so the test reads the words with one space between two words. It
+        # read the screen text, where the flag was on one line. Owner,
+        # 2026-11-04: "Need more white space in that card. Its all packed
+        # text."
         self.assertIn("Partial result: 3 people have no labor status, because "
-                      "no route supports them", rendered)
+                      "no route supports them", " ".join(rendered.split()))
         self.assertIn("never approved automatically", rendered)
         self.assertEqual("approve", decision.decision)
         approval = json.loads((self.root / review.APPROVAL_RECORD).read_text())
@@ -882,9 +887,15 @@ class ProposalReviewTests(unittest.TestCase):
         # "interpretation" and "GLD map" are gone. Owner, 2026-10-26: "use
         # bullet points or whatever ... and add white space".
         pad = " " * 11
+        # CHANGED (2026-11-04, card spacing): the questionnaire route wraps at
+        # 72 columns (review.LOGIC_WIDTH, was 84), so "then Q2" starts the
+        # next line. The words are the same. It was 'Yes, then Q2 "Was' at
+        # the end of the line. Owner, 2026-11-04: "Need more white space in
+        # that card. Its all packed text."
         self.assertIn(f"LOGIC      questionnaire\n{pad}\n{pad}1   employed (1)\n"
                       f'{pad}      * Q1 "Did you work on your farm for at least one '
-                      f'hour?" = Yes, then Q2 "Was\n', text)
+                      f'hour?" = Yes,\n{pad}        then Q2 "Was production mainly for '
+                      f'sale?" = Yes\n', text)
         self.assertIn(f"\n{pad}\n{pad}otherwise   no labor status\n", text)
         self.assertIn(f"\n{pad}data\n{pad}\n{pad}1   lstatus = 1\n{pad}    One synthetic "
                       f"employment path requiring work and market orientation.\n"

@@ -337,8 +337,13 @@ class TheFullDetailRunTests(tc.ClassificationRunCase):
         # 2026-10-04: "1 2 6 7 ... I think pretty much they are all important".
         self.assertEqual(["occup_orig", "occup_isco", "occup", "occup_skill"], asked)
         card = self.card(text, "occup_isco")
+        # CHANGED (2026-11-04, card spacing): the rule line wraps at 72
+        # columns, so the test reads the words of the card with one space
+        # between two words. It read the card text, where the rule was on
+        # one line. Owner, 2026-11-04: "Need more white space in that card.
+        # Its all packed text."
         self.assertIn("pad_full: pad OccCode to 4 (storage type: number column), "
-                      "keep every digit", card)
+                      "keep every digit", " ".join(card.split()))
         self.assertIn("version isco_2008 (declared): 2 of 2 codes", card)
         self.assertIn("every code is in the isco_2008 list", card)
         self.assertEqual(["0110", None, "1111", None],

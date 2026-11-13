@@ -516,6 +516,8 @@ available" or "no benchmark found", continue without it. Do not ask again.
 The documents decide a coding first. Never change a mapping only to move
 toward a published number, and name what differs: the age group, the
 weights or the period.
+Compare a published figure only with a share of `weighted_shares`, because
+it uses the weight, and a row count does not.
 <!-- end tool -->
 <!-- tool: search_ilostat -->
 

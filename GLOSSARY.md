@@ -2355,6 +2355,10 @@ that").
 between WHAT and SOURCE. It takes the place of the blank line before each
 block but WHAT. The rows inside a block keep their blank lines. Build B4b,
 item 23 (owner, 2026-10-01: "just line between WHAT SOURCE, etc...").
+Since 2026-10-26 a blank line comes before the rule. Since 2026-11-04 a
+blank line also comes after it, so the label has white space above it
+(owner, 2026-11-04: "Need more white space in that card. Its all packed
+text.").
 
 **Code label source.** The question, codebook entry or sheet row that gives
 the label of a stored code with no value label in the dataset. The proposal
@@ -3216,9 +3220,13 @@ no file, and the run keeps the drafts in memory only. A draft gives the
 count and the share of each code, the share with no value in the universe
 of the variable, the mean of a number and the stored ILOSTAT rows. A code
 with fewer than 30 people gets no count and no share. The shares use the
-draft weight, or no weight with a mark. The second look reads the drafts.
-The card computes its own numbers again with your approvals, so a card can
-differ from its draft. The code is `draft_results.py`.
+draft weight, or no weight with a mark. Since 2026-11-04 a draft with no
+weight gives **shares of rows** with the words "shares of rows, with no
+weight", and its ILOSTAT rows hold no figure of ours. A weight that is
+blank in some rows gives the count of those rows next to the ILOSTAT rows.
+The second look reads the drafts. The card computes its own numbers again
+with your approvals, so a card can differ from its draft. The code is
+`draft_results.py`.
 
 **User lens.** One short request after each fill that checks the answers of
 the fill as an economist who uses the data and knows the country
@@ -3244,7 +3252,13 @@ proposal, and an assumption or a definition of ILOSTAT keeps the coding with
 a flag and a do-file note. The figure that the data can recreate, as a share
 with its way in one line, goes in the optional field `recreated` of the
 submit or the keep, and the card shows it on the line "recreated"
-(2026-10-28). The second look refuses a submit after a keep of the same
+(2026-10-28). Since 2026-11-04 the field names the share (a variable, its
+codes and the universe) and the way, and code computes the figure with the
+**weighted share tool** rules. A variable that is not a variable of codes,
+such as a free text, `hhid` or `pid`, gets no figure. A typed figure is
+refused. The verdict "now matches ILOSTAT" comes only after a weighted
+comparison of the draft after the change. The second look refuses a
+submit after a keep of the same
 variable. It has the fill limit of its agent and the stop
 after 3 requests with no progress. It uses no WDI figure, approves nothing
 and sets no mark of the person. The card shows its lines first in NOTES, and
@@ -3270,6 +3284,37 @@ weights or the age universe, not to the coding. When another count of the
 drafts differs from our count by 1 to 29 people, the check shows only
 "equal" or "different", because the gap of the two counts gives the weight
 of those people.
+
+**Share of rows.** A share that counts each row of the data once, with no
+weight (2026-11-04). It describes the file, not the population. A share of
+rows never stands next to a published figure. When a screen shows one, a
+line says that the shares count rows.
+
+**Weighted share.** A share of the people that uses the GLD variable
+`weight` (2026-11-04, owner: "some population estimates dont use weighted
+when reporting against benchmarks"). A person counts with a weight above 0.
+The base is the people with a value, as in the COMPARE block. The NUMBERS
+block of a category card shows the weighted share in the column "weighted",
+next to the **share of rows** in the column "rows". A card with no approved
+weight shows the shares of rows and the line "These shares count rows. No
+approved weight exists yet." A weight that is blank in every row gives one
+message on every screen: "The column weight is blank, or 0 or less, in
+every row, so code gives no weighted figure." A weight that is blank in
+some rows gives a flag with the count of those rows, and the weighted
+figures leave them out. The blank rows of a variable have no weighted
+share. One line under the rows says that the column "rows" counts them in
+its total and the column "weighted" leaves them out.
+
+**Weighted share tool.** The tool `weighted_shares` of the agents
+(2026-11-04, owner: "Just do the one weighted share tool for the agents").
+The fill, the second look and the `[s]` card talk get it with
+`lookup_benchmark`. It gives the **weighted share** of each value of one GLD
+variable of the run, for a universe (among, an age group and a sex). The
+variable is its approved result, or its **draft result**. The weight is the
+approved weight, or the weight draft. The answer names the weight column
+and counts the rows with a blank weight. With no weight, it says so and
+gives no figure. The agents compare a published figure only with a share of
+this tool. `count_where` stays a tool of row counts.
 
 **Code-built result.** A result whose proposal code writes, with no model
 call, in a normal attempt folder with the origin `code_built` and a one-line

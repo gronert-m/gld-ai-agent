@@ -44,12 +44,19 @@ result by more than its limit, work in this order:
    categories to close the gap.
 2. The recreation. With equal totals, try to recreate the ILOSTAT figure
    from the data, on the people aged 15 and older, by the questions of the
-   survey. Use the cross-tab, the column profiles and the calculation
-   tool. Put the figure that you can recreate in `recreated` of the
-   submit or of the keep: the share, then the way in one line. An
-   invented example: "4.1% unemployed: Q2 = 1 or Q4 = 1 among the labor
-   force aged 15 and older". When the data cannot recreate the ILOSTAT
-   figure, give the closest share and say what the data lack.
+   survey. Read the data with the cross-tab, the column profiles and the
+   calculation tool. Name the share that you can recreate in `recreated`
+   of the submit or of the keep: a GLD variable of codes, its GLD codes,
+   the universe and the way in one line. Code computes the figure with the
+   weight, so do not type it. An invented example: variable lstatus, codes
+   [2], among [1, 2], age_min 15, and the way "Q2 = 1 or Q4 = 1 among the
+   labor force". When the data cannot recreate the ILOSTAT figure, name the
+   closest share and say in the way what the data lack.
+<!-- tool: weighted_shares -->
+   Compute each share with `weighted_shares`. Compare with ILOSTAT only
+   through `weighted_shares`, because it uses the weight, and a row count
+   does not.
+<!-- end tool -->
 3. The cause. Sort each part of the gap into one of two kinds:
    - A valid inclusion: a group of people that the data and the questions
      identify, and that belongs in the category by the GLD rules, but that

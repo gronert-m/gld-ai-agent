@@ -169,26 +169,36 @@ class LstatusBlockTests(unittest.TestCase):
         # The test still compares every line with CARD-RULES section 1.
         # Owner, 2026-10-04: "yes" to "card fixes now" and to "remove the
         # UNIVERSE block".
+        # CHANGED (2026-11-04, benchmark weights): the block has 11 lines.
+        # The card has no weighted share in this test (no run computed it),
+        # so one plain line under the rows says that the shares count rows,
+        # as CARD-RULES section 2 says. The answered-anyway line is line 11.
+        # The test still compares every line with CARD-RULES section 1.
+        # Owner, 2026-11-04: "Yes please do the weights fix adn the spacing".
         screen = styled_screen()
         lines = review._number_lines(screen, geo_lstatus(), geo_result())
         expected = card_rules_block()
-        self.assertEqual(10, len(expected))
-        shown = [ESCAPE.sub("", line) for line in lines[:10]]
+        self.assertEqual(11, len(expected))
+        shown = [ESCAPE.sub("", line) for line in lines[:11]]
         self.assertEqual(expected, shown)
         self.assertEqual(["universe       column Age >= 15", "people asked   58,978"],
                          shown[:2])
         self.assertEqual("labor-age rule missing when approved age < minlaborage "
                          "or blank: 0 people", shown[2])
+        self.assertEqual(review.ROWS_NOT_COMPUTED, shown[7])
         # The zero count has no flag mark.
-        self.assertNotIn(screen.marks["flag"], lines[9])
+        self.assertNotIn(screen.marks["flag"], lines[10])
 
     def test_answered_anyway_above_zero_is_flagged(self):
         # CHANGED (2026-10-04, lstatus fix A3, F25): the line is line 10, and
         # it was line 9, because the labor-age rule takes one line after the
         # people asked. The assertions do not change.
+        # CHANGED (2026-11-04, benchmark weights): the line is line 11, because
+        # the line of the shares of rows follows the rows. The assertions do
+        # not change.
         for screen in (styled_screen(), plain_screen()):
             lines = review._number_lines(screen, geo_lstatus(), geo_result(3))
-            line = ESCAPE.sub("", lines[9])
+            line = ESCAPE.sub("", lines[10])
             self.assertTrue(line.startswith(screen.marks["flag"]), line)
             self.assertTrue(line.endswith("of which answered anyway             3"),
                             line)
@@ -398,7 +408,11 @@ class VariableBlockTests(unittest.TestCase):
         self.assertEqual(["universe       everyone", "people asked   5"], head)
         self.assertEqual(5, sum(count for _, count, _ in rows))
         self.assertFalse(has_not_asked(lines), lines)
-        self.assertEqual([], rest)
+        # CHANGED (2026-11-04, benchmark weights): the only line after the
+        # rows says that the shares count rows, because no run computed the
+        # weighted shares of this card. It was no line. Owner, 2026-11-04:
+        # "Yes please do the weights fix adn the spacing".
+        self.assertEqual([review.ROWS_NOT_COMPUTED], rest)
 
     def test_everyone_keeps_the_lines_of_a_count_above_zero(self):
         # The other direction: on a card whose universe is everyone, a count

@@ -891,13 +891,31 @@ def benchmark_table(screen: plan_page.Screen, state: RunState) -> None:
     lines = [line(BENCHMARK_HEAD, head=True), *(line(row) for row in rows)]
     missing = [name for name in benchmark_tools.SHARE_INPUTS
                if not any(value is not None for value in state.approved.column(name) or [])]
+    # CHANGED (2026-11-04, benchmark weights): a weight that is blank in
+    # every row gives the one message of every screen, which names the
+    # column, and a weight that is blank in part of the rows gives a flag
+    # with the count of those rows. Before, an approved weight of blanks
+    # gave "-" in the column ours with no line. Owner, 2026-11-04: "Yes
+    # please do the weights fix adn the spacing".
+    weight = state.approved.column("weight")
+    blank = weight is not None and benchmark_tools.weight_all_blank(weight)
+    if blank:
+        missing = [name for name in missing if name != "weight"]
+    flags: list[str] = []
     if missing:
-        text = BENCHMARK_INPUTS.format(names=approved_columns.names_text(missing),
-                                       verb="is" if len(missing) == 1 else "are")
-        lines += [""] + [screen.c("y", screen.marks["flag"]) + " " + piece if number == 0
-                         else "  " + piece for number, piece in enumerate(
-                             textwrap.wrap(text, proposal_review.LINE_LIMIT
-                                           - proposal_review.CARD_LABEL - 6))]
+        flags.append(BENCHMARK_INPUTS.format(names=approved_columns.names_text(missing),
+                                             verb="is" if len(missing) == 1 else "are"))
+    if blank:
+        flags.append(benchmark_tools.WEIGHT_BLANK)
+    elif weight is not None and benchmark_tools.weight_blank_rows(weight):
+        flags.append(benchmark_tools.weight_part_words(
+            benchmark_tools.weight_blank_rows(weight)))
+    for index, text in enumerate(flags):
+        lines += ([""] if index == 0 else []) + [
+            screen.c("y", screen.marks["flag"]) + " " + piece if number == 0
+            else "  " + piece for number, piece in enumerate(
+                textwrap.wrap(text, proposal_review.LINE_LIMIT
+                              - proposal_review.CARD_LABEL - 6))]
     # The block starts with one blank line and the thin rule (_block).
     proposal_review._block(screen, "BENCHMARKS", lines)
 
@@ -3374,6 +3392,10 @@ def run_agent(
     # CHANGED (2026-10-02, benchmarks): compute_shares reads the approved
     # weight and age of the run from this store.
     benchmark_tools.bind_store(survey, store)
+    # CHANGED (2026-11-04, benchmark weights): the weighted share tool reads
+    # the draft store of the run: an approved column, else the draft. Owner,
+    # 2026-11-04: "Just do the one weighted share tool for the agents."
+    benchmark_tools.bind_drafts(survey, getattr(state, "drafts", None))
     # CHANGED (2026-10-04, checks): count_where and household_check read the
     # approved results of the run, and the survey of the prep key, from this
     # binding. Owner, 2026-10-04: "ok do 1 and 2".

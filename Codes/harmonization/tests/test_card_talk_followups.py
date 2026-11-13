@@ -85,6 +85,12 @@ CHANGED (2026-10-28, card bullets): in talk-screen-styled.txt only lines 7
 to 9 changed. The bullet of each list item is "\x1b[36m • " (the cyan of
 the card bullets) in place of "\x1b[1;33m • " (bold yellow). The words and
 every other line, and the other three golden files, did not change.
+
+CHANGED (2026-11-04, card spacing): text-table-plain.txt and
+text-table-styled.txt were written again once. Owner, 2026-11-04: "Need
+more white space in that card. Its all packed text." In both files one
+blank line is new: line 3, after the thin rule of NUMBERS. The words and
+every other line, and the two talk-screen files, did not change.
 """
 from __future__ import annotations
 
@@ -776,7 +782,12 @@ class TheDirectInstructionTests(GeoTalkCase):
         # no such line.
         first, revised = self.attempts("subnatid1")
         self.assertEqual(1, text.count(review.SET_BY_YOU))
-        self.assertIn(review.SET_BY_YOU + SET, text)
+        # CHANGED (2026-11-04, card spacing): the note wraps at 72 columns
+        # after its bullet, so the test reads the words with one space
+        # between two words. It read the screen text, where the note was on
+        # one line. Owner, 2026-11-04: "Need more white space in that card.
+        # Its all packed text."
+        self.assertIn(review.SET_BY_YOU + SET, " ".join(text.split()))
         self.assertLess(text.index(card_conversation.REVISED),
                         text.index(review.SET_BY_YOU))
         task = json.loads((revised / "task.json").read_text())

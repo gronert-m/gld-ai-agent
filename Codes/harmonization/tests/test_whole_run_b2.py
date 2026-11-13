@@ -309,8 +309,13 @@ class WholeRunB2Tests(rf.RunCase):
         # The padded classification and its short card, the version by code,
         # and the derived broad group with the comparison line.
         card = self.card(text, "industrycat_isic")
+        # CHANGED (2026-11-04, card spacing): the rule line wraps at 72
+        # columns, so the test reads the words of the card with one space
+        # between two words. It read the card text, where the rule was on
+        # one line. Owner, 2026-11-04: "Need more white space in that card.
+        # Its all packed text."
         self.assertIn("pad IndCode to 4 (documented: column label), first two "
-                      "digits + 00", card)
+                      "digits + 00", " ".join(card.split()))
         self.assertIn("version isic_4 (declared): 2 of 2 codes, 2 of 2 people", card)
         # CHANGED (2026-10-04, build D2b): the basis of the version is on the
         # pair card ("version basis: ..."); the test read the card of

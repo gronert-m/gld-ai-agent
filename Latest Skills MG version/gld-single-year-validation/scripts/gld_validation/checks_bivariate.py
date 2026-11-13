@@ -3,6 +3,11 @@ from __future__ import annotations
 import pandas as pd
 
 from .results import Issue, issue
+from .weights import MISSING, PARTIAL, WeightMissing, missing_text, partial_text, weight_state
+
+BIVARIATE_MISSING = missing_text(
+    "The checks of the weighted shares (lstatus and educat4 by age group, industrycat4 "
+    "and educat4 by occup) did not run.")
 
 
 def _has(df: pd.DataFrame, *cols: str) -> bool:
@@ -10,9 +15,15 @@ def _has(df: pd.DataFrame, *cols: str) -> bool:
 
 
 def _wtd_share(df: pd.DataFrame, row_col: str, col_col: str, weight_col: str | None) -> pd.DataFrame:
-    """Weighted percentage crosstab: rows=row_col, cols=col_col (0–100 scale)."""
-    w = df[weight_col].fillna(1.0) if (weight_col and weight_col in df.columns) else pd.Series(1.0, index=df.index)
-    tmp = df.assign(_w=w).dropna(subset=[row_col, col_col])
+    """Weighted percentage crosstab: rows=row_col, cols=col_col (0–100 scale).
+
+    The rows with a blank weight stay out. A weight of 1.0 never takes the
+    place of a missing weight (2026-11-04): with no column weight_col, the
+    function raises WeightMissing."""
+    if not weight_col or weight_col not in df.columns:
+        raise WeightMissing(f"the column {weight_col or 'weight'} is absent")
+    w = pd.to_numeric(df[weight_col], errors="coerce")
+    tmp = df.assign(_w=w).dropna(subset=[row_col, col_col, "_w"])
     ct = tmp.groupby([row_col, col_col])["_w"].sum().unstack(fill_value=0.0)
     row_totals = ct.sum(axis=1)
     return ct.div(row_totals, axis=0).mul(100)
@@ -20,6 +31,30 @@ def _wtd_share(df: pd.DataFrame, row_col: str, col_col: str, weight_col: str | N
 
 def run_bivariate_checks(df: pd.DataFrame) -> list[Issue]:
     issues: list[Issue] = []
+
+    # The weight of the weighted shares (2026-11-04). With no weight, the
+    # four checks of weighted shares do not run, and one review issue says
+    # so. With a weight that is blank in some rows, the shares use the rows
+    # with a weight, and one review issue gives the count of those rows.
+    # That issue comes last (check round 1, 2026-11-04), so the checks CSV
+    # still shows the first plausibility finding of the family.
+    state, blank = weight_state(df)
+    weighted = state != MISSING
+    weight_note: list[Issue] = []
+    if any(_has(df, *cols) for cols in (("lstatus", "age"), ("educat4", "age"),
+                                         ("industrycat4", "occup"),
+                                         ("occup", "educat4", "lstatus"))):
+        if state == MISSING:
+            issues.append(issue(
+                "4. Bivariate", "bivariate_weight_missing", "weight", "review",
+                BIVARIATE_MISSING, observed=None, expected="a weight in at least one row",
+                denominator=int(len(df)),
+            ))
+        elif state == PARTIAL:
+            weight_note.append(issue(
+                "4. Bivariate", "bivariate_weight_partly_blank", "weight", "review",
+                partial_text(blank), observed=blank, expected=0, denominator=int(len(df)),
+            ))
 
     # ------------------------------------------------------------------ #
     # Check 2/3 – Industry cross-categories (ISIC version auto-selected)  #
@@ -170,7 +205,7 @@ def run_bivariate_checks(df: pd.DataFrame) -> list[Issue]:
     # ------------------------------------------------------------------ #
     # Checks 7-12 – lstatus × age                                         #
     # ------------------------------------------------------------------ #
-    if _has(df, "lstatus", "age"):
+    if _has(df, "lstatus", "age") and weighted:
         sub = df.dropna(subset=["age"]).copy()
         sub["age_grp"] = pd.cut(
             sub["age"],
@@ -257,7 +292,7 @@ def run_bivariate_checks(df: pd.DataFrame) -> list[Issue]:
     # ------------------------------------------------------------------ #
     # Checks 13-15 – Education × age                                       #
     # ------------------------------------------------------------------ #
-    if _has(df, "educat4", "age"):
+    if _has(df, "educat4", "age") and weighted:
         sub = df.dropna(subset=["age", "educat4"]).copy()
         sub["age_grp"] = pd.cut(
             sub["age"],
@@ -308,7 +343,7 @@ def run_bivariate_checks(df: pd.DataFrame) -> list[Issue]:
     # ------------------------------------------------------------------ #
     # Checks 16-27, 29-30 – Industry × occupation                         #
     # ------------------------------------------------------------------ #
-    if _has(df, "industrycat4", "occup"):
+    if _has(df, "industrycat4", "occup") and weighted:
         sub = df.dropna(subset=["industrycat4", "occup"]).copy()
         w_col = "weight" if "weight" in df.columns else None
         pct = _wtd_share(sub, "occup", "industrycat4", w_col)
@@ -391,7 +426,7 @@ def run_bivariate_checks(df: pd.DataFrame) -> list[Issue]:
     # ------------------------------------------------------------------ #
     # Checks 31-36 – Occupation × education (among employed only)         #
     # ------------------------------------------------------------------ #
-    if _has(df, "occup", "educat4", "lstatus"):
+    if _has(df, "occup", "educat4", "lstatus") and weighted:
         sub = df[df["lstatus"] == 1].dropna(subset=["occup", "educat4"]).copy()
         if len(sub) > 0:
             w_col = "weight" if "weight" in df.columns else None
@@ -497,4 +532,4 @@ def run_bivariate_checks(df: pd.DataFrame) -> list[Issue]:
                     expected=f"<{round(mean_marr, 2)} (mean age of married)",
                 ))
 
-    return issues
+    return issues + weight_note

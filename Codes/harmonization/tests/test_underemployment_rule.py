@@ -261,14 +261,21 @@ class TheCardTests(LaborCase):
         # The other direction: the routes that leave out U3 get the flag.
         text = "\n".join(self.card(self.labor_attempt(u1_only(), two_wish_rows(),
                                                        name="a-2")))
+        # CHANGED (2026-11-04, card spacing): the flag wraps at 72 columns,
+        # so the test reads the words with one space between two words. It
+        # read the card text, where the flag was on one line. Owner,
+        # 2026-11-04: "Need more white space in that card. Its all packed
+        # text."
         self.assertIn("flag rule check: 2 of 6 people with lstatus 1 have a code "
-                      "that differs from the rule", text)
+                      "that differs from the rule", " ".join(text.split()))
         self.assertIn("    underemployment 0 where the rule gives 1: 1 person", text)
 
     def test_the_flag_with_its_count(self):
         text = self.text(wish_and_availability(), lf.underemployment_rows())
+        # CHANGED (2026-11-04, card spacing): the flag wraps at 72 columns,
+        # so the test reads the words with one space between two words.
         self.assertIn("flag rule check: 1 of 6 people with lstatus 1 has a code that "
-                      "differs from the rule", text)
+                      "differs from the rule", " ".join(text.split()))
         self.assertIn("    underemployment 0 where the rule gives 1: 1 person", text)
         self.assertIn("Ready for your decision", text)
 

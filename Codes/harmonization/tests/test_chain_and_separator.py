@@ -108,16 +108,18 @@ class ChainTests(unittest.TestCase):
         # whatever ... and add white space".
         self.proposal["questions"] += [A5, G1, G10]
         lines = self.lines({"all": [eq("G1", 1), eq("G10", 1)]}, value=2)
+        # CHANGED (2026-11-04, card spacing): the route wraps at 72 columns
+        # (review.LOGIC_WIDTH, was 84), so it takes 4 lines in place of 3.
+        # The words are the same. Owner, 2026-11-04: "Need more white space
+        # in that card. Its all packed text."
         self.assertEqual([
             "questionnaire",
             "",
             "1   unemployed (2)",
-            '      * G1 "Did you try to find any paid job or start your own business '
-            'during the',
-            '        last 4 weeks? For Interviewer! Read all answers." = Yes, then G10 '
-            '"If it',
-            '        depends on you, can you start working within the next two weeks?" '
-            '= Yes',
+            '      * G1 "Did you try to find any paid job or start your own business',
+            '        during the last 4 weeks? For Interviewer! Read all answers." =',
+            '        Yes, then G10 "If it depends on you, can you start working',
+            '        within the next two weeks?" = Yes',
             "",
             "otherwise   no labor status",
         ], lines)
@@ -143,13 +145,15 @@ class ChainTests(unittest.TestCase):
         # top is its own bullet, and "then" takes the place of the arrow, so
         # the outer parentheses go. The words do not change. It was one
         # chain text for each route.
+        # CHANGED (2026-11-04, card spacing): the route wraps at 72 columns
+        # (review.LOGIC_WIDTH, was 84), so the wrap points move. The words
+        # are the same. Owner, 2026-11-04: "Need more white space in that
+        # card. Its all packed text."
         self.assertEqual([
             "questionnaire", "", "1   employed (1)",
-            '      * (Q1 "Did you work on your farm for at least one hour?" = Yes or '
-            'Q3 "Did you',
-            '        look for work in the last four weeks?" = Yes), then Q2 "Was '
-            'production',
-            '        mainly for sale?" = Yes',
+            '      * (Q1 "Did you work on your farm for at least one hour?" = Yes or',
+            '        Q3 "Did you look for work in the last four weeks?" = Yes), then',
+            '        Q2 "Was production mainly for sale?" = Yes',
             "      * or Q3 = No", "", "2   employed (1)",
             # An all inside an all joins its parent. One question with two
             # answers is one group: "Q1 = Yes or No".

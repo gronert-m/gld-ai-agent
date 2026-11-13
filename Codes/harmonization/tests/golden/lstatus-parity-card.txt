@@ -1,8 +1,10 @@
 Labour (LS) 2/3 - lstatus
 
-WHAT       Labor status (7-day ref period) (GLD: 1 Employed, 2 Unemployed, 3 Not-in-labor force)
+WHAT       Labor status (7-day ref period) (GLD: 1 Employed, 2 Unemployed, 3
+           Not-in-labor force)
 
 ------------------------------------------------------------------
+
 SOURCE     source variable kind            question                            page
            q_work          raw answer      Q1 "Did you work for pay or profit  1
                                            last week?"
@@ -15,14 +17,15 @@ SOURCE     source variable kind            question                            p
                            classification
 
 ------------------------------------------------------------------
+
 LOGIC      questionnaire
            
            1   employed (1)
                  * Q1 "Did you work for pay or profit last week?" = Yes
            
            2   unemployed (2)
-                 * Q1 = No, then Q2 "Did you look for work in the last four weeks?" = Yes, then
-                   Q3 "Could you start work within two weeks?" = Yes
+                 * Q1 = No, then Q2 "Did you look for work in the last four weeks?"
+                   = Yes, then Q3 "Could you start work within two weeks?" = Yes
            
            3   outside the labor force (3)
                  * Q1 = No, then Q2 = No
@@ -59,9 +62,11 @@ LOGIC      questionnaire
              1 = Yes (questionnaire)
 
 ------------------------------------------------------------------
+
 MAP        Every stored label agrees with the questionnaire.
 
 ------------------------------------------------------------------
+
 NUMBERS    universe       column age >= 10
            people asked   3
            labor-age rule missing when approved age < minlaborage or blank: 1 person
@@ -69,6 +74,7 @@ NUMBERS    universe       column age >= 10
            Unemployed                         1   33.3%
            Outside the labor force            0    0.0%
            No status                          1   33.3%
+           These shares count rows. Code has no weighted share for this card.
            ---------------------------------------------
            not asked (outside the universe)       1
            flag of which answered anyway             1
@@ -90,6 +96,7 @@ NUMBERS    universe       column age >= 10
              missing      1
 
 ------------------------------------------------------------------
+
 NOTES      * Own-use production  The invented survey asks no own-use question.
 
 --------------------------------------------------------------------

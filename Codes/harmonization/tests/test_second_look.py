@@ -768,6 +768,13 @@ HIGH_GROUPS = (
 )
 
 
+# Added (2026-11-04, benchmark weights): the figure that code computes for the
+# keep of the high unemployment case: 50,000 of 250,000 in the labor force,
+# with the draft weight of the run (INVENTED), and the words of the share.
+RECREATED_FIGURE = ("20.0% lstatus 2 among 1, 2, aged 15+, both sexes, with the draft "
+                    "weight. Way: ")
+
+
 class TheHighUnemploymentTests(BigRunCase):
     """Case h: our unemployment far above ILOSTAT of the same year (20% against
     4%), with equal totals. The second look records the recreation and the
@@ -788,8 +795,15 @@ class TheHighUnemploymentTests(BigRunCase):
         reason = ("ILOSTAT counts a person with one hour of paid work in the week as "
                   "employed. The survey asks the main activity only, so such a person "
                   "answers no work.")
-        recreated = ("20.0% unemployed: Q2 = 1 and Q3 = 1 among the labor force aged 15 "
-                     "and older. No question asks about one hour of work.")
+        # CHANGED (2026-11-04, benchmark weights): the keep names the share
+        # and the way, and code computes the figure with the weight. The keep
+        # typed "20.0% unemployed: ..." before. Owner, 2026-11-04: "Just do
+        # the one weighted share tool for the agents."
+        way = ("Q2 = 1 and Q3 = 1 among the labor force aged 15 and older. No question "
+               "asks about one hour of work.")
+        named = {"variable": "lstatus", "codes": [2], "among": [1, 2], "age_min": 15,
+                 "way": way}
+        recreated = RECREATED_FIGURE + way
 
         def look(opening):
             seen.append(opening)
@@ -797,7 +811,7 @@ class TheHighUnemploymentTests(BigRunCase):
                                  for item in opening["second_look"]["variables"]]:
                 return [others(opening, None)]
             return [[(sl.KEEP_TOOL, {"variable": "lstatus", "reason": reason,
-                                     "cause_kind": sl.DEFINITION, "recreated": recreated}),
+                                     "cause_kind": sl.DEFINITION, "recreated": named}),
                      *others(opening, "lstatus")]]
 
         script.look_with = look
@@ -848,6 +862,44 @@ class TheHighUnemploymentTests(BigRunCase):
                           for event in events])
         # (W) No respondent value leaves the data.
         self.assertNotIn(SENTINEL, self.everything(script, lines))
+
+    def test_a_keep_that_names_an_identifier_gets_no_recreated_figure(self):
+        # Added (2026-11-04, benchmark weights, check round 1). The check of
+        # the build found that the recreated line gave a weighted share of
+        # any variable that the model named. A share of one person id told
+        # the model whether that id was in the data, but weighted_shares
+        # refuses such a variable. The line now follows the rule of the tool
+        # (bt.code_share_refusal). The test above is the other direction: a
+        # variable of codes gets its weighted figure. Owner, 2026-11-04: "Yes
+        # please do the weights fix adn the spacing".
+        script = LookScript()
+        way = "an invented way"
+        named = {"variable": "pid", "codes": ["invented-007"], "way": way}
+
+        def look(opening):
+            if "lstatus" not in [item["variable"]
+                                 for item in opening["second_look"]["variables"]]:
+                return [others(opening, None)]
+            return [[(sl.KEEP_TOOL, {"variable": "lstatus", "reason": "An invented reason.",
+                                     "cause_kind": sl.DEFINITION, "recreated": named}),
+                     *others(opening, "lstatus")]]
+
+        script.look_with = look
+        code, lines, held = self.run_all(script)
+        self.assertEqual((0, []), (code, held), "\n".join(lines))
+        expected = ("no weighted figure (pid is not a variable of codes, so code gives no "
+                    "share of its values). Way: " + way)
+        # (C) The keep reply to the model, second-look.json and the card hold
+        # the plain reason and no figure.
+        replies = [reply for item in script.sessions_of(sl.LOOK_TASK)
+                   for reply in item["replies"]
+                   if reply.get("status") == "kept" and reply.get("variable") == "lstatus"]
+        self.assertEqual([expected], [reply.get(sl.RECREATED) for reply in replies])
+        self.assertEqual(expected, self.record("lstatus")[sl.RECREATED])
+        self.assertIn("recreated: " + expected, self.notes("lstatus"))
+        everything = self.everything(script, lines)
+        self.assertNotIn("invented-007", everything)
+        self.assertNotIn(SENTINEL, everything)
 
 
 # ---------------------------------------------------------------------------
@@ -1178,14 +1230,31 @@ class TheGateTests(unittest.TestCase):
         trigger = [{"kind": dr.ILOSTAT_GAP, "rows": [
             {"kind": "rate", "key": "unemployment_rate", "gap": -16.7}]}]
 
-        def after(*gaps):
-            return {"ilostat": {"gaps": [{"kind": "rate", "key": "unemployment_rate",
-                                          "gap": gap} for gap in gaps]}}
+        # CHANGED (2026-11-04, benchmark weights): the draft after the change
+        # is a held ILOSTAT part with the draft weight and a figure of ours
+        # for the row (INVENTED 10.0), because a verdict of a match or a gap
+        # now needs a weighted comparison. The part had the gaps only. The
+        # assertions below do not change, and the last lines add the other
+        # direction. Owner, 2026-11-04: "Yes please do the weights fix adn
+        # the spacing".
+        def after(*gaps, weight=dr.DRAFT, ours=10.0):
+            return {"ilostat": {"held": True, "weight": weight, "groups": [{"rows": [
+                {"key": "unemployment_rate", "ours": ours}]}],
+                "gaps": [{"kind": "rate", "key": "unemployment_rate", "gap": gap}
+                         for gap in gaps]}}
 
         # CHANGED (2026-10-28, second look follow-up): the verdicts are plain
         # words (sl.VERDICT_*). They were "aligned with ILOSTAT", "narrowed the
         # gap", "the gap stays", "real difference" and "not fixable".
         self.assertEqual("now matches ILOSTAT", sl.VERDICT_ALIGNED)
+        # (C) No weight, no figure of ours or no held part: no match.
+        self.assertEqual(sl.VERDICT_NO_WEIGHT, sl.verdict(
+            trigger, after(weight=dr.NO_WEIGHT, ours=None), outcome=sl.CHANGED,
+            cause_kind=None))
+        self.assertEqual(sl.VERDICT_NOT_COMPUTED, sl.verdict(
+            trigger, after(ours=None), outcome=sl.CHANGED, cause_kind=None))
+        self.assertEqual(sl.VERDICT_NOT_COMPUTED, sl.verdict(
+            trigger, {"ilostat": {"gaps": []}}, outcome=sl.CHANGED, cause_kind=None))
         self.assertEqual(sl.VERDICT_ALIGNED,
                          sl.verdict(trigger, after(), outcome=sl.CHANGED, cause_kind=None))
         self.assertEqual(sl.VERDICT_NARROWED,
@@ -1291,8 +1360,12 @@ class TheNotesTests(unittest.TestCase):
         self.assertIsInstance(notes[0], review.DimNote)
         screen = plan_page.Screen(say=lambda _line: None)
         lines = review.notes_lines(screen, notes)
+        # CHANGED (2026-11-04, card spacing): the note wraps at 72 columns
+        # after its bullet, so "stays." is on a second line. The words are
+        # the same. It was one line of 80 columns. Owner, 2026-11-04: "Need
+        # more white space in that card. Its all packed text."
         self.assertEqual(["- second look did not finish (it used all 10 requests). The "
-                          "fill's coding stays."], [line.replace(
+                          "fill's coding", "  stays."], [line.replace(
                               screen.marks["bullet"], "-", 1) for line in lines])
         # (W) A record of before keeps its own stop words, and its line wraps
         # with no cut.

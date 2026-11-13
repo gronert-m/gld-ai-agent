@@ -202,9 +202,14 @@ class TheCardTests(unittest.TestCase):
         lines = self.case.card(root)
         text = "\n".join(lines)
         self.assertIn("Demography (DEM) 2/6 - hsize", text)
+        # CHANGED (2026-11-04, card spacing): the second LOGIC line wraps at
+        # 72 columns, so "smaller households" is on a third line. The words
+        # are the same. Owner, 2026-11-04: "Need more white space in that
+        # card. Its all packed text."
         self.assertIn("LOGIC      household_count: hsize = the people with the same "
                       "approved hhid\n           every person record counts; a file "
-                      "without the whole roster gives smaller households", text)
+                      "without the whole roster gives\n           smaller households",
+                      text)
         self.assertRegex(text, r"\n +hhid +approved GLD +- +-\n")
         self.assertRegex(text, r"households by size +households +people")
         self.assertRegex(text, r"\n {13}1 +2 +2\n")

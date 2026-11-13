@@ -206,8 +206,13 @@ class TheBlockRuleTests(unittest.TestCase):
         rules = rule_lines(lines, rule)
         self.assertEqual(plain_label(lines[labels[0]]), "WHAT")
         self.assertEqual(len(labels) - 1, len(rules), lines)
+        # CHANGED (2026-11-04, card spacing): one blank line comes after each
+        # rule, and the label follows it. The label was the line after the
+        # rule. Owner, 2026-11-04: "Need more white space in that card. Its
+        # all packed text."
         for index in rules:
-            self.assertIsNotNone(plain_label(lines[index + 1]), lines[index + 1])
+            self.assertEqual("", lines[index + 1], lines)
+            self.assertIsNotNone(plain_label(lines[index + 2]), lines[index + 2])
         # No rule between the box and WHAT: a blank line.
         self.assertEqual("", lines[labels[0] - 1])
         return labels, rules
@@ -255,12 +260,15 @@ class TheBlockRuleTests(unittest.TestCase):
         labels = label_lines(lines)
         logic = next(index for index in labels if plain_label(lines[index]) == "LOGIC")
         end = next(index for index in labels if index > logic)
-        block = lines[logic:end - 1]
+        # CHANGED (2026-11-04, card spacing): the next block starts with a
+        # blank line, its rule and one more blank line, so the rule is 2
+        # lines before the next label. It was the line before the label.
+        block = lines[logic:end - 2]
         # The blank line between two rows of each table and between two
         # columns of "codes used" is the empty label column, never a rule.
         self.assertGreaterEqual(block.count(" " * review.CARD_LABEL), 4, block)
         self.assertFalse(any(line == PLAIN_RULE for line in block))
-        self.assertEqual(PLAIN_RULE, lines[end - 1])
+        self.assertEqual([PLAIN_RULE, ""], lines[end - 2:end])
 
     def test_a_card_with_one_block_has_no_rule(self):
         shown, lines = say_screen()

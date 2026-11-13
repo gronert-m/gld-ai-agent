@@ -474,11 +474,15 @@ def _numbers(screen: plan_page.Screen, parent: ParentState,
     status, words, shown = proposal_review.lstatus_universe(
         proposal, {"diagnostics": diagnostics}, stata=True)
     applied = status == "applied"
+    # CHANGED (2026-11-04, benchmark weights): code computes no weighted
+    # share for the card of an automatic variable yet, so the card says
+    # that its shares count rows (proposal_review._weighted_lines).
     return proposal_review._universe_numbers(
         screen, shown if applied else proposal, total=summary["total_rows"],
         diagnostics=diagnostics, categories=categories,
         other=summary["unexpected_rows"], missing=missing, blank_label="Blank",
-        universe=words if applied else None, group_answers=False)
+        universe=words if applied else None, group_answers=False,
+        weighted=proposal_review.NOT_COMPUTED_NUMBERS)
 
 
 def render_automatic(screen: plan_page.Screen, survey_id: str, variable: str,
@@ -987,13 +991,40 @@ def earlier_flags(records: Sequence[tuple[str, Path, dict, dict, dict]]) -> list
     return found
 
 
-def _share(numbers: Mapping[str, Any], count: str, total: str, share: str) -> str | None:
+# Added (2026-11-04, card spacing): the columns of the counts of PANEL: the
+# label, the count and the share. The count and the share stand right-aligned
+# in their own columns. A longer label or count makes its column wider.
+PANEL_LABEL = 38
+PANEL_COUNT = 18
+PANEL_SHARE = 9
+
+
+def _share(numbers: Mapping[str, Any], count: str, total: str,
+           share: str) -> tuple[str, str] | None:
+    """The count and the share of one count line of PANEL, for example
+    ("24,004 of 33,542", "71.6%"), or None.
+
+    CHANGED (2026-11-04, card spacing): the share is a separate cell, so it
+    gets its own column (panel_rows). It was one text, "24,004 of 33,542
+    (71.6%)"."""
     found, whole = numbers.get(count), numbers.get(total)
     if not isinstance(found, int) or not isinstance(whole, int):
         return None
     part = numbers.get(share)
-    tail = f" ({part * 100:.1f}%)" if isinstance(part, (int, float)) else ""
-    return f"{found:,} of {whole:,}{tail}"
+    return (f"{found:,} of {whole:,}",
+            f"{part * 100:.1f}%" if isinstance(part, (int, float)) else "")
+
+
+def panel_rows(rows: Sequence[tuple[str, str, str]]) -> list[str]:
+    """The count lines of PANEL: the label, then the count and the share in
+    their own right-aligned columns (Added 2026-11-04, card spacing). Owner,
+    2026-11-04: "Need more white space in that card. Its all packed
+    text"."""
+    label_width = max([PANEL_LABEL, *(len(label) + 2 for label, _count, _share in rows)])
+    count_width = max([PANEL_COUNT, *(len(count) + 2 for _label, count, _share in rows)])
+    share_width = max([PANEL_SHARE, *(len(share) + 2 for _label, _count, share in rows)])
+    return [f"{label:<{label_width}}{count:>{count_width}}{share:>{share_width}}".rstrip()
+            for label, count, share in rows]
 
 
 def panel_lines(screen: plan_page.Screen, info: Mapping[str, Any], *,
@@ -1020,30 +1051,38 @@ def panel_lines(screen: plan_page.Screen, info: Mapping[str, Any], *,
     # CHANGED (2026-11-04, check round 2 of the build): with no household
     # part in the key, [t] keeps the time part in pid only (key_ids_words).
     ids = key_ids_words(info)
+    # CHANGED (2026-11-04, card spacing): a blank line separates the groups
+    # of the block: the verdict, the counts, the keys that leave out the
+    # time part, the caution about hhid, and each flag. The counts and the
+    # shares stand in their own right-aligned columns (panel_rows). The two
+    # sentences about the keys are two lines. Owner, 2026-11-04: "Need more
+    # white space in that card. Its all packed text."
     if verdict == code_built.rotation_panel.ROTATION_PANEL:
         lines += fold("The file is a rotation panel. You kept "
                       f"{named} in {ids}." if keep else
                       "The file is a rotation panel. The same household or person "
                       "key comes back in a later period.")
-        lines.append(f"{'periods (' + named + ')':<44}{numbers.get('periods') or 0:>10,}")
+        rows = [(f"periods ({named})", f"{numbers.get('periods') or 0:,}", "")]
         for label, count, total, share in (
                 ("person keys in more than one period", "person_keys_in_more_than_one_period",
                  "person_keys", "person_share_in_more_than_one_period"),
                 ("households in more than one period", "households_in_more_than_one_period",
                  "households", "household_share_in_more_than_one_period")):
-            text = _share(numbers, count, total, share)
-            if text is not None:
-                lines.append(f"{label:<38}{text:>26}")
+            cells = _share(numbers, count, total, share)
+            if cells is not None:
+                rows.append((label, *cells))
+        lines += ["", *panel_rows(rows)]
         if not keep and not earlier:
             record_key = code_built.rotation_panel.names_text(info.get("record_key") or [])
-            lines += fold(f"hhid and pid leave out {named}. {record_key} identify one row.")
+            lines += ["", *fold(f"hhid and pid leave out {named}."),
+                      *fold(f"{record_key} identify one row.")]
         # CHANGED (2026-11-04, check round 2 of the build): the line shows
         # whenever hsize and the head group by hhid and the time part, also
         # after [t] keep on a key with no household part.
         if len(info.get("household_grain") or []) > 1:
-            lines += fold("One hhid in two periods can be another family in the same "
-                          "dwelling. So code counts hsize and the head of the household "
-                          "in each period.")
+            lines += ["", *fold("One hhid in two periods can be another family in the "
+                                "same dwelling. So code counts hsize and the head of the "
+                                "household in each period.")]
     elif keep:
         lines += fold(f"You kept {named} in {ids}.")
     elif verdict == code_built.rotation_panel.TIME_PART_NOT_NEEDED:
@@ -1072,9 +1111,9 @@ def panel_lines(screen: plan_page.Screen, info: Mapping[str, Any], *,
         lines += fold("The key has no part with a time role, so hhid and pid are as "
                       "before. The SOURCE block shows the role of each part.")
     for text in info.get("flags") or []:
-        lines += proposal_review.flag_fold(
+        lines += ["", *proposal_review.flag_fold(
             screen, "flag", str(text),
-            proposal_review.LINE_LIMIT - proposal_review.CARD_LABEL - 8)
+            proposal_review.LINE_LIMIT - proposal_review.CARD_LABEL - 8)]
     return lines
 
 
@@ -1109,10 +1148,12 @@ def render_keys_card(screen: plan_page.Screen,
     earlier = earlier_flags(records)
     if info is not None:
         lines = panel_lines(screen, info, earlier=bool(earlier))
+        # CHANGED (2026-11-04, card spacing): a blank line comes before each
+        # flag, as in panel_lines.
         for line in earlier:
-            lines += proposal_review.flag_fold(
+            lines += ["", *proposal_review.flag_fold(
                 screen, "flag", line,
-                proposal_review.LINE_LIMIT - proposal_review.CARD_LABEL - 8)
+                proposal_review.LINE_LIMIT - proposal_review.CARD_LABEL - 8)]
         proposal_review._block(screen, "PANEL", lines)
     parts: dict[str, dict[str, Any]] = {}
     joins = []

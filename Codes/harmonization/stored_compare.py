@@ -171,9 +171,29 @@ YEAR_LIMIT = ("The limit is {limit} points: {base} at the survey year and {step}
 # The column "before" of a count table and its line (the draft of the fill).
 BEFORE_HEAD = "before"
 BEFORE_LINE = "before: the draft of the fill, with the draft weight and age"
-BEFORE_NO_WEIGHT = ("before: the draft of the fill, with no weight, because the weight "
-                    "has no draft")
+# CHANGED (2026-11-04, benchmark weights): a draft with no weight gives no
+# figure in the column "before", and its line is a flag. Before, the column
+# held counts of rows next to the ILOSTAT counts, and the line said "with
+# no weight". Owner, 2026-11-04: "Yes please do the weights fix adn the
+# spacing".
+BEFORE_NO_WEIGHT = "before: no figure, because the weight has no draft"
+# CHANGED (2026-11-04, check round 1): a draft whose weight is blank, or 0 or
+# less, in every row gets the one message of every screen, which names the
+# column (benchmark_tools.WEIGHT_BLANK). It got BEFORE_NO_WEIGHT before.
+BEFORE_BLANK = "before: no figure. " + benchmark_tools.WEIGHT_BLANK
+# The lines of a column "before" with no figure. The card shows them as a
+# flag.
+BEFORE_FLAGS = (BEFORE_NO_WEIGHT, BEFORE_BLANK)
+# The weight marks of a draft record with no weighted figure
+# (draft_results.NO_WEIGHT and draft_results.BLANK_WEIGHT).
+NO_WEIGHT_MARKS = ("none", "blank")
 LIMIT_HEAD = "limit"
+# Added (2026-11-04, benchmark weights): the states of the weighted counts of
+# the NUMBERS block of a card (weighted_numbers).
+NUMBERS_WEIGHTED = "weighted"
+NUMBERS_NONE = "none"
+NUMBERS_BLANK = "blank"
+NUMBERS_REFUSED = "refused"
 
 # CHANGED (2026-10-27, check audit): the word lists of covers are gone
 # (_REQUEST_WORDS, _VARIABLE_WORDS and the patterns _WORD, _POSSESSIVE,
@@ -342,6 +362,18 @@ def compute(found: Any, cache: Mapping[str, Any] | None, variable: str,
             groups += _rate_groups(found, variable, values, cache, year)
     record.update({"groups": groups, "missing": missing, "ours_note": note,
                    "universe": universe})
+    # CHANGED (2026-11-04, benchmark weights): the state of the weight.
+    # "no_weight" is True when the store has no weight, or a weight that is
+    # blank in every row: then no figure of ours is weighted, and the code
+    # approval of a reused card does not pass (reuse_cards). A weight that is
+    # blank in part of the rows gives the count of those rows, and the card
+    # shows a flag with it.
+    weight = found.store.column("weight") \
+        if found.store is not None and "weight" in found.store else None
+    if weight is None or benchmark_tools.weight_all_blank(weight):
+        record["no_weight"] = True
+    elif benchmark_tools.weight_blank_rows(weight):
+        record["weight_blank_rows"] = benchmark_tools.weight_blank_rows(weight)
     if before is not None:
         _add_before(record, before)
     return record
@@ -362,20 +394,29 @@ def _add_before(record: dict[str, Any], before: Mapping[str, Any]) -> None:
             or before.get("variable") != record.get("variable") \
             or held.get("year") != counts.get("year"):
         return
+    # CHANGED (2026-11-04, benchmark weights): a draft with no weight, or a
+    # weight that is blank in every row, gives no figure in the column. A
+    # record from before this change held counts of rows there.
+    unweighted = before.get("weight") in NO_WEIGHT_MARKS
+
+    def figure(item: Any) -> Any:
+        return None if unweighted or not isinstance(item, Mapping) else item.get("ours")
+
     rows = {row.get("key"): row for row in held.get("rows") or []
             if isinstance(row, Mapping)}
     for row in counts["rows"]:
-        row["before"] = (rows.get(row["key"]) or {}).get("ours")
-    counts["total"]["before"] = (held.get("total") or {}).get("ours")
+        row["before"] = figure(rows.get(row["key"]))
+    counts["total"]["before"] = figure(held.get("total"))
     blank = held.get("blank") if isinstance(held.get("blank"), Mapping) else None
     if counts.get("blank") is not None:
-        counts["blank"]["before"] = blank.get("ours") if blank else None
+        counts["blank"]["before"] = figure(blank)
     shares = {row.get("key"): row for row in held.get("shares") or []
               if isinstance(row, Mapping)}
     for share in counts["shares"]:
-        share["before"] = (shares.get(share["key"]) or {}).get("ours")
+        share["before"] = figure(shares.get(share["key"]))
     counts["before"] = True
-    record["before"] = BEFORE_NO_WEIGHT if before.get("weight") == "none" else BEFORE_LINE
+    record["before"] = (BEFORE_LINE if not unweighted else BEFORE_BLANK
+                        if before.get("weight") == "blank" else BEFORE_NO_WEIGHT)
 
 
 def _rate_groups(found: Any, variable: str, values: Callable[[], Sequence[Any]],
@@ -533,21 +574,30 @@ def refresh(survey: Path | str, payload: Any, root: Path | str, *, section: str,
 
     CHANGED (2026-10-28, second look): ``before`` is the stored record of
     the draft of the fill (draft_results.DraftStore.before), for the column
-    "before". None keeps the card of before."""
+    "before". None keeps the card of before.
+
+    CHANGED (2026-11-04, benchmark weights): every card with a result and
+    code rows also gets the weighted counts of its NUMBERS block
+    (weighted_numbers), in memory only (keep_numbers). The card shows them
+    next to the shares of rows. A failure of that step leaves the card with
+    the shares of rows and their line."""
     root = Path(root)
     variable = root.parent.parent.name
-    if variable not in shortlist.VARIABLES or not (root / RESULT_FILE).is_file():
+    if not (root / RESULT_FILE).is_file():
         return False
     harmonization = root.parents[3]
     found = benchmark_tools.context(harmonization)
     if found is None:
         return False
+    values = benchmark_tools.card_values(survey, payload, root, section=section,
+                                         column_loader=column_loader)
+    _refresh_numbers(found, root, variable, values)
+    if variable not in shortlist.VARIABLES:
+        return False
     try:
         cache = benchmarks.read_cache(found.cache)
     except ValueError:
         cache = None
-    values = benchmark_tools.card_values(survey, payload, root, section=section,
-                                         column_loader=column_loader)
     stored = compute(found, cache, variable, values, before=before)
     record = benchmark_tools.read_record(root)
     if record is not None and record.get("variable") == variable:
@@ -562,6 +612,106 @@ def refresh(survey: Path | str, payload: Any, root: Path | str, *, section: str,
     section_session._atomic_json(root / benchmark_tools.COMPARISON_FILE, record,
                                  root=harmonization)
     return True
+
+
+# ---------------------------------------------------------------------------
+# the weighted counts of the NUMBERS block
+# ---------------------------------------------------------------------------
+
+# Added (2026-11-04, benchmark weights): the weighted counts of the NUMBERS
+# block of each card of this process, by the variable and the result
+# revision of the card. They stay in memory, so no weighted count of a small
+# group goes into a file. Owner, 2026-11-04: "Yes please do the weights fix
+# adn the spacing". The audit of 2026-11-04 found that the NUMBERS block
+# showed shares of rows, with no word about the weight, right above the
+# weighted COMPARE block.
+_NUMBERS: dict[tuple[str, str], dict[str, Any]] = {}
+
+
+def weighted_numbers(found: Any, variable: str,
+                     values: Callable[[], Sequence[Any]]) -> dict[str, Any]:
+    """The weighted counts of the codes of one card, for the column
+    "weighted" of its NUMBERS block (Added 2026-11-04, benchmark weights).
+
+    The counts come from benchmark_tools.card_tally: the approved weight of
+    the run context, the rows of card_share and the same refusals, with
+    every code, every age and both sexes. The record holds "state":
+    NUMBERS_WEIGHTED with "codes" ({code: [people, weighted count]}),
+    "among" (the weighted count of every code) and "no_weight_rows" (the
+    people with a code and a blank weight, or a weight of 0 or less);
+    NUMBERS_NONE when the weight has no approval; NUMBERS_BLANK when the
+    approved weight is blank in every row; or NUMBERS_REFUSED with the
+    "reason" of card_tally. With no approved weight, code reads no
+    result."""
+    store = getattr(found, "store", None)
+    if store is None or "weight" not in store:
+        return {"state": NUMBERS_NONE}
+    weight = store.column("weight")
+    if weight is None:
+        return {"state": NUMBERS_NONE}
+    if benchmark_tools.weight_all_blank(weight):
+        return {"state": NUMBERS_BLANK}
+    tally, refusal = benchmark_tools.card_tally(store, values, variable)
+    if tally is None:
+        if refusal == benchmark_tools.WEIGHT_BLANK:
+            return {"state": NUMBERS_BLANK}
+        return {"state": NUMBERS_REFUSED, "reason": refusal}
+    return {"state": NUMBERS_WEIGHTED, "codes": tally["codes"], "among": tally["among"],
+            "no_weight_rows": tally["no_weight_rows"]}
+
+
+def keep_numbers(variable: str, revision: Any, record: Mapping[str, Any]) -> None:
+    """Keep the weighted counts of one card (weighted_numbers) for its
+    NUMBERS block, in memory only (Added 2026-11-04, benchmark weights)."""
+    if isinstance(revision, str) and revision:
+        _NUMBERS[(str(variable), revision)] = dict(record)
+
+
+def numbers_of(variable: Any, revision: Any) -> dict[str, Any] | None:
+    """The weighted counts of the card of ``variable`` with this result
+    revision, or None when code has not computed them in this process
+    (Added 2026-11-04, benchmark weights)."""
+    if not isinstance(revision, str):
+        return None
+    return _NUMBERS.get((str(variable), revision))
+
+
+def clear_numbers() -> None:
+    """Forget every kept count of the NUMBERS block (for the tests)."""
+    _NUMBERS.clear()
+
+
+def _code_rows(root: Path) -> tuple[str | None, bool]:
+    """(the result revision of a card, True when its NUMBERS block has code
+    rows). A card of numbers, weights or text has no code row."""
+    try:
+        result = json.loads((root / RESULT_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, False
+    if not isinstance(result, Mapping):
+        return None, False
+    summary = result.get("summary")
+    rows = summary.get("distribution") if isinstance(summary, Mapping) else None
+    coded = any(isinstance(item, Mapping) and item.get("code") is not None
+                for item in rows or [])
+    revision = result.get("result_revision")
+    return (revision if isinstance(revision, str) else None), coded
+
+
+def _refresh_numbers(found: Any, root: Path, variable: str,
+                     values: Callable[[], Sequence[Any]]) -> None:
+    """Compute and keep the weighted counts of the NUMBERS block of one card
+    with code rows (Added 2026-11-04, benchmark weights). A failure keeps
+    nothing, and the card then says that its shares count rows."""
+    revision, coded = _code_rows(root)
+    if revision is None or not coded:
+        return
+    try:
+        record = weighted_numbers(found, variable, values)
+    except Exception:  # noqa: BLE001 - the card shows the shares of rows
+        _NUMBERS.pop((variable, revision), None)
+        return
+    keep_numbers(variable, revision, record)
 
 
 # ---------------------------------------------------------------------------
@@ -625,13 +775,32 @@ def lines(screen: Any, stored: Mapping[str, Any]) -> list[str]:
     if stored.get("counts_due"):
         out += _fold(COUNTS_DUE)
     # CHANGED (2026-10-28, second look): the line of the column "before".
+    # CHANGED (2026-11-04, benchmark weights): the line of a draft with no
+    # weight is a flag, because the column then holds no figure.
     if stored.get("before") and isinstance(counts, Mapping) and counts.get("before"):
-        out += _fold(str(stored["before"]))
+        if stored["before"] in BEFORE_FLAGS:
+            pieces = _fold(str(stored["before"]), mark)
+            out += [flag + pieces[0], *pieces[1:]]
+        else:
+            out += _fold(str(stored["before"]))
     if stored.get("ours_note"):
-        pieces = _fold(NO_OURS.format(reason=str(stored["ours_note"]).rstrip(".")), mark)
+        # CHANGED (2026-11-04, benchmark weights): a weight that is blank in
+        # every row gives the one message of every screen, with no "no ours:"
+        # before it.
+        note = str(stored["ours_note"])
+        text = note if note == benchmark_tools.WEIGHT_BLANK \
+            else NO_OURS.format(reason=note.rstrip("."))
+        pieces = _fold(text, mark)
         out += [flag + pieces[0], *pieces[1:]]
     elif stored.get("groups"):
         out += _fold(OURS.format(universe=stored.get("universe") or "all ages"))
+    # CHANGED (2026-11-04, benchmark weights): a weight that is blank in part
+    # of the rows gives a flag with the count of those rows. The weighted
+    # figures leave them out, as the GLD rule does.
+    blank = stored.get("weight_blank_rows")
+    if isinstance(blank, int) and not isinstance(blank, bool) and blank > 0:
+        pieces = _fold(benchmark_tools.weight_part_words(blank), mark)
+        out += [flag + pieces[0], *pieces[1:]]
     return out
 
 
@@ -1111,4 +1280,5 @@ def dry_tokens(session: Any) -> int:
 __all__ = ["CALL_LEAD", "CALL_SKIPPED", "NOT_STORED", "QUESTION",
            "REQUESTS", "TOKENS", "call_question", "compute", "count_lines",
            "dry_factory", "dry_tokens", "last_input_tokens", "lines",
-           "opening_tokens", "question", "refresh", "year_distance", "year_limit"]
+           "opening_tokens", "question", "refresh", "year_distance", "year_limit",
+           "clear_numbers", "keep_numbers", "numbers_of", "weighted_numbers"]

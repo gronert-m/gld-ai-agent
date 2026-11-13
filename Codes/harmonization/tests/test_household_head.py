@@ -617,7 +617,18 @@ class TheCardTests(unittest.TestCase):
         # mockup).
         tag, rest = review.HEAD_RULE_NOTE.split(": ", 1)
         notes = [line for line in lines if line.startswith("NOTES")]
-        self.assertEqual([f"NOTES      * {tag}  {rest}"], notes)
+        # CHANGED (2026-11-04, card spacing): the note wraps at 72 columns
+        # after its bullet, so the test reads the NOTES line and the lines
+        # under it, with one space between two words. The note was one line.
+        # Owner, 2026-11-04: "Need more white space in that card. Its all
+        # packed text."
+        self.assertEqual(1, len(notes))
+        start = lines.index(notes[0])
+        end = next(index for index in range(start + 1, len(lines))
+                   if not lines[index].strip())
+        self.assertEqual(f"NOTES * {tag} {rest}", " ".join(" ".join(lines[start:end]).split()))
+        self.assertTrue(all(len(line) <= review.CARD_LABEL + review.BLOCK_TEXT_WIDTH
+                            for line in lines[start:end]))
         self.assertLessEqual(len(review.HEAD_RULE_NOTE),
                              review.LINE_LIMIT - review.CARD_LABEL - 4)
         saved = json.loads((root / review.RESULT_RECORD).read_text())

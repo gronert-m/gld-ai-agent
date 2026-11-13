@@ -121,8 +121,20 @@ def model_unresolved(issue="No document explains the settlement codes.",
 
 
 def logic(lines):
-    """The LOGIC line of the last card."""
-    return [line for line in lines if line.startswith("LOGIC")][-1][11:]
+    """The text of the LOGIC block of the last card.
+
+    CHANGED (2026-11-04, card spacing): the LOGIC line and the lines under
+    it up to the first blank line, with one space between two words. The
+    reason wraps at 72 columns now (proposal_review.PROSE_WIDTH). It was the
+    LOGIC line alone. Owner, 2026-11-04: "Need more white space in that
+    card. Its all packed text"."""
+    start = [index for index, line in enumerate(lines) if line.startswith("LOGIC")][-1]
+    held = [lines[start][11:]]
+    for line in lines[start + 1:]:
+        if not line.startswith(" " * 11) or not line.strip():
+            break
+        held.append(line)
+    return " ".join(" ".join(held).split())
 
 
 def title_of(variable):
@@ -219,7 +231,11 @@ class UnresolvedCardRunTests(unittest.TestCase):
                 # CHANGED (2026-10-26, screen layout): each note is a bullet, and a
                 # short tag stands in its column with no colon (the approved NOTES
                 # mockup).
-                self.assertIn("* needed  " + section_run._NEEDED[origin], text)
+                # CHANGED (2026-11-04, card spacing): the note wraps at 72
+                # columns after its bullet, so the test reads the words with
+                # one space between two words.
+                self.assertIn("* needed " + section_run._NEEDED[origin],
+                              " ".join(text.split()))
                 self.assertIn("* limit   Invented reason.", text)
                 self.assertIn(review.UNRESOLVED_FLAG, text)
                 self.assertIn("[s] spawn agent (billable)   [k] skip", text)
@@ -356,7 +372,10 @@ class UnresolvedLstatusCardTests(unittest.TestCase):
         # review._WHAT ("Labor status (GLD: 1 employed, 2 unemployed, 3
         # outside the labor force)"), which is gone. Owner, 2026-10-04:
         # "yes" to "card fixes now".
-        self.assertIn(review._what_line("lstatus"), text)
+        # CHANGED (2026-11-04, card spacing): the WHAT line wraps at 74
+        # columns, so the test reads the words with one space between two
+        # words. It read the screen text, where the line was whole.
+        self.assertIn(review._what_line("lstatus"), " ".join(text.split()))
         self.assertIn("Labor status (7-day ref period)", text)
         self.assertIn("proposal: unresolved", text)
         self.assertEqual("the agent found no construction that runs today",

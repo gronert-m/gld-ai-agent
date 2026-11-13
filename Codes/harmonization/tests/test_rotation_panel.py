@@ -1786,20 +1786,28 @@ class TheHsizeCardTests(test_keys.KeysRunCase):
                               runner_factory=test_keys.rf.RunScript().factory)
         self.assertEqual(0, code, "\n".join(lines))
         # The card shows in the pass and again in the list at the end.
-        found = {line for line in lines if "household_count: hsize" in line}
+        # CHANGED (2026-11-04, card spacing): the LOGIC line and the line
+        # after it, because prose wraps at 72 columns now
+        # (proposal_review.PROSE_WIDTH). It was the LOGIC line alone.
+        found = {tuple(lines[index:index + 2]) for index, line in enumerate(lines)
+                 if "household_count: hsize" in line}
         self.assertEqual(1, len(found), "\n".join(lines))
         return found.pop()
 
     def test_a_rotation_panel_names_the_time_part(self):
-        self.assertEqual("LOGIC      household_count: hsize = the people with the same "
-                         "approved hhid and the same quarter",
+        # CHANGED (2026-11-04, card spacing): the LOGIC text wraps at 72
+        # columns, so "same quarter" is on the next line. The words are the
+        # same. It was one line. Owner, 2026-11-04: "Need more white space
+        # in that card. Its all packed text."
+        self.assertEqual(("LOGIC      household_count: hsize = the people with the same "
+                          "approved hhid and the", "           same quarter"),
                          self.hsize_logic(test_keys.KEY, test_keys.ROLES))
 
     def test_a_survey_with_no_time_part_keeps_the_text_of_before(self):
         self.assertEqual("LOGIC      household_count: hsize = the people with the same "
                          "approved hhid",
                          self.hsize_logic(["hhid", "pid"],
-                                          {"hhid": "household", "pid": "person line"}))
+                                          {"hhid": "household", "pid": "person line"})[0])
 
 
 if __name__ == "__main__":

@@ -551,8 +551,13 @@ class CardTests(unittest.TestCase):
     def test_a_unique_key_gives_its_flag_line(self):
         text = "\n".join(self.card(self.attempt(recode(("pid", "hhid")))))
         self.assertIn("filled from the household: 0", text)
+        # CHANGED (2026-11-04, card spacing): the flag wraps at 72 columns,
+        # so the test reads the words with one space between two words. It
+        # read the card text, where the flag was on one line. Owner,
+        # 2026-11-04: "Need more white space in that card. Its all packed
+        # text."
         self.assertIn("the household key (pid, hhid) is unique for every row, "
-                      "so no member was filled", text)
+                      "so no member was filled", " ".join(text.split()))
 
     def test_the_reader_needs_valid_fill_counts(self):
         root = self.attempt(recode())

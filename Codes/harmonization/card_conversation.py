@@ -2175,7 +2175,15 @@ def override_question(screen: Any, question: Mapping[str, Any]
     text gets one more ask, "Please type y or n.", and a second unclear
     answer is no (override_rules.read_answer). The lines of the answer
     (``question["after"]``) follow. The answer is "yes", "no" or "none" at
-    the end of input, with the typed answers."""
+    the end of input, with the typed answers.
+
+    CHANGED (2026-11-04, card spacing): the lines of the question have a
+    blank line after the head line and after each rule
+    (override_rules.question_lines). A blank line comes before the lines of
+    the answer, between two of them and after them. They wrap at the prose
+    width of the card, proposal_review.PROSE_WIDTH (72, was 76). Owner,
+    2026-11-04: "Need more white space in that card. Its all packed
+    text"."""
     screen.blank()
     for line in question.get("lines") or []:
         screen.line(str(line), 4)
@@ -2186,10 +2194,15 @@ def override_question(screen: Any, question: Mapping[str, Any]
     answer, typed = override_rules.read_answer(ask, str(question.get("prompt")))
     if answer == "none":
         screen.end_prompt_line()
-    for line in (question.get("after") or {}).get(answer) or []:
-        for piece in textwrap.wrap(str(line), 76, break_long_words=False,
-                                   break_on_hyphens=False) or [str(line)]:
+    after = [str(line) for line in (question.get("after") or {}).get(answer) or []]
+    for line in after:
+        screen.blank()
+        for piece in textwrap.wrap(line, proposal_review.PROSE_WIDTH,
+                                   break_long_words=False,
+                                   break_on_hyphens=False) or [line]:
             screen.line(piece, 4)
+    if after:
+        screen.blank()
     return answer, typed
 
 

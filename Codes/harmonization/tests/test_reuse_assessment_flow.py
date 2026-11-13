@@ -525,7 +525,12 @@ class AssessmentFlowTests(ReuseCase):
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual(1, text.count("The inputs of the reuse assessment changed"))
-        self.assertEqual(2, text.count("changed after the reuse assessment."))
+        # CHANGED (2026-11-04, card spacing): the flag of each card wraps at
+        # 72 columns, so the test counts in the words with one space between
+        # two words. It counted in the screen text, where the words were on
+        # one line. Owner, 2026-11-04: "Need more white space in that card.
+        # Its all packed text."
+        self.assertEqual(2, " ".join(text.split()).count("changed after the reuse assessment."))
         self.assertEqual(["section_fill_task"], [item["kind"] for item in script.sessions])
 
     def test_reference_can_live_in_another_parent_folder(self):

@@ -1050,7 +1050,12 @@ class FailedLstatusSessionTests(rf.RunCase):
         self.assertIn("resolve", talks[0]["opening"])
         self.assertEqual(NOTE, talks[0]["openings"][1]["text"])
         self.assertIn("Applying the change...", text)
-        self.assertIn("set by you in the conversation: " + NOTE, text)
+        # CHANGED (2026-11-04, card spacing): the note wraps at 72 columns
+        # after its bullet, so the test reads the words with one space
+        # between two words. It read the screen text, where the note was on
+        # one line. Owner, 2026-11-04: "Need more white space in that card.
+        # Its all packed text."
+        self.assertIn("set by you in the conversation: " + NOTE, " ".join(text.split()))
         self.assertIsNone(self.lstatus_origin())
         self.assertIn("LS: 3 approved, 0 skipped, 0 unresolved, 0 open", text)
 

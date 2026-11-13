@@ -370,6 +370,114 @@ browser. History lives outside the installed code. Windows Stop prevents
 later requests and denies unanswered approvals; an operation already running
 may need to finish. The Windows interface does not yet have all the Mac
 features. See [platform details](docs/chatbot.md).
+## Population figures next to a benchmark use the weight (hash: pending)
+
+What changed:
+
+- **The NUMBERS block of a category card shows the weighted share.** A new
+  column "weighted" stands next to the share of rows, now named "rows". The
+  weighted share uses the approved weight in the same way as the COMPARE
+  block. The blank row has no weighted share. One line says that the
+  column "rows" counts the blank rows in its total and the column
+  "weighted" leaves them out. Part of the gap between the two columns can
+  come from the blank rows and not from the weight. A card with both rows
+  of other values gives their weighted share together on one line. A card
+  with no approved weight keeps the shares of rows and says "These shares
+  count rows. No approved weight exists yet." A weight that is blank in
+  some rows gives a flag with the count of the people with a value and no
+  weight.
+- **A draft with no weight gives no figure of ours.** Before, the draft of
+  the second look gave each row a weight of 1 when the weight had no draft.
+  The lens and the second look then saw counts of rows next to the ILOSTAT
+  figures. Now the ILOSTAT rows of such a draft keep the published figures,
+  ours is empty, and one line says that the weight has no draft or
+  approval. The lines "before:" and "after:" of a second look start with
+  "shares of rows, with no weight" in that case. The column "before" of the
+  COMPARE block is empty, and its line is a flag.
+- **No message hides a missing weight.** A second look says "now matches
+  ILOSTAT" only after a weighted comparison of the draft after the change.
+  Code approves no reused card from a benchmark row that has no weighted
+  figure. A weight that is blank in every row gives one message on every
+  screen: "The column weight is blank, or 0 or less, in every row, so code
+  gives no weighted figure." The column "before" of COMPARE uses the same
+  words. A weight that is blank in some rows gives a flag with the count of
+  those rows on the COMPARE block and on the BENCHMARKS table. The lens and
+  the second look get that count next to the ILOSTAT rows.
+- **The agents get one weighted share tool.** The fill, the second look and
+  the `[s]` card talk get `weighted_shares` with `lookup_benchmark`. It
+  gives the weighted share of each value of a GLD variable of the run, for
+  a universe, with the approved weight or the weight draft. It names the
+  weight column and counts the rows with a blank weight. With no weight it
+  says so and gives no figure. The prompts that name a benchmark say to
+  compare only through this tool. The figure of "recreated" of a second
+  look now comes from code with the same weighting and the same rule. The
+  tool and "recreated" give no figure for a variable that is not a
+  variable of codes, such as a free text, `hhid` or `pid`, and no figure
+  for a text that is not a GLD code. `count_where` stays a tool of row
+  counts.
+- **The GLD validation skill uses no weight of 1.0.** The external,
+  bivariate and wage checks of `gld-single-year-validation` used 1.0 for a
+  missing or blank weight. With a weight in every row, the figures do not
+  change. With a weight that is blank in some rows, the checks use the rows
+  with a weight, and one review issue gives the count. With no weight, the
+  checks give no weighted figure and do not compare with the external
+  figures, and one review issue says so. The run never stops for it. The
+  review issue of a weight that is blank in some rows comes last in its
+  family, so the checks file still shows the first finding of each check.
+
+Why: the owner asked on 2026-11-04 to check that "some population
+estimates dont use weighted when reporting against benchmarks". The audit
+found shares of rows next to the weighted COMPARE block, and drafts with a
+weight of 1 for each row. On real data a share of rows was up to 22.97
+points from the weighted share (the urban share of MNG 2023: 44.09 against
+67.05). The owner said: "Yes please do the weights fix adn the spacing" and
+"Just do the one weighted share tool for the agents."
+
+What you will see: each category card shows the columns "count", "rows"
+and "weighted" in NUMBERS, or one line that says that the shares count
+rows. A second look, a lens and a BENCHMARKS table never show a count of
+rows as a population figure.
+
+## The cards have more white space (hash: pending)
+
+What changed:
+
+- **A blank line follows the rule of each block.** A block of a card now
+  starts with a blank line, the thin rule and one more blank line. Then the
+  label and the text come. Before, the label was on the line after the
+  rule.
+- **Text wraps at 72 columns.** The text of a card block wraps at its words
+  at 72 columns. Before, it wrapped at 84 or 86 columns. A bullet of NOTES
+  holds the bullet and at most 72 columns of text. A flag line holds the
+  mark "flag" and at most 72 columns of text. A table and a line of code
+  keep their width, so their columns stay in place. A data condition of
+  LOGIC is code, so it keeps its width too. A word with a hyphen, such as
+  ISCO-08, stays whole on one line.
+- **A blank line separates the groups of a block.** In WHAT, a blank line
+  comes before "computed by code" and before "proposal: ...". In LOGIC, a
+  blank line comes before the record key, before the padding line of the
+  keys card and before the basis.
+- **The counts of PANEL stand in columns.** On the keys card, the count
+  and the share stand in their own right-aligned columns, for example
+  "24,004 of 33,542    71.6%". Before, the share followed the count in
+  brackets. A blank line separates the verdict, the counts, the lines about
+  the keys, the line about hhid and each flag. "hhid and pid leave out
+  QuarterNo." and "pid and QuarterNo identify one row." are now two lines.
+- **The override question has white space.** A blank line follows the
+  line "Your change breaks this rule:" and each rule. The number of a rule
+  starts 2 columns in. A blank line comes before the lines of the answer,
+  between them and after them. The card log keeps the lines of the
+  question with no blank lines.
+
+Why it changed: the owner, 2026-11-04: "Need more white space in that card.
+Its all packed text." The lead proposed these five rules in a mockup, and
+the owner said yes on 2026-11-04.
+
+What you will see differently: each card is longer, and its text is
+narrower. The words and the numbers are the same. The check lines under
+the verdict also wrap at 72 columns. The COMPARE block and the flag line of
+the BENCHMARKS table at the end of the run keep their own width of 84 and
+82 columns for now.
 
 ## hhid and pid leave out the time part of a rotation panel (hash: 2d2ecc03)
 

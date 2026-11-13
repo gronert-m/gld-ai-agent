@@ -115,6 +115,10 @@ When a GLD variable of the question has no approved result yet, use the
 assembled columns that hold it. Reply with the count, its percent and the
 unknown rows of the answer.
 <!-- end tool -->
+<!-- tool: weighted_shares -->
+Compare a result with a published figure only through `weighted_shares`,
+because it uses the weight, and a row count does not.
+<!-- end tool -->
 <!-- tool: household_check -->
 A question about the households asks for `household_check` with the kind
 constant, size or composition. Examples are "is urban the same for each
