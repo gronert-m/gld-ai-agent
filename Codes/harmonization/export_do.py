@@ -1556,7 +1556,12 @@ def _select(survey: Path, inputs: Any, template: Any, scopes: Mapping[str, Any],
     variables to select, with the variables that they read. None selects
     every block of the template, as _export does. It returns (pending, the
     raw columns, the store, the selected records, the stale approvals, the
-    row key, the shared payload of the first candidate or None)."""
+    row key, the shared payload of the first candidate or None, the saved
+    values).
+
+    CHANGED (2026-11-12, join of release 24): the last item is the saved
+    values of the selection, (values_used, values_computed, values_notes).
+    _export gives them to ExportResult (saved approved values)."""
     candidates, pending = {}, {}
     shared_by_name = {}
     for variable in template.blocks:
@@ -1660,7 +1665,8 @@ def _select(survey: Path, inputs: Any, template: Any, scopes: Mapping[str, Any],
     for variable in (template.blocks if only is None else only):
         select(variable)
     return (pending, columns, store, selected, stale, row_key,
-            next(iter(shared_by_name.values()), None))
+            next(iter(shared_by_name.values()), None),
+            (values_used, values_computed, values_notes))
 
 
 def preamble_facts(survey: Path) -> dict[str, Any]:
@@ -1676,7 +1682,7 @@ def preamble_facts(survey: Path) -> dict[str, Any]:
     get from HHID and PID."."""
     survey = Path(survey).resolve()
     inputs = payload_builder._assembly_inputs(survey)
-    _pending, columns, store, selected, _stale, _row_key, shared = _select(
+    _pending, columns, store, selected, _stale, _row_key, shared, _values = _select(
         survey, inputs, template_adapter.Template.from_path(),
         schema_catalog.catalog_scopes(), only=preamble_record.VARIABLES)
     values = {name: list(store.column(name)) for name in preamble_record.VARIABLES
@@ -1698,7 +1704,8 @@ def _export(survey: Path, *, run_dir: Path | None = None,
     scopes = schema_catalog.catalog_scopes()
     initial_controls = _selection_paths(survey, scopes, inputs, {})
     initial_snapshot = control_snapshot(initial_controls)
-    pending, columns, store, selected, stale, row_key, _shared = _select(
+    (pending, columns, store, selected, stale, row_key, _shared,
+     (values_used, values_computed, values_notes)) = _select(
         survey, inputs, template, scopes)
     _defer_reverse_template_dependencies(selected, pending, template)
     # CHANGED (2026-10-28, readable export): each approved block gets its

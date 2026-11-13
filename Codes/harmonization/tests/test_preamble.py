@@ -683,7 +683,17 @@ class SurveyTests(unittest.TestCase):
         self.assertEqual("Stata", value_of(text, "Application"))
         if self.base is None:
             self.skipTest(f"git cannot give export_do.py of {BASE}")
-        self.assertEqual(self.base, self.plain)
+        # CHANGED (2026-11-12, join of release 24): the test compared the
+        # whole do-file with the do-file of export_do.py of BASE. In release
+        # 24 the raw label step and the end of the raw copies change the
+        # body of the do-file on purpose. The test now compares the preamble,
+        # from the start to the end of the first header block, as export_do
+        # cuts it. With no record, the preamble keeps every byte of BASE.
+        # The body after it is checked by the export tests.
+        def head(data):
+            text = data.decode("utf-8")
+            return text[:text.index("/*%%", text.index("/*%%") + 4)]
+        self.assertEqual(head(self.base), head(self.plain))
 
     def test_the_export_writes_each_field_on_its_line(self):
         plain = self.plain.decode("utf-8").splitlines()
