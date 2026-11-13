@@ -116,11 +116,14 @@ import document_text  # noqa: E402
 import escape_keys  # noqa: E402
 import file_retry  # noqa: E402
 import override_rules  # noqa: E402 - Added (2026-11-04, the override question)
+import page_text_index  # noqa: E402 - Added (2026-11-12, document search)
 import proposal_transport  # noqa: E402
 import schema_catalog  # noqa: E402
 import readiness_chat  # noqa: E402
+import reference_payload  # noqa: E402 - Added (2026-11-12, reference payload)
 import route_chain  # noqa: E402
 import session_limits  # noqa: E402
+import talk_transcript  # noqa: E402 - Added (2026-11-12, session record)
 import source_labels  # noqa: E402
 import thesaurus  # noqa: E402
 from transport_control import ToolResult  # noqa: E402
@@ -138,6 +141,38 @@ MAX_SEARCH_RESULTS = 30
 MAX_PAGES_PER_READ = 12
 MAX_QUERY_CHARS = 500
 MAX_CONSECUTIVE_NO_PROGRESS = 3
+# Added (2026-11-12, document search): the limits of a page search. Owner,
+# 2026-11-12: "Maybe it should habe the better search tool you said and a
+# search result with line context".
+# The longest pattern of search_questionnaire.
+MAX_PATTERN_CHARS = 200
+# A pattern search stops after this time. The clock starts when the session
+# holds the text of every page, so a slow extraction of the pages takes no
+# time from the pattern. Code reads the clock between two lines, and the
+# guard of a pattern (search_pattern) limits the cost of one line.
+SEARCH_PATTERN_SECONDS = 5.0
+# The matched lines that one hit shows, and the cut of one shown line.
+SEARCH_PAGE_MATCHES = 5
+SEARCH_LINE_CHARS = 200
+# The mark of a matched line in the lines of a hit.
+SEARCH_LINE_MARK = ">"
+PARTIAL_MATCH = "partial"
+PATTERN_EMPTY = "The pattern is empty. Give a regular expression."
+PATTERN_LONG = ("The pattern is too long. Give a regular expression of at "
+                "most {limit} characters.")
+PATTERN_BAD = ("The pattern is not a valid regular expression ({reason}). "
+               "Correct it, or search with query.")
+PATTERN_RISKY = ("The pattern has a repeat, an optional part or an "
+                 "alternative inside a repeat, which can run for minutes. "
+                 "Write it with no repeat and no ? inside a repeat.")
+PATTERN_OPEN = ("The pattern has more than {limit} open repeats such as .* "
+                "or \\w+, which can run for minutes. Use at most {limit}.")
+PATTERN_MANY = ("The pattern has too many optional parts, repeats and "
+                "alternatives together, which can run for minutes. Use "
+                "fewer parts with ?, *, + or {m,n}, or fewer alternatives.")
+PATTERN_SLOW = ("The pattern ran for more than {seconds:g} seconds. Use a "
+                "simpler pattern, or search with query.")
+SEARCH_NEEDS_TEXT = "A questionnaire search needs text"
 # CHANGED (2026-10-27, the card agent): the reference that code writes for
 # a mark of the note of a fill (person_instruction "message 1").
 NOTE_REFERENCE = "note of {date}"
@@ -578,12 +613,254 @@ def resolve_questionnaire_paths(
     return result
 
 
+class SearchRefused(SectionSessionError):
+    """A page search that code refuses with a plain text. The provider
+    turns it into a refusal reply (Added 2026-11-12, document search)."""
+
+
+# The guard of a pattern. The regular expressions of Python have no time
+# limit, so code refuses the forms that can run for minutes on one line.
+# A choice is a place where a match can go more than one way: a repeat
+# that can take different counts (?, *, +, {m,n}) or a list of
+# alternatives. Code refuses three forms.
+# * A choice or a repeat inside a repeat, for example (a+)+ or (.?){30}.
+# * More than _OPEN_REPEATS open repeats, for example .*.*.*x. An open
+#   repeat can take more than _SHORT_REPEAT times.
+# * Too many ways together. Code multiplies the ways of each choice (2 for
+#   a ?, 21 for {0,20}, the count of the alternatives, and _OPEN_WAYS for
+#   an open repeat) and refuses a product above _PATTERN_WAYS. So 16 times
+#   .? and 5 times .{0,20} are refused.
+# A repeat of white space is no choice, because a shown line holds single
+# spaces only. A pattern reads at most _PATTERN_LINE_CHARS characters of a
+# line. The two limits come from a measurement of 2026-11-12 on lines of
+# 500 characters of one kind. A line is matched two times (as it is and
+# folded). The slowest allowed forms that were tried took 3.3 s for one
+# line ([a-z]*[a-z]*[a-z]?[a-z]?Z) and 2.4 s (.*.*.?.?Z). So one line can
+# pass the clock of SEARCH_PATTERN_SECONDS by some seconds, not by minutes.
+_PATTERN_LINE_CHARS = 500
+_OPEN_REPEATS = 2
+_SHORT_REPEAT = 20
+_OPEN_WAYS = 100
+_PATTERN_WAYS = 40_000
+
+
+def _spaces_only(items: Any) -> bool:
+    """True when a parsed item matches only white space."""
+    def space(op: Any, value: Any) -> bool:
+        name = getattr(op, "name", "")
+        if name == "CATEGORY":
+            return getattr(value, "name", "") == "CATEGORY_SPACE"
+        if name == "LITERAL":
+            return chr(value).isspace()
+        return name == "IN" and all(space(*item) for item in value)
+
+    return len(items) == 1 and space(*items[0])
+
+
+def _pattern_shape(items: Any, group: type,
+                   inside: bool = False) -> tuple[bool, int, int]:
+    """Three facts of a parsed pattern: whether a choice or a repeat is
+    inside a repeat, the count of its open repeats, and the product of the
+    ways of its choices."""
+    nested, open_repeats, ways = False, 0, 1
+
+    def part(items: Any, inside: bool) -> int:
+        nonlocal nested, open_repeats
+        found = _pattern_shape(items, group, inside)
+        nested = nested or found[0]
+        open_repeats += found[1]
+        return found[2]
+
+    for op, value in items:
+        name = getattr(op, "name", "")
+        if name == "BRANCH":
+            nested = nested or inside
+            ways *= sum(part(item, inside) for item in value[1])
+        elif name.endswith("_REPEAT"):
+            low, high, body = value
+            spaces = _spaces_only(body)
+            repeat = high > 1
+            choice = high > low and not spaces
+            if inside and (repeat or choice):
+                nested = True
+            if repeat and high > _SHORT_REPEAT and not spaces:
+                open_repeats += 1
+            inner = part(body, inside or repeat)
+            if repeat:
+                ways *= inner * (min(high - low + 1, _OPEN_WAYS)
+                                 if choice else 1)
+            else:
+                ways *= inner + 1 if choice else inner
+        else:
+            # A group, a look ahead or behind, or a conditional part.
+            parts = [value]
+            while parts:
+                item = parts.pop()
+                if isinstance(item, group):
+                    ways *= part(item, inside)
+                elif isinstance(item, (tuple, list)):
+                    parts.extend(item)
+    return nested, open_repeats, ways
+
+
+def search_pattern(pattern: Any) -> "re.Pattern[str]":
+    """The compiled pattern of a page search, with no case. A pattern that
+    is empty, too long, not valid or able to run for minutes raises
+    SearchRefused with the text for the model."""
+    if not isinstance(pattern, str) or not pattern.strip():
+        raise SearchRefused(PATTERN_EMPTY)
+    if len(pattern) > MAX_PATTERN_CHARS:
+        raise SearchRefused(PATTERN_LONG.format(limit=MAX_PATTERN_CHARS))
+    import warnings  # noqa: PLC0415
+
+    try:
+        from re import _parser as parser  # noqa: PLC0415 - Python 3.11 on
+    except ImportError:
+        import sre_parse as parser  # noqa: PLC0415
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            parsed = parser.parse(pattern, re.IGNORECASE)
+            compiled = re.compile(pattern, re.IGNORECASE)
+    except (re.error, RecursionError, OverflowError, ValueError) as error:
+        reason = " ".join(str(error).split())[:120] or type(error).__name__
+        raise SearchRefused(PATTERN_BAD.format(reason=reason)) from None
+    nested, open_repeats, ways = _pattern_shape(parsed, parser.SubPattern)
+    if nested:
+        raise SearchRefused(PATTERN_RISKY)
+    if open_repeats > _OPEN_REPEATS:
+        raise SearchRefused(PATTERN_OPEN.format(limit=_OPEN_REPEATS))
+    if ways > _PATTERN_WAYS:
+        raise SearchRefused(PATTERN_MANY)
+    return compiled
+
+
+def _page_lines(text: str) -> list[tuple[int, str]]:
+    """The lines of a page text that hold text: the number and the line
+    with one space for each run of white space. The number counts every
+    line of the page text, as the excerpt of read_blocks counts them."""
+    return [(number, " ".join(line.split()))
+            for number, line in enumerate(text.splitlines(), 1)
+            if line.strip()]
+
+
+def _word_lines(lines: Sequence[tuple[int, str]], terms: Sequence[str]
+                ) -> tuple[list[tuple[int, int | None]], int]:
+    """The lines to show for the search words, as (index, place of the
+    word), at most SEARCH_PAGE_MATCHES, and the count of the lines that
+    hold a word. Each next line is the one that holds the most words that
+    no earlier line holds, so a rare word gets its line before a common
+    word gets a second line. When the shown lines hold every word, only a
+    line with as many words as the first one joins them."""
+    held: dict[int, frozenset[str]] = {}
+    for index, (_, text) in enumerate(lines):
+        folded = document_text.fold(text)
+        found = frozenset(term for term in terms if term in folded)
+        if found:
+            held[index] = found
+    order: list[int] = []
+    covered: set[str] = set()
+    rest = dict(held)
+    while rest and len(order) < SEARCH_PAGE_MATCHES:
+        best = max(rest, key=lambda index: (len(rest[index] - covered),
+                                            len(rest[index]), -index))
+        if order and not rest[best] - covered \
+                and len(rest[best]) < len(held[order[0]]):
+            break
+        covered |= rest.pop(best)
+        order.append(best)
+    result: list[tuple[int, int | None]] = []
+    for index in order:
+        low = lines[index][1].casefold()
+        places = [low.find(term) for term in held[index] if term in low]
+        result.append((index, min(places) if places else None))
+    return result, len(held)
+
+
+def _tight_lines(lines: Sequence[tuple[int, str]], tight: str
+                 ) -> list[tuple[int, int | None]]:
+    """The lines that hold the search text when both have no spaces."""
+    return [(index, None) for index, (_, text) in enumerate(lines)
+            if tight in document_text.fold_tight(text)]
+
+
+def _pattern_lines(lines: Sequence[tuple[int, str]], regex: "re.Pattern[str]",
+                   deadline: float) -> list[tuple[int, int | None]]:
+    """The lines where the pattern matches the line or its folded form."""
+    import time  # noqa: PLC0415
+
+    result: list[tuple[int, int | None]] = []
+    for index, (_, text) in enumerate(lines):
+        if time.monotonic() > deadline:
+            raise SearchRefused(PATTERN_SLOW.format(
+                seconds=SEARCH_PATTERN_SECONDS))
+        text = text[:_PATTERN_LINE_CHARS]
+        found = regex.search(text)
+        if found is not None:
+            result.append((index, found.start()))
+        elif regex.search(document_text.fold(text)[:_PATTERN_LINE_CHARS]) \
+                is not None:
+            result.append((index, None))
+    return result
+
+
+def _cut_line(text: str, place: int | None) -> str:
+    """One shown line of at most SEARCH_LINE_CHARS characters of the page.
+    A longer line shows the part around the match."""
+    if len(text) <= SEARCH_LINE_CHARS:
+        return text
+    start = max(min((place or 0) - SEARCH_LINE_CHARS // 4,
+                    len(text) - SEARCH_LINE_CHARS), 0)
+    end = start + SEARCH_LINE_CHARS
+    return (("... " if start else "") + text[start:end]
+            + (" ..." if end < len(text) else ""))
+
+
+def _context_lines(lines: Sequence[tuple[int, str]],
+                   matched: Mapping[int, int | None]) -> str:
+    """The matched lines of one page with FILE_SEARCH_AROUND lines before
+    and after each, as the file search gives rows. Each line starts with its
+    line number. SEARCH_LINE_MARK follows the number of a matched line. A
+    line "..." separates two groups of lines."""
+    shown: list[str] = []
+    last: int | None = None
+    for index in sorted(matched):
+        low = max(index - FILE_SEARCH_AROUND, 0)
+        high = min(index + FILE_SEARCH_AROUND, len(lines) - 1)
+        for near in range(low, high + 1):
+            if last is not None and near <= last:
+                continue
+            if last is not None and near > last + 1:
+                shown.append("...")
+            number, text = lines[near]
+            mark = SEARCH_LINE_MARK if near in matched else " "
+            shown.append(f"{number}{mark} {_cut_line(text, matched.get(near))}")
+            last = near
+    return "\n".join(shown)
+
+
 class QuestionnaireLibrary:
-    """Allowlisted questionnaire search and exact-page retrieval."""
+    """Allowlisted questionnaire search and exact-page retrieval.
+
+    CHANGED (2026-11-12, document search): with ``text_folder``, the page
+    texts of each PDF are saved there by file hash (page_text_index), and a
+    later session loads them and extracts no page. ``notice`` hears one
+    line when a saved record does not load or a write fails; the library
+    then extracts the pages as before."""
 
     def __init__(self, manifest: Sequence[Mapping[str, Any]],
-                 allowed_paths: Mapping[str, Path | str]) -> None:
+                 allowed_paths: Mapping[str, Path | str], *,
+                 text_folder: Path | str | None = None) -> None:
         self._entries: dict[str, dict[str, Any]] = {}
+        self._text_folder = Path(text_folder) if text_folder is not None \
+            else None
+        self._sha256: dict[str, str] = {}
+        self._page_counts: dict[str, int] = {}
+        # The state of the saved page texts of each PDF in this session:
+        # "saved" (loaded or written), "none" or "failed".
+        self._index_state: dict[str, str] = {}
+        self._index_told: set[str] = set()
+        self.notice: Callable[[str], None] | None = None
         self._paths: dict[str, Path] = {}
         self._bytes: dict[str, bytes] = {}
         self._page_text_cache: dict[tuple[str, int], str | None] = {}
@@ -620,10 +897,11 @@ class QuestionnaireLibrary:
                     f"({type(error).__name__})"
                 ) from None
             expected = entry.get("sha256")
+            digest = hashlib.sha256(data).hexdigest()
             if expected is not None and (
                 not isinstance(expected, str)
                 or not re.fullmatch(r"[0-9a-f]{64}", expected)
-                or hashlib.sha256(data).hexdigest() != expected
+                or digest != expected
             ):
                 raise SectionSessionError(
                     f"Questionnaire {document_id!r} does not match its manifest digest"
@@ -655,6 +933,8 @@ class QuestionnaireLibrary:
             self._entries[document_id] = entry
             self._paths[document_id] = path
             self._bytes[document_id] = data
+            self._sha256[document_id] = digest
+            self._page_counts[document_id] = pages
         if set(allowed_paths) != set(self._entries):
             raise SectionSessionError(
                 "Questionnaire files must match the payload manifest exactly"
@@ -740,6 +1020,10 @@ class QuestionnaireLibrary:
         key = (document_id, page)
         if key in self._page_text_cache:
             return self._page_text_cache[key]
+        # CHANGED (2026-11-12, document search): the saved page texts first.
+        self._load_index(document_id)
+        if key in self._page_text_cache:
+            return self._page_text_cache[key]
         reader = self._reader(document_id)
         if page > len(reader.pages):
             raise SectionSessionError(
@@ -753,10 +1037,60 @@ class QuestionnaireLibrary:
         self._page_text_cache[key] = extracted
         return extracted
 
-    def search(self, query: str, document_ids: Sequence[str] | None = None,
+    def _index_trouble(self, document_id: str) -> None:
+        # One line for one document in a session: a damaged record in a
+        # folder that code cannot write fails at the load and at the save.
+        if self.notice is None or document_id in self._index_told:
+            return
+        self._index_told.add(document_id)
+        try:
+            self.notice(SEARCH_INDEX_FALLBACK.format(
+                file=self.name(document_id)))
+        except Exception:  # noqa: BLE001 - the line is only a display
+            pass
+
+    def _load_index(self, document_id: str) -> None:
+        """Load the saved page texts of one PDF, one time in a session
+        (Added 2026-11-12, document search). A record that is damaged gives
+        one line, and the pages are then extracted as before."""
+        if self._text_folder is None or document_id in self._index_state:
+            return
+        self._index_state[document_id] = "none"
+        texts, problem = page_text_index.load(
+            self._text_folder, self._sha256[document_id],
+            self._page_counts[document_id])
+        if texts is None:
+            if problem == page_text_index.DAMAGED:
+                self._index_trouble(document_id)
+            return
+        for number, text in enumerate(texts, 1):
+            self._page_text_cache.setdefault((document_id, number),
+                                             text or None)
+        self._index_state[document_id] = "saved"
+
+    def _save_index(self, document_id: str) -> None:
+        """Save the page texts of one PDF when the session holds the text
+        of every page and no record is saved yet (Added 2026-11-12,
+        document search). A write that fails gives one line."""
+        if self._text_folder is None \
+                or self._index_state.get(document_id) in ("saved", "failed"):
+            return
+        keys = [(document_id, number) for number in range(
+            1, self._page_counts[document_id] + 1)]
+        if any(key not in self._page_text_cache for key in keys):
+            return
+        if page_text_index.save(self._text_folder, self._sha256[document_id],
+                                [self._page_text_cache[key] for key in keys]):
+            self._index_state[document_id] = "saved"
+        else:
+            self._index_state[document_id] = "failed"
+            self._index_trouble(document_id)
+
+    def search(self, query: str | None,
+               document_ids: Sequence[str] | None = None,
                max_results: int = 12, *,
-               progress: Callable[[str, int, int], None] | None = None
-               ) -> dict[str, Any]:
+               progress: Callable[[str, int, int], None] | None = None,
+               pattern: str | None = None) -> dict[str, Any]:
         """Search PDF text layers on demand; no search runs automatically.
 
         CHANGED (2026-10-02, document access): the search reads each page
@@ -768,10 +1102,37 @@ class QuestionnaireLibrary:
         hits has "match": "without spaces". The snippet is the page text
         around the match, or the first 480 characters when the match has no
         place in that text. ``image_pages`` counts the searched pages that
-        need their image (document_text.needs_image)."""
-        if not isinstance(query, str) or not query.strip():
-            raise SectionSessionError("A questionnaire search needs text")
-        if len(query) > MAX_QUERY_CHARS:
+        need their image (document_text.needs_image).
+
+        CHANGED (2026-11-12, document search). Owner, 2026-11-12: "Maybe it
+        should habe the better search tool you said and a search result with
+        line context".
+        * The page texts come from the saved index when one exists, and the
+          first search of a document saves them (page_text_index).
+        * A search reads every page of the selected documents. The hits
+          are the pages that hold every word, in page order. With none, the
+          pass without spaces runs. With none again, the hits are the pages
+          that hold some of the words, the most words first and then in
+          page order. Each such hit has "match": "partial" and its
+          ``words``.
+        * ``pattern`` is a regular expression (search_pattern). It is
+          matched with no case on each line of a page and on the folded
+          line. With a pattern, only a page with a matching line is a hit,
+          and the words of the query order those pages. A call needs a
+          query, a pattern, or both.
+        * Each hit has ``matched_lines`` (the line numbers of at most
+          SEARCH_PAGE_MATCHES matched lines) and ``lines``: those lines with
+          FILE_SEARCH_AROUND lines before and after each (_context_lines).
+          ``more_matches`` counts the matched lines that are not shown.
+        * ``truncated`` is true when hits are left out: more hits than
+          ``max_results``, or the snippets and lines of the hits passed
+          FILE_PART_CHARS characters."""
+        if query is not None and not isinstance(query, str):
+            raise SectionSessionError(SEARCH_NEEDS_TEXT)
+        has_query = bool(query and query.strip())
+        if not has_query and pattern is None:
+            raise SectionSessionError(SEARCH_NEEDS_TEXT)
+        if has_query and len(query) > MAX_QUERY_CHARS:
             raise SectionSessionError("The questionnaire search text is too long")
         if not isinstance(max_results, int) or isinstance(max_results, bool) \
                 or not 1 <= max_results <= MAX_SEARCH_RESULTS:
@@ -782,17 +1143,10 @@ class QuestionnaireLibrary:
             else list(self.document_ids)
         if not selected or any(item not in self._entries for item in selected):
             raise SectionSessionError("A questionnaire search named an unknown document id")
-        terms = [term for term in document_text.fold(query).split(" ") if term]
-        tight = document_text.fold_tight(query)
-        def pages() -> Iterable[tuple[str, int, str]]:
-            for document_id in selected:
-                total = self.total_pages(document_id)
-                for number in range(1, total + 1):
-                    fresh = (document_id, number) not in self._page_text_cache
-                    if fresh and progress is not None:
-                        progress(document_id, number, total)
-                    yield (document_id, number,
-                           self.page_text(document_id, number) or "")
+        regex = search_pattern(pattern) if pattern is not None else None
+        terms = [term for term in document_text.fold(query).split(" ")
+                 if term] if has_query else []
+        tight = document_text.fold_tight(query) if has_query else ""
 
         def snippet(text: str) -> str:
             normalized = " ".join(text.split())
@@ -805,35 +1159,87 @@ class QuestionnaireLibrary:
             end = min(first + len(query) + 320, len(normalized))
             return normalized[start:end]
 
+        import time  # noqa: PLC0415
+
+        # The text of every page first, and the record of each document.
+        # The clock of a pattern starts after that, so a first search with
+        # a pattern on a heavy document is not refused for the time that
+        # the extraction of its pages takes.
         searched: list[tuple[str, int]] = []
-
-        def run(passing: Callable[[str], bool], extra: dict[str, Any]
-                ) -> tuple[list[dict[str, Any]], int, bool]:
-            found: list[dict[str, Any]] = []
-            scanned = 0
-            searched.clear()
-            for document_id, number, text in pages():
-                scanned += 1
+        for document_id in selected:
+            total = self.total_pages(document_id)
+            self._load_index(document_id)
+            for number in range(1, total + 1):
+                fresh = (document_id, number) not in self._page_text_cache
+                if fresh and progress is not None:
+                    progress(document_id, number, total)
+                self.page_text(document_id, number)
                 searched.append((document_id, number))
-                if passing(text):
-                    found.append({"document_id": document_id, "page": number,
-                                  "snippet": snippet(text), **extra})
-                    if len(found) >= max_results:
-                        return found, scanned, True
-            return found, scanned, False
+            self._save_index(document_id)
+        deadline = time.monotonic() + SEARCH_PATTERN_SECONDS
+        # One row for each page that can be a hit: the document, the page,
+        # its text, the words it holds and the lines that the pattern found.
+        rows: list[tuple[str, int, str, list[str], Any]] = []
+        for document_id, number in searched:
+            text = self.page_text(document_id, number) or ""
+            found = None
+            if regex is not None:
+                found = _pattern_lines(_page_lines(text), regex, deadline)
+                if not found:
+                    continue
+            folded = document_text.fold(text)
+            rows.append((document_id, number, text,
+                         [term for term in terms if term in folded], found))
 
-        results, scanned, truncated = run(
-            lambda text: bool(terms) and all(
-                term in document_text.fold(text) for term in terms), {})
-        if not results and tight:
-            results, scanned, truncated = run(
-                lambda text: tight in document_text.fold_tight(text),
-                {"match": "without spaces"})
+        mark: dict[str, Any] = {}
+        chosen = [row for row in rows if len(row[3]) == len(terms)] \
+            if terms or regex is not None else []
+        if not chosen and tight:
+            chosen = [row for row in rows
+                      if tight in document_text.fold_tight(row[2])]
+            mark = {"match": WITHOUT_SPACES} if chosen else {}
+        if not chosen:
+            # sorted() keeps the page order of the rows with the same count.
+            chosen = sorted((row for row in rows if row[3] or regex is not None),
+                            key=lambda row: -len(row[3]))
+            mark = {"match": PARTIAL_MATCH}
+        results: list[dict[str, Any]] = []
+        truncated = len(chosen) > max_results
+        size = 0
+        for document_id, number, text, held, found in chosen[:max_results]:
+            hit: dict[str, Any] = {"document_id": document_id, "page": number,
+                                   **mark}
+            if has_query:
+                hit["snippet"] = snippet(text)
+            if mark.get("match") == PARTIAL_MATCH:
+                hit["words"] = held
+            lines = _page_lines(text)
+            if found is None and mark.get("match") != WITHOUT_SPACES:
+                shown, count = _word_lines(lines, held)
+            else:
+                if found is None:
+                    found = _tight_lines(lines, tight)
+                shown, count = found[:SEARCH_PAGE_MATCHES], len(found)
+            matched = dict(shown)
+            hit["matched_lines"] = sorted(lines[index][0] for index in matched)
+            if count > len(matched):
+                hit["more_matches"] = count - len(matched)
+            if matched:
+                hit["lines"] = _context_lines(lines, matched)
+            cost = len(hit.get("snippet", "")) + len(hit.get("lines", ""))
+            if results and size + cost > FILE_PART_CHARS:
+                truncated = True
+                break
+            results.append(hit)
+            size += cost
         image_pages = sum(1 for document_id, number in searched
                           if self.needs_image(document_id, number))
-        return {"query": query, "pages_scanned": scanned,
-                "truncated": truncated, "results": results,
-                "image_pages": image_pages}
+        reply = {"query": query, "pages_scanned": len(searched),
+                 "truncated": truncated, "results": results,
+                 "image_pages": image_pages}
+        if pattern is not None:
+            reply["pattern"] = pattern
+        return reply
 
     def read_pages(self, document_id: str, pages: Sequence[int]) -> ToolResult:
         """Return page text and attach a PDF of exactly ``pages`` in order."""
@@ -926,6 +1332,10 @@ PAGE_BUDGET_REFUSAL = ("The reads of this session reached {budget:,} "
 SEARCH_LIVE = "searching {file} · page {page} of {pages}"
 SEARCH_LIVE_SECONDS = 1.0
 WITHOUT_SPACES = "without spaces"
+# Added (2026-11-12, document search): the line when the saved page texts of
+# a PDF do not load or do not save. The search then extracts the pages.
+SEARCH_INDEX_FALLBACK = ("the saved page text of {file} is not usable · "
+                         "the search reads the pages")
 
 
 @dataclass(frozen=True)
@@ -1017,6 +1427,10 @@ class QuestionnaireToolProvider:
     The provider also keeps what the chain saw (the pages read, the text
     shown from each file) for the check of a cited item, and the counts of
     the ``reads`` summary. A DDI .xml is read with questionnaire_log.ddi_rows.
+
+    CHANGED (2026-11-12, document search): ``text_folder`` is the folder of
+    the saved page texts (page_text_index); None saves and loads nothing. A
+    page whose lines a search showed counts as a page that the chain saw.
     """
 
     TOOL_NAMES = frozenset({"search_questionnaire", "read_questionnaire_pages",
@@ -1032,6 +1446,7 @@ class QuestionnaireToolProvider:
         attached: Iterable[str] | None = None,
         block_maps: Mapping[str, Any] | None = None,
         map_folder: Path | None = None,
+        text_folder: Path | str | None = None,
     ) -> None:
         if page_form not in PAGE_FORMS:
             raise SectionSessionError("The page form must be both or once")
@@ -1046,7 +1461,9 @@ class QuestionnaireToolProvider:
             self.manifest,
             {key: value for key, value in questionnaire_paths.items()
              if key not in file_ids},
+            text_folder=text_folder,
         )
+        self.library.notice = self._tell_progress
         self.offered = None if offered is None else tuple(sorted(
             str(item) for item in offered))
         if self.block_maps:
@@ -1448,23 +1865,49 @@ class QuestionnaireToolProvider:
         except Exception:  # noqa: BLE001 - the live line is only a display
             pass
 
+    def _tell_progress(self, text: str) -> None:
+        """One line for the live line of the session, when it has one."""
+        if self.progress is None:
+            return
+        try:
+            self.progress(text)
+        except Exception:  # noqa: BLE001 - the live line is only a display
+            pass
+
     def search(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
-        """One call of search_questionnaire over the offered PDFs."""
+        """One call of search_questionnaire over the offered PDFs.
+
+        CHANGED (2026-11-12, document search): the optional ``pattern``. A
+        pattern that code refuses gives {"status": "refused", "reason"}
+        with no hit, and it does not count as an empty search. A page whose
+        lines the reply shows counts as seen (pages_seen), so an agent can
+        cite it with no page read. The check of a quote still reads the
+        text of the page."""
         if not isinstance(arguments, Mapping):
-            raise SectionSessionError("A questionnaire search needs text")
+            raise SectionSessionError(SEARCH_NEEDS_TEXT)
         asked = arguments.get("document_ids")
         offered = self.tool_document_ids
         if asked is not None and (not isinstance(asked, list)
                                   or any(item not in offered for item in asked)):
             raise SectionSessionError(
                 "A questionnaire search named an unknown document id")
-        result = self.library.search(
-            arguments.get("query"),
-            list(asked) if asked is not None else list(offered),
-            arguments.get("max_results", 12),
-            progress=self._search_progress)
+        try:
+            result = self.library.search(
+                arguments.get("query"),
+                list(asked) if asked is not None else list(offered),
+                arguments.get("max_results", 12),
+                progress=self._search_progress,
+                pattern=arguments.get("pattern"))
+        except SearchRefused as refusal:
+            return {"status": "refused", "reason": str(refusal),
+                    "query": arguments.get("query"),
+                    "pattern": arguments.get("pattern"), "pages_scanned": 0,
+                    "truncated": False, "results": [], "image_pages": 0}
         if not result["results"]:
             self.empty_searches += 1
+        for hit in result["results"]:
+            if hit.get("lines"):
+                self.pages_seen.add((hit["document_id"], hit["page"]))
         return result
 
     def read_pages(self, arguments: Mapping[str, Any], *,
@@ -2888,12 +3331,17 @@ def _make_schema(names: Sequence[str]) -> dict[str, Any]:
 # The tool tests the codes of one assembled column against the bundled lists.
 # The run counts the codes; the answer holds codes, list labels and counts.
 CLASSIFICATION_TOOL = "analyze_gld_classification"
-CLASSIFICATION_VARIABLES = {"industrycat_isic": "isic", "occup_isco": "isco"}
+# CHANGED (2026-11-12, section 10): the second-job codes get the tool too.
+CLASSIFICATION_VARIABLES = {"industrycat_isic": "isic", "occup_isco": "isco",
+                            "industrycat_isic_2": "isic", "occup_isco_2": "isco"}
 # CHANGED (2026-10-01, B3, R7): the tool tests only a column that the find
 # shortlisted for one of these industry and occupation variables. Owner:
 # "Yes it should accept only industry and occupation..."
 CLASSIFICATION_FIND_VARIABLES = ("industry_orig", "industrycat_isic", "industrycat10",
-                                 "occup_orig", "occup_isco", "occup")
+                                 "occup_orig", "occup_isco", "occup",
+                                 "industry_orig_2", "industrycat_isic_2",
+                                 "industrycat10_2", "occup_orig_2", "occup_isco_2",
+                                 "occup_2")
 # A value of a column that the tool may test: a code of 1 to 6 digits, one
 # section letter, or an ISCO-68 code with X or Y. Another value (for example
 # a name or free text) refuses the call, so no answer of a respondent reaches
@@ -3100,9 +3548,56 @@ def prompt_for_section(text: str, section: str | None,
     """
     sections = ({section} if variables is None else
                 {schema_catalog.agent_of(name) for name in variables})
+    # CHANGED (2026-11-12, section 10): a second-job variable has the rules
+    # of its primary counterpart, so its session also keeps the passage of
+    # the agent of that counterpart (JOB for whours_2, WAGE for
+    # wage_no_compen_2). The prompt of each other agent keeps its bytes.
+    names = variables if variables is not None else (
+        schema_catalog.agent_variables(section)
+        if section in schema_catalog.AGENT_CODES else ())
+    sections |= {schema_catalog.agent_of(schema_catalog.SECOND_JOB[name])
+                 for name in names if name in schema_catalog.SECOND_JOB}
     return _SECTION_PASSAGE.sub(
         lambda found: found["body"] if found["section"] in sections else "",
         str(text))
+
+
+# Added (2026-11-12, reference payload): the rules of the reference payload
+# are in their own prompt file. prompt_with_reference() puts them into the
+# fill prompt of a fill whose evidence holds the payload. section-fill.md
+# does not change, so a fill with no reference keeps the prompt bytes of
+# before.
+REFERENCE_PROMPT = HERE / "prompts" / "section-fill-reference.md"
+_FIRST_SECTION_MARK = re.compile(r"^<!-- section: ", re.M)
+
+
+# Added (2026-11-12, section 10): the rules of the primary card of a
+# second-job variable are in their own prompt file too. Only a fill whose
+# evidence holds the primary card gets them, so the prompt of each of the
+# nine other agents keeps its bytes.
+PRIMARY_PROMPT = HERE / "prompts" / "section-fill-second-job.md"
+
+
+def prompt_with_primary(text: str) -> str:
+    """The fill prompt text with the passage of the primary card (Added
+    2026-11-12, section 10), at the place of the reference passage."""
+    passage = PRIMARY_PROMPT.read_text(encoding="utf-8")
+    found = _FIRST_SECTION_MARK.search(str(text))
+    if found is None:
+        return str(text) + passage
+    return str(text)[:found.start()] + passage + str(text)[found.start():]
+
+
+def prompt_with_reference(text: str) -> str:
+    """The fill prompt text with the reference passage (Added 2026-11-12,
+    reference payload). The passage goes after the paragraphs about the
+    evidence, before the first passage of one section. A text with no
+    section passage gets it at its end."""
+    passage = REFERENCE_PROMPT.read_text(encoding="utf-8")
+    found = _FIRST_SECTION_MARK.search(str(text))
+    if found is None:
+        return str(text) + passage
+    return str(text)[:found.start()] + passage + str(text)[found.start():]
 
 
 class ValueFreeRequestLog:
@@ -3301,8 +3796,21 @@ def _questionnaire_tool_schemas(document_ids: Sequence[str], *,
     schemas = [
         {
             "name": "search_questionnaire",
+            # CHANGED (2026-11-12, document search): the ranked hits, the
+            # pattern and the lines of a hit. The numbers come from the
+            # constants.
             "description": (
                 "Search the text layers of allowlisted questionnaire PDFs. "
+                "Give query, pattern, or both. query holds words: the pages "
+                "that hold every word come back in page order. When no page "
+                "holds every word, the pages that hold the most words come "
+                "back first, each marked as a partial match with the words "
+                "it holds. pattern is a regular expression, matched on each "
+                "line with no case; use it for a question number or a code, "
+                "for example ^Q12\\b. Each hit gives the page, the line "
+                f"numbers of at most {SEARCH_PAGE_MATCHES} matched lines, and "
+                f"those lines (marked {SEARCH_LINE_MARK}) with "
+                f"{FILE_SEARCH_AROUND} lines before and after each. "
                 "Use read_questionnaire_pages to inspect exact source pages."
             ),
             "input_schema": {
@@ -3310,13 +3818,15 @@ def _questionnaire_tool_schemas(document_ids: Sequence[str], *,
                 "properties": {
                     "query": {"type": "string", "minLength": 1,
                               "maxLength": MAX_QUERY_CHARS},
+                    "pattern": {"type": "string", "minLength": 1,
+                                "maxLength": MAX_PATTERN_CHARS},
                     "document_ids": {"type": "array", "minItems": 1,
                                      "uniqueItems": True,
                                      "items": {"type": "string", "enum": ids}},
                     "max_results": {"type": "integer", "minimum": 1,
                                     "maximum": MAX_SEARCH_RESULTS},
                 },
-                "required": ["query"],
+                "required": [],
                 "additionalProperties": False,
             },
         },
@@ -3587,6 +4097,9 @@ class VariableAgentSession:
             attached=documents.attached if documents is not None else None,
             block_maps=codebook_maps or None,
             map_folder=getattr(documents, "map_folder", None) if codebook_maps else None,
+            # CHANGED (2026-11-12, document search): the saved page texts.
+            text_folder=page_text_index.folder_beside(
+                getattr(documents, "map_folder", None)),
         )
         questionnaire_tools.progress = lambda text: self._tell(action=text)
         manifest = questionnaire_tools.manifest
@@ -3806,6 +4319,14 @@ class VariableAgentSession:
             raise SectionSessionError(
                 "The model runner refused the required request limit."
             ) from error
+        # Added (2026-11-12, session record): every step of this session
+        # goes to its transcript file. It changes no request. A fill slot
+        # has no runner of its own and gets no file.
+        self.transcript = talk_transcript.record_session(
+            self.runner, self.output_root, agent=agent_name,
+            session_id=attempt_id, survey_id=survey_id,
+            section=self.shared_payload.get("section"), system=arguments[1],
+            tools=self.tools, request_limit=self.REQUEST_LIMIT)
         self._queue_questionnaires()
         self._initial_text = self._opening_text()
 
@@ -4145,11 +4666,16 @@ class VariableAgentSession:
             if document_ids is None:
                 document_ids = self.questionnaire_tools.document_ids
             max_results = arguments.get("max_results", 12)
+            # CHANGED (2026-11-12, document search): a search with a
+            # pattern is a different read. A call with no pattern keeps the
+            # key of before.
+            pattern = arguments.get("pattern")
             return (
                 name,
                 query,
                 tuple(sorted(str(item) for item in document_ids)),
                 int(max_results),
+                *(() if pattern is None else (str(pattern),)),
             )
         if name == SUMMARY_TOOL:
             # CHANGED (2026-10-04, summarize_by): one key per (column, by,
@@ -4300,6 +4826,15 @@ class VariableAgentSession:
             else:
                 self._made_no_progress()
             return blocks.reply
+        if name == "search_questionnaire":
+            # CHANGED (2026-11-12, document search): a search that code
+            # refused (a bad pattern) is no progress.
+            found = self.questionnaire_tools.search(arguments)
+            if found.get("status") == "refused":
+                self._made_no_progress()
+            else:
+                self._record_evidence_read(name, arguments)
+            return _canonical_json(found)
         if name != FILE_TOOL:
             result = self.questionnaire_tools.dispatch(name, arguments)
             self._record_evidence_read(name, arguments)
@@ -4538,6 +5073,49 @@ class VariableAgentSession:
                              root=self.output_root)
             except Exception:  # noqa: BLE001 - the proposal stays
                 pass
+        # CHANGED (2026-11-12, reference payload): the match record of a
+        # variable with a reference entry, beside the proposal
+        # (reference_payload.MATCH_NAME). A failed write leaves no record;
+        # the accepted proposal stays.
+        entry = getattr(self, "reference_entry", None)
+        # CHANGED (2026-11-12, section 10): a second-job variable has the
+        # primary card as its reference, and the record of that card
+        # (reference_payload.PRIMARY_NAME) goes beside the proposal, so its
+        # card can flag a primary card that changed after.
+        primary = getattr(self, "primary_entry", None)
+        if isinstance(entry, Mapping):
+            try:
+                survey_name, year = self.reference_survey
+                _atomic_json(
+                    self.proposal_path.parent / reference_payload.MATCH_NAME,
+                    reference_payload.match_record(
+                        entry, getattr(self, "reference_match", None),
+                        self._reference_target, variable=self.variable,
+                        reference_survey=survey_name, reference_year=year,
+                        lead=(reference_payload.PRIMARY_LEAD
+                              if entry is primary else None)),
+                    root=self.output_root)
+            except Exception:  # noqa: BLE001 - the proposal stays
+                pass
+        if isinstance(primary, Mapping):
+            try:
+                _atomic_json(
+                    self.proposal_path.parent / reference_payload.PRIMARY_NAME,
+                    reference_payload.primary_record(self.variable, primary),
+                    root=self.output_root)
+            except Exception:  # noqa: BLE001 - the proposal stays
+                pass
+
+    def _reference_target(self, name: str) -> dict[str, Any] | None:
+        """The profile of one column of assembled.dta in the form of the
+        match record, or None for a name that is no column (Added
+        2026-11-12, reference payload)."""
+        try:
+            found = self.profiles.read([name])
+        except SectionSessionError:
+            return None
+        return reference_payload.small_profile(
+            found["columns"][0], found["categories"].get(name))
 
     def _override_entries(self) -> list[dict[str, Any]]:
         """The override entries of the receipt of this acceptance: the
@@ -4610,6 +5188,13 @@ class VariableAgentSession:
             if getattr(self, "thesaurus_offered", False):
                 arguments, self.thesaurus_changes = thesaurus.take_changes(
                     arguments)
+            # CHANGED (2026-11-12, reference payload): a slot of a fill with
+            # a reference payload takes reference_match out in the same way.
+            # It never refuses: the match record is made after the proposal
+            # is accepted, and a bad value gives the record "not given".
+            if getattr(self, "reference_offered", False):
+                arguments, self.reference_match = reference_payload.take_match(
+                    arguments)
             try:
                 proposal, validation = self.draft.submit(arguments)
             except Exception as error:
@@ -4650,8 +5235,13 @@ class VariableAgentSession:
             # has none too. It refused with "No proposal repair is left. A
             # second repair is allowed only when the first one left fewer
             # errors."
-            if not self.submission_attempted or not bool(
-                    getattr(self.draft, "has_draft", False)):
+            # CHANGED (2026-11-12, patch of the card proposal): a draft with
+            # the proposal of the card (a card talk) takes a patch of that
+            # proposal with no draft that waits. The transport then reads
+            # base_revision and refuses a stale one (StalePatch below).
+            has_base = bool(getattr(self.draft, "has_base", False))
+            if not has_base and (not self.submission_attempted or not bool(
+                    getattr(self.draft, "has_draft", False))):
                 self._made_no_progress()
                 self._refresh_valid_path()
                 return _canonical_json({
@@ -4673,6 +5263,13 @@ class VariableAgentSession:
                 # submission.
                 if self._override_declined(error):
                     return self._declined_reply(error)
+                # Added (2026-11-12, patch of the card proposal): a stale
+                # base_revision changes nothing and is no progress.
+                if isinstance(error, getattr(proposal_transport, "StalePatch", ())):
+                    self._made_no_progress()
+                    self._refresh_valid_path()
+                    return _canonical_json({"status": "refused",
+                                            "reason": str(error)})
                 if self._repair_required(error):
                     self._note_check_failure(error)
                     # CHANGED (2026-10-27, the card agent): in the talk the
@@ -4998,6 +5595,9 @@ class SectionFillResult:
 
 
 class SectionFillSession(VariableAgentSession):
+    # Added (2026-11-12, session record): True when the session writes a
+    # session transcript (talk_transcript.record_session).
+    SESSION_RECORD = True
     """One model conversation that fills the variables of one section batch.
 
     Each variable has its own VariableAgentSession slot, with a runner that
@@ -5058,9 +5658,20 @@ class SectionFillSession(VariableAgentSession):
         rules after the fill rules.
 
         CHANGED (2026-10-05, option B): the passages of another section are
-        left out (prompt_for_section)."""
-        return prompt_for_section(FILL_PROMPT.read_text(encoding="utf-8"),
-                                  self.section, self.variables)
+        left out (prompt_for_section).
+
+        CHANGED (2026-11-12, reference payload): a fill whose evidence holds
+        the reference payload gets the reference passage
+        (prompt_with_reference). Another fill reads section-fill.md alone,
+        as before."""
+        text = FILL_PROMPT.read_text(encoding="utf-8")
+        # CHANGED (2026-11-12, section 10): and a fill whose evidence holds
+        # the primary card gets that passage first.
+        if reference_payload.PRIMARY_EVIDENCE_KEY in getattr(self, "evidence", {}):
+            text = prompt_with_primary(text)
+        if reference_payload.EVIDENCE_KEY in getattr(self, "evidence", {}):
+            text = prompt_with_reference(text)
+        return prompt_for_section(text, self.section, self.variables)
 
     def _person_tools(self) -> list[dict[str, Any]]:
         """The gated tools of a session with a person at the keyboard.
@@ -5295,6 +5906,49 @@ class SectionFillSession(VariableAgentSession):
         for name, slot in self.slots.items():
             slot.thesaurus_offered = bool(found)
             slot.thesaurus_record = records.get(name)
+        # CHANGED (2026-11-12, reference payload): the payload entries of the
+        # batch, which the run puts into the find (reference_payload.
+        # with_payload). With none, the evidence has no such key and the
+        # submit tool has no reference_match, so the request of a run with no
+        # reference keeps its bytes. Each slot keeps the entry of its
+        # variable for the match record of its accepted proposal.
+        reference = find.get(reference_payload.FIND_KEY) \
+            if isinstance(find, Mapping) else None
+        if isinstance(reference, Mapping) and reference.get("variables"):
+            self.evidence[reference_payload.EVIDENCE_KEY] = copy.deepcopy(dict(reference))
+            for name, slot in self.slots.items():
+                slot.reference_offered = True
+                slot.reference_entry = reference["variables"].get(name)
+                slot.reference_survey = (str(reference.get("reference_survey")),
+                                         reference.get("reference_year"))
+        # CHANGED (2026-11-12, section 10): the card of the primary
+        # counterpart of each second-job variable of the batch, which the
+        # run puts into the find (reference_payload.with_primary). Code adds
+        # the profile of each source column from assembled.dta. The primary
+        # card is the reference of the match record, so it comes before a
+        # block of an earlier year. A primary card with no proposal leaves
+        # the slot as it was.
+        primary = find.get(reference_payload.PRIMARY_FIND_KEY) \
+            if isinstance(find, Mapping) else None
+        if isinstance(primary, Mapping) and primary.get("variables"):
+            cards = copy.deepcopy(dict(primary))
+            for card in cards["variables"].values():
+                for item in card.get("inputs") or []:
+                    try:
+                        read = self.profiles.read([item["name"]])
+                        item["profile"] = reference_payload.small_profile(
+                            read["columns"][0], read["categories"].get(item["name"]))
+                    except (SectionSessionError, KeyError, IndexError):
+                        item["profile"] = None
+            self.evidence[reference_payload.PRIMARY_EVIDENCE_KEY] = cards
+            for name, slot in self.slots.items():
+                slot.reference_offered = True
+                card = cards["variables"].get(name)
+                if isinstance(card, Mapping) and card.get("proposal") is not None:
+                    slot.reference_entry = card
+                    slot.reference_survey = (card["primary_variable"],
+                                             card["primary_variable"])
+                    slot.primary_entry = card
         self.observed_requests = 0
         self.consecutive_no_progress = 0
         self._request_made_progress = False
@@ -5356,8 +6010,15 @@ class SectionFillSession(VariableAgentSession):
             *([self.calc.schema()] if self.calc is not None else []),
             # CHANGED (2026-10-08, category thesaurus): the optional
             # thesaurus_changes only with thesaurus matches.
+            # CHANGED (2026-11-12, reference payload): the optional
+            # reference_match only with a reference payload.
+            # CHANGED (2026-11-12, section 10): or with a primary card.
             proposal_transport.section_tool_schema(
-                names, thesaurus="thesaurus" in self.evidence),
+                names, thesaurus="thesaurus" in self.evidence,
+                **({"reference": True}
+                   if reference_payload.EVIDENCE_KEY in self.evidence
+                   or reference_payload.PRIMARY_EVIDENCE_KEY in self.evidence
+                   else {})),
             proposal_transport.repair_tool_schema(names),
         ]
         # CHANGED (2026-10-07, small [s] context): a subclass keeps a part of
@@ -5381,11 +6042,20 @@ class SectionFillSession(VariableAgentSession):
         build = runner_factory or readiness_chat.build_runner
         # CHANGED (2026-10-08, s-start-speed): the build is the sign-in start
         # step (build_signed_in).
+        system = prompt_for_tools(self._prompt_text(), self.tools)
         self.runner = build_signed_in(
             build, self._tell, self._prep_started,
-            "company", prompt_for_tools(self._prompt_text(), self.tools),
+            "company", system,
             self.tools, self.dispatch, observer=self._observe_request,
         )
+        # Added (2026-11-12, session record): every step of the fill goes
+        # to its transcript file. It changes no request. The card talk has
+        # its own transcript (SESSION_RECORD).
+        self.transcript = talk_transcript.record_session(
+            self.runner, self.output_root, agent=self.AGENT_NAME,
+            session_id=batch_id, survey_id=survey_id, section=self.section,
+            system=system, tools=self.tools,
+            request_limit=self.REQUEST_LIMIT) if self.SESSION_RECORD else None
         set_prompt_cache_key(self.runner, prompt_cache_key(survey_id, self.section))
         # CHANGED (2026-10-01, B4a item 2): one retry of a server error.
         set_server_retries(self.runner, session_limits.SERVER_RETRIES)

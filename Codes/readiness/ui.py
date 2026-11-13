@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import builtins
 import contextlib
+from contextvars import ContextVar
 import os
 import re
 import shutil
@@ -30,6 +31,17 @@ _console = None  # None = undecided, False = plain mode decided
 # confirm=input binds this function when Python reads its def line, so
 # gate_confirm knows it by this name too. Added (2026-10-15, reply style).
 _BUILTIN_INPUT = builtins.input
+_prompt_bridge = ContextVar("gld_prompt_bridge", default=None)
+
+
+@contextlib.contextmanager
+def prompt_bridge(ask_handler, panel_handler):
+    """Route one worker's prompts to a UI without changing terminal callers."""
+    token = _prompt_bridge.set((ask_handler, panel_handler))
+    try:
+        yield
+    finally:
+        _prompt_bridge.reset(token)
 
 
 def _rich():
@@ -606,6 +618,10 @@ def confirm_panel(action: str, lines: list[str]) -> None:
 
     The words are identical to plain mode; only the frame is added.
     """
+    bridge = _prompt_bridge.get()
+    if bridge is not None:
+        bridge[1](action, lines)
+        return
     hold_live()
     c = _rich()
     if c:
@@ -651,7 +667,7 @@ def gate_confirm(action: str, lines: list[str], confirm) -> bool:
     # the question color of theme.py (cyan), like every other question.
     # Owner, 2026-10-15: "they should be all consistent". A gate that gives
     # its own function keeps it.
-    if confirm is _BUILTIN_INPUT or confirm is builtins.input:
+    if _prompt_bridge.get() is not None or confirm is _BUILTIN_INPUT or confirm is builtins.input:
         return is_yes(ask(prompt))
     return is_yes(confirm(prompt))
 
@@ -736,6 +752,9 @@ def ask(prompt: str) -> str:
     that one color. The live line of a chat message goes away before the
     prompt and comes back after the answer, so it never covers a
     question."""
+    bridge = _prompt_bridge.get()
+    if bridge is not None:
+        return bridge[0](prompt)
     hold_live()
     _drop_pending_input()
     c = _rich()

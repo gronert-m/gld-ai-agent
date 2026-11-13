@@ -4,9 +4,14 @@ For a plain-language, field-by-field explanation of the contract, output,
 payload, and provenance layers, start with
 [README.md](README.md).
 
-This catalog contains **51 active variable pairs** from an audited inventory of
-73 GEO priority variables. Four variables have closed formulas in the official
-template. 18 variables are deferred. `educat_isced` is deferred by an approved
+This catalog contains **62 active variable pairs**. 60 of them come from an
+audited inventory of 73 GEO priority variables, and the owner added
+`wage_no_compen_2` and `unitwage_2` on 2026-11-12, so the catalog holds 75
+variables. Six variables have closed formulas in the official template. Seven
+variables are deferred. On 2026-11-12 the owner restored the nine second-job
+variables and their two automatic variables for the agent Secondary activity
+("whatever I said about second job variables, forget about that").
+`educat_isced` is deferred by an approved
 decision, and `isced_version` is a dependent blank because it must be blank
 while `educat_isced` is blank. The owner deferred `subnatidsurvey` on
 2026-09-30, because it needs the official report to see how the results were
@@ -84,7 +89,7 @@ secondary-job hours for `t_hours_others` conflicts with the official definition
 of hours in jobs other than the primary and secondary jobs.
 
 The deferred-variable list is separate from the historical construction table.
-This retains the evidence collected for the 18 deferred variables while
+This retains the evidence collected for the 7 deferred variables while
 preventing a catalog contract or output proposal from being generated for them.
 A deferred variable must be in the historical table or have an entry in
 `deferred_guidance_files` (`subnatidsurvey`, `t_hours_total`,
@@ -146,9 +151,12 @@ with the currently approved result before executing the proposal. A well-shaped
 but superseded hash is stale and must be refused at that boundary.
 
 `schema_catalog.catalog_scopes()` is the single code API for catalog membership.
-It reads the 51 active variables from `schema-policies.json`, the four automatic
-formula variables and 18 deferred variables from `schema-sources.json`, returns
-sorted collections, and refuses overlap or a total other than 73.
+It reads the 62 active variables from `schema-policies.json`, the six automatic
+formula variables and 7 deferred variables from `schema-sources.json`, returns
+sorted collections, and refuses overlap or a total other than 75. A variable
+that is active and outside the historical table must be in
+`catalog_scope_restorations` or in `catalog_scope_additions` (the two
+variables that the owner added on 2026-11-12).
 
 ## Construction strategies
 

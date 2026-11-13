@@ -51,6 +51,7 @@ import code_change  # noqa: E402 - changes to the pipeline's code, by pull reque
 import gateway_sign_in  # noqa: E402 - the App or Desktop question of a launch
 import household_guard  # noqa: E402 - no tool reads household-heads.csv
 import readiness_chat as engine  # noqa: E402 - the shared chat engine
+import row_values_guard  # noqa: E402 - no tool returns a file of row values
 import reply_rules  # noqa: E402 - the shared block of reply rules
 import survey_tools  # noqa: E402 - the confined document and data readers
 import ui  # noqa: E402
@@ -527,6 +528,9 @@ class WorkspaceTools:
         resolved = candidate.resolve()
         if not to_open:
             household_guard.check(raw, resolved)
+            # A file that holds row values is refused in the same way
+            # (2026-11-12, saved approved values). The folder itself passes.
+            row_values_guard.check(raw, resolved)
         if resolved != self.root and self.root not in resolved.parents:
             raise PermissionError(
                 f"{raw!r} is outside the workspace. This agent only works "
@@ -613,6 +617,11 @@ class WorkspaceTools:
                 # The guard knows the list by its name and by its header
                 # line (guard round 2), so a renamed copy is left out too.
                 if household_guard.refused(child, resolved):
+                    continue
+                # A text search never reads a file that holds row values
+                # (2026-11-12). The name of the file is still a match of a
+                # search by name.
+                if row_values_guard.holds_row_values(child, resolved):
                     continue
                 try:
                     with child.open("rb") as handle:
@@ -1323,6 +1332,8 @@ def build_dispatch(tools: WorkspaceTools, registry=None):
             # CHANGED (2026-10-03, household list): a tool asked for
             # household-heads.csv. The model gets the one plain line.
             return household_guard.REFUSAL
+        except row_values_guard.Refused:
+            return row_values_guard.REASON
         except Exception as exc:  # surfaced to the model, never crashes the chat
             return f"tool {name} failed: {type(exc).__name__}: {exc}"
 
@@ -1351,6 +1362,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-packs", action="store_true",
                         help="mount no tool packs at all, only wba's own tools")
     gateway_sign_in.add_flag(parser)
+    parser.add_argument("--web", action="store_true", help="Open the WBA browser chat for this workspace")
     return parser
 
 
@@ -1401,6 +1413,20 @@ def build_system_text(workspace: Path, mounted: set) -> str:
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+
+    if args.web:
+        # A separate process keeps the Mac app's sibling imports isolated
+        # from this terminal agent's modules and preserves the installer lease.
+        command = [sys.executable, str(HERE.parent / "Codes/chatbot/launch.py"), str(args.workspace)]
+        if args.sign_in:
+            command += ["--sign-in", args.sign_in]
+        if args.no_packs:
+            command += ["--portable", "--no-packs"]
+        elif args.pack:
+            command += ["--portable"]
+            for pack in args.pack:
+                command += ["--pack", pack]
+        raise SystemExit(subprocess.call(command))
 
     workspace = args.workspace.resolve()
     if not workspace.is_dir():

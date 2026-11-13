@@ -9,7 +9,8 @@ gives the share of each code, the share of the people in the universe with
 no value, and the mean of a number. It also gives the GLD codes with their
 labels, and the ILOSTAT rows with their year when the run holds them. A code
 with fewer than 30 people has no count and no share. The message holds no
-document and no respondent value.
+document and no respondent value. A result with a `weight_note` has no
+weight: its shares count rows, so never compare them with an ILOSTAT figure.
 
 Judge each variable in `judge` with common sense and practical knowledge of
 the country and the year. Ask one question: would a user of the data believe

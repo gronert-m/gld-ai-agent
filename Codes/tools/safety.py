@@ -11,6 +11,7 @@ if _READINESS not in sys.path:
     sys.path.append(_READINESS)
 
 import household_guard  # noqa: E402
+import row_values_guard  # noqa: E402
 
 
 def resolve_inside_workspace(workspace: Path, cwd: str | None = None) -> Path:
@@ -23,10 +24,15 @@ def resolve_inside_workspace(workspace: Path, cwd: str | None = None) -> Path:
     with household_guard.REFUSAL, by the name given and by the name of the
     file behind a link. Owner, 2026-10-03: "the household id should he
     stored somewhere but not in the output".
+
+    CHANGED (2026-11-12, saved approved values): a file that holds row
+    values is refused with row_values_guard.REASON, by its folder, through
+    a link and by its first line. The folder itself passes.
     """
     base = workspace.resolve()
     target = (base / cwd).resolve() if cwd else base
     household_guard.check(cwd, target)
+    row_values_guard.check(cwd, target)
     if target != base and base not in target.parents:
         raise ValueError(f"Path is outside workspace: {cwd}")
     return target
@@ -45,5 +51,9 @@ def is_inside_workspace(path: Path, workspace: Path) -> bool:
     """
     resolved = path.resolve()
     if household_guard.refused(path, resolved):
+        return False
+    # A file that holds row values fails this test too (2026-11-12), so no
+    # walk of the pack reads it.
+    if row_values_guard.holds_row_values(path, resolved):
         return False
     return resolved == workspace or workspace in resolved.parents

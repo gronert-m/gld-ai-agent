@@ -124,12 +124,16 @@ STAGE_WORDS = {"copy": "the copy", "prep": "prep", "propose": "the run",
 # The request reservations of one survey. Prep makes at most 6 sends for
 # the classification, 34 for the keys of each dataset, 24 for each join and
 # 32 for the duplicates of each dataset: 90n - 18 for n datasets. The doc
-# map reserves 120 before its plan is known. The run reserves 418 for the
-# sessions and 20 for one find again of each of the 9 agents. The judge
+# map reserves 120 before its plan is known. The run reserves 460 for the
+# sessions and 20 for one find again of each of the 10 agents. The judge
 # reserves one answer and one repair for each agent variable, and 160
 # before the run lists the variables.
+# CHANGED (2026-11-12, section 10): the run reserve is 660. It was 598 (418
+# and 20 for each of 9 agents). The agent Secondary activity adds its find
+# (20), its fill (10), the requests after its fill (12) and one find again
+# (20).
 DOC_MAP_RESERVE = 120
-RUN_RESERVE = 598
+RUN_RESERVE = 660
 JUDGE_RESERVE = 160
 JUDGE_PER_VARIABLE = 2
 

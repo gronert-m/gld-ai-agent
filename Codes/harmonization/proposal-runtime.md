@@ -2,7 +2,7 @@
 
 > **Integration status:** connected for the harmonization run (build B1).
 > The default `harmonization "<survey-folder>"` command calls this boundary
-> for each carded variable of the 9 agents after the model submits a valid
+> for each carded variable of the 10 agents after the model submits a valid
 > proposal. The final do-file is not connected.
 
 `proposal_runtime.py` is the application-facing boundary for one model proposal.

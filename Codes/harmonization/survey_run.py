@@ -8,7 +8,7 @@ runtime label); R5 "Approve R5"; D1 to D6 "approve d1-d6"."
 
 After the plan page and its one yes, the run checks the agent table
 (schema_catalog.check_agent_table), so a drift stops the run before any
-request. Then it runs the 9 agents of schema_catalog.AGENTS in order. Each
+request. Then it runs the 10 agents of schema_catalog.AGENTS in order. Each
 agent builds or loads its payload, runs its find and one fill, and shows one
 card per variable (section_run.run_agent). The run makes one pass: [a] and
 [k] move to the next card. A rerun skips every saved step and starts at the
@@ -44,7 +44,7 @@ investigation fixes 1 and 2, approved with "yes approve"): "Run the
 command again to retry it."
 
 CHANGED (2026-10-26, cards at the end): the run makes two passes over the
-9 agents. The first pass runs the find and the fills of each agent in
+agents. The first pass runs the find and the fills of each agent in
 order, with no card and no stop between the agents (run_agent with the
 phase FILLS). A later agent uses the proposals of the earlier agents with
 the pin DRAFT where it used their approvals, as fill 2 of tier 1 does. The
@@ -123,7 +123,7 @@ def max_requests() -> int:
 
 
 def agent_variables() -> list[str]:
-    """The variables of the 9 agents, in run order and card order."""
+    """The variables of the 10 agents, in run order and card order."""
     return [name for agent in schema_catalog.AGENTS for name in agent.variables]
 
 
@@ -150,7 +150,7 @@ def summary_line(screen: plan_page.Screen, survey: Path,
                  state: section_run.RunState) -> None:
     """The one summary line of the run and the waiting list of build D.
 
-    The counts cover the variables of the 9 agents and the automatic
+    The counts cover the variables of the 10 agents and the automatic
     variables. A variable of an agent that did not run is open. The mark is
     done when no variable is open. Lines fold at 99 columns.
 
@@ -221,7 +221,7 @@ def run(
     end_review: bool = True,
     **injectables: Any,
 ) -> int:
-    """Run or resume the 9 agents in order. The return value is the exit
+    """Run or resume the 10 agents in order. The return value is the exit
     code: 0 when every carded variable has a decision, 2 for a pause, 1 for
     a safe failure and 130 after a Ctrl-C. ``injectables`` go to
     section_run.run_agent() for every agent.
@@ -270,8 +270,11 @@ def run(
             summary_line(screen, survey, state)
             return 1
         section_run.replay_saved(survey, state=state, confirmation=confirmation)
+        # CHANGED (2026-11-12, reference payload): the reference of the run,
+        # with its one line. A run with no reference says nothing here.
+        section_run.reference_of(survey, state, screen)
         # CHANGED (2026-10-26, cards at the end): the first pass runs the
-        # find and the fills of the 9 agents in order, with no card between
+        # find and the fills of the 10 agents in order, with no card between
         # them. The second pass shows the cards in the order of before.
         count = len(schema_catalog.AGENTS)
         screen.dim(NO_STOP_LINE.format(count=count))

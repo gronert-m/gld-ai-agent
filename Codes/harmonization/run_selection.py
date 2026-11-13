@@ -48,6 +48,12 @@ def _missing_inputs(requested: tuple[str, ...], approved: set[str],
         detail = catalog.CODE_INPUTS.get(variable)
         if detail is not None:
             parents = (*parents, detail)
+            # CHANGED (2026-11-12, section 10): the derivation of a second-job
+            # variable reads the version of the primary job, which is in
+            # another agent.
+            version = catalog.version_variable(detail)
+            if version is not None and catalog.VERSION_PARTNERS[version] != detail:
+                parents = (*parents, version)
         for parent in parents:
             visit(parent)
         visiting.pop()

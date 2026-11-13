@@ -41,3 +41,19 @@ jobs:
           print(f"Verified GLD {manifest['version']}: {len(manifest['files'])} release files.")
       - name: Install and invoke the verified release in a temporary user folder
         run: python Codes/install/windows_check.py
+  mac-chat:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.12', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install and invoke the verified Mac release in a temporary home
+        run: python Codes/chatbot/check_install_mac.py

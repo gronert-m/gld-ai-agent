@@ -516,7 +516,7 @@ def crosswalk_links(construction: Mapping[str, Any],
     "unresolved". OperationError names the problem with names only."""
     name = construction.get("table")
     table = schema_catalog.CROSSWALK_TABLES.get(name) if isinstance(name, str) else None
-    if table is None or table.variable != variable:
+    if table is None or table.variable != schema_catalog.primary_of(variable):
         raise OperationError(f"The crosswalk table is not a table of {variable}")
     if construction.get("split_rule") != schema_catalog.CROSSWALK_SPLIT_RULE:
         raise OperationError("The crosswalk split rule is not unresolved")
@@ -1043,11 +1043,13 @@ def row_function(
         found = schema_catalog.band_problem(bands)
         if found is not None:
             raise OperationError(_BAND_ERRORS[found[0]].format(source=source))
-        inputs = schema_catalog.OPERATION_INPUTS[name]
+        # CHANGED (2026-11-12, section 10): wage_no_compen_2 reads the
+        # approved empstat_2, the status of the second job.
+        inputs = schema_catalog.operation_inputs(name, variable)
         approved = approved_columns or {}
         if any(item not in approved for item in inputs):
-            raise OperationError("The approved empstat column is unavailable")
-        empstat = approved["empstat"]
+            raise OperationError(f"The approved {inputs[0]} column is unavailable")
+        empstat = approved[inputs[0]]
         missing = codes(source)
         return lambda row: band_value(values[row], bands, empstat[row], missing)
     if name == "crosswalk":
@@ -1667,6 +1669,10 @@ AUTOMATIC_PARENT = {
     "educat4": "educat7",
     "industrycat4": "industrycat10",
     "occup_skill": "occup",
+    # CHANGED (2026-11-12, section 10): the automatic variables of the
+    # second job.
+    "industrycat4_2": "industrycat10_2",
+    "occup_skill_2": "occup_2",
 }
 # The hand maps of templates/GLD_Harmonization_Template.do: educat5 at line
 # 570, educat4 at 579, industrycat4 at 796 and occup_skill at 837. "keep":
@@ -1680,6 +1686,10 @@ AUTOMATIC_EXPECTED = {
     "occup_skill": ({1: 3, 2: 3, 3: 3, 4: 2, 5: 2, 6: 2, 7: 2, 8: 2, 9: 1},
                     "missing"),
 }
+# CHANGED (2026-11-12, section 10): the second-job blocks have the same
+# recodes (industrycat4_2 at line 987, occup_skill_2 at 1014).
+AUTOMATIC_EXPECTED["industrycat4_2"] = AUTOMATIC_EXPECTED["industrycat4"]
+AUTOMATIC_EXPECTED["occup_skill_2"] = AUTOMATIC_EXPECTED["occup_skill"]
 
 _NUMBER = r"-?\d+(?:\.\d+)?"
 _AUTO_COPY = re.compile(

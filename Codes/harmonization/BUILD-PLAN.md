@@ -35,6 +35,14 @@ gld variables and show in the console."
     and t_hours-others here and njobs?" (2026-09-30).
 - The catalog total stays 73.
 
+CHANGED (2026-11-12, section 10): the owner restored the second job and added
+a tenth agent, Secondary activity, after the wage agent: "I want another find
+and fill a section after wage for secondary activity" and "whatever I said
+about second job variables, forget about that." Now 62 variables are coded, 6
+automatic variables are computed by code (industrycat4_2 and occup_skill_2
+too), and 7 variables are deferred. The catalog total is 75, because
+wage_no_compen_2 and unitwage_2 are new.
+
 ## 3. The agents, in run order
 
 | Order | Agent | Variables |
@@ -48,6 +56,7 @@ gld variables and show in the console."
 | 7 | Industry agent | isic_version, industry_orig, industrycat_isic, industrycat10 |
 | 8 | Occupation agent | isco_version, occup_orig, occup_isco, occup |
 | 9 | Wage agent | wage_no_compen, then unitwage |
+| 10 | Secondary activity (from 2026-11-12) | empstat_2, ocusec_2, whours_2, industry_orig_2, industrycat_isic_2, industrycat10_2, occup_orig_2, occup_isco_2, occup_2, wage_no_compen_2, unitwage_2 |
 
 Owner, 2026-09-30:
 - "we need a separate agent for isic-version and isic, industrycat... and

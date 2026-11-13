@@ -83,6 +83,7 @@ import section_session  # noqa: E402
 import session_limits  # noqa: E402
 import source_labels  # noqa: E402
 import stored_compare  # noqa: E402
+import talk_transcript  # noqa: E402 - Added (2026-11-12, session record)
 
 # The names of the two sessions, their message types and their tools.
 LENS_AGENT = "user-lens"
@@ -139,7 +140,9 @@ WDI_ANSWER = ("The answer came from WDI, and this session uses no WDI figure. "
               "Use the ILOSTAT rows of the first message.")
 REASON_SHORT = "Give a reason in plain words."
 REASON_LONG = "The reason has {count} characters. Give at most {limit}."
-RECREATED_LONG = "The recreated figure has {count} characters. Give at most {limit}."
+# CHANGED (2026-11-04, benchmark weights): RECREATED_LONG is gone. The
+# field recreated names a share now, and its schema holds the limit of the
+# way (RECREATED_FIELD).
 CAUSE_UNKNOWN = "Give cause_kind, one of: {names}."
 ALREADY_CLOSED = "This variable already has a proposal or a keep."
 NOT_IN_BATCH = "This variable is not in this batch."
@@ -195,6 +198,29 @@ VERDICT_NARROWED = "the gap to ILOSTAT is smaller"
 VERDICT_STAYS = "the gap to ILOSTAT stays"
 VERDICT_REAL = "a real difference from ILOSTAT"
 VERDICT_NO_FIX = "no fix found"
+# Added (2026-11-04, benchmark weights): the verdict of a change when no
+# weighted comparison ran after it. Before, such a change said "now matches
+# ILOSTAT" above "after: no result". Owner, 2026-11-04: "Yes please do the
+# weights fix adn the spacing".
+VERDICT_NOT_COMPUTED = ("no new comparison: code has no weighted figure of the draft "
+                        "after the change")
+VERDICT_NO_WEIGHT = ("no new comparison: the weight is missing, so the draft after the "
+                     "change has no weighted figure")
+# Added (2026-11-04, benchmark weights): the words of a draft with no
+# weighted figure, for the lens, the second look and the card lines.
+ROWS_NO_WEIGHT = "shares of rows, with no weight"
+ROWS_NOTE = ("These shares count rows, with no weight. Do not compare them with a "
+             "published figure.")
+NO_OURS_WEIGHT = "no figure of ours: {reason}"
+# Added (2026-11-04, benchmark weights): the figure of "recreated" comes from
+# code (recreated_text), with the weighting of the weighted share tool. The
+# model names the share and the way; it never types the figure. Owner,
+# 2026-11-04: "Just do the one weighted share tool for the agents."
+RECREATED_FORM = ("Give recreated as the share to compute: the variable, the codes, "
+                  "the universe (among, age_min, age_max, sex) and the way in one line. "
+                  "Code computes the figure with the weight. Do not type the figure.")
+RECREATED_WORDS = "{percent}% {words}, with {weight}. Way: {way}"
+RECREATED_NONE = "no weighted figure ({reason}). Way: {way}"
 
 
 class SecondLookError(RuntimeError):
@@ -317,6 +343,22 @@ def ilostat_view(variable: str, record: Mapping[str, Any]) -> dict[str, Any] | N
     view: dict[str, Any] = {"rows": rows, "gaps": list(part.get("gaps") or [])}
     if part.get("missing"):
         view["missing"] = list(part["missing"])
+    # CHANGED (2026-11-04, benchmark weights): a part with no weighted figure
+    # says why, in plain words, next to its rows. Each figure of ours is then
+    # None, and the ILOSTAT figures stay.
+    if part.get("weight") in draft_results.UNWEIGHTED:
+        view["weight"] = part["weight"]
+        reason = part.get("ours_note") or draft_results.WORDS["no_weight"]
+        view["line"] = NO_OURS_WEIGHT.format(reason=str(reason))
+    # CHANGED (2026-11-04, check round 1): a weight that is blank in part of
+    # the rows gives the count of those rows, as the card flags it. The
+    # weighted figures of ours leave those rows out, and that can cause an
+    # ILOSTAT gap, so the lens and the second look see the count. Owner,
+    # 2026-11-04: "Yes please do the weights fix adn the spacing".
+    blank = part.get("weight_blank_rows")
+    if isinstance(blank, int) and not isinstance(blank, bool) and blank > 0:
+        view["weight_blank_rows"] = blank
+        view["weight_flag"] = benchmark_tools.weight_part_words(blank)
     return view
 
 
@@ -337,6 +379,12 @@ def result_view(variable: str, record: Mapping[str, Any] | None) -> dict[str, An
         view["gld_codes"] = codes
     if isinstance(record.get("summary"), Mapping):
         view["result"] = copy.deepcopy(dict(record["summary"]))
+        # CHANGED (2026-11-04, benchmark weights): the shares of a summary
+        # with no weight count rows. The view says so in plain words.
+        if view["result"].get("weight") in draft_results.UNWEIGHTED:
+            view["result"]["weight_note"] = ROWS_NOTE
+            if view["result"].get("weight") == draft_results.BLANK_WEIGHT:
+                view["result"]["weight_note"] += " " + benchmark_tools.WEIGHT_BLANK
     found = ilostat_view(variable, record)
     if found is not None:
         view["ilostat"] = found
@@ -493,6 +541,11 @@ def total_words(check: Mapping[str, Any]) -> str:
             return (f"{ours:,} people aged 15 and older in ours and {ilostat:,} in "
                     f"ILOSTAT {year}: ours is {abs(percent):.2f}% {side}, {cause}")
         return f"ours and ILOSTAT {year} differ by more than 0.1% for {who}, {cause}"
+    # CHANGED (2026-11-04, benchmark weights): a weight that is blank in
+    # every row gives the one message of every screen.
+    if status == "blank_weight":
+        return (f"code cannot compare ours with ILOSTAT {year} for {who}. "
+                f"{benchmark_tools.WEIGHT_BLANK}")
     reason = {"no_weight": "the weight has no draft or approval",
               "no_age": "age has no draft or approval",
               "no_population": "the stored ILOSTAT data has no population for that year",
@@ -535,7 +588,42 @@ def summary_words(summary: Mapping[str, Any] | None) -> str:
                                           f"{MIN_PEOPLE} people")
     elif summary.get("status") == "empty":
         text = f"no one in {universe}"
+    # CHANGED (2026-11-04, benchmark weights): with no weight, or a weight
+    # that is blank in every row, the shares count rows. The line says so
+    # first, so no count of rows reads as a share of the population. With a
+    # draft or an approved weight, the shares are weighted, as before.
+    weight = summary.get("weight")
+    if weight in draft_results.UNWEIGHTED:
+        text = f"{ROWS_NO_WEIGHT}: {text or 'no code to show'}"
+        if weight == draft_results.BLANK_WEIGHT:
+            text += f". {benchmark_tools.WEIGHT_BLANK}"
+        return text
     return text or "no code to show"
+
+
+def _compared_keys(part: Mapping[str, Any]) -> set[tuple[str, Any]]:
+    """The (kind, key) of each ILOSTAT row of a draft part that code
+    compared with a weighted figure of ours: a rate or a count with ours, or
+    with ours hidden because its group is small (Added 2026-11-04, benchmark
+    weights). A row with no figure of ours for another reason, for example
+    a refused share, was not compared."""
+    found: set[tuple[str, Any]] = set()
+    counts = part.get("counts") if isinstance(part.get("counts"), Mapping) else None
+    if counts is not None:
+        for share in counts.get("shares") or []:
+            if isinstance(share, Mapping) and (share.get("ours") is not None
+                                               or share.get("small")):
+                found.add(("rate", share.get("key")))
+        total = counts.get("total") if isinstance(counts.get("total"), Mapping) else {}
+        if total.get("ours") is not None or counts.get("counts_small"):
+            for row in counts.get("rows") or []:
+                if isinstance(row, Mapping):
+                    found.add(("count", row.get("key")))
+    for group in part.get("groups") or []:
+        for row in group.get("rows") or [] if isinstance(group, Mapping) else []:
+            if isinstance(row, Mapping) and (row.get("ours") is not None or row.get("small")):
+                found.add(("rate", row.get("key")))
+    return found
 
 
 def _max_gap(rows: Sequence[Mapping[str, Any]]) -> float | None:
@@ -562,6 +650,17 @@ def verdict(triggers: Sequence[Mapping[str, Any]], after: Mapping[str, Any] | No
         return VERDICT_NO_FIX if cause_kind == NO_FIX else VERDICT_REAL
     keys = {(row.get("kind"), row.get("key")) for row in gap.get("rows") or []}
     part = after.get("ilostat") if isinstance(after, Mapping) else None
+    # CHANGED (2026-11-04, benchmark weights): a match or a smaller gap needs
+    # a weighted comparison after the change. A draft that did not compute,
+    # or that has no ILOSTAT part, gives VERDICT_NOT_COMPUTED. A draft with no
+    # weight, or a weight that is blank in every row, gives VERDICT_NO_WEIGHT.
+    # Before, both said "now matches ILOSTAT".
+    if not isinstance(part, Mapping) or not part.get("held"):
+        return VERDICT_NOT_COMPUTED
+    if part.get("weight") in draft_results.UNWEIGHTED:
+        return VERDICT_NO_WEIGHT
+    if not keys <= _compared_keys(part):
+        return VERDICT_NOT_COMPUTED
     left = [row for row in (part.get("gaps") or [] if isinstance(part, Mapping) else [])
             if (row.get("kind"), row.get("key")) in keys]
     if not left:
@@ -717,10 +816,18 @@ class Lens:
             "message_type": LENS_TASK, "agent": LENS_AGENT, "section": section,
             "request_limit": self.REQUEST_LIMIT, "lens": dict(part)})
         build = runner_factory or readiness_chat.build_runner
+        system = LENS_PROMPT.read_text(encoding="utf-8")
         self.runner = section_session.build_signed_in(
             build, self._tell, readiness_chat.start_clock(), "company",
-            LENS_PROMPT.read_text(encoding="utf-8"), self.tools, self.dispatch,
+            system, self.tools, self.dispatch,
             observer=self._observe)
+        # Added (2026-11-12, session record): every step of the second
+        # look goes to its transcript file. It changes no request.
+        self.transcript = talk_transcript.record_session(
+            self.runner, output_root, agent=LENS_AGENT, session_id=batch_id,
+            survey_id=survey_id, section=section, system=system,
+            tools=self.tools, prompt_name=LENS_PROMPT.name,
+            request_limit=self.REQUEST_LIMIT)
         section_session.set_prompt_cache_key(
             self.runner, section_session.prompt_cache_key(survey_id, f"{section}-lens"))
         section_session.set_server_retries(self.runner, session_limits.SERVER_RETRIES)
@@ -831,12 +938,83 @@ SUBMIT_FIELDS = {
 # unemployment in ILO". second-look.json keeps it, and the card shows it on
 # one NOTES line.
 RECREATED = "recreated"
+# CHANGED (2026-11-04, benchmark weights): the field names the share and the
+# way, and code computes the figure (recreated_text) with the weighting of
+# the weighted share tool. It was a string with the figure that the model
+# typed, often from the row counts of the cross-tab. Owner, 2026-11-04:
+# "Just do the one weighted share tool for the agents."
+# CHANGED (2026-11-04, check round 1): the description asks for a variable of
+# codes and its GLD codes (code_share_refusal), and it does not name
+# weighted_shares, because a second look with no benchmark context has no
+# such tool.
 RECREATED_FIELD = {
-    "type": "string", "minLength": 1, "maxLength": MAX_REASON,
-    "description": ("Step 2 of an ILOSTAT gap: the figure that the data can recreate "
-                    "under the ILOSTAT definition, as a share, with the way in one line. "
-                    "No respondent value.")}
+    "type": "object",
+    "description": ("Step 2 of an ILOSTAT gap: the share that the data can recreate "
+                    "under the ILOSTAT definition. Name a GLD variable of codes of this "
+                    "run, its GLD codes and the universe (among, age_min, age_max, sex). "
+                    "Code computes the figure with the weight. Give the way in one line, "
+                    "with no figure. No respondent value."),
+    "properties": {
+        "variable": {"type": "string", "minLength": 1, "maxLength": 64},
+        **benchmark_tools._ours_schema()["properties"],
+        "way": {"type": "string", "minLength": 1, "maxLength": MAX_REASON},
+    },
+    "required": ["variable", "codes", "way"],
+    "additionalProperties": False,
+}
 SUBMIT_FIELDS[RECREATED] = RECREATED_FIELD
+
+
+def recreated_spec(value: Any) -> dict[str, Any] | None:
+    """The share and the way of a field ``recreated``, or None when the
+    field does not name a share (Added 2026-11-04, benchmark weights). The
+    way holds no "%", because code gives the figure."""
+    if not isinstance(value, Mapping) or set(value) - set(RECREATED_FIELD["properties"]):
+        return None
+    variable, way = value.get("variable"), value.get("way")
+    if not isinstance(variable, str) or not variable.strip() or len(variable) > 64:
+        return None
+    if not isinstance(way, str) or not " ".join(way.split()) or "%" in way:
+        return None
+    way = " ".join(way.split())
+    if len(way) > MAX_REASON or not isinstance(value.get("codes"), list):
+        return None
+    spec = {key: value[key] for key in benchmark_tools.OURS_FIELDS if key in value}
+    return {"variable": variable.strip(), "spec": spec, "way": way}
+
+
+def recreated_text(drafts: Any, held: Mapping[str, Any]) -> str:
+    """The line of a recreated share: the figure that code computes with
+    the weight of ``drafts`` (an approved column, else the draft), as
+    weighted_shares does, then the way of the model (Added 2026-11-04,
+    benchmark weights). With no weight, or no result of the variable, the
+    line says "no weighted figure" and why. A share of rows never takes
+    its place.
+
+    CHANGED (2026-11-04, benchmark weights, check round 1): the line uses
+    the rule of weighted_shares (benchmark_tools.code_share_refusal). A
+    variable that is not a variable of codes (a number, a free text, hhid or
+    pid), or a text that is not a GLD code, gets no figure and one plain
+    reason. Before, a share of one typed text or of one person id told the
+    model whether that value was in the data."""
+    variable, spec, way = held["variable"], held["spec"], held["way"]
+    refusal = benchmark_tools.code_share_refusal(variable, spec)
+    if refusal is not None:
+        return RECREATED_NONE.format(reason=refusal.rstrip("."), way=way)
+    if drafts is None or variable not in drafts or drafts.column(variable) is None:
+        reason = benchmark_tools.NO_RESULT_SHARE.format(variable=variable).rstrip(".")
+        return RECREATED_NONE.format(reason=reason, way=way)
+    weight = drafts.column(draft_results.WEIGHT) if draft_results.WEIGHT in drafts else None
+    if weight is None:
+        return RECREATED_NONE.format(reason="the weight has no draft or approval", way=way)
+    if benchmark_tools.weight_all_blank(weight):
+        return RECREATED_NONE.format(reason=benchmark_tools.WEIGHT_BLANK.rstrip("."), way=way)
+    share, refusal = benchmark_tools.card_share(drafts, lambda: drafts.column(variable),
+                                                variable, spec)
+    if share is None:
+        return RECREATED_NONE.format(reason=str(refusal).rstrip("."), way=way)
+    return RECREATED_WORDS.format(percent=f"{share['percent']:.1f}", words=share["words"],
+                                  weight=benchmark_tools.weight_words(drafts), way=way)
 
 
 def keep_schema(variables: Sequence[str]) -> dict[str, Any]:
@@ -1028,6 +1206,11 @@ class SecondLookSession(section_session.SectionFillSession):
             # lost.
             if self._kept(arguments):
                 return self._refused(ALREADY_CLOSED)
+            # CHANGED (2026-11-04, benchmark weights): a recreated field that
+            # names no share, or that types the figure, is refused. Code
+            # computes the figure.
+            if name == SUBMIT_TOOL and self._bad_recreated(arguments):
+                return self._refused(RECREATED_FORM)
             arguments, variable = self._take_fields(name, arguments)
         reply = super().dispatch(name, arguments)
         if variable is not None:
@@ -1047,6 +1230,26 @@ class SecondLookSession(section_session.SectionFillSession):
                      or (series is not None and series.get("source") != "ILOSTAT")):
             return self._refused(WDI_ANSWER)
         return reply
+
+    @staticmethod
+    def _bad_recreated(arguments: Any) -> bool:
+        """True when the call holds a field recreated that does not name a
+        share (recreated_spec). Added 2026-11-04, benchmark weights."""
+        held = arguments
+        if isinstance(held, str):
+            try:
+                held = json.loads(held)
+            except ValueError:
+                return False
+        if not isinstance(held, Mapping) or RECREATED not in held:
+            return False
+        return recreated_spec(held[RECREATED]) is None
+
+    def _recreated(self, held: Mapping[str, Any]) -> str:
+        """The line of a recreated share, with the draft store of this run
+        (recreated_text). Added 2026-11-04, benchmark weights."""
+        drafts = self.drafter.drafts if self.drafter is not None else None
+        return recreated_text(drafts, held)
 
     def _kept(self, arguments: Any) -> bool:
         """True when the call names a variable that keep_proposal closed
@@ -1093,7 +1296,14 @@ class SecondLookSession(section_session.SectionFillSession):
         for key in SUBMIT_FIELDS:
             if key in held:
                 value = held.pop(key)
-                if isinstance(value, str) and " ".join(value.split()):
+                # CHANGED (2026-11-04, benchmark weights): recreated names a
+                # share. Code computes its figure after the draft
+                # (_with_draft).
+                if key == RECREATED:
+                    spec = recreated_spec(value)
+                    if spec is not None:
+                        fields[key] = spec
+                elif isinstance(value, str) and " ".join(value.split()):
                     fields[key] = " ".join(value.split())
         if fields.get("cause_kind") not in SUBMIT_CAUSES:
             fields.pop("cause_kind", None)
@@ -1145,6 +1355,11 @@ class SecondLookSession(section_session.SectionFillSession):
                   if self.drafter is not None else {"status": draft_results.NOT_COMPUTED})
         flags = uncited_parts(self.fill_proposals.get(variable), proposal)
         self.changed[variable] = {"after": record, "uncited": flags}
+        # CHANGED (2026-11-04, benchmark weights): code computes the figure
+        # of recreated on the new draft, with the weight, and keeps the line.
+        fields = self.fields.get(variable) or {}
+        if isinstance(fields.get(RECREATED), Mapping):
+            fields[RECREATED] = self._recreated(fields[RECREATED])
         try:
             value = json.loads(str(reply))
         except ValueError:
@@ -1155,6 +1370,8 @@ class SecondLookSession(section_session.SectionFillSession):
         value["draft"] = {key: view[key] for key in ("status", "reason", "result",
                                                      "ilostat", "total_checks")
                           if key in view}
+        if isinstance(fields.get(RECREATED), str):
+            value[RECREATED] = fields[RECREATED]
         if flags:
             value["flags"] = [proposal_review.SECOND_LOOK_UNCITED + ": " + ", ".join(flags)]
         return section_session._canonical_json(value)
@@ -1187,11 +1404,15 @@ class SecondLookSession(section_session.SectionFillSession):
             return self._refused(CAUSE_UNKNOWN.format(names=", ".join(KEEP_CAUSES)))
         # CHANGED (2026-10-28, second look follow-up): the optional figure of
         # the recreation, with the limit of a reason.
-        recreated = arguments.get(RECREATED)
-        figure = " ".join(recreated.split()) if isinstance(recreated, str) else ""
-        if len(figure) > MAX_REASON:
-            return self._refused(RECREATED_LONG.format(
-                count=len(figure), limit=MAX_REASON))
+        # CHANGED (2026-11-04, benchmark weights): the field names a share,
+        # and code computes its figure with the weight (recreated_text). A
+        # field that types the figure is refused.
+        figure = ""
+        if RECREATED in arguments:
+            held = recreated_spec(arguments.get(RECREATED))
+            if held is None:
+                return self._refused(RECREATED_FORM)
+            figure = self._recreated(held)
         with self._stop_lock:
             slot.kept_by_look = True
             self.kept[variable] = {"reason": text, "cause_kind": cause}
@@ -1199,7 +1420,10 @@ class SecondLookSession(section_session.SectionFillSession):
                 self.kept[variable][RECREATED] = figure
             self._note_request_variable(variable)
             self._made_progress()
-        return section_session._canonical_json({"status": "kept", "variable": variable})
+        reply = {"status": "kept", "variable": variable}
+        if figure:
+            reply[RECREATED] = figure
+        return section_session._canonical_json(reply)
 
     def stop_text(self) -> str:
         """Why the session ended with open variables, in plain words."""
@@ -1399,7 +1623,11 @@ def run_look(survey: Path, payload: Any, *, section: str,
                       "before_ilostat": before_ilostat[name]}
             if after.get("totals"):
                 record["totals_after"] = list(after["totals"])
-            if fields.get(RECREATED):
+            # CHANGED (2026-11-04, benchmark weights): the line that code
+            # computed with the weight (recreated_text).
+            if isinstance(fields.get(RECREATED), Mapping):
+                record[RECREATED] = recreated_text(drafts, fields[RECREATED])
+            elif fields.get(RECREATED):
                 record[RECREATED] = fields[RECREATED]
             _finish_change(survey, payload, root, roots[name], name, section, batch,
                            started_at, fill_attempts[name], record)

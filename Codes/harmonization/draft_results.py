@@ -29,10 +29,13 @@ The parts of this module:
   count and no share, and the table hides one more code when the hidden
   codes hold fewer than MIN_PEOPLE people, so no total gives such a count.
   The shares use the draft weight, or no weight with a mark when the weight
-  has no draft.
+  has no draft. CHANGED (2026-11-04, benchmark weights): a weight that is
+  blank in every row gets its own mark, BLANK_WEIGHT.
 * ``ilostat_part`` gives the stored ILOSTAT rows of the variable through
   stored_compare.compute, with the draft store in place of the approved
   columns. It holds no WDI row: the second look uses no WDI figure.
+  CHANGED (2026-11-04, benchmark weights): with no weight it holds no figure
+  of ours. Each row had a weight of 1 before, so ours was a count of rows.
 * ``total_checks`` is step 1 of the owner's procedure for an ILOSTAT gap:
   our weighted count of the people aged 15 and older against the ILOSTAT
   population aged 15 and older of the same year, with the tolerance of the
@@ -103,6 +106,12 @@ APPROVED = "approved"
 NOT_COMPUTED = "not_computed"
 # The source of the weight of the shares.
 NO_WEIGHT = "none"
+# Added (2026-11-04, benchmark weights): the mark of a weight that is blank,
+# or 0 or less, in every row. Code then gives no weighted figure, as with no
+# weight, and the words name the weight column (benchmark_tools.WEIGHT_BLANK).
+BLANK_WEIGHT = "blank"
+# The marks of a record with no weighted figure.
+UNWEIGHTED = (NO_WEIGHT, BLANK_WEIGHT)
 # The origins of an attempt with no proposal of the fill (section_run).
 _NO_PROPOSAL_ORIGINS = ("no_source", "find_failed", "fill_failed", "fill_stopped")
 # The origin of the keys card of hhid and pid when the key of prep is not
@@ -132,6 +141,10 @@ WORDS = {
                      "could give the summed weight of those people."),
     "gap_hidden": ("Code hides our figure of this row. A group of the comparison holds "
                    "fewer than 30 people. The gap is above the limit."),
+    # Added (2026-11-04, benchmark weights): the reason of an ILOSTAT part
+    # with no figure of ours, because the weight has no draft or approval.
+    "no_weight": ("the weight has no draft or approval, so code gives no figure of "
+                  "ours. A count of rows is not comparable with an ILOSTAT figure."),
 }
 # The side of ours in a gap row of a trigger.
 ABOVE = "above"
@@ -565,7 +578,7 @@ def add_numbers(record: dict[str, Any], variable: str, column: Sequence[Any],
     checks: list[dict[str, Any]] | None = None
     if part is not None:
         record["ilostat"] = part
-        table = _table_people(variable, values, _ShareStore(drafts, len(values)), part)
+        table = _table_people(variable, values, drafts, part)
         if any(0 < (one ^ two).bit_count() < MIN_PEOPLE for one in people for two in table):
             _hide_counts(part["counts"])
             _hide_count_gaps(part.get("gaps") or [])
@@ -711,12 +724,25 @@ def universe(variable: str, drafts: Any, rows: int) -> tuple[list[bool] | None, 
 
 
 def _weights(drafts: Any, rows: int) -> tuple[list[float] | None, str]:
-    """(the weight of each row, its source), or (None, NO_WEIGHT)."""
+    """(the weight of each row, its source), or (None, NO_WEIGHT).
+
+    CHANGED (2026-11-04, benchmark weights): a weight that is blank, or 0 or
+    less, in every row gives (None, BLANK_WEIGHT). Then each row counts once
+    with that mark, as with no weight. Before, every row was left out, and
+    the summary said "no one in" the universe."""
     held = drafts.column(WEIGHT) if WEIGHT in drafts else None
     if held is None or len(held) != rows:
         return None, NO_WEIGHT
+    if benchmark_tools.weight_all_blank(held):
+        return None, BLANK_WEIGHT
     source = drafts.source(WEIGHT) if hasattr(drafts, "source") else APPROVED
     return [benchmark_tools._number(value) or 0.0 for value in held], str(source)
+
+
+def weight_mark(drafts: Any, rows: int) -> str:
+    """The weight mark of a store: its source (DRAFT or APPROVED), NO_WEIGHT
+    or BLANK_WEIGHT (Added 2026-11-04, benchmark weights)."""
+    return _weights(drafts, rows)[1]
 
 
 def _share(part: float, whole: float) -> float | None:
@@ -729,7 +755,10 @@ def summary(variable: str, column: Sequence[Any], drafts: Any) -> dict[str, Any]
     The universe and the weight come from ``drafts`` (the draft store or
     the approved store). A row with a weight of 0 or less, or no weight, is
     left out when the weight is known, as in benchmark_tools.card_share.
-    With no weight, every row counts once and "weight" is NO_WEIGHT.
+    With no weight, every row counts once and "weight" is NO_WEIGHT. With a
+    weight that is blank in every row, every row counts once and "weight" is
+    BLANK_WEIGHT (2026-11-04). The words of second_look.summary_words then
+    say that the shares count rows.
 
     The record holds the people of the universe with and without a value
     as shares only. A group of 1 to MIN_PEOPLE - 1 people gets no share,
@@ -860,21 +889,13 @@ def _code_table(variable: str, valued: Sequence[tuple[Any, float]]) -> dict[str,
 # ---------------------------------------------------------------------------
 
 
-class _ShareStore:
-    """The draft store for stored_compare.compute, with a weight of 1 for
-    each row when the weight has no draft and no approval."""
-
-    def __init__(self, drafts: Any, rows: int) -> None:
-        self.drafts = drafts
-        self.ones = None if WEIGHT in drafts else [1.0] * rows
-
-    def __contains__(self, name: object) -> bool:
-        return (name == WEIGHT and self.ones is not None) or name in self.drafts
-
-    def column(self, name: str) -> list[Any] | None:
-        if name == WEIGHT and self.ones is not None:
-            return self.ones
-        return self.drafts.column(name)
+# CHANGED (2026-11-04, benchmark weights): _ShareStore is gone. It gave each
+# row a weight of 1 when the weight had no draft and no approval, so the lens
+# and the second look saw counts of rows next to the ILOSTAT counts and
+# rates ("unemployment_rate ours 50.0, ILOSTAT 6.5" on an invented frame
+# whose weighted rate is 6.5). ilostat_part now reads the draft store as it
+# is: with no weight, stored_compare.compute gives no figure of ours. Owner,
+# 2026-11-04: "Yes please do the weights fix adn the spacing".
 
 
 def ilostat_part(variable: str, column: Sequence[Any], drafts: Any, *,
@@ -898,17 +919,24 @@ def ilostat_part(variable: str, column: Sequence[Any], drafts: Any, *,
     row started the trigger, but the limit flag of the card named the gap.
     The card and the trigger follow one rule (owner, 2026-10-28: "Ok so all
     defaults"). A gap row of a hidden figure starts the trigger and holds no
-    figure of ours."""
+    figure of ours.
+
+    CHANGED (2026-11-04, benchmark weights): with no weight (NO_WEIGHT), or
+    a weight that is blank in every row (BLANK_WEIGHT), each figure of ours
+    is None, the ILOSTAT figures stay, and "ours_note" says why. Before, each
+    row had a weight of 1, so ours was a count of rows."""
     if variable not in shortlist.VARIABLES or year is None or cache is None:
         return None
     values = list(column)
-    store = _ShareStore(drafts, len(values))
+    store = drafts
     found = SimpleNamespace(year=year, store=store)
     record = stored_compare.compute(found, cache, variable, lambda: values)
-    source = getattr(drafts, "source", None)
-    weight = NO_WEIGHT if store.ones is not None \
-        else str(source(WEIGHT) if source is not None else APPROVED)
+    weight = weight_mark(drafts, len(values))
     record["weight"] = weight
+    if weight == NO_WEIGHT:
+        record["ours_note"] = WORDS["no_weight"]
+    elif weight == BLANK_WEIGHT:
+        record["ours_note"] = benchmark_tools.WEIGHT_BLANK
     if not record.get("held"):
         record["gaps"] = []
         return record
@@ -1029,6 +1057,11 @@ def _adult_rows(drafts: Any) -> tuple[str | None, list[bool], float, str | None]
     if weight is None:
         return "no_weight", [], 0.0, None
     source = drafts.source(WEIGHT) if hasattr(drafts, "source") else APPROVED
+    # CHANGED (2026-11-04, benchmark weights): a weight that is blank in
+    # every row has its own status. It was "small" ("fewer than 30 people
+    # are aged 15 or older").
+    if benchmark_tools.weight_all_blank(weight):
+        return "blank_weight", [], 0.0, source
     if age is None or len(age) != len(weight):
         return "no_age", [], 0.0, source
     flags: list[bool] = []
@@ -1058,9 +1091,10 @@ def total_checks(part: Mapping[str, Any], drafts: Any,
     uses age and weight only, also when the universe of the variable starts
     at a lower age. The tolerance is the same-total rule of the count table
     (stored_compare.TOTAL_LIMIT: 0.1%). Each check has a "status": "equal",
-    "different", "no_weight", "no_age", "no_population" or "small". The
-    checks here hold every number. A record of compute_agent gets them
-    through DraftStore.guard_totals, which can hide our count."""
+    "different", "no_weight", "blank_weight" (2026-11-04), "no_age",
+    "no_population" or "small". The checks here hold every number. A record
+    of compute_agent gets them through DraftStore.guard_totals, which can
+    hide our count."""
     years: list[int] = []
     counts = part.get("counts")
     if isinstance(counts, Mapping) and isinstance(counts.get("year"), int):
@@ -1129,7 +1163,9 @@ def ilostat_gaps(variable: str, rates: Sequence[Mapping[str, Any]],
     the card, but their row holds no figure of ours: "ours", "gap" and
     "percent" are None, "hidden" is True and "reason" says why. Before, such
     a row started nothing. The ILOSTAT figures are published, so they stay."""
-    if variable not in TRIGGER_VARIABLES or year is None or weight == NO_WEIGHT:
+    # CHANGED (2026-11-04, benchmark weights): a weight that is blank in
+    # every row starts nothing either (BLANK_WEIGHT).
+    if variable not in TRIGGER_VARIABLES or year is None or weight in UNWEIGHTED:
         return []
     found: list[dict[str, Any]] = []
     for row in rates:
@@ -1210,6 +1246,7 @@ def triggers(variable: str, record: Mapping[str, Any], *,
 
 __all__ = ["ABOVE", "APPROVED", "BELOW", "DRAFT", "DraftError", "DraftStore", "FAULT_LINE",
            "ILOSTAT_GAP", "MIN_PEOPLE", "NO_PROPOSAL", "NO_VALUE", "NO_WEIGHT",
+           "BLANK_WEIGHT", "UNWEIGHTED",
            "SECOND_LOOK_ORIGIN", "TRIGGER_VARIABLES", "add_numbers", "compute_agent",
            "ilostat_gaps", "ilostat_part", "kind_of", "summary", "total_check",
-           "total_checks", "triggers", "universe"]
+           "total_checks", "triggers", "universe", "weight_mark"]

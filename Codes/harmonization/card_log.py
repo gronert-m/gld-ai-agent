@@ -96,6 +96,11 @@ card has no typed message, so it writes no person_message, and its
 revision_accepted gives the sentence of the agent or RESOLVE_REASON. The
 field ``mode`` stays "change" for every message of the talk, so the readers
 of the log do not change.
+
+CHANGED (2026-11-12, talk transcript). The [s] talk writes each request of
+a message to its transcript file (talk_transcript.py). The card log keeps
+its events and its size. agent_reply has one new optional field,
+``payload.transcript``: the path of that file below Work/harmonization.
 """
 from __future__ import annotations
 
@@ -215,6 +220,10 @@ KEEP_TEXT = "keep the source code"
 OUTSIDE_TEXT = "outside the codes"
 SUBMIT_TOOL = "submit_variable_proposal"
 REPAIR_TOOL = "repair_variable_proposal"
+# Added (2026-11-12, patch of the card proposal): the optional field of a
+# revision_submitted of a patch of the proposal of the card, and its value.
+PATCH_FIELD = "patch_of"
+PATCH_OF_CARD = "card_proposal"
 # The statuses of a submit or repair reply that refuse the revision.
 _REFUSED = {"repair_required", "repair_failed", "refused"}
 # The check name at the end of a safe check message, for example
@@ -479,15 +488,23 @@ class TalkLog:
         return written
 
     def reply(self, mode: str, text: str, tools: Sequence[str],
-              spent: Mapping[str, Any] | None) -> bool:
+              spent: Mapping[str, Any] | None,
+              transcript: str | None = None) -> bool:
         """agent_reply: the full reply of one message, the tools that its
-        requests used, and their cost. An empty reply has no text."""
+        requests used, and their cost. An empty reply has no text.
+
+        CHANGED (2026-11-12, talk transcript): ``transcript`` is the path of
+        the transcript file of the talk below Work/harmonization
+        (talk_transcript.TalkTranscript.relative), or None. The file holds
+        every request of the message."""
         payload: dict[str, Any] = {"mode": str(mode),
                                    "tools": [str(name) for name in tools]}
         if str(text).strip():
             payload["text"] = str(text)
         if spent is not None:
             payload["cost"] = dict(spent)
+        if transcript:
+            payload["transcript"] = str(transcript)
         return self.write("agent_reply", "model", payload)
 
     def warn(self, screen: Any) -> None:

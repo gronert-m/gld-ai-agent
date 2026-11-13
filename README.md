@@ -9,6 +9,11 @@ personal settings.
 The [source setup guide](docs/setup-guide.md) is for working directly from a
 development checkout.
 
+For a browser chat over local files, use `wba-chat "<folder>"` or
+`wba "<folder>" --web`. It uses the same World Bank gateway and App/Desktop
+settings as WBA. See [chat installation and platform support](docs/chatbot.md)
+for Windows and macOS.
+
 ## The change log and the glossary
 
 Every change that alters what the tools do gets a plain-language entry

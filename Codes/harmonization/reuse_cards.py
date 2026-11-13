@@ -527,10 +527,24 @@ def _assessments(attempt: Path, entry: Mapping[str, Any]) -> list[Mapping[str, A
     return held
 
 
+# Added (2026-11-04, benchmark weights): the reasons of a card whose stored
+# benchmark rows have no weighted figure of ours. Code then does not approve
+# the card, and the COMPARE block of the card shows the flag with the reason.
+# Before, a row with no figure of ours had no gap, so code approved the card.
+# Owner, 2026-11-04: "Yes please do the weights fix adn the spacing".
+NO_WEIGHT_REASON = "no benchmark comparison, because the weight is missing"
+NO_FIGURE_REASON = "a benchmark row with no weighted figure"
+
+
 def _benchmark_reason(attempt: Path, variable: str) -> str | None:
     """None when the stored benchmark rows of the card have no year flag
     and no gap over benchmark_tools.GAP_FLAG_POINTS, else the reason. A card
-    with no stored rows has neither."""
+    with no stored rows has neither.
+
+    CHANGED (2026-11-04, benchmark weights): a published row with no figure
+    of ours is a reason too: NO_WEIGHT_REASON when the weight is missing or
+    blank in every row, else NO_FIGURE_REASON. Code never approves a card
+    from a benchmark that it did not compare with a weighted figure."""
     import benchmark_tools  # noqa: PLC0415
     import stored_compare  # noqa: PLC0415
 
@@ -538,6 +552,7 @@ def _benchmark_reason(attempt: Path, variable: str) -> str | None:
     stored = record.get(stored_compare.STORED) if isinstance(record, Mapping) else None
     if not isinstance(stored, Mapping) or stored.get("variable") != variable:
         return None
+    unweighted = False
     for group in stored.get("groups") or []:
         if not isinstance(group, Mapping):
             continue
@@ -548,6 +563,11 @@ def _benchmark_reason(attempt: Path, variable: str) -> str | None:
             if isinstance(gap, (int, float)) and not isinstance(gap, bool) \
                     and abs(gap) > benchmark_tools.GAP_FLAG_POINTS:
                 return "a benchmark gap over the flag"
+            if isinstance(row, Mapping) and row.get("published") is not None \
+                    and row.get("ours") is None:
+                unweighted = True
+    if unweighted:
+        return NO_WEIGHT_REASON if stored.get("no_weight") else NO_FIGURE_REASON
     return None
 
 

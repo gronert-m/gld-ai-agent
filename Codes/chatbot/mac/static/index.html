@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Folder Chat</title><link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/lucide.js" defer></script><script src="/static/vendor/markdown-it.js" defer></script><script src="/static/vendor/purify.js" defer></script><script src="/static/vendor/chart.js" defer></script><script src="/static/chart-theme.js" defer></script><script src="/static/rich-chat.js" defer></script><script src="/static/app.js" defer></script>
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand"><span class="brand-icon"><i data-lucide="folder-open"></i></span><strong>Folder Chat</strong><button class="icon mobile" id="close-sidebar" title="Close navigation" aria-label="Close navigation"><i data-lucide="x"></i></button></div>
+    <button class="new-chat" id="new-chat"><i data-lucide="plus"></i>New conversation</button>
+    <nav class="workspace-nav" aria-label="Workspace tools">
+      <button id="diary-button" class="icon" title="Conversation diary" aria-label="Conversation diary" data-tooltip="Diary"><i data-lucide="book-open"></i></button>
+      <button id="research-button" class="icon" title="Research" aria-label="Research" data-tooltip="Research"><i data-lucide="notebook-tabs"></i></button>
+      <button id="tasks-button" class="icon" title="Tasks" aria-label="Tasks" data-tooltip="Tasks"><i data-lucide="list-todo"></i></button>
+      <button id="outputs-button" class="icon" title="Output files" aria-label="Output files" data-tooltip="Files"><i data-lucide="files"></i></button>
+    </nav>
+    <div class="section-label">Conversations</div><nav id="chats" aria-label="Conversations"></nav>
+    <div class="sidebar-bottom">
+      <button id="m365-button" class="diary-button"><i data-lucide="cloud"></i>Microsoft 365</button>
+      <button id="usage-button" class="diary-button" aria-haspopup="dialog" aria-controls="usage-dialog"><i data-lucide="chart-no-axes-combined"></i>Usage &amp; credits</button>
+      <a id="studio-link" class="diary-button" href="/studio" target="_blank" rel="noopener"><i data-lucide="network"></i>Schema Studio</a>
+      <button id="settings-button"><i data-lucide="settings-2"></i>Connection</button>
+    </div>
+  </aside>
+  <main>
+    <header><div class="heading"><button class="icon mobile" id="open-sidebar" title="Open navigation"><i data-lucide="menu"></i></button><button class="icon" id="folders-button" title="Folder access" aria-label="Folder access"><i data-lucide="folder-open"></i></button><div><h1>Folder Chat</h1><button class="subhead" id="scope-summary" title="Choose folders">Downloads · Ask before writes</button></div></div><div class="header-actions"><button id="azure-badge" class="badge" title="Open Azure connection">Azure disconnected</button></div></header>
+    <div id="alert" role="alert" hidden></div>
+    <section id="messages" aria-label="Conversation" aria-live="polite"><div class="empty"><span class="empty-mark" aria-hidden="true"><i data-lucide="folder-open"></i></span><h2>New conversation</h2></div></section>
+    <section id="task-status" aria-label="Task progress" hidden><div class="task-summary"><span id="task-label" role="status">Working</span><span id="task-counts"></span><button id="steer-task" class="icon" title="Redirect task" aria-label="Redirect task"><i data-lucide="corner-up-right"></i></button><button id="stop-task" class="icon" title="Stop task" aria-label="Stop task"><i data-lucide="square"></i></button><button id="resume-task" class="icon" title="Resume task" aria-label="Resume task" hidden><i data-lucide="play"></i></button></div><details id="task-activity"><summary>Activity</summary><ol id="task-events"></ol></details></section>
+    <footer>
+      <form id="composer"><textarea id="question" rows="2" placeholder="Message..." aria-label="Your question" required></textarea><div class="composer-actions"><div class="model-control"><label class="sr-only" for="model-select">Model</label><select id="model-select" title="Gateway model"><option value="">Connect gateway</option></select><button type="button" class="icon" id="refresh-models" title="Refresh models" aria-label="Refresh models"><i data-lucide="refresh-cw"></i></button></div><div class="folder-control"><label class="file-toggle"><input type="checkbox" id="files-enabled" checked>Files</label><label class="sr-only" for="folder-mode">Folder selection</label><select id="folder-mode" title="Folder access"><option value="selected">Selected folders</option><option value="auto">Auto-select folders</option></select></div><button type="submit" class="primary icon" id="send" title="Send message" aria-label="Send message"><i data-lucide="arrow-up"></i></button></div></form>
+      <div id="model-notice" class="privacy-note" role="status" hidden></div>
+      <details id="privacy-disclosure" class="privacy-disclosure"><summary>Privacy</summary><p id="privacy-note">Files stay on this Mac. Excerpts go to the selected gateway and may be retained.</p></details>
+    </footer>
+  </main>
+</div>
+<dialog id="settings">
+  <div class="dialog-heading"><h2>Connection</h2><button class="icon" data-close="settings" title="Close" aria-label="Close connection"><i data-lucide="x"></i></button></div>
+  <section class="settings-section"><label for="gateway-select">Model gateway</label><select id="gateway-select"><option value="foundry">Azure Foundry</option><option value="worldbank">World Bank MyFactory</option></select><div class="connection-state" id="connection-state"></div><p id="gateway-config" class="muted"></p><div id="device-code" hidden><a id="signin-link" target="_blank" rel="noreferrer">Open Microsoft sign-in</a><strong id="signin-code"></strong></div><div class="button-row"><button class="primary" id="connect">Sign in to Microsoft</button><button id="default-connect">Use existing sign-in</button><button id="worldbank-connect" hidden>World Bank desktop sign-in</button></div><p id="gateway-error" role="alert"></p></section>
+  <details class="disclosure"><summary>Connection details</summary><dl><dt>Default folder</dt><dd id="folder-path"></dd><dt>Agent</dt><dd id="agent-name"></dd></dl></details>
+  <details class="disclosure"><summary>Remote access</summary><p id="remote-status">Not configured.</p><button id="copy-code"><i data-lucide="copy"></i>Copy access code</button><p class="muted">This code gives access to your allowed folders and chat history. Share it only with your own devices.</p></details>
+  <details class="privacy-details disclosure"><summary>Data &amp; privacy</summary><p class="muted">Selected text goes to the selected gateway and the model provider; zero retention is not guaranteed. Changing folder access resets working context, not saved history.</p></details>
+</dialog>
+<dialog id="usage-dialog" aria-labelledby="usage-title">
+  <div class="dialog-heading"><h2 id="usage-title">Usage &amp; credits</h2><button class="icon" data-close="usage-dialog" title="Close usage and credits" aria-label="Close usage and credits"><i data-lucide="x"></i></button></div>
+  <p id="usage-load-status" class="muted" role="status"></p>
+  <p id="usage-error" class="usage-warning" role="alert" hidden></p>
+  <section class="usage-section" aria-labelledby="usage-local-title">
+    <h3 id="usage-local-title">Local token usage</h3>
+    <p class="muted">Since installation. Token counts, not billed cost.</p>
+    <p id="usage-local-dates" class="usage-meta"></p>
+    <div id="usage-local-totals"></div>
+    <details id="usage-method" class="usage-method"><summary>About these counts</summary><p id="usage-local-notice" class="muted"></p></details>
+    <details id="usage-model-details"><summary>By model</summary><div id="usage-models"></div></details>
+  </section>
+  <p id="gateway-billing-note" class="muted" hidden></p>
+  <section class="usage-section" id="usage-azure-cost" aria-labelledby="usage-cost-title">
+    <div class="usage-section-heading"><h3 id="usage-cost-title">Azure spend</h3><button id="usage-refresh" type="button"><i data-lucide="refresh-cw"></i>Refresh Azure</button></div>
+    <label for="usage-subscription">Subscription</label>
+    <select id="usage-subscription" aria-describedby="usage-subscription-status" disabled><option value="">Not loaded</option></select>
+    <p id="usage-subscription-status" class="muted"></p>
+    <p id="usage-billing-status" class="usage-meta" role="status"></p>
+    <p id="usage-billing-error" class="usage-warning" role="alert" hidden></p>
+    <p class="muted">Month to date, before credits. Not a final invoice.</p>
+    <div id="usage-cost"></div>
+    <details id="usage-service-details" hidden><summary>Spend by service</summary><div id="usage-services"></div></details>
+    <details id="usage-daily-details" hidden><summary>Daily spend (UTC)</summary><div id="usage-daily"></div></details>
+    <h4>Foundry resource spend</h4><div id="usage-foundry"></div>
+  </section>
+  <section class="usage-section" id="usage-azure-credits" aria-labelledby="usage-credit-title">
+    <h3 id="usage-credit-title">Azure credits</h3>
+    <p class="muted">Billing-profile balance after invoicing, not a live Foundry balance.</p>
+    <p id="usage-credit-scope" class="usage-meta"></p>
+    <div id="usage-credits"></div>
+    <details id="usage-lot-details" hidden><summary>Credit lots</summary><div id="usage-lots"></div></details>
+    <h4>Manual balance records</h4>
+    <p class="muted">Entered from the portal. Not API-verified.</p>
+    <p id="usage-manual-scope" class="usage-meta"></p>
+    <div id="usage-manual-history"></div>
+    <details id="usage-manual-details"><summary>Manually record portal balance</summary>
+      <form id="usage-manual-form">
+        <fieldset id="usage-manual-fields" disabled><legend class="sr-only">Portal balance</legend>
+          <div class="usage-form-grid">
+            <label for="usage-remaining">Remaining (required)<input id="usage-remaining" type="number" min="0" step="any" required></label>
+            <label for="usage-used">Used (optional)<input id="usage-used" type="number" min="0" step="any"></label>
+            <label for="usage-currency">Currency<input id="usage-currency" value="USD" maxlength="3" minlength="3" pattern="[A-Za-z]{3}" required autocomplete="off"></label>
+            <label for="usage-as-of">As of (your local time)<input id="usage-as-of" type="datetime-local" required></label>
+            <label for="usage-source">Source<select id="usage-source"><option value="azure_portal">Azure portal</option><option value="sponsorship">Sponsorship</option></select></label>
+          </div>
+          <button type="submit" id="usage-manual-save"><i data-lucide="save"></i>Record balance</button>
+        </fieldset>
+        <p id="usage-manual-status" role="status"></p>
+      </form>
+    </details>
+    <div class="usage-links"><a id="usage-azure-link" href="https://portal.azure.com/#view/Microsoft_Azure_CostManagement/Menu/~/overview" target="_blank" rel="noopener noreferrer">Azure portal<i data-lucide="external-link" aria-hidden="true"></i></a><a id="usage-sponsorship-link" href="https://www.microsoftazuresponsorships.com/balance" target="_blank" rel="noopener noreferrer">Sponsorship balance<i data-lucide="external-link" aria-hidden="true"></i></a></div>
+  </section>
+</dialog>
+<dialog id="login"><h2>Private access</h2><form id="login-form"><label for="access-code">App access code</label><input type="password" id="access-code" autocomplete="off" required><button class="primary">Unlock</button><p id="login-error" role="alert"></p></form></dialog>
+<dialog id="outputs-dialog"><div class="dialog-heading"><h2>Output files</h2><button class="icon" data-close="outputs-dialog" title="Close"><i data-lucide="x"></i></button></div><p id="outputs-status" role="status"></p><div id="outputs-list"></div><pre id="output-preview"></pre></dialog>
+<dialog id="attachments-dialog"><div class="dialog-heading"><h2>Attachments</h2><button class="icon" data-close="attachments-dialog" title="Close"><i data-lucide="x"></i></button></div><input id="attachment-upload" type="file" multiple accept=".txt,.md,.csv,.tsv,.json,.pdf,.docx,.xlsx" aria-label="Upload attachments"><p class="muted">Text from selected files may be sent to Azure.</p><div id="attachment-list"></div><p id="attachment-status" role="status"></p></dialog>
+<dialog id="tasks-dialog"><div class="dialog-heading"><h2>Tasks</h2><button class="icon" data-close="tasks-dialog" title="Close"><i data-lucide="x"></i></button></div><div id="task-list"></div><form id="queue-form"><label for="queue-text">Follow-up message</label><textarea id="queue-text" rows="3" required></textarea><button type="submit" class="primary">Add to queue</button></form><p id="queue-status" role="status"></p></dialog>
+<dialog id="research-dialog"><div class="dialog-heading"><h2>Research</h2><button class="icon" data-close="research-dialog" title="Close"><i data-lucide="x"></i></button></div><p id="research-status" role="status"></p><div id="research-entries"></div><button id="research-more" hidden>More evidence</button></dialog>
+<dialog id="steering-dialog"><div class="dialog-heading"><h2>Redirect task</h2><button class="icon" data-close="steering-dialog" title="Close"><i data-lucide="x"></i></button></div><form id="steering-form"><label for="steering-text">New direction</label><textarea id="steering-text" rows="4" required></textarea><p id="steering-error" role="alert"></p><button class="primary" type="submit">Send direction</button></form></dialog>
+<dialog id="tool-settings">
+  <div class="dialog-heading"><h2>Workspace</h2><button class="icon" data-close="tool-settings" title="Close" aria-label="Close workspace"><i data-lucide="x"></i></button></div>
+  <section class="settings-section">
+    <div class="settings-section-heading"><i data-lucide="folder-open" aria-hidden="true"></i><h3>Folders</h3></div>
+    <p id="auto-folder-scope" class="muted" hidden>Auto-select can read your home folder and approved external locations without asking. Folder checkboxes do not limit this access. Hidden, system, Library, and app files stay blocked.</p>
+    <div id="allowed-folders"></div>
+    <details class="disclosure"><summary>Add a folder</summary>
+      <div id="folder-shortcuts" class="folder-shortcuts"></div>
+      <label class="sr-only" for="folder-add-path">Folder path</label><div class="folder-add"><input id="folder-add-path" placeholder="Folder path" autocomplete="off"><button id="browse-folders" class="icon" title="Browse folders" aria-label="Browse folders"><i data-lucide="folder-search"></i></button><button id="folder-add" class="icon" title="Allow folder" aria-label="Allow folder"><i data-lucide="folder-plus"></i></button></div>
+    </details>
+    <p id="folder-error" role="alert"></p>
+  </section>
+  <section class="settings-section">
+    <div class="settings-section-heading"><i data-lucide="shield-check" aria-hidden="true"></i><h3>Permissions</h3></div>
+    <label for="write-mode">Changes &amp; execution</label><select id="write-mode"><option value="ask">Ask before each action</option><option value="auto">Allow automatic actions</option><option value="read_only">Read only</option></select>
+    <p id="mode-notice" class="muted">Review edits before they run.</p>
+  </section>
+  <section class="settings-section">
+    <div class="settings-section-heading"><i data-lucide="wrench" aria-hidden="true"></i><h3>Tools</h3></div>
+    <label class="file-toggle"><input id="execution-enabled" type="checkbox" checked>Sandbox Python &amp; terminal</label>
+    <label class="file-toggle"><input id="host-execution-enabled" type="checkbox" autocomplete="off" aria-describedby="host-execution-notice">Host execution (unsandboxed)</label>
+    <p id="host-execution-notice" class="muted">Real OS-account file, network and app access, outside folder limits. Commands can access credentials on disk and make changes without backups.</p>
+    <label class="file-toggle"><input id="subagents-enabled" type="checkbox" checked>Research helpers</label>
+    <label class="file-toggle"><input id="artifact-helpers-enabled" type="checkbox">Helpers can create files</label>
+  </section>
+  <section class="settings-section">
+    <div class="settings-section-heading"><i data-lucide="globe" aria-hidden="true"></i><h3>Browser</h3></div>
+    <div class="browser-tools"><label class="file-toggle"><input id="browser-enabled" type="checkbox" autocomplete="off" aria-describedby="browser-consent browser-status">Enable browser access</label><button type="button" id="browser-close" class="icon" title="Close this chat's browser session" aria-label="Close this chat's browser session" disabled><i data-lucide="power"></i></button></div>
+    <label for="browser-mode">Browser mode</label>
+    <div class="browser-mode-controls"><select id="browser-mode" autocomplete="off" aria-describedby="browser-consent browser-status"><option value="isolated" selected>Separate Chrome</option><option value="chrome">My Chrome tabs</option></select><button type="button" id="browser-connect" aria-describedby="browser-connect-hint browser-consent" hidden disabled><i data-lucide="plug"></i>Connect Chrome</button></div>
+    <p id="browser-connect-hint" class="muted" hidden>Open a conversation to connect Chrome.</p>
+    <p id="browser-install" hidden><a href="https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm" target="_blank" rel="noopener noreferrer">Install Chrome extension</a></p>
+    <p id="browser-status" class="muted" role="status">Off for this page.</p>
+    <p id="browser-consent" class="muted">Page text goes to the selected gateway. Uses a separate Chrome session, not your signed-in tabs. Page-changing actions always require approval.</p>
+  </section>
+  <details class="advanced-settings disclosure"><summary>Advanced</summary>
+    <label for="workspace">Subfolder</label><input id="workspace" value="." placeholder=".">
+    <div class="task-budgets"><label>Time limit<select id="task-minutes"><option value="0">No limit</option><option value="10">10 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option></select></label><label>Tool-call limit<input id="task-tool-calls" type="number" min="0" value="0" title="0 means no limit"></label></div>
+    <h3>Connected services</h3><div id="connector-list"></div><p id="connector-status" role="status"></p>
+  </details>
+</dialog>
+<dialog id="diary-dialog"><div class="dialog-heading"><h2>Conversation diary</h2><button class="icon" data-close="diary-dialog" title="Close"><i data-lucide="x"></i></button></div>
+  <label class="file-toggle"><input id="recall-enabled" type="checkbox" checked>Recall past chats</label>
+  <p class="muted">Past-chat excerpts may be sent to the selected gateway. Folder permissions still apply.</p>
+  <form id="diary-search"><label class="sr-only" for="diary-query">Search diary</label><div class="folder-add"><input id="diary-query" placeholder="Search diary" maxlength="300"><button class="icon" type="submit" title="Search diary" aria-label="Search diary"><i data-lucide="search"></i></button></div><div class="diary-dates"><label>From<input type="date" id="diary-from"></label><label>Through<input type="date" id="diary-to"></label></div></form>
+  <p id="diary-status" class="muted" role="status"></p><div id="diary-entries"></div>
+</dialog>
+<dialog id="context-dialog"><div class="dialog-heading"><h2>Conversation context</h2><button class="icon" data-close="context-dialog" title="Close"><i data-lucide="x"></i></button></div><dl id="context-details"></dl><h3>Summary</h3><pre id="context-summary"></pre><h3>Summary updates</h3><div id="context-history"></div></dialog>
+<dialog id="m365-dialog"><div class="dialog-heading"><h2>Microsoft 365</h2><button class="icon" data-close="m365-dialog" title="Close"><i data-lucide="x"></i></button></div>
+  <p id="m365-state" role="status"></p><p id="m365-account" class="muted"></p>
+  <div id="m365-setup" hidden><p>Microsoft account setup is required. See the Microsoft 365 section of the project README.</p></div>
+  <div id="m365-signin" hidden><a id="m365-signin-link" target="_blank" rel="noreferrer">Open Microsoft sign-in</a><strong id="m365-code"></strong></div>
+  <div class="button-row"><button id="m365-connect"><i data-lucide="log-in"></i>Connect Microsoft 365</button><button id="m365-disconnect"><i data-lucide="log-out"></i>Disconnect</button></div>
+  <hr><label class="file-toggle"><input id="m365-enabled" type="checkbox">Use selected documents in chat</label>
+  <label class="file-toggle cloud-readonly"><input id="m365-read-only" type="checkbox">Read only</label>
+  <p class="muted">Only selected documents are accessible. Their text goes to the selected gateway. Online edits always require approval.</p>
+  <details class="disclosure"><summary>Editing limits</summary><p class="muted">Personal OneDrive: Excel edits update the original and keep a local backup. Close Excel during updates. Word and PowerPoint are read-only.</p></details>
+  <h3>Allowed documents</h3><div id="m365-documents"></div>
+  <form id="m365-add-form"><label for="m365-url">OneDrive or SharePoint file link</label><div class="folder-add"><input id="m365-url" type="url" placeholder="https://..." maxlength="4000" required><button id="m365-add" type="submit" class="icon" title="Allow document" aria-label="Allow document"><i data-lucide="file-plus-2"></i></button></div></form><p id="m365-error" role="alert"></p>
+</dialog>
+<dialog id="folder-browser"><div class="dialog-heading"><h2>Choose a folder</h2><button class="icon" data-close="folder-browser" title="Close"><i data-lucide="x"></i></button></div><div id="browser-shortcuts" class="folder-shortcuts"></div><form id="folder-navigation" class="folder-add"><button type="button" id="folder-up" class="icon" title="Parent folder" aria-label="Parent folder"><i data-lucide="arrow-up"></i></button><input id="browse-path" aria-label="Folder location" autocomplete="off"><button type="submit" class="icon" id="folder-go" title="Go to folder" aria-label="Go to folder"><i data-lucide="arrow-right"></i></button></form><p id="browser-error" role="alert"></p><div id="browser-folders" aria-label="Folders"></div><div class="browser-footer"><button id="folder-more" hidden>More folders</button><button id="choose-folder" class="primary"><i data-lucide="folder-plus"></i>Choose this folder</button></div></dialog>
+<dialog id="folder-consent"><h2>Allow this folder?</h2><p id="folder-consent-path"></p><p>This grants access to files in this folder and its subfolders. Relevant filenames and text may be sent to the selected gateway. Hidden folders, Library, system folders, and this app's files remain blocked. File changes follow your approval setting.</p><div class="button-row"><button id="folder-cancel">Cancel</button><button id="folder-accept" class="primary">Allow folder</button></div></dialog>
+<dialog id="auto-confirm"><h2>Allow automatic actions?</h2><p id="auto-scope"></p><p id="auto-execution-notice">Requested file edits and sandbox execution will run without individual approval. File-tool overwrites retain backups. Sandbox code has no network and writes only to scratch space; publishing generated files still requires approval.</p><div class="button-row"><button id="auto-cancel">Keep asking</button><button id="auto-accept" class="primary">Allow for this session</button></div></dialog>
+<dialog id="host-execution-confirm"><h2>Enable unsandboxed host execution?</h2><p>Commands, Python, package builds and applications run under your real OS account. They can read or change accessible files, including credentials and app state, use the network and act outside selected folders. No automatic backups or rollback.</p><p>Gateway secrets are filtered from child environments; credentials on disk are not protected. Ask mode reviews exact commands, automatic mode does not ask, and read-only mode blocks host execution. Launched apps and detached processes may outlive cancellation.</p><div class="button-row"><button id="host-execution-cancel">Cancel</button><button id="host-execution-accept" class="primary">Enable for this page</button></div></dialog>
+<dialog id="approval"><h2 id="approval-title">Review action</h2><p id="approval-context"></p><pre id="approval-detail"></pre><p id="approval-error" role="alert"></p><div class="button-row"><button id="deny-write">Deny</button><button id="approve-write" class="primary">Approve once</button></div></dialog>
+</body>
+</html>

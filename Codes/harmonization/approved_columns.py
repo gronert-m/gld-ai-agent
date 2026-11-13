@@ -1,4 +1,4 @@
-"""The approved result columns of one harmonization run, in memory only.
+"""The approved result columns of one harmonization run.
 
 Added (2026-09-30, B1 run loop). The owner's go-ahead for the build: "R1,
 R2, R3, R4, R6 and R7 "yes"; R8 "sure"; R9 "yes remove it from B1" (the
@@ -10,13 +10,28 @@ and compare its result_revision with approval.json. A difference makes that
 variable and every variable that needs it unresolved ("the approved result
 changed"), with no model call."
 
+CHANGED (2026-11-12, saved approved values): the owner changed the sentence
+"No row value goes to disk" of rule R5 for one purpose. The export computed
+every approved result again, and that was most of its time on a large
+survey. The owner chose on 2026-11-12, from four choices, choice "C": "At
+approval, code saves the values of the variable in the Work folder. The
+export loads them and computes nothing for an unchanged variable." So
+adopt() also writes the approved column to
+Work/harmonization/approved-values/<variable>.jsonl (approved_values.py).
+The values stay in Work on the computer, next to assembled.dta, which holds
+all the raw data already. They never go to a model, to a log upload or to
+the mailbox results. The other parts of rule R5 did not change: the run
+keeps the columns in memory, and a resume executes each approved proposal
+again.
+
 The store holds one column and one approval identity for each variable with
 a complete approval. A later card gets the columns of its parents
 (schema_catalog.NEEDS) and of its declared dependencies from here. The
 payload of a later agent gets the identities (``complete()``), so a fill can
-declare a dependency on an approved result. Nothing here writes a file or
-makes a model call. The only disk record is the ``approved_inputs`` field of
-result.json, with names and fingerprints only.
+declare a dependency on an approved result. Nothing here makes a model
+call. The store writes no file. The disk records are the ``approved_inputs``
+field of result.json, with names and fingerprints only, and since 2026-11-12
+the values file that adopt() writes.
 """
 from __future__ import annotations
 
@@ -29,6 +44,7 @@ for _folder in (HERE, HERE.parent / "readiness"):
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
+import approved_values  # noqa: E402
 import run_common  # noqa: E402
 import proposal_executor  # noqa: E402
 import proposal_review  # noqa: E402
@@ -106,14 +122,17 @@ def code_inputs(variable: str, proposal: Mapping[str, Any] | None) -> list[str]:
     supported = known is not None and schema_catalog.operation_supports(operation, variable)
     if supported \
             and operation in schema_catalog.OPERATION_INPUTS:
-        return list(schema_catalog.OPERATION_INPUTS[operation])
+        return list(schema_catalog.operation_inputs(operation, variable))
     if supported and not known.code_only:
-        return list(schema_catalog.OPERATION_INPUTS.get(operation, ()))
+        return list(schema_catalog.operation_inputs(operation, variable))
     if detail is None or known is None or not known.code_only \
             or not supported:
         return []
-    versions = [version for version, partner in schema_catalog.VERSION_PARTNERS.items()
-                if partner == detail]
+    # CHANGED (2026-11-12, section 10): the version of a detailed code of
+    # the second job is the version of the primary job.
+    partner = schema_catalog.primary_of(detail)
+    versions = [version for version, name in schema_catalog.VERSION_PARTNERS.items()
+                if name == partner]
     return [detail, *versions]
 
 
@@ -340,6 +359,7 @@ def adopt(
     store: ApprovedColumns,
     section: str,
     column_loader: Callable[[], Mapping[str, Any]] | None = None,
+    note: Callable[[str], None] | None = None,
 ) -> tuple[str, list[str]]:
     """Add the approved column of one attempt to the store.
 
@@ -347,8 +367,14 @@ def adopt(
     result revision than approval.json, (WAITS, parents) when a parent has
     no approved column, or (PENDING, []) when the approval is not complete
     (the routing-only lstatus approval). A column that this pass executed is
-    taken as it is; another column comes from replay(). The function writes
-    nothing; the caller writes the unresolved attempt of CHANGED and WAITS.
+    taken as it is; another column comes from replay(). The caller writes
+    the unresolved attempt of CHANGED and WAITS.
+
+    CHANGED (2026-11-12, saved approved values): an added column also goes
+    to its values file in Work (approved_values.save), so the export does
+    not compute it again. Owner, 2026-11-12: choice "C" (the module text
+    has the words). Before, the function wrote nothing. A write that fails
+    gives one dim line through ``note`` and changes nothing else.
     """
     variable = Path(attempt).parent.parent.name
     identity = approval_identity(attempt)
@@ -361,9 +387,14 @@ def adopt(
     if missing:
         return WAITS, missing
     held = store.held(attempt, variable)
+    # The result revision of each approved input of the computation that
+    # made the values: the pins of result.json for the column of this pass,
+    # the pins of today for a replay.
+    pins: Mapping[str, str] | None = None
     if held is not None and held[1] == identity["result_revision"]:
         values = held[0]
     else:
+        pins = store.inputs_for(variable, proposal).pins
         try:
             values, revision = replay(survey, payload, attempt, store=store,
                                       section=section, column_loader=column_loader)
@@ -379,4 +410,27 @@ def adopt(
     if any((store.identity(name) or {}).get("result_revision") != revision
            for name, revision in used.items()):
         store.stale.add(variable)
+    _save_values(survey, variable, attempt, values, identity,
+                 used if pins is None else pins, note)
     return ADDED, []
+
+
+def _save_values(survey: Path, variable: str, attempt: Path, values: Sequence[Any],
+                 identity: Mapping[str, Any], pins: Mapping[str, str],
+                 note: Callable[[str], None] | None) -> None:
+    """Write the values file of one approved column (Added 2026-11-12, saved
+    approved values).
+
+    hsize and relationharm get no file here. Their result also depends on
+    the time parts of a rotation panel, and only the replay knows the parts
+    that it used. The export saves their values after its first replay. A
+    file with the record of this approval stays as it is, so a resume does
+    not write every file again."""
+    import code_built  # noqa: PLC0415 - it imports modules that import this one
+
+    if variable in code_built.HOUSEHOLD_PERIOD_VARIABLES:
+        return
+    line = approved_values.save(survey, variable, attempt, values, identity,
+                                approved_values.inputs(pins), rewrite=False)
+    if line and note is not None:
+        note(line)

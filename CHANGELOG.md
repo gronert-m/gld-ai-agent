@@ -20,6 +20,587 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## A tenth agent codes the secondary activity (hash: this commit)
+
+What changed: the command `harmonization "<survey folder>"` now runs 10
+**agents**. The new agent, Secondary activity (SEC), runs after the wage
+agent. It has one find and one fill, as each other agent has. It codes the
+11 **second-job variables**: `empstat_2`, `ocusec_2`, `whours_2`,
+`industry_orig_2`, `industrycat_isic_2`, `industrycat10_2`, `occup_orig_2`,
+`occup_isco_2`, `occup_2`, `wage_no_compen_2` and `unitwage_2`. Each one has
+the rules of its **primary counterpart**: the same strategies, the same
+codes, the same checks and the same card. Code derives `industrycat10_2`
+and `occup_2` from the detailed codes of the second job, and it computes the
+two **automatic variables** `industrycat4_2` and `occup_skill_2` after their
+parents. The second job has no version of its own: it uses `isic_version`
+and `isco_version` of the primary job. The catalog now has 75 variables: 62
+are active, 6 are automatic and 7 are deferred. It had 73: 51, 4 and 18.
+`wage_no_compen_2` and `unitwage_2` are new in the catalog. `firmsize_l_2`,
+`firmsize_u_2`, `wmonths_2`, `wage_total_2` and `njobs` do not change.
+
+The fill of the new agent gets the **primary card** of each variable as
+its first payload: the card of its primary counterpart in the same run,
+approved or a draft, with its sources, its construction and code mapping,
+its scope, its limitations and notes, and the profile of its source
+columns. The agent finds the second-job column that asks the same question
+and uses the primary logic again on it. Each such variable gets a **match
+record** with the primary variable as its reference. A primary card with no
+proposal (set to missing or unresolved) gives one line, and the variable
+gets a normal fill. When a run also has a **reference** of an earlier year,
+the fill gets both, and the primary card comes first.
+
+The check of the second-job universe now gives a flag on the card. Before,
+it took the approval key from the card, and no second-job card could be
+approved.
+
+The match record changed for every agent: when code finds a difference of
+type or codes in an input that the agent called "same", and the agent said
+"kept", the result is "kept with changes", and the card gives a flag.
+
+Why: the owner asked for it on 2026-11-12: "I want another find and fill a
+section after wage for secondary activity". He withdrew his decision of
+2026-09-30 for these variables: "whatever I said about second job
+variables, forget about that."
+
+What you will see: the plan page lists 10 agents, and the most requests of a
+whole run are 460 (they were 418). The cards of the new agent come last,
+with titles such as "Labour (SEC) 3/11 · whours_2". The do-file export
+writes their blocks. A survey with saved work of the first nine agents keeps
+that work: the run asks no question about it, and only the new agent runs.
+The summary line says "7 deferred by the plan". The NOTES of a second-job
+card say what the agent kept, for example "Same logic as empstat. Source:
+q45b in place of q45.", and "Built from the draft card of empstat." When
+the primary card changes after the second-job card was built from it, for
+example after [s] at the primary card, the second-job card gives a flag and
+does not keep its approval in silence. The document map keeps its
+nine sections, so a saved map stays valid. The new agent reads the map
+sections of the main job, industry, occupation and wage. The command
+harmonize-compare does not change: its reuse plan holds no second-job
+variable, so the new agent always runs its own find and fill.
+
+---
+
+## The harmonization run uses the year before as a reference (hash: this commit)
+
+What changed: the command `harmonization "<survey folder>"` now looks for a
+**reference** at its start. The reference is the newest earlier year of the
+same country and the same survey that is already harmonized to GLD, at most
+3 years before the survey that you harmonize. With a reference, the run
+makes the **reference payload** with no model call: for each GLD variable,
+the code block of the reference do-file with its notes, its helper lines,
+the columns that it reads with their profiles in the reference year, and the
+decisions of the reference year when the reference has run records. The
+fill agent gets the payload of its variables. It checks if each column that
+the find proposed has the same meaning as a column of the reference year.
+It then decides to keep the reference logic, to keep it with changes, or not
+to use it, and it writes the normal proposal. For the labor status, industry
+and occupation variables, the agent first checks if the version of the
+standard changed, and it keeps the reference code only when the version is
+the same. When the find fails or finds no source for a variable, the fill
+still runs for it with the columns of the reference block that this year
+still has. Each variable with a reference gets a **match record** beside its
+proposal.
+
+Why: the owner asked for it on 2026-11-12. The harmonization of the year
+before is the best start point for the next year of the same survey. The
+separate command harmonize-compare was more than this needs.
+
+What you will see: one line at the start of the run, for example "The
+reference is GMB_2023_LFS, 2 years before the target." The NOTES of a card
+then say what the agent kept, for example "Kept from 2023. Code 99 is set to
+missing.", the extent of the match, one sentence for each difference (a
+difference of type always shows), and the result of the version check. A
+flag says when the agent gave no match record. A run with no reference does
+not change: its prompts, its payloads and its files are the same as before.
+The card, the approval and the do-file export do not change.
+
+---
+
+## A card with no proposal lets you ask first (hash: this commit)
+
+What changed: on a card with no proposal that runs, `s` opens the chat box
+first. You can type a question or an instruction, and the agent gets it as
+your first message. If you press Enter in the empty box, the agent tries to
+resolve the card by itself, as `s` did before. This holds only for the
+first box of such a card. In every later box, an empty Enter ends the talk.
+
+Why: before, `s` on such a card started the agent at once, with no chat
+box. You could not ask a question or give an instruction first. Owner,
+2026-11-12: "it doesnt let me ask a question... it just auto-prompts for
+me".
+
+What you will see: after `s`, the box shows "Ask the agent about this
+card, or press Enter and the agent tries to resolve it". After an empty
+Enter, the line "The agent starts on this card now. Esc stops it." shows,
+as before. A card with a proposal does not change. See **resolve turn** in
+[GLOSSARY.md](GLOSSARY.md).
+
+---
+
+## The do-file moves raw value labels aside only when a name clashes (hash: this commit)
+
+What changed: every exported do-file had a loop before the blocks. The loop
+went over each GLD value label name, for example `lblempstat`, and moved a
+raw value label with that name aside. Now the export reads the header of
+`assembled.dta` first. The do-file has the loop only when the data holds a
+value label with a GLD label name, and only for those names. When code
+cannot read the header, the do-file has the loop for every name, as before.
+
+Why it changed: the owner, 2026-11-12: "Thats completely unnecessary in my
+opinion". A raw file of an NSO almost never has a value label with a GLD
+name, so the loop did nothing and made the do-file harder to read. In the
+rare survey that has such a label, Stata stops at the label definition of
+the template with the error r(110), so the loop stays for that case.
+
+What you will see differently: the do-file of a normal survey has no lines
+"Move aside the raw value labels that have a GLD label name". The result of
+the do-file does not change.
+
+---
+
+## The do-file keeps no copy of a raw column under a new name (hash: this commit)
+
+What changed: the export of the do-file no longer makes a copy of a raw
+column under a new name, for example `industry_major_source`. An approved
+card can still ask for such a copy. The export ignores the request: the block
+of the variable has no copy line, and the final file holds only the GLD
+variables. The approvals and their saved code do not change. A variable with
+the name of a raw column, for example `age`, gets the same values as before.
+The export still makes its hidden copy of such a raw column and drops it
+before the final file.
+
+Why: the export of GHA_2025_QLFS stopped at the last step with "Do-file
+export stopped: Preserved source aliases collide across approved blocks:
+industry_major_source". Two approved cards of the industry variables asked
+for a copy with the same name. Each card is checked alone, so no check saw
+the two names before the export. The owner decided that the last step only
+puts together the code of the cards.
+
+What you will see: the export no longer stops for the name of a copy. The
+do-file has no `clonevar <new name> = <raw column>` line of a card, and the
+final file has no such column. `report.md` says in one line how many copies
+the export left out, with their names. `export.json` names them for each
+block. A survey whose cards ask for no copy gets the same do-file and the
+same `export.json` as before. The card form still has the part that asks for
+a copy. Its removal is on the later list.
+
+---
+
+## The agent on the industrycat10 and occup cards (hash: this commit)
+
+What changed: `[s] spawn agent` now opens the talk on the card of
+`industrycat10` and of `occup` that code derived from the approved detailed
+code (`industrycat_isic` or `occup_isco`). You can ask a question, ask for a
+change, and set a do-file note there, as on every other card that code
+computed. A change that the agent makes and the run accepts stays. Code does
+not derive the variable again over it, in the same run or in a later run,
+and the do-file gets the change.
+
+Why: on these two cards `[s]` asked for a note and then ran the same code
+again, so the agent could not be reached. The owner asked for the agent on
+both cards.
+
+What you will see: `[s] spawn agent (billable)` on the two derived cards,
+then the talk. After a change, the card shows your change with the line
+"set by you in the conversation". If you later approve another result of
+`industrycat_isic` or `occup_isco` (or of its version), the card of the
+broad variable shows again with the result that code derived from the new
+codes, with no decision and with a flag in NOTES: your change of the talk
+is not in that result, and `[s]` opens the talk to make it again. Your
+earlier change stays in its folder. A card that waits for the version still
+gives its one line, and the cards of the versions and of hsize do not
+change.
+
+---
+
+## The document search is faster and gives lines (hash: this commit)
+
+What changed: the search of a questionnaire PDF (`search_questionnaire`)
+has three changes.
+
+1. Code saves the text of the pages of each PDF one time, in the
+   **page text index** of the survey. Every later find, fill and card
+   conversation loads that text. Before, each of them read every page of
+   every PDF again on its first search.
+2. The search ranks its hits. The pages that hold every word come first.
+   When no page holds every word, the pages that hold the most words come
+   back as partial matches, the best first. Before, such a search gave
+   nothing. The agent can also search with a pattern, for a question number
+   or a code. Code refuses a pattern that can run for a long time, and the
+   reply says what to change.
+3. Each hit gives the matched lines with their line numbers and three lines
+   before and after each. Before, a hit gave one piece of text around the
+   first word. A page whose lines a search showed counts as a page that the
+   agent saw, so the find can cite it.
+
+The prompts of the find, the fill and the card conversation tell the agent
+to search first and to read a page only when the lines do not answer.
+
+Why: the owner saw that an agent "look at every page rather than using a
+search function". The search was slow at the start of each session, and it
+often found nothing, so the agents read many pages.
+
+What you will see: the line "searching <file> · page N of M" shows only
+the first time that a document is searched. Later sessions start their
+search at once. On an invented PDF of 200 pages, the first search of a
+later session took 0.01 seconds, and 0.42 seconds before. A real
+questionnaire has heavier pages, so it saves more time. The index is in
+`Work/harmonization-readiness/page-text`. You can delete that folder at
+any time: the next search builds it again. If an index file is damaged,
+the run shows "the saved page text of <file> is not usable · the search
+reads the pages" and continues.
+
+---
+
+## The end of the run lists every card (hash: this commit)
+
+What changed: at the end of a run, the question "Would you like to review
+other variables, approved or set to missing?" now has a list above it. The
+list gives every card of the run, in run order, with a number and its
+decision: approved, set to missing, skipped or no decision. A card that an
+earlier run decided says so. You can type the number or the name of a card.
+After you change a card, the list shows again.
+
+Why it changed: the owner, 2026-11-12: "when it shows me in the end which
+variable cards to go back to, i should be able to see all the variable
+cards. It doesnt show all of them". Before, the names showed only after you
+typed a name that the run did not know.
+
+What you will see differently: one list of all cards before the do-file
+step. The list of the skipped cards and the list of the cards of an earlier
+run come before it, as before.
+
+---
+
+## Every agent session keeps a transcript, and a report counts the tokens (hash: this commit)
+
+What changed: three things.
+
+1. Each [s] talk on a card writes a **talk transcript**. It is one file for
+   each talk, in `Work/harmonization/talk-transcripts/<variable>/`.
+2. Each agent session of a harmonization run writes a **session
+   transcript** of the same form, in
+   `Work/harmonization/session-transcripts/<agent>/`. The sessions are the
+   find and the fill of each section, the questionnaire read of the labor
+   status, the session of one variable, the second look, and the repair of
+   the export.
+3. A new command prints a token report from these files.
+
+A transcript holds every step in order: the system prompt in full, each
+tool in full (its name, its description and its input schema), the text
+that the tool sent to the model, each reply of the model with its tool
+calls and their full arguments, the full answer that each tool gave, each
+refusal with its reason, each line and each file that the tool added to a
+request, and the token counts and the seconds of each request. When a reply
+holds a reasoning item, the transcript has its type, its summary or text
+when the model gives one, and the reasoning tokens when the reply reports
+them. A talk transcript also has your message, a message that Escape
+stopped, the stop at the request limit, the stop for no progress, and the
+end of the talk. A file that went to the model goes by its name and its
+size, not by its bytes.
+
+Why: one message can take up to 10 model requests, each with tool calls,
+and a find or a fill can take many more. The **card log** keeps only your
+message, the reply and the proposals, so the work between them was lost.
+Owner, 2026-11-12: "I want to audit everything at some point, how the agent
+thinks and uses tools, and I want it to be more efficient in token use.
+[...] I need to see exactly everything."
+
+What you will see: nothing new on the card. The transcripts use no token.
+They make no model request and change no request, because they write what
+already passes through the tool. The files stay on the computer, and no
+code sends them to a model or to the mailbox. They hold no key, no token of
+the sign-in and no gateway address.
+
+To read a talk, run `python Codes/harmonization/talk_transcript.py "<survey
+folder>" --show <variable>`. To read one session, give the command the
+path of its file. Add `--full` to print each text in full, with the system
+prompt and the tools.
+
+To see where the tokens go, run `python
+Codes/harmonization/talk_transcript.py "<survey folder>" --report`. Add
+`--csv <file>` to get one row for each request. The report is free. For
+each session and for the survey it gives the number of requests, the
+tokens of each request (in, cached, out and reasoning, when the model
+reports them), the seconds of each request, the size of the text that
+every request repeats (the system prompt, the tools and the opening) and
+its share of the input, the requests for each message, and the calls that
+gave nothing: the same page read two times, the same search two times, a
+search with no result, a tool call that the tool refused, and a proposal
+that the tool refused. It ends with the ten largest tool answers. The
+report holds counts, names of tools and the first words of a refusal. It
+holds no text of a tool answer, so you can send it.
+
+The event `agent_reply` of the **card log** names the file of the talk. If
+a transcript cannot be written, the talk prints one dim line and goes on,
+and an agent session goes on with no line. The readiness chat, the prep
+sessions, the comparison of `harmonize-compare` and the evaluation are not
+recorded yet.
+
+---
+
+## The card agent can send a small change as a patch (hash: this commit)
+
+What changed: in the card talk ([s]), the agent can change the proposal
+of the card with a patch. The patch holds only the parts that change, for
+example one code of a recode. Code applies the patch to a copy of the
+proposal of the card. Then code runs every check that a whole proposal
+gets, the override question included. If the checks refuse the patch, the
+card keeps its proposal. A patch that names an old revision is refused,
+and nothing changes. The agent can still send a whole proposal, and the
+repair of a refused draft works as before.
+
+Why: before, the agent wrote the whole proposal again for each small
+change. A patch is much shorter, so a small change comes back faster.
+
+What you will see: a small change comes back sooner. The status line says
+"Changing the proposal of the card". The card log marks the submission of
+such a change with `patch_of`. The new card and its records are the same
+as for a whole proposal with the same change.
+
+---
+
+## The export does not compute unchanged results again (hash: this commit)
+
+What changed: when you approve a variable, the tool now also saves the
+values of its result in a **values file**, in
+`Work/harmonization/approved-values`. The export loads these values. It
+computes a variable again only when its values file is not usable. That is
+one of these cases:
+
+- The file is missing or damaged.
+- `assembled.dta` changed.
+- An approved input of the variable has a new result.
+- The variable has a new approval.
+- The code of the tool changed.
+
+After it computes a variable again, the export writes the values file. So a
+survey with approvals of before this change is fast from its second export.
+`hsize` and `relationharm` get their file at the first export.
+
+This changes one rule. Until now the rule was: "No row value goes to
+disk." The owner changed it on 2026-11-12 for this purpose. The values stay
+in the Work folder on your computer, next to `assembled.dta`, which holds
+all the raw data already. They never go to a model, to a log upload or to
+the mailbox results.
+
+Why: the export computed every approved result again in the draft step, and
+one more time for each Stata check. One measure used an invented survey of
+200,000 rows with 11 approved variables. The draft step took 11.3 seconds,
+and the preparation of the Stata check took 10.9 seconds. With the values
+files, the draft step took 2.0 to 2.3 seconds and the preparation took 0.9
+to 1.2 seconds.
+
+What you will see: one dim line after the draft, for example "Approved
+results: 11 variables used saved values, 0 variables computed again." The
+do-file, `report.md`, `export.json` and the Stata check are the same as
+before. If the tool cannot write a values file, one dim line says so, and
+the run or the export goes on.
+
+The chat tools do not show a values file. If you ask a chat to read, search,
+copy or move a file of `approved-values`, the tool answers: "This file holds
+the approved values of a variable, one value for each row of the survey. The
+values stay on this computer, and no tool returns the content of the file."
+`inspect_file` gives the size and the checksum of the file, and `list_files`
+still shows its name. One rule does this for the readiness chat, the prep
+chat, the planning agent, the document rows of the harmonization agents, the
+audit pack, the calc tool, the pipeline tools and wba (see **Row values
+guard** in `GLOSSARY.md`). The web chat and the Mac app in `Codes/chatbot`
+ask the rule too. `SECURITY.md` lists the tools that do not ask the rule:
+the shell commands of wba, of the web chat and of the Mac app.
+
+A values file goes when its approval goes. If you skip a variable or set it
+to missing, the tool removes its values file. A fresh run moves the values
+files of the variables that it sets aside to its archive folder, with the
+saved run. It deletes nothing, as before.
+
+---
+
+## The preamble of the do-file fills itself (hash: this commit)
+
+What changed: the run has a new step after the last card and before the
+draft do-file, the **preamble** step. It fills the first lines of the
+do-file. Code fills the sample sizes from the approved `hhid` and `pid`, the
+first and the last month of the data collection from the approved
+`int_month` and `int_year`, and the ICLS, ISCED, ISCO and ISIC versions from
+their approved cards. One agent then reads the documents of the survey for
+the other fields: the months when the data has none, the statistics office,
+the sampling method, the geographic coverage, the currency, the study ID and
+the national classifications of occupations and industries. It gives the
+document and the page of each answer, and it has at most 10 requests. The
+application is "Stata 19" and the author is the World Bank Jobs Group. When
+no document gives the sampling method, the field reads "Two-stage sampling
+design". When no document names the office, the field reads "National
+Statistics Office of" and the country code. The other open fields stay "Not
+filled in".
+
+Why: the preamble of each do-file was empty after the export, and a person
+filled it by hand from the same data and documents.
+
+What you will see: a numbered list of the preamble fields, each with its
+value and where it comes from (the data, an approved card, a document and
+its page, a default, or you). Press Enter to accept it, or type the number
+of a field and its new value. The answers go to
+`Work/harmonization/preamble.json`, and a later export uses them and shows
+the list again only when the data gives a new value. With `--export-do` and
+no saved preamble, one question comes first: "Type yes to fill the preamble
+from the documents (Enter fills it from the data and the defaults):". The
+run page names the step and its 10 requests. A survey that has no saved
+preamble exports as before. The agent gets the documents and the field list
+only. It gets no data value and no count.
+
+---
+
+## Population figures next to a benchmark use the weight (hash: pending)
+
+What changed:
+
+- **The NUMBERS block of a category card shows the weighted share.** A new
+  column "weighted" stands next to the share of rows, now named "rows". The
+  weighted share uses the approved weight in the same way as the COMPARE
+  block. The blank row has no weighted share. One line says that the
+  column "rows" counts the blank rows in its total and the column
+  "weighted" leaves them out. Part of the gap between the two columns can
+  come from the blank rows and not from the weight. A card with both rows
+  of other values gives their weighted share together on one line. A card
+  with no approved weight keeps the shares of rows and says "These shares
+  count rows. No approved weight exists yet." A weight that is blank in
+  some rows gives a flag with the count of the people with a value and no
+  weight.
+- **A draft with no weight gives no figure of ours.** Before, the draft of
+  the second look gave each row a weight of 1 when the weight had no draft.
+  The lens and the second look then saw counts of rows next to the ILOSTAT
+  figures. Now the ILOSTAT rows of such a draft keep the published figures,
+  ours is empty, and one line says that the weight has no draft or
+  approval. The lines "before:" and "after:" of a second look start with
+  "shares of rows, with no weight" in that case. The column "before" of the
+  COMPARE block is empty, and its line is a flag.
+- **No message hides a missing weight.** A second look says "now matches
+  ILOSTAT" only after a weighted comparison of the draft after the change.
+  Code approves no reused card from a benchmark row that has no weighted
+  figure. A weight that is blank in every row gives one message on every
+  screen: "The column weight is blank, or 0 or less, in every row, so code
+  gives no weighted figure." The column "before" of COMPARE uses the same
+  words. A weight that is blank in some rows gives a flag with the count of
+  those rows on the COMPARE block and on the BENCHMARKS table. The lens and
+  the second look get that count next to the ILOSTAT rows.
+- **The agents get one weighted share tool.** The fill, the second look and
+  the `[s]` card talk get `weighted_shares` with `lookup_benchmark`. It
+  gives the weighted share of each value of a GLD variable of the run, for
+  a universe, with the approved weight or the weight draft. It names the
+  weight column and counts the rows with a blank weight. With no weight it
+  says so and gives no figure. The prompts that name a benchmark say to
+  compare only through this tool. The figure of "recreated" of a second
+  look now comes from code with the same weighting and the same rule. The
+  tool and "recreated" give no figure for a variable that is not a
+  variable of codes, such as a free text, `hhid` or `pid`, and no figure
+  for a text that is not a GLD code. `count_where` stays a tool of row
+  counts.
+- **The GLD validation skill uses no weight of 1.0.** The external,
+  bivariate and wage checks of `gld-single-year-validation` used 1.0 for a
+  missing or blank weight. With a weight in every row, the figures do not
+  change. With a weight that is blank in some rows, the checks use the rows
+  with a weight, and one review issue gives the count. With no weight, the
+  checks give no weighted figure and do not compare with the external
+  figures, and one review issue says so. The run never stops for it. The
+  review issue of a weight that is blank in some rows comes last in its
+  family, so the checks file still shows the first finding of each check.
+
+Why: the owner asked on 2026-11-04 to check that "some population
+estimates dont use weighted when reporting against benchmarks". The audit
+found shares of rows next to the weighted COMPARE block, and drafts with a
+weight of 1 for each row. On real data a share of rows was up to 22.97
+points from the weighted share (the urban share of MNG 2023: 44.09 against
+67.05). The owner said: "Yes please do the weights fix adn the spacing" and
+"Just do the one weighted share tool for the agents."
+
+What you will see: each category card shows the columns "count", "rows"
+and "weighted" in NUMBERS, or one line that says that the shares count
+rows. A second look, a lens and a BENCHMARKS table never show a count of
+rows as a population figure.
+
+## The cards have more white space (hash: pending)
+
+What changed:
+
+- **A blank line follows the rule of each block.** A block of a card now
+  starts with a blank line, the thin rule and one more blank line. Then the
+  label and the text come. Before, the label was on the line after the
+  rule.
+- **Text wraps at 72 columns.** The text of a card block wraps at its words
+  at 72 columns. Before, it wrapped at 84 or 86 columns. A bullet of NOTES
+  holds the bullet and at most 72 columns of text. A flag line holds the
+  mark "flag" and at most 72 columns of text. A table and a line of code
+  keep their width, so their columns stay in place. A data condition of
+  LOGIC is code, so it keeps its width too. A word with a hyphen, such as
+  ISCO-08, stays whole on one line.
+- **A blank line separates the groups of a block.** In WHAT, a blank line
+  comes before "computed by code" and before "proposal: ...". In LOGIC, a
+  blank line comes before the record key, before the padding line of the
+  keys card and before the basis.
+- **The counts of PANEL stand in columns.** On the keys card, the count
+  and the share stand in their own right-aligned columns, for example
+  "24,004 of 33,542    71.6%". Before, the share followed the count in
+  brackets. A blank line separates the verdict, the counts, the lines about
+  the keys, the line about hhid and each flag. "hhid and pid leave out
+  QuarterNo." and "pid and QuarterNo identify one row." are now two lines.
+- **The override question has white space.** A blank line follows the
+  line "Your change breaks this rule:" and each rule. The number of a rule
+  starts 2 columns in. A blank line comes before the lines of the answer,
+  between them and after them. The card log keeps the lines of the
+  question with no blank lines.
+
+Why it changed: the owner, 2026-11-04: "Need more white space in that card.
+Its all packed text." The lead proposed these five rules in a mockup, and
+the owner said yes on 2026-11-04.
+
+What you will see differently: each card is longer, and its text is
+narrower. The words and the numbers are the same. The check lines under
+the verdict also wrap at 72 columns. The COMPARE block and the flag line of
+the BENCHMARKS table at the end of the run keep their own width of 84 and
+82 columns for now.
+
+---
+
+## Chat commands, analysis packages and file recovery (hash: e32dcf0)
+
+What changed: both chat versions have a separate host-execution option for
+general shell commands, Python network access, extra package installation and
+opening applications. Host execution runs as your OS account, not inside the
+file sandbox. Ask mode shows the exact action. Mac automatic mode can run
+approved categories without each prompt; read-only mode blocks execution.
+Extra packages go into a separate analysis environment. The installer includes
+statsmodels, SciPy, scikit-learn, Matplotlib and DuckDB.
+
+Why: ordinary analysis and file-management tasks need these capabilities,
+while commands with broad access must not be confused with sandboxed Python.
+
+What you will see: a Host execution checkbox, whole-folder move/copy tools,
+reversible deletion, checkpoints and operation IDs for rollback. Rollback
+refuses later conflicting edits and retains recovery copies of current files.
+It does not undo network calls or arbitrary command effects. The installer
+checks calculations and file recovery using temporary synthetic files.
+See [execution and recovery details](docs/chatbot.md).
+
+## Browser chat on Windows and Mac (hash: 843ae68)
+
+What changed: `wba-chat "<folder>"` and `wba "<folder>" --web` open a local
+browser chat. Both use the gateway, model and App/Desktop sign-in already
+configured for WBA. There is no personal model fallback. Windows uses WBA's
+existing tools and approval rules. Mac keeps the Folder Chat tools and adds
+the shared GLD connection. The installer includes the browser assets and
+checks the chat without calling a model. `gld repair` adds new command
+launchers after updating an older Windows installation.
+
+Why: chat and file work should be available through the Bank connection
+without setting up another set of model credentials.
+
+What you will see: saved chats, tool activity and approval questions in the
+browser. History lives outside the installed code. Windows Stop prevents
+later requests and denies unanswered approvals; an operation already running
+may need to finish. The Windows interface does not yet have all the Mac
+features. See [platform details](docs/chatbot.md).
+
 ## hhid and pid leave out the time part of a rotation panel (hash: 2d2ecc03)
 
 What changed:
