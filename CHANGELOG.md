@@ -77,6 +77,27 @@ as before. A card with a proposal does not change. See **resolve turn** in
 
 ---
 
+## The do-file moves raw value labels aside only when a name clashes (hash: this commit)
+
+What changed: every exported do-file had a loop before the blocks. The loop
+went over each GLD value label name, for example `lblempstat`, and moved a
+raw value label with that name aside. Now the export reads the header of
+`assembled.dta` first. The do-file has the loop only when the data holds a
+value label with a GLD label name, and only for those names. When code
+cannot read the header, the do-file has the loop for every name, as before.
+
+Why it changed: the owner, 2026-11-12: "Thats completely unnecessary in my
+opinion". A raw file of an NSO almost never has a value label with a GLD
+name, so the loop did nothing and made the do-file harder to read. In the
+rare survey that has such a label, Stata stops at the label definition of
+the template with the error r(110), so the loop stays for that case.
+
+What you will see differently: the do-file of a normal survey has no lines
+"Move aside the raw value labels that have a GLD label name". The result of
+the do-file does not change.
+
+---
+
 ## Chat commands, analysis packages and file recovery (hash: this commit)
 
 What changed: both chat versions have a separate host-execution option for

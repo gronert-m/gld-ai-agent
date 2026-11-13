@@ -100,10 +100,13 @@ class ExportTests(unittest.TestCase):
         self.assertIn('9: Final steps', text)
         self.assertNotRegex(text, r'\*</_\w+_>}')
         self.assertIn(export_do.output_setup(self.result.output_dirs), text)
-        # CHANGED (2026-10-28, readable export): the comment of the label
-        # step reads like a comment of a GLD harmonizer. The test looked for
-        # the words "Preserve raw value labels".
-        self.assertIn(export_do.RAW_LABELS_COMMENT + "\n", text)
+        # CHANGED (2026-11-12): the label step is in the do-file only when
+        # assembled.dta holds a value label with a GLD label name. This
+        # invented dataset has none, so the do-file has no step. The test
+        # looked for the comment of the step in every do-file. Owner,
+        # 2026-11-12: "Thats completely unnecessary in my opinion".
+        self.assertNotIn(export_do.RAW_LABELS_COMMENT, text)
+        self.assertNotIn("gld_export_label", text)
 
     def test_new_export_does_not_overwrite_prior_candidate(self):
         before = self.result.path.read_bytes()

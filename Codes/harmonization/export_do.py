@@ -661,10 +661,40 @@ def _preservations(records: tuple[ExportRecord, ...], raw: tuple[str, ...],
     return result
 
 
-def _raw_labels(template):
-    """Move conflicting raw label definitions aside without relabeling sources."""
+def dataset_label_names(dataset: Path) -> set[str] | None:
+    """The names of the value labels that a .dta holds, or None when code
+    cannot read its header. It reads the header only and no data value."""
+    import pyreadstat  # noqa: PLC0415 - loaded only at the export
+
+    for options in ({}, {"encoding": "WINDOWS-1252"}):
+        try:
+            meta = pyreadstat.read_dta(str(dataset), metadataonly=True, **options)[1]
+        except UnicodeDecodeError:
+            continue
+        except Exception:  # noqa: BLE001 - an unknown header keeps the label step
+            return None
+        return {str(name) for name in (meta.value_labels or {})} \
+            | {str(name) for name in (meta.variable_to_label or {}).values() if name}
+    return None
+
+
+def _raw_labels(template, present: set[str] | None = None):
+    """The lines that move a raw value label aside when it has the name of a
+    GLD value label, so that the label definition of the template does not
+    stop Stata.
+
+    CHANGED (2026-11-12): the step is written only for the label names that
+    assembled.dta holds (``present``). A survey with no such name gets no
+    step, which is the normal case. Before, every do-file had the loop over
+    all GLD label names. Owner, 2026-11-12: "Thats completely unnecessary in
+    my opinion". With ``present`` None, code could not read the header, and
+    the loop covers every GLD label name, as before."""
     names = sorted(set(re.findall(r"(?m)^\s*(?:label|la)\s+(?:define|de)\s+(\w+)",
                                    template.text)))
+    if present is not None:
+        names = [name for name in names if name in present]
+    if not names:
+        return []
     # CHANGED (2026-10-28, readable export): the comment reads like a comment
     # of a GLD harmonizer. It read "* Preserve raw value labels before the GLD
     # label definitions."
@@ -966,7 +996,7 @@ def _block_sha256(text: str, variable: str) -> str | None:
 
 
 def _compose(template, records, pending, columns, setup, assembly_body, aliases,
-             notes=None):
+             notes=None, label_names=None):
     """CHANGED (2026-10-27, do-file notes): ``notes`` maps a variable to its
     do-file notes. Each block of the variable gets them: an approved block
     after its open tag, and a placeholder after its placeholder line.
@@ -983,7 +1013,7 @@ def _compose(template, records, pending, columns, setup, assembly_body, aliases,
     selected = {record.variable: record for record in records}
     collisions = set(columns).intersection(template.blocks)
     raw_names, holds = _restores(template, records, columns, aliases)
-    clone_lines = _raw_labels(template)
+    clone_lines = _raw_labels(template, label_names)
     if raw_names:
         clone_lines += ["* Keep a copy of each raw column with a GLD name",
                         *[f"clonevar {raw} = {name}" for name, raw in raw_names.items()]]
@@ -1021,7 +1051,7 @@ def _compose(template, records, pending, columns, setup, assembly_body, aliases,
     end = text.index("/*%%", text.index(template_locals.HEAD_13))
     text = (text[:start] + "\n".join(setup) + "\n\n" + template_locals.HEAD_13 + "\n\n"
             + assembly_body.rstrip() + "\n" + ASSEMBLY_END + "\n"
-            + "\n".join(clone_lines) + "\n\n" + text[end:])
+            + ("\n".join(clone_lines) + "\n\n" if clone_lines else "\n") + text[end:])
     # The runtime deliberately leaves this optional correction pending until
     # both age inputs are approved; a Stata missing threshold sorts above age.
     # CHANGED (2026-10-28, readable export): the comment reads like a comment
@@ -1477,7 +1507,8 @@ def _export(survey: Path, *, run_dir: Path | None = None,
                 notes_changed.append(variable)
         if found:
             notes[variable] = found
-    text = _compose(template, records, pending, raw_names, setup, body, aliases, notes)
+    text = _compose(template, records, pending, raw_names, setup, body, aliases, notes,
+                    label_names=dataset_label_names(inputs.dataset))
     output_dirs = ((output_home, output_home / "Data", Path(output))
                    if output_home is not None else ())
     if output_dirs:
