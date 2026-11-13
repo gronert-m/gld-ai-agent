@@ -197,8 +197,9 @@ class WholeRunB2Tests(rf.RunCase):
                     asked.append(name)
             lines.append(prompt + answer)
             # CHANGED (2026-11-13, join of release 24): 4000 lines. The run
-            # of 10 agents with the card spacing prints 2,219 lines, more
-            # than the 2000 of before. The number of questions does not
+            # of 10 agents with the card spacing prints more than the 2000
+            # lines of before: the check measured 2,037 and 2,049 lines at
+            # the guard. The number of questions does not
             # change; the guard still stops a run that asks with no end.
             if len(lines) > 4000:
                 raise AssertionError("The run asked too many questions.")

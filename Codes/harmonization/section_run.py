@@ -5925,7 +5925,14 @@ def run_agent(
             return False
         detail = schema_catalog.CODE_INPUTS[variable]
         used = proposal_review.approved_inputs(card)
-        for name in (detail, code_built.VERSION_OF[detail]):
+        # CHANGED (2026-11-13, join of release 24): the version comes from
+        # schema_catalog.version_variable, as in derive_step, so a derived
+        # card of the second job (industrycat10_2, occup_2) gets the version
+        # of the primary job. code_built.VERSION_OF holds only the detailed
+        # codes of the primary job and gave a KeyError for
+        # industrycat_isic_2 and occup_isco_2.
+        version = schema_catalog.version_variable(detail)
+        for name in (detail, *([version] if version else [])):
             identity = store.identity(name)
             if identity is not None \
                     and identity.get("result_revision") != used.get(name):
@@ -6943,7 +6950,10 @@ def run_agent(
         # version, also when its proposal reads neither.
         detail = schema_catalog.CODE_INPUTS.get(variable)
         if detail and proposal_review.talk_card(attempt) is not None:
-            found |= {detail, code_built.VERSION_OF[detail]}
+            # CHANGED (2026-11-13, join of release 24): the version comes
+            # from schema_catalog.version_variable, as in talk_stays.
+            version = schema_catalog.version_variable(detail)
+            found |= {detail, *([version] if version else [])}
         # CHANGED (2026-11-12, section 10): a second-job card reads the card
         # of its primary counterpart, as a card reads its parent.
         primary = schema_catalog.SECOND_JOB.get(variable)
