@@ -231,6 +231,26 @@ def _docmap_use() -> Any:
     return docmap_use
 
 
+def _map_sections(agent: str, variables: Sequence[str] | None) -> list | None:
+    """The sections of the document map that a bundled agent reads, or None
+    for an agent with a section of its own.
+
+    Tier 1 reads the sections of the agents of its variables. The agent
+    Secondary activity (Added 2026-11-12, section 10) has no section of its
+    own in the document map: the map prompt keeps its nine agents, so a
+    stored map stays valid. It reads the sections of the primary
+    counterparts of its variables: main job, industry, occupation and wage.
+    """
+    catalog = section_session.schema_catalog
+    second = agent in catalog.AGENT_CODES and any(
+        name in catalog.SECOND_JOB for name in catalog.agent_variables(agent))
+    if agent != "TIER1" and not second:
+        return None
+    names = list(variables or ()) or (list(catalog.agent_variables(agent)) if second else [])
+    return list(dict.fromkeys(
+        catalog.agent_of(catalog.primary_of(name)) for name in names))
+
+
 def map_slice(survey: Path | str, documents: Any,
               agent: str, variables: Sequence[str] | None = None
               ) -> dict[str, Any] | None:
@@ -240,12 +260,11 @@ def map_slice(survey: Path | str, documents: Any,
     and its prompt keep their bytes. An error gives None."""
     try:
         use = _docmap_use()
-        if agent != "TIER1":
+        sections = _map_sections(agent, variables)
+        if sections is None:
             return use.slice_for(survey, documents, agent)
-        sections = list(dict.fromkeys(
-            section_session.schema_catalog.agent_of(name) for name in variables or []))
         slices = [found for code in sections if code is not None
-                  for found in [use.slice_for(survey, documents, code, extra_agent="TIER1")]
+                  for found in [use.slice_for(survey, documents, code, extra_agent=agent)]
                   if found is not None]
         if not slices:
             return None
@@ -276,10 +295,8 @@ def _recall_check(survey: Path | str, documents: Any, agent: str,
     2026-10-06, document map): code compares its cited pages and facts with
     the stored maps and writes docmap/recall.jsonl. It never stops a run."""
     try:
-        sections = None
-        if agent == "TIER1" and isinstance(result, Mapping):
-            sections = list(dict.fromkeys(section_session.schema_catalog.agent_of(name)
-                                          for name in result.get("shortlist", {})))
+        sections = _map_sections(agent, list(result.get("shortlist", {}))) \
+            if isinstance(result, Mapping) else None
         records = _docmap_use().recall_check(survey, documents, agent, result,
                                             source=source, sections=sections)
         for record in records:

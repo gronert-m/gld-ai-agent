@@ -214,11 +214,18 @@ def wage_brackets():
 
 # Added (2026-09-30, B1 run loop): the 15 variables that the owner deferred
 # on 2026-09-30 (BUILD-PLAN.md section 2).
-B1_DEFERRED = (
-    'panel', 'empstat_2', 'ocusec_2', 'industry_orig_2', 'industrycat_isic_2',
-    'industrycat10_2', 'occup_orig_2', 'occup_isco_2', 'occup_2', 'whours_2',
-    'industrycat4_2', 'occup_skill_2', 't_hours_total', 't_hours_others', 'njobs',
+# CHANGED (2026-11-12, section 10): the owner restored the second-job
+# variables for the agent Secondary activity, so 4 of the 15 deferrals of B1
+# stay. The list held the nine second-job variables and their two automatic
+# variables too.
+B1_DEFERRED = ('panel', 't_hours_total', 't_hours_others', 'njobs')
+# The second-job variables of section 10: 11 active and 2 automatic.
+SECOND_JOB_ACTIVE = (
+    'empstat_2', 'ocusec_2', 'whours_2', 'industry_orig_2', 'industrycat_isic_2',
+    'industrycat10_2', 'occup_orig_2', 'occup_isco_2', 'occup_2',
+    'wage_no_compen_2', 'unitwage_2',
 )
+SECOND_JOB_AUTOMATIC = ('industrycat4_2', 'occup_skill_2')
 
 
 class SchemaCatalogTests(unittest.TestCase):
@@ -232,7 +239,13 @@ class SchemaCatalogTests(unittest.TestCase):
             historical={r['gld_variable'] for r in csv.DictReader(f)}
         deferred=set(sources['deferred_variables'])
         restorations=set(sources['catalog_scope_restorations'])
-        variables=(historical-deferred)|restorations
+        # CHANGED (2026-11-12, section 10): the two variables that the owner
+        # added (catalog_scope_additions) are active and outside the
+        # historical table. Owner, 2026-11-12: "we'll do a find and fill for
+        # all the secondary activity questions".
+        additions=set(sources['catalog_scope_additions'])
+        self.assertEqual(additions,{'wage_no_compen_2','unitwage_2'})
+        variables=(historical-deferred)|restorations|additions
         # CHANGED (2026-09-30, household fill): the owner deferred subnatidsurvey:
         # "leave subnatidsurvey missing for now". 64 active, 3 deferred.
         # CHANGED (2026-09-30, B1 run loop): the owner deferred 15 more
@@ -240,13 +253,16 @@ class SchemaCatalogTests(unittest.TestCase):
         # employment for now" and "can we remove t_hours_total and
         # t_hours-others here and njobs?" 51 active, 18 deferred, and no
         # restoration stays active.
+        # CHANGED (2026-11-12, section 10): 7 deferred and 62 active. It was
+        # 18 and 51. The owner restored the nine second-job variables with
+        # their two automatic variables, and added the wage pair of the
+        # second job: "Yes, whatever I said about second job variables,
+        # forget about that."
         self.assertEqual(deferred,{'educat_isced','isced_version','subnatidsurvey',
-            'panel','empstat_2','ocusec_2','industry_orig_2','industrycat_isic_2',
-            'industrycat10_2','occup_orig_2','occup_isco_2','occup_2','whours_2',
-            'industrycat4_2','occup_skill_2','t_hours_total','t_hours_others','njobs'})
+            'panel','t_hours_total','t_hours_others','njobs'})
         self.assertEqual(restorations,set())
         self.assertEqual(len(historical),63)
-        self.assertEqual(len(variables),51)
+        self.assertEqual(len(variables),62)
         for folder,prefix in [('contract schema','contract_'),('output schema','output_')]:
             paths=list((catalog.ROOT/folder).glob('*.json'))
             self.assertEqual({p.stem.removeprefix(prefix) for p in paths},variables)
@@ -284,16 +300,21 @@ class SchemaCatalogTests(unittest.TestCase):
         # t_hours-others here and njobs?" 51 active, 4 automatic, 18 deferred.
         # industrycat4_2 and occup_skill_2 leave the automatic scope with the
         # second job.
+        # CHANGED (2026-11-12, section 10): 62 active, 6 automatic, 7
+        # deferred, and 75 in all. It was 51, 4, 18 and 73. The owner
+        # restored the second-job variables and added wage_no_compen_2 and
+        # unitwage_2 for the agent Secondary activity. industrycat4_2 and
+        # occup_skill_2 are automatic again.
         self.assertEqual({name:len(values) for name,values in scopes.items()},
-                         {'active':51,'automatic':4,'deferred':18})
+                         {'active':62,'automatic':6,'deferred':7})
         self.assertTrue(all(tuple(sorted(values))==values for values in scopes.values()))
-        self.assertEqual(len(set().union(*(set(values) for values in scopes.values()))),73)
+        self.assertEqual(len(set().union(*(set(values) for values in scopes.values()))),75)
         self.assertEqual(set(scopes['deferred']),{'educat_isced','isced_version','subnatidsurvey',
-            'panel','empstat_2','ocusec_2','industry_orig_2','industrycat_isic_2',
-            'industrycat10_2','occup_orig_2','occup_isco_2','occup_2','whours_2',
-            'industrycat4_2','occup_skill_2','t_hours_total','t_hours_others','njobs'})
+            'panel','t_hours_total','t_hours_others','njobs'})
         self.assertEqual(set(scopes['automatic']),{
-            'educat4','educat5','industrycat4','occup_skill'})
+            'educat4','educat5','industrycat4','occup_skill',
+            'industrycat4_2','occup_skill_2'})
+        self.assertTrue(set(SECOND_JOB_ACTIVE)<=set(scopes['active']))
 
     def test_the_fifteen_b1_deferrals_have_no_schema_and_no_payload(self):
         # Added (2026-09-30, B1 run loop): the owner deferred 15 variables:
@@ -303,8 +324,21 @@ class SchemaCatalogTests(unittest.TestCase):
         import payload_builder
         scopes=catalog.catalog_scopes()
         counts={name:len(values) for name,values in scopes.items()}
-        self.assertEqual(counts,{'active':51,'automatic':4,'deferred':18})
-        self.assertEqual(sum(counts.values()),73)
+        # CHANGED (2026-11-12, section 10): 62, 6, 7 and 75. It was 51, 4, 18
+        # and 73 (the owner added section 10). The four deferrals that stay
+        # still have no schema and no payload, and each second-job variable
+        # of the new agent has both.
+        self.assertEqual(counts,{'active':62,'automatic':6,'deferred':7})
+        self.assertEqual(sum(counts.values()),75)
+        for variable in SECOND_JOB_ACTIVE:
+            with self.subTest(restored=variable):
+                contract,output=payload_builder._schema_packet(variable)
+                self.assertTrue(contract['ref'].endswith(f'contract_{variable}.json'))
+                self.assertTrue(output['ref'].endswith(f'output_{variable}.json'))
+        for variable in SECOND_JOB_AUTOMATIC:
+            with self.subTest(automatic=variable):
+                with self.assertRaisesRegex(payload_builder.PayloadBuildError,'not active'):
+                    payload_builder._schema_packet(variable)
         for variable in B1_DEFERRED:
             with self.subTest(variable=variable):
                 self.assertIn(variable,scopes['deferred'])
@@ -351,8 +385,11 @@ class SchemaCatalogTests(unittest.TestCase):
                 education.add(contract['properties']['variable']['const'])
         self.assertEqual(education,{
             'ed_mod_age','school','literacy','educat7','educat_orig'})
+        # CHANGED (2026-11-12, section 10): the wage pair of the second job
+        # joins, as its primary counterpart.
         self.assertEqual(catalog.STRUCTURED_ROUTE_VARIABLES,
-                         education|{'lstatus','wage_no_compen','unitwage'})
+                         education|{'lstatus','wage_no_compen','unitwage',
+                                    'wage_no_compen_2','unitwage_2'})
         self.assertIs(catalog.QUESTIONNAIRE_VARIABLES,
                       catalog.STRUCTURED_ROUTE_VARIABLES)
         # CHANGED (2026-10-04, routes for every category variable): the

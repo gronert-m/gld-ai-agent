@@ -5958,7 +5958,9 @@ def labor_rule_lines(variable: str) -> list[str]:
 # rule in one line, then the version with its match share, then only the
 # codes that match no list." Owner, 2026-09-30: "Why do we need to see the
 # codes for industry and occupation?" and then "Yes".
-CLASSIFICATION_CARD = ("industrycat_isic", "occup_isco")
+# CHANGED (2026-11-12, section 10): the second-job codes get the same card.
+CLASSIFICATION_CARD = ("industrycat_isic", "occup_isco",
+                       "industrycat_isic_2", "occup_isco_2")
 UNMATCHED_SHOWN = 12
 BROAD_FALLBACK = "broad fallback: no detailed code"
 
@@ -7201,10 +7203,16 @@ def _household_size_lines(variable: str,
     return lines
 
 
-def _wage_unit_lines(checker: Mapping[str, Any] | None) -> list[str]:
+def _wage_unit_lines(checker: Mapping[str, Any] | None,
+                     variable: str = "unitwage") -> list[str]:
     """The statistics of wage_no_compen for each pay period, on the unitwage
     card (CARD-RULES.md section 4: "the summary statistics, per pay period
-    in unitwage"). The pay period is approved only on this card (B1 D6)."""
+    in unitwage"). The pay period is approved only on this card (B1 D6).
+
+    CHANGED (2026-11-12, section 10): ``variable`` names the unit of the
+    card, so the card of unitwage_2 shows "wage_no_compen_2 by unitwage_2".
+    The card of unitwage keeps its bytes."""
+    amount = schema_catalog.PAIRS.get(variable, "wage_no_compen")
     metrics = _finding_metrics(checker, "wage_unit_pair")
     units = metrics.get("wage_by_unit") if isinstance(metrics, Mapping) else None
     if not isinstance(units, list) or not units:
@@ -7217,11 +7225,11 @@ def _wage_unit_lines(checker: Mapping[str, Any] | None) -> list[str]:
                for item in items]
     widths = [max([9, *(len(row[index]) + 1 for row in numbers)])
               for index in range(len(_NUMBER_STATS))]
-    lines = [f"{'wage_no_compen by unitwage':<26}{'rows':>8}"
+    lines = [f"{f'{amount} by {variable}':<26}{'rows':>8}"
              + "".join(f"{word:>{width}}" for word, width in zip(
                  ("mean", "median", "min", "max", "SD"), widths))]
     for item, row in zip(items, numbers):
-        label = _gld_value("unitwage", item.get("code"))
+        label = _gld_value(variable, item.get("code"))
         lines += _cell_row([([""], 2), (_cell(label, 23), 24), (
             [f"{_count(item.get('rows')):>8,}"
              + "".join(f"{text:>{width}}" for text, width in zip(row, widths))], None)])
@@ -7398,7 +7406,8 @@ def _variable_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any]
     # upper bound with a counts form, the wage statistics of each pay period
     # on the unitwage card, and the comparison of a derived broad variable.
     return (lines + _pair_lines(screen, variable, checker)
-            + (_wage_unit_lines(checker) if variable == "unitwage" else [])
+            + (_wage_unit_lines(checker, variable)
+               if schema_catalog.primary_of(variable) == "unitwage" else [])
             + _broad_comparison_lines(screen, proposal, checker))
 
 
@@ -7775,6 +7784,11 @@ ROUTE_NOUNS = {
     "firmsize_u": ("firm size", "size"),
     "wage_no_compen": ("wage amount", "amount"),
 }
+# CHANGED (2026-11-12, section 10): a second-job variable takes the words of
+# its primary counterpart.
+ROUTE_NOUNS.update({second: ROUTE_NOUNS[primary]
+                    for second, primary in schema_catalog.SECOND_JOB.items()
+                    if primary in ROUTE_NOUNS})
 # The two columns of the data table: the data condition, then the GLD map.
 _ROUTE_DATA_WIDTHS = (29, 20)
 # The questionnaire table of the mockup: the chain, then the conclusion.
@@ -10422,11 +10436,17 @@ def reference_note_lines(attempt_root: Path | str) -> list[str]:
     payload)."""
     import reference_payload  # noqa: PLC0415
 
+    # CHANGED (2026-11-12, section 10): a second-job card also names the
+    # primary card that it was built from, and flags a primary card that
+    # changed after (reference_payload.primary_lines). The match record of
+    # such a card has the primary card as its reference.
     record = reference_payload.read_record(attempt_root)
-    if record is None:
-        return []
-    return [FlagNote(text) if kind == "flag" else text
-            for kind, text in reference_payload.card_lines(record)]
+    lines = reference_payload.card_lines(record) if record is not None else []
+    try:
+        lines = lines + reference_payload.primary_lines(attempt_root)
+    except (OSError, ValueError):
+        pass
+    return [FlagNote(text) if kind == "flag" else text for kind, text in lines]
 
 
 def do_file_note_lines(attempt_root: Path | str) -> list[str]:

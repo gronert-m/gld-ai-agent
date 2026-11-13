@@ -353,7 +353,9 @@ class TheScanTests(PausedRunCase):
         # no saved payload and no saved find for the six. Owner, 2026-10-26:
         # "all the variable cards would just happen in the end".
         self.assertEqual(schema_catalog.agent_variables("GEO"), geo.filled)
-        for code in ("EDU", "LS", "JOB", "IND", "OCC", "WAGE"):
+        # CHANGED (2026-11-12, section 10): the agent Secondary activity (SEC)
+        # comes last, after WAGE. The list ended with WAGE.
+        for code in ("EDU", "LS", "JOB", "IND", "OCC", "WAGE", "SEC"):
             with self.subTest(code=code):
                 self.assertTrue(scan.agent(code).saved)
                 self.assertTrue(scan.agent(code).saved_find)
@@ -448,7 +450,10 @@ class TheRebuildQuestionTests(PausedRunCase):
                           f"DEM: {NEW_EXTRA}; 6 decided cards are not reused",
                           f"GEO: {NEW_EXTRA}",
                           *(f"{code}: {NEW_EXTRA}"
-                            for code in ("EDU", "LS", "JOB", "IND", "OCC", "WAGE"))],
+                            # CHANGED (2026-11-12, section 10): the agent
+                            # Secondary activity (SEC) comes last, after WAGE.
+                            # The list ended with WAGE.
+                            for code in ("EDU", "LS", "JOB", "IND", "OCC", "WAGE", "SEC"))],
                          run_start.rebuild_lines(scan))
         self.assertEqual("flag  " + run_start.STOPPED_KEPT, lines[-1])
         self.assertEqual(before, payload_folders(self.work))
@@ -478,7 +483,9 @@ class TheRebuildQuestionTests(PausedRunCase):
         # CHANGED (2026-10-26, cards at the end): the finds of every agent
         # run again before the first SUR card, because fresh rebuilds the 9
         # stale agents and the fills come first. The assertion was ["SUR"].
-        self.assertEqual(["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE"],
+        # CHANGED (2026-11-12, section 10): the agent Secondary activity (SEC)
+        # comes last, after WAGE. The list ended with WAGE.
+        self.assertEqual(["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE", "SEC"],
                          script.sections("section_find_task"))
         self.assertEqual(1, script.kinds().count("questionnaire_read_task"))
         sur_after = json.loads((self.work / "payloads" / "current-SUR.json")
@@ -558,7 +565,9 @@ class TheRebuildQuestionTests(PausedRunCase):
         self.assertNotIn("stopped loading", text)
         # CHANGED (2026-10-26, cards at the end): every agent is rebuilt and
         # runs its find before the first card. The assertion was ["SUR"].
-        self.assertEqual(["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE"],
+        # CHANGED (2026-11-12, section 10): the agent Secondary activity (SEC)
+        # comes last, after WAGE. The list ended with WAGE.
+        self.assertEqual(["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE", "SEC"],
                          script.sections("section_find_task"))
 
     def test_an_agent_named_at_the_start_is_rebuilt(self) -> None:

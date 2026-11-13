@@ -158,7 +158,10 @@ class TheLimitTests(unittest.TestCase):
                          session_limits.max_requests([agent("JOB")]))
         self.assertEqual(TIER1_FIND + 2 * (20 + lens + 20),
                          session_limits.max_requests([agent("TIER1")]))
-        self.assertEqual(418, session_limits.max_requests())
+        # CHANGED (2026-11-12, section 10): 460. It was 418. The agent
+        # Secondary activity adds a find (20), a fill (10), the user lens (2)
+        # and a second look (10).
+        self.assertEqual(460, session_limits.max_requests())
         # A saved find counts no find; the two fills stay.
         tier = agent("TIER1")
         self.assertEqual(TIER1_FIND + 2 * (20 + lens + 20),
@@ -491,7 +494,10 @@ class ThePageTests(unittest.TestCase):
         # also refuses the old value now. Owner, 2026-10-28: "Yes, good Lets
         # try to do everything".
         text = self.page()
-        self.assertIn("at most 418 requests in all for harmonization sessions",
+        # CHANGED (2026-11-12, section 10): 460. It was 418. The agent
+        # Secondary activity adds a find (20), a fill (10), the user lens (2)
+        # and a second look (10).
+        self.assertIn("at most 460 requests in all for harmonization sessions",
                       text)
         self.assertNotIn("at most 200 requests in all", text)
         self.assertNotIn("at most 300 requests in all", text)

@@ -100,8 +100,23 @@ class DocumentTests(MapperCase):
         import docmap_topics  # noqa: PLC0415
         import schema_catalog  # noqa: PLC0415
 
-        self.assertEqual(tuple(agent[0] for agent in schema_catalog.AGENTS),
+        # CHANGED (2026-11-12, section 10): the map has a section for each
+        # agent of the catalog but the agent of the second job. The test
+        # compared the map agents with every agent of the catalog. A tenth
+        # section changes the map prompt, and a new prompt makes each stored
+        # map stale, so a survey would pay for its map again. The agent
+        # Secondary activity reads the map sections of the primary
+        # counterparts of its variables (questionnaire_extract._map_sections).
+        second = {agent.code for agent in schema_catalog.AGENTS
+                  if any(name in schema_catalog.SECOND_JOB for name in agent.variables)}
+        self.assertEqual({"SEC"}, second)
+        self.assertEqual(tuple(agent[0] for agent in schema_catalog.AGENTS
+                               if agent.code not in second),
                          docmap_topics.AGENTS)
+        import questionnaire_extract  # noqa: PLC0415
+        self.assertEqual(["JOB", "IND", "OCC", "WAGE"],
+                         questionnaire_extract._map_sections("SEC", None))
+        self.assertIsNone(questionnaire_extract._map_sections("JOB", None))
         self.assertIn("universe", docmap_topics.keys_of("LS"))
         self.assertIn("provided_status", docmap_topics.keys_of("LS"))
 

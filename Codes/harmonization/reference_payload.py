@@ -82,6 +82,31 @@ KEPT_WITHOUT_SAME = ("The agent kept the reference code, but the {standard} vers
 NO_VERSION_CHECK = "The agent gave no version check."
 VERSION_BY_CODE = ("Code set {constant} to {target} for this year. The reference has "
                    "{reference}.")
+# CHANGED (2026-11-12, section 10): the agent said "kept", but code found a
+# difference of type or codes in an input, so the result is kept_with_changes.
+FORCED_CHANGES = ("The agent said kept, but {names} {verb} a difference of type or "
+                  "codes. The result is kept with changes.")
+
+# Added (2026-11-12, section 10): the first payload of the Fill of a
+# second-job variable is the card of its primary counterpart in the same run.
+# The keys mirror those of the reference of an earlier year, so the Fill can
+# hold both payloads.
+PRIMARY_FIND_KEY = "primary_payload"
+PRIMARY_EVIDENCE_KEY = "primary_card"
+# The record of the primary card that a second-job proposal was built from,
+# beside its proposal.json. The card compares it with the primary card of now.
+PRIMARY_NAME = "primary-card.json"
+PRIMARY_DECISIONS = (("approval.json", "approved"), ("missing.json", "set to missing"),
+                     ("skip.json", "skipped"))
+# The fallback note of a match record against a primary card.
+PRIMARY_LEAD = {"kept": "Same logic as {year}.",
+                "kept_with_changes": "Same logic as {year}, with changes.",
+                "not_used": "The logic of {year} is not used."}
+PRIMARY_NONE = ("{variable}: the card of {primary} has no proposal ({state}). The fill "
+                "runs as for a variable with no primary card.")
+PRIMARY_BUILT = "Built from the {state} card of {primary}."
+PRIMARY_CHANGED = ("The card of {primary} changed after this card was built from it. "
+                   "Check that this card still follows the logic of {primary}.")
 
 
 # ---------------------------------------------------------------------------
@@ -767,7 +792,8 @@ def _given_problem(given: Any) -> str | None:
 def match_record(entry: Mapping[str, Any], given: Any,
                  target_profile: Callable[[str], Mapping[str, Any] | None], *,
                  variable: str, reference_survey: str,
-                 reference_year: int | None = None) -> dict[str, Any]:
+                 reference_year: int | str | None = None,
+                 lead: Mapping[str, str] | None = None) -> dict[str, Any]:
     """The match record of one accepted proposal.
 
     ``entry`` is the payload entry of the variable in the evidence of the
@@ -781,7 +807,13 @@ def match_record(entry: Mapping[str, Any], given: Any,
     "same_with_differences" when the type or the codes differ. It sets the
     extent: full when every input is "same", partial when at least one input
     matches, else none. A part of the agent that is missing or not valid
-    gives the record of not_given, and nothing stops."""
+    gives the record of not_given, and nothing stops.
+
+    CHANGED (2026-11-12, section 10): code changes a "kept" of the agent to
+    kept_with_changes when it moved the match of an input away from "same",
+    and the record gets a flag. ``lead`` gives the note when the agent gave
+    none (PRIMARY_LEAD for a primary card, where ``reference_year`` is the
+    name of the primary variable)."""
     problem = _given_problem(given)
     if problem is not None:
         return not_given(variable, reference_survey, problem)
@@ -818,13 +850,24 @@ def match_record(entry: Mapping[str, Any], given: Any,
                       "name": "same" if target == name else "changed",
                       "label": label, **facts})
     result = given["result"]
+    flags: list[str] = []
+    # CHANGED (2026-11-12, section 10): an input whose match code moved from
+    # "same" to "same_with_differences" means that the logic does not apply
+    # as it is, so a "kept" of the agent becomes kept_with_changes.
+    forced = [item["reference"] for item in items
+              if item["match"] == "same_with_differences"
+              and next((said["match"] for said in listed
+                        if said["reference"].strip() == item["reference"]), None) == "same"]
+    if result == "kept" and forced:
+        result = "kept_with_changes"
+        flags.append(FORCED_CHANGES.format(names=_listed(forced),
+                                           verb="has" if len(forced) == 1 else "have"))
     if not items:
         extent = "full" if result == "kept" else "none"
     elif all(item["match"] == "same" for item in items):
         extent = "full"
     else:
         extent = "partial" if any(item["match"] != "none" for item in items) else "none"
-    flags: list[str] = []
     version = None
     planned = entry.get("version_check")
     if isinstance(planned, Mapping):
@@ -846,7 +889,7 @@ def match_record(entry: Mapping[str, Any], given: Any,
     note = given.get("note")
     note = " ".join(note.split()) if isinstance(note, str) else ""
     if not note:
-        note = LEAD[result].format(year=reference_year or "the reference year")
+        note = (lead or LEAD)[result].format(year=reference_year or "the reference year")
     record = {"gld_variable": variable, "reference_survey": reference_survey,
               "inputs": items, "version_check": version, "extent": extent,
               "result": result, "note": note,
@@ -930,4 +973,165 @@ def card_lines(record: Mapping[str, Any]) -> list[tuple[str, str]]:
             text += " " + str(check["evidence"]).strip()
         lines.append(("note", text))
     lines += [("flag", str(text)) for text in record.get("flags") or []]
+    return lines
+
+
+# ---------------------------------------------------------------------------
+# the primary card of a second-job variable (section 10)
+# ---------------------------------------------------------------------------
+# Added (2026-11-12, section 10). Owner, 2026-11-12: "the fill session would
+# use the information from find, those variables, and apply the same logic
+# that is used by the fill agent in the primary. So I think we need to give
+# it the variable cards from the primary as a first step". The reference of
+# a second-job variable is the card of its primary counterpart in this run,
+# in place of a block of an earlier year. The match record, its schema and
+# its NOTES lines are those of the earlier year.
+
+# The parts of a proposal that hold its logic. The fingerprint reads only
+# these, so a copy of the same proposal (a carry, a reopen, an approval)
+# keeps it, and a new logic changes it.
+LOGIC_KEYS = ("sources", "construction", "scope", "domain")
+
+
+def _primary_attempt(root: Path, primary: str) -> Path | None:
+    """The current attempt folder of a variable of this run, or None."""
+    folder = root / "variables" / primary
+    pointer = _json(folder / "current.json")
+    name = pointer.get("attempt_id") if isinstance(pointer, dict) else None
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
+        return None
+    attempt = folder / "attempts" / name
+    return attempt if attempt.is_dir() else None
+
+
+def _logic_of(attempt: Path | None) -> tuple[str, dict[str, Any] | None]:
+    """The state of a primary card and its proposal, or None when the card
+    has no proposal: no attempt, no proposal.json, an unresolved proposal,
+    or a card that the person set to missing."""
+    if attempt is None:
+        return "no card", None
+    state = next((label for file, label in PRIMARY_DECISIONS
+                  if (attempt / file).is_file()), "draft")
+    proposal = _json(attempt / "proposal.json")
+    if not isinstance(proposal, dict):
+        return ("unresolved" if state == "draft" else state), None
+    if proposal.get("status") == "unresolved" or not proposal.get("construction"):
+        return ("unresolved" if state in {"draft", "skipped"} else state), None
+    if state == "set to missing":
+        return state, None
+    return state, proposal
+
+
+def fingerprint(proposal: Mapping[str, Any] | None) -> str | None:
+    """The hash of the logic of one proposal (LOGIC_KEYS), or None."""
+    if proposal is None:
+        return None
+    import hashlib  # noqa: PLC0415
+
+    held = {key: proposal.get(key) for key in LOGIC_KEYS}
+    text = json.dumps(held, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def primary_entry(root: Path | str, variable: str) -> dict[str, Any] | None:
+    """The entry of one second-job variable for its Fill: the card of its
+    primary counterpart in this run, or None for a variable with no
+    counterpart.
+
+    The entry holds the state of the card (approved, draft, skipped), the
+    sources, the construction with its code mapping, the scope, the domain,
+    the limitations, the person message and the do-file notes, and one input
+    for each source column. The Fill session adds the profile of each input
+    from assembled.dta. A card with no proposal gives ``proposal`` None and
+    no input, and its Fill is the normal Fill."""
+    import schema_catalog  # noqa: PLC0415
+
+    primary = schema_catalog.SECOND_JOB.get(variable)
+    if primary is None:
+        return None
+    root = Path(root)
+    attempt = _primary_attempt(root, primary)
+    state, proposal = _logic_of(attempt)
+    entry: dict[str, Any] = {"primary_variable": primary, "state": state,
+                             "attempt": attempt.name if attempt is not None else None,
+                             "fingerprint": fingerprint(proposal)}
+    if proposal is None:
+        entry["proposal"] = None
+        entry["inputs"] = []
+        return entry
+    entry["proposal"] = {key: copy.deepcopy(proposal.get(key))
+                         for key in (*LOGIC_KEYS, "dependencies", "limitations")}
+    task = _json(attempt / "task.json")
+    said = task.get("human_review_feedback") if isinstance(task, dict) else None
+    if isinstance(said, str) and said.strip():
+        entry["person_message"] = said.strip()
+    notes = _json(root / "variables" / primary / "do-file-notes.json")
+    listed = notes.get("notes") if isinstance(notes, dict) else None
+    if isinstance(listed, list) and listed:
+        entry["do_file_notes"] = [str(note) for note in listed]
+    names: list[str] = []
+    for item in proposal.get("sources") or []:
+        name = item.get("id") if isinstance(item, Mapping) else None
+        if isinstance(name, str) and name and name not in names:
+            names.append(name)
+    entry["inputs"] = [{"name": name, "role": "value", "profile": None} for name in names]
+    return entry
+
+
+def with_primary(find: Mapping[str, Any], root: Path | str,
+                 variables: Iterable[str]) -> tuple[Mapping[str, Any], list[str]]:
+    """The find of one Fill with the primary card of each second-job
+    variable under PRIMARY_FIND_KEY, and one line for each variable whose
+    primary card has no proposal. A batch with no second-job variable gives
+    the same object and no line."""
+    held: dict[str, Any] = {}
+    lines: list[str] = []
+    for variable in variables:
+        entry = primary_entry(root, variable)
+        if entry is None:
+            continue
+        held[variable] = entry
+        if entry["proposal"] is None:
+            lines.append(PRIMARY_NONE.format(variable=variable,
+                                             primary=entry["primary_variable"],
+                                             state=entry["state"]))
+    if not held:
+        return find, lines
+    result = dict(find)
+    result[PRIMARY_FIND_KEY] = {"variables": held}
+    return result, lines
+
+
+def primary_record(variable: str, entry: Mapping[str, Any]) -> dict[str, Any]:
+    """The record of the primary card that a proposal was built from
+    (PRIMARY_NAME)."""
+    return {"gld_variable": variable, **{key: entry.get(key) for key in (
+        "primary_variable", "state", "attempt", "fingerprint")}}
+
+
+def primary_changed(attempt: Path | str) -> bool:
+    """True when the attempt of a second-job variable was built from a
+    primary card whose logic is not the logic of the primary card of now.
+    An attempt with no record gives False."""
+    attempt = Path(attempt)
+    record = _json(attempt / PRIMARY_NAME)
+    if not isinstance(record, dict) or not isinstance(record.get("primary_variable"), str):
+        return False
+    # The attempt is <root>/variables/<variable>/attempts/<id>.
+    root = attempt.parents[3] if len(attempt.parents) > 3 else attempt
+    _state, proposal = _logic_of(_primary_attempt(root, record["primary_variable"]))
+    return fingerprint(proposal) != record.get("fingerprint")
+
+
+def primary_lines(attempt: Path | str) -> list[tuple[str, str]]:
+    """The NOTES lines of the primary card of one attempt: the card that it
+    was built from, and a flag when that card changed after."""
+    record = _json(Path(attempt) / PRIMARY_NAME)
+    if not isinstance(record, dict) or not isinstance(record.get("primary_variable"), str):
+        return []
+    primary = record["primary_variable"]
+    lines = [("note", PRIMARY_BUILT.format(state=record.get("state") or "draft",
+                                           primary=primary))]
+    if primary_changed(attempt):
+        lines.append(("flag", PRIMARY_CHANGED.format(primary=primary)))
     return lines

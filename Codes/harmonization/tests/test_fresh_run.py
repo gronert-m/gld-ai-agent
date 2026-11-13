@@ -148,7 +148,9 @@ class TheListTests(FreshCase):
         # work for EDU, LS, JOB, IND, OCC and WAGE." Owner, 2026-10-26: "all
         # the variable cards would just happen in the end".
         self.assertIn("LS    0 approved cards, 2 saved finds, 1 saved fill", stripped)
-        for code in ("EDU", "JOB", "IND", "OCC", "WAGE"):
+        # CHANGED (2026-11-12, section 10): the agent Secondary activity (SEC)
+        # comes last, after WAGE. The list ended with WAGE.
+        for code in ("EDU", "JOB", "IND", "OCC", "WAGE", "SEC"):
             self.assertIn(f"{code:<5} 0 approved cards, 1 saved find", stripped)
         self.assertNotIn("No saved work", "\n".join(lines))
         self.assertIn(fresh_run.FIRST_RUN.format(
@@ -390,14 +392,18 @@ class TheFirstRunTests(FreshCase):
         self.assertEqual(2, code, text)
         self.assertNotIn("-- the saved run", text)
         self.assertNotIn("Continue where you left off", text)
-        self.assertIn("Type yes to run the 9 agents in order", text)
+        # CHANGED (2026-11-12, section 10): 10 agents. It was 9. The owner
+        # added the agent Secondary activity.
+        self.assertIn("Type yes to run the 10 agents in order", text)
         self.assertNotIn("replaying, free", text)
         # CHANGED (2026-10-26, cards at the end): the run makes the finds and
         # the fills of all 9 agents before its first card, so every find and
         # the LS fill run before the pause at subnatid1. The assertions were
         # the finds ["SUR", "DEM", "GEO"] and the fills ["DEM", "GEO"]. The
         # rule stays: every find and fill is paid again, with no replay.
-        self.assertEqual(["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE"],
+        # CHANGED (2026-11-12, section 10): the agent Secondary activity (SEC)
+        # comes last, after WAGE. The list ended with WAGE.
+        self.assertEqual(["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE", "SEC"],
                          script.sections("section_find_task"))
         self.assertEqual(["DEM", "GEO", "LS"], script.sections("section_fill_task"))
         # CHANGED (2026-10-02, card titles): the card title is
@@ -446,8 +452,12 @@ class TheResumeAnswerTests(FreshCase):
         # After the move, the page shows again as the page of a first run,
         # and the end of input stops it.
         again = text[moved:]
-        self.assertIn("run 9 agents in order", again)
-        self.assertIn("Type yes to run the 9 agents in order", again)
+        # CHANGED (2026-11-12, section 10): 10 agents. It was 9. The owner
+        # added the agent Secondary activity.
+        self.assertIn("run 10 agents in order", again)
+        # CHANGED (2026-11-12, section 10): 10 agents. It was 9. The owner
+        # added the agent Secondary activity.
+        self.assertIn("Type yes to run the 10 agents in order", again)
         self.assertNotIn("the saved run", again)
         self.assertIn(harmonize.NOTHING_RAN, again)
         self.assertFalse((self.work / "variables").exists())
@@ -949,7 +959,9 @@ class TheHeldFolderTests(FreshCase):
         # run before the first card. The assertions were the finds ["SUR",
         # "DEM", "GEO"] and the fills ["DEM", "GEO"]. The DEM fill of age
         # still runs again.
-        self.assertEqual(["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE"],
+        # CHANGED (2026-11-12, section 10): the agent Secondary activity (SEC)
+        # comes last, after WAGE. The list ended with WAGE.
+        self.assertEqual(["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE", "SEC"],
                          script.sections("section_find_task"))
         self.assertEqual(["DEM", "GEO", "LS"], script.sections("section_fill_task"))
         self.assertIn(rf.plain_title(["age"]), text)

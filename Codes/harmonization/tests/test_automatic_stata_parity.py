@@ -68,7 +68,10 @@ class AutomaticStataParityTests(unittest.TestCase):
         text.append(f'display "{PASSED}"')
         output = run_stata("\n".join(text) + "\n")
         self.assertIn(f"\n{PASSED}\n", output, output[-6000:])
-        self.assertEqual(4 * len(PARENT_ROWS), output.count(". assert "))
+        # CHANGED (2026-11-12, section 10): 6 blocks. It was 4. The loop runs
+        # the blocks of industrycat4_2 and occup_skill_2 in Stata too.
+        self.assertEqual(6, len(constructions.AUTOMATIC_PARENT))
+        self.assertEqual(6 * len(PARENT_ROWS), output.count(". assert "))
 
     def test_a_python_row_that_differs_fails_in_stata(self):
         for variable in constructions.AUTOMATIC_PARENT:

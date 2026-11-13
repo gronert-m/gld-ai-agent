@@ -228,7 +228,9 @@ class TemplateAdapterTests(unittest.TestCase):
         # now" and "can we remove t_hours_total and t_hours-others here and
         # njobs?" The catalog has 51 active policies now, so the old bound
         # "more than 60" fails. The test now asserts the exact count.
-        self.assertEqual(51, len(policies))
+        # CHANGED (2026-11-12, section 10): 62 active policies. It was 51. The
+        # loop below renders the block of each second-job variable too.
+        self.assertEqual(62, len(policies))
         self.template.check_catalog()
         for variable in policies:
             with self.subTest(variable=variable):
@@ -772,9 +774,17 @@ class TemplateAdapterTests(unittest.TestCase):
         # industrycat4_2 and occup_skill_2 leave the automatic registry. Their
         # template formulas stay in the diagnostics, so their parents are
         # checked there.
+        # CHANGED (2026-11-12, section 10): industrycat4_2 and occup_skill_2
+        # are in the automatic registry again, with their parents. The set
+        # held the four automatic variables of the primary job only. Owner,
+        # 2026-11-12: "whatever I said about second job variables, forget
+        # about that."
         self.assertEqual(set(records), {
             'educat4', 'educat5', 'industrycat4', 'occup_skill',
+            'industrycat4_2', 'occup_skill_2',
         })
+        self.assertEqual(records['industrycat4_2']['parents'], ['industrycat10_2'])
+        self.assertEqual(records['occup_skill_2']['parents'], ['occup_2'])
         self.assertEqual(records['educat4']['parents'], ['educat7'])
         diagnostics = adapter.derivative_diagnostics()
         self.assertEqual(diagnostics['occup_skill_2']['parents'], ['occup_2'])

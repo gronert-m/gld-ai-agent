@@ -2,7 +2,7 @@
 
 This file describes the labor-status step of the harmonization run, the
 first complete model-to-review path in harmonization-2. CHANGED (2026-09-30,
-build B1): the default command runs the whole survey, the 9 agents of the
+build B1): the default command runs the whole survey, the 10 agents of the
 agent table in order (`survey_run.py`). Labor status is one step of the
 labor-status agent (LS), between the cards of `minlaborage` and `icls_v`. The
 step builds or resumes the trusted lstatus payload, gets one structured

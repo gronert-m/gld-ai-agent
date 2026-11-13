@@ -50,28 +50,40 @@ class ContractOutputAuditTests(unittest.TestCase):
         # njobs?" 51 active, 4 automatic,
         # 18 deferred. The post-audit label counts follow the active pairs:
         # 8 exact and 43 different.
+        # CHANGED (2026-11-12, section 10): the owner restored the second
+        # job. Of the 73 variables of the audit, 60 are active pairs, 6 are
+        # automatic and 7 are deferred. They were 51, 4 and 18. Each of the
+        # 60 active pairs passes each probe, as each of the 51 did. The
+        # catalog has 62 active variables: wage_no_compen_2 and unitwage_2
+        # are outside the 73-variable inventory, so the audit has no row for
+        # them. The label mismatch count is 52. It was 43, and the 9 restored
+        # variables add 9.
         document = audit.write_or_check(check=True)
         expected_core = {
             'initial_total': 73,
-            'active_pairs': 51,
-            'closed_automatic_derivatives': 4,
-            'deferred_or_dependency_blank': 18,
-            'active_constructive_pass': 51,
-            'active_unsupported_strategy_rejected': 51,
-            'active_unsupported_operation_rejected': 51,
-            'active_missing_dependency_revisions_rejected': 51,
-            'active_extra_dependency_revision_rejected': 51,
-            'active_malformed_dependency_revision_rejected': 51,
+            'active_pairs': 60,
+            'closed_automatic_derivatives': 6,
+            'deferred_or_dependency_blank': 7,
+            'active_constructive_pass': 60,
+            'active_unsupported_strategy_rejected': 60,
+            'active_unsupported_operation_rejected': 60,
+            'active_missing_dependency_revisions_rejected': 60,
+            'active_extra_dependency_revision_rejected': 60,
+            'active_malformed_dependency_revision_rejected': 60,
         }
         self.assertEqual(
             {key: document['summary'][key] for key in expected_core}, expected_core)
         self.assertEqual(document['summary']['initial_guidance_template_label_exact'], 7)
         self.assertEqual(document['summary']['initial_guidance_template_label_mismatch'], 55)
         self.assertEqual(document['summary']['post_audit_active_template_label_exact'], 8)
-        self.assertEqual(document['summary']['post_audit_active_template_label_mismatch'], 43)
+        self.assertEqual(document['summary']['post_audit_active_template_label_mismatch'], 52)
         active = [row for row in document['rows']
                   if row['post_audit_status'] == 'active_contract_output_pair']
-        self.assertEqual(len(active), 51)
+        self.assertEqual(len(active), 60)
+        self.assertEqual(('unitwage_2', 'wage_no_compen_2'), audit.ADDED_AFTER_INVENTORY)
+        self.assertEqual(set(catalog.catalog_scopes()['active'])
+                         - {row['variable'] for row in active},
+                         set(audit.ADDED_AFTER_INVENTORY))
         self.assertTrue(all(row['constructive_probe'] == 'PASS' for row in active))
         self.assertTrue(all(row['unsupported_strategy_probe'] == 'PASS_REJECTED' for row in active))
         self.assertTrue(all(row['unsupported_operation_probe'] == 'PASS_REJECTED' for row in active))
@@ -83,7 +95,7 @@ class ContractOutputAuditTests(unittest.TestCase):
                             for row in active))
         self.assertEqual(document['proposal_schema_version'], '3.4')
         self.assertEqual({name: len(values) for name, values in document['catalog_scopes'].items()},
-                         {'active': 51, 'automatic': 4, 'deferred': 18})
+                         {'active': 62, 'automatic': 6, 'deferred': 7})
 
     def test_official_and_runtime_sources_are_pinned(self):
         document = audit.build_document()
@@ -165,9 +177,12 @@ class ContractOutputAuditTests(unittest.TestCase):
         # contracts.
         active = {path.name[len('contract_'):-len('.json')]
                   for path in (catalog.ROOT / 'contract schema').glob('contract_*.json')}
-        self.assertEqual(51, len(active))
+        # CHANGED (2026-11-12, section 10): 62 active pages. It was 51. Each
+        # of the 11 second-job pages has a pin. empstat_2 is an active page
+        # again, so the loop below checks its commit too.
+        self.assertEqual(62, len(active))
         self.assertEqual(set(sources['files']), active)
-        corrected = active | {'subnatidsurvey', 'empstat_2'}
+        corrected = active | {'subnatidsurvey'}
         self.assertEqual(set(sources['source_overrides']), corrected)
         # CHANGED (2026-09-30, household fill): the owner deferred
         # subnatidsurvey. Its override stays, because the audit reads its
@@ -178,9 +193,12 @@ class ContractOutputAuditTests(unittest.TestCase):
         # second-job variable: "Lets not code secondary employment for now".
         # The empstat_2 override stays, as the subnatidsurvey one does, but
         # empstat_2 has no contract now.
-        self.assertFalse((catalog.ROOT / 'contract schema' /
-                          'contract_empstat_2.json').exists())
-        for variable in corrected - {'subnatidsurvey', 'empstat_2'}:
+        # CHANGED (2026-11-12, section 10): empstat_2 has its contract again.
+        # The test said that it has none. Owner, 2026-11-12: "whatever I said
+        # about second job variables, forget about that."
+        self.assertTrue((catalog.ROOT / 'contract schema' /
+                         'contract_empstat_2.json').exists())
+        for variable in corrected - {'subnatidsurvey'}:
             contract = json.loads((catalog.ROOT / 'contract schema' /
                                    f'contract_{variable}.json').read_text())
             self.assertEqual(contract['x-gld']['source']['commit'],
@@ -300,19 +318,19 @@ class ContractOutputAuditTests(unittest.TestCase):
         # njobs?" 18 deferred, no
         # restoration stays active, and 4 automatic variables stay.
         sources = json.loads((catalog.ROOT / 'schema-sources.json').read_text())
+        # CHANGED (2026-11-12, section 10): 7 deferred and 6 automatic. They
+        # were 18 and 4. The owner restored the second job.
         self.assertEqual(set(sources['deferred_variables']), {
             'educat_isced', 'isced_version', 'subnatidsurvey', 'panel',
-            'empstat_2', 'ocusec_2', 'industry_orig_2', 'industrycat_isic_2',
-            'industrycat10_2', 'occup_orig_2', 'occup_isco_2', 'occup_2',
-            'whours_2', 'industrycat4_2', 'occup_skill_2', 't_hours_total',
-            't_hours_others', 'njobs'})
+            't_hours_total', 't_hours_others', 'njobs'})
         for variable in sources['deferred_variables']:
             self.assertFalse((catalog.ROOT / 'contract schema' / f'contract_{variable}.json').exists())
             self.assertFalse((catalog.ROOT / 'output schema' / f'output_{variable}.json').exists())
         restored = set(sources['catalog_scope_restorations'])
         self.assertEqual(restored, set())
         self.assertEqual(set(sources['excluded_downstream_variables']['closed_automatic_derivatives']), {
-            'educat4', 'educat5', 'industrycat4', 'occup_skill'})
+            'educat4', 'educat5', 'industrycat4', 'occup_skill',
+            'industrycat4_2', 'occup_skill_2'})
 
     def test_restored_domains_bind_review_decisions(self):
         # CHANGED (2026-09-30, household fill): the subnatidsurvey part is
@@ -361,9 +379,12 @@ class ContractOutputAuditTests(unittest.TestCase):
         domain_ok(p)
 
     def test_questionnaire_evidence_is_universal_but_routes_remain_scoped(self):
+        # CHANGED (2026-11-12, section 10): the wage pair of the second job
+        # joins, as its primary counterpart.
         self.assertEqual(catalog.STRUCTURED_ROUTE_VARIABLES, {
             'ed_mod_age', 'school', 'literacy', 'educat7', 'educat_orig',
             'lstatus', 'wage_no_compen', 'unitwage',
+            'wage_no_compen_2', 'unitwage_2',
         })
         # CHANGED (2026-09-30, household fill): the three restored variables
         # that stay active. The owner deferred subnatidsurvey.
@@ -443,7 +464,12 @@ class ContractOutputAuditTests(unittest.TestCase):
         # the audit must nevertheless report both compiled capabilities.
         self.assertNotIn('arithmetic', policies['male'].get('operations', []))
         self.assertNotIn('calculation_or_derivation', policies['male']['allowed_strategies'])
+        # CHANGED (2026-11-12, section 10): the loop leaves out the two
+        # variables that the owner added after the 73-variable inventory.
+        # The audit has no row for them (audit.ADDED_AFTER_INVENTORY).
         for variable in catalog.catalog_scopes()['active']:
+            if variable in audit.ADDED_AFTER_INVENTORY:
+                continue
             row = rows[variable]
             numeric = catalog.operation_supports('arithmetic', variable)
             self.assertEqual(numeric, 'arithmetic' in row['runtime_closed_operations'].split('|'))

@@ -185,13 +185,16 @@ class TheAutomaticCardsInTheRunTests(AutomaticRunCase):
         # here). Owner, 2026-10-26: "a s k c and m for missing".
         self.assertEqual({"approved": 1, "missing": 0, "skipped": 1, "unresolved": 0,
                           "open": 2}, counts)
-        self.assertEqual(["educat5", "educat4", "industrycat4", "occup_skill"],
+        # CHANGED (2026-11-12, section 10): the two automatic variables of the
+        # second job follow, and the count below is 68 (62 and 6). It was 55.
+        self.assertEqual(["educat5", "educat4", "industrycat4", "occup_skill",
+                          "industrycat4_2", "occup_skill_2"],
                          section_run.automatic_names(survey_run.agent_variables()))
         # CHANGED (2026-10-04, build D2a): 55, the 51 agent variables and the
         # 4 automatic variables. It was 51 (47 and 4): hsize, nlfreason,
         # potential_lf and underemployment were on the waiting list. Owner,
         # 2026-10-04: "1 2 6 7... I think pretty much they are all important".
-        self.assertEqual(55, len(survey_run.counted_variables()))
+        self.assertEqual(68, len(survey_run.counted_variables()))
 
 
 if __name__ == "__main__":

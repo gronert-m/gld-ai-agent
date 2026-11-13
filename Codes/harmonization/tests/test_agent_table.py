@@ -63,6 +63,13 @@ SPEC_TABLE = (
                          'industrycat10')),
     ('OCC', 'Occupation', ('occup_orig', 'occup_isco', 'isco_version', 'occup')),
     ('WAGE', 'Wage', ('wage_no_compen', 'unitwage')),
+    # CHANGED (2026-11-12, section 10): the tenth row, after WAGE. Owner,
+    # 2026-11-12: "I want another find and fill a section after wage for
+    # secondary activity" and "Yes, the pairs are correct."
+    ('SEC', 'Secondary activity', (
+        'empstat_2', 'ocusec_2', 'whours_2', 'industry_orig_2',
+        'industrycat_isic_2', 'industrycat10_2', 'occup_orig_2', 'occup_isco_2',
+        'occup_2', 'wage_no_compen_2', 'unitwage_2')),
 )
 
 
@@ -78,8 +85,9 @@ class AgentTableTests(unittest.TestCase):
                                            for agent in catalog.AGENTS))
         self.assertEqual(tuple(code for code, _name, _variables in SPEC_TABLE),
                          catalog.AGENT_CODES)
+        # CHANGED (2026-11-12, section 10): the page name of the tenth agent.
         self.assertEqual(('SUR', 'DEM', 'GEO', 'EDU', 'labor status', 'main job',
-                          'industry', 'occupation', 'wage'),
+                          'industry', 'occupation', 'wage', 'secondary activity'),
                          tuple(agent.page_name for agent in catalog.AGENTS))
         # CHANGED (2026-10-05, option B): the field route of an agent is
         # gone. LS has no route session now: its find comes from the
@@ -105,8 +113,11 @@ class AgentTableTests(unittest.TestCase):
         # should basically be a question among the employed, who still want to
         # work more work. Nlfreason i think we talked about that. I think
         # pretty much they are all important".
-        self.assertEqual({'agents': 51, 'code_built': 8, 'code_counted': 1,
-                          'automatic': 4, 'waiting': 0},
+        # CHANGED (2026-11-12, section 10): 62 agent variables and 6 automatic
+        # variables. It was 51 and 4. The owner added the agent Secondary
+        # activity with 11 variables and 2 automatic variables.
+        self.assertEqual({'agents': 62, 'code_built': 8, 'code_counted': 1,
+                          'automatic': 6, 'waiting': 0},
                          catalog.check_agent_table())
         self.assertEqual({}, catalog.WAITING)
         self.assertFalse(hasattr(catalog, 'WAITING') and 'B2' in catalog.WAITING)
@@ -122,11 +133,15 @@ class AgentTableTests(unittest.TestCase):
         agents = [v for agent in catalog.AGENTS for v in agent.variables]
         automatic = [v for names in catalog.AUTOMATIC_AFTER.values() for v in names]
         waiting = [v for names in catalog.WAITING.values() for v in names]
-        self.assertEqual((51, 0, 4, 18),
+        # CHANGED (2026-11-12, section 10): the counts were (51, 0, 4, 18) and
+        # 73. The owner added section 10: 11 more agent variables, 2 more
+        # automatic variables, 11 fewer deferred variables, and 2 new names
+        # in the catalog (wage_no_compen_2 and unitwage_2).
+        self.assertEqual((62, 0, 6, 7),
                          (len(agents), len(waiting), len(automatic), len(scopes['deferred'])))
         everything = agents + waiting + automatic + list(scopes['deferred'])
-        self.assertEqual(73, len(everything))
-        self.assertEqual(73, len(set(everything)))
+        self.assertEqual(75, len(everything))
+        self.assertEqual(75, len(set(everything)))
         self.assertEqual(set(everything),
                          set().union(*(set(values) for values in scopes.values())))
         self.assertEqual(tuple(scopes['automatic']), tuple(sorted(automatic)))
@@ -140,9 +155,13 @@ class AgentTableTests(unittest.TestCase):
                           'vermast', 'veralt', 'hhid', 'pid'), catalog.CODE_BUILT)
         self.assertEqual(catalog.CODE_BUILT, catalog.agent_variables('SUR')[:8])
         self.assertEqual(('isic_version', 'isco_version'), catalog.CODE_DERIVED)
+        # CHANGED (2026-11-12, section 10): the two automatic variables of the
+        # second job follow their parents.
         self.assertEqual({'educat7': ('educat5', 'educat4'),
                           'industrycat10': ('industrycat4',),
-                          'occup': ('occup_skill',)}, catalog.AUTOMATIC_AFTER)
+                          'occup': ('occup_skill',),
+                          'industrycat10_2': ('industrycat4_2',),
+                          'occup_2': ('occup_skill_2',)}, catalog.AUTOMATIC_AFTER)
         import constructions  # noqa: PLC0415
         self.assertEqual(constructions.AUTOMATIC_PARENT,
                          {child: parent for parent, children in catalog.AUTOMATIC_AFTER.items()
@@ -197,16 +216,22 @@ class AgentTableTests(unittest.TestCase):
         # CHANGED (2026-10-01, B2 new constructions): an automatic variable
         # that leaves AUTOMATIC_AFTER is refused. The B1 test removed it from
         # the B2 waiting list, which is gone (decision B2-D20).
-        after = {'educat7': ('educat5', 'educat4'), 'industrycat10': ('industrycat4',)}
+        # CHANGED (2026-11-12, section 10): the table of the test keeps the
+        # two automatic variables of the second job, so that occup_skill is
+        # still the one missing name.
+        after = {'educat7': ('educat5', 'educat4'), 'industrycat10': ('industrycat4',),
+                 'industrycat10_2': ('industrycat4_2',), 'occup_2': ('occup_skill_2',)}
         with mock.patch.object(catalog, 'AUTOMATIC_AFTER', after):
             with self.assertRaisesRegex(ValueError, r"automatic scope: missing=\['occup_skill'\]"):
                 catalog.check_agent_table()
 
     def test_the_check_refuses_an_extra_variable(self):
         # A deferred variable in an agent is an extra variable.
-        agents = replaced('JOB', catalog.agent_variables('JOB') + ('empstat_2',))
+        # CHANGED (2026-11-12, section 10): the deferred variable of the test
+        # is njobs. It was empstat_2, which is an agent variable now.
+        agents = replaced('JOB', catalog.agent_variables('JOB') + ('njobs',))
         with mock.patch.object(catalog, 'AGENTS', agents):
-            with self.assertRaisesRegex(ValueError, r"extra=\['empstat_2'\]"):
+            with self.assertRaisesRegex(ValueError, r"extra=\['njobs'\]"):
                 catalog.check_agent_table()
         # An automatic variable in an agent is refused too.
         agents = replaced('EDU', catalog.agent_variables('EDU') + ('educat4',))
@@ -254,8 +279,9 @@ class AgentTableTests(unittest.TestCase):
         # labor variables in JOB. It was 47. Owner, 2026-10-04: "1 2 6 7".
         agents = replaced('IND', ('industry_orig', 'industrycat_isic', 'isic_version',
                                   'industrycat10'))
+        # CHANGED (2026-11-12, section 10): 62. It was 51.
         with mock.patch.object(catalog, 'AGENTS', agents):
-            self.assertEqual(51, catalog.check_agent_table()['agents'])
+            self.assertEqual(62, catalog.check_agent_table()['agents'])
 
     def test_the_check_refuses_a_version_outside_the_agent_of_its_partner(self):
         agents = tuple(

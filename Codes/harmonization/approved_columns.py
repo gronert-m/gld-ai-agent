@@ -122,14 +122,17 @@ def code_inputs(variable: str, proposal: Mapping[str, Any] | None) -> list[str]:
     supported = known is not None and schema_catalog.operation_supports(operation, variable)
     if supported \
             and operation in schema_catalog.OPERATION_INPUTS:
-        return list(schema_catalog.OPERATION_INPUTS[operation])
+        return list(schema_catalog.operation_inputs(operation, variable))
     if supported and not known.code_only:
-        return list(schema_catalog.OPERATION_INPUTS.get(operation, ()))
+        return list(schema_catalog.operation_inputs(operation, variable))
     if detail is None or known is None or not known.code_only \
             or not supported:
         return []
-    versions = [version for version, partner in schema_catalog.VERSION_PARTNERS.items()
-                if partner == detail]
+    # CHANGED (2026-11-12, section 10): the version of a detailed code of
+    # the second job is the version of the primary job.
+    partner = schema_catalog.primary_of(detail)
+    versions = [version for version, name in schema_catalog.VERSION_PARTNERS.items()
+                if name == partner]
     return [detail, *versions]
 
 

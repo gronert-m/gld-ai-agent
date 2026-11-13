@@ -72,6 +72,9 @@ class TheTemplateNameTests(unittest.TestCase):
             "SUR": "Survey & ID", "GEO": "Geography", "DEM": "Demography",
             "EDU": "Education", "LS": "Labour", "JOB": "Labour",
             "IND": "Labour", "OCC": "Labour", "WAGE": "Labour",
+            # CHANGED (2026-11-12, section 10): the tenth agent. The blocks
+            # of the second job are in the Labour section of the template.
+            "SEC": "Labour",
         }, schema_catalog.TEMPLATE_SECTIONS)
 
 

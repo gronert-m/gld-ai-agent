@@ -19,7 +19,7 @@ survey. The lstatus-only default goes." The plan page shows the run page
 
 * Yes (in any case, with the spaces at its ends removed): the command saves
   the assembled dataset shown on the page in
-  <Work>/harmonization/plan.json. The same yes then runs the 9 agents of the
+  <Work>/harmonization/plan.json. The same yes then runs the 10 agents of the
   agent table in order (survey_run.py). Each agent builds or loads its
   payload, runs its find (billable, within its request limit) and one fill
   (billable, within its request limit), and shows one card per variable. The
@@ -114,7 +114,7 @@ catalog order (section_run.py). CHANGED (2026-10-27, check audit):
 plan-only prompt.
 
 CHANGED (2026-09-30, B1 run loop): ``--section <code>`` runs one agent of
-the agent table (SUR, DEM, GEO, EDU, LS, JOB, IND, OCC or WAGE), for tests
+the agent table (SUR, DEM, GEO, EDU, LS, JOB, IND, OCC, WAGE or SEC), for tests
 and reruns. ``--section LS`` shows the labor-status page. (CHANGED
 2026-10-05, option B: the page of every agent, with the questionnaire read
 of LS in its find row.)
@@ -680,7 +680,7 @@ def continue_with_run(
     paid step. Owner, 2026-10-01: "separate prompt".
 
     CHANGED (2026-10-26, cards at the end): survey_run.run runs the finds
-    and fills of the 9 agents first, then all cards. The code here does not
+    and fills of the 10 agents first, then all cards. The code here does not
     change."""
     import run_start  # noqa: PLC0415
     import schema_catalog  # noqa: PLC0415

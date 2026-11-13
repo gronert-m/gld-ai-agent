@@ -1386,8 +1386,13 @@ class TheLimitTests(unittest.TestCase):
     """The ceilings come from the formula of the design."""
 
     def test_the_maximum_of_the_whole_run_tier_1_and_one_section(self):
-        self.assertEqual(418, session_limits.max_requests())
-        self.assertEqual(300 + 9 * 2 + (8 * 10 + 20), session_limits.max_requests())
+        # CHANGED (2026-11-12, section 10): 460. It was 418. The agent
+        # Secondary activity adds a find (20), a fill (10), the user lens (2)
+        # and a second look (10).
+        self.assertEqual(460, session_limits.max_requests())
+        # CHANGED (2026-11-12, section 10): the formula of 10 agents. It was
+        # 300 + 9 * 2 + (8 * 10 + 20) for 9 agents.
+        self.assertEqual(330 + 10 * 2 + (9 * 10 + 20), session_limits.max_requests())
         self.assertEqual(284, session_limits.max_requests([schema_catalog.TIER1_AGENT]))
         edu = next(agent for agent in schema_catalog.AGENTS if agent.code == "EDU")
         self.assertEqual(42, session_limits.max_requests([edu]))

@@ -4,7 +4,7 @@ Added (2026-09-30, GEO section run). The owner's go-ahead: "Ok i would rather
 build that now than use a variable session."
 
 CHANGED (2026-09-30, B1 run loop): this module runs one agent of the agent
-table (schema_catalog.AGENTS). survey_run.py runs the 9 agents in order with
+table (schema_catalog.AGENTS). survey_run.py runs the 10 agents in order with
 run_agent(). The one-agent command is for tests and reruns:
 
     python3 Codes/harmonization/harmonize.py <survey folder> --section GEO
@@ -1759,6 +1759,14 @@ def _copied_attempt(
     if matched is not None:
         section_session._atomic_json(copy_root / reference_payload.MATCH_NAME,
                                      matched, root=root)
+    # CHANGED (2026-11-12, section 10): and the record of the primary card
+    # of a second-job proposal, so the copy keeps the flag of a primary card
+    # that changed.
+    if (attempt / reference_payload.PRIMARY_NAME).is_file():
+        section_session._atomic_json(
+            copy_root / reference_payload.PRIMARY_NAME,
+            run_common._read_json(attempt / reference_payload.PRIMARY_NAME,
+                                  "primary card record"), root=root)
     section_session._atomic_json(attempts.parent / "current.json", {
         "schema_version": "1.0",
         "variable": variable,
@@ -4744,6 +4752,17 @@ def run_agent(
             found = reference_payload.with_payload(
                 found, reference, names, versions=reference_versions(),
                 fallback=held.get("reference_fallback", ()))
+        # CHANGED (2026-11-12, section 10): the card of the primary
+        # counterpart of each second-job variable of this fill, as it is now
+        # in this run (approved or a draft). A batch with no second-job
+        # variable keeps the same find. A primary card with no proposal gives
+        # one line, and its variable has the normal fill.
+        found, none_lines = reference_payload.with_primary(
+            found, run_common._harmonization_root(survey), names)
+        if none_lines:
+            live.close()
+            for line in none_lines:
+                screen.dim(line)
         # CHANGED (2026-10-06, Escape stops one variable): the key source of
         # the fill and its help line, when the fill takes them and stdin is
         # a terminal.
@@ -5984,7 +6003,12 @@ def run_agent(
         loop calls this step for such an attempt only after a new approved
         result of the detailed variable or of its version (talk_stays)."""
         detail_name = schema_catalog.CODE_INPUTS[variable]
-        version_name = code_built.VERSION_OF[detail_name]
+        # CHANGED (2026-11-12, section 10): the version of a detailed code of
+        # the second job is the version of the primary job
+        # (schema_catalog.version_variable). The rule of the broad group is
+        # the rule of the primary counterpart.
+        version_name = schema_catalog.version_variable(detail_name)
+        primary = schema_catalog.primary_of(variable)
         if detail_name not in store:
             return False
         if version_name not in store:
@@ -5992,7 +6016,7 @@ def run_agent(
             return True
         versions = {value for value in store.column(version_name) or []
                     if isinstance(value, str) and value}
-        allowed = (schema_catalog.ISIC_VERSIONS if variable == "industrycat10"
+        allowed = (schema_catalog.ISIC_VERSIONS if primary == "industrycat10"
                    else schema_catalog.ISCO_DERIVED_VERSIONS)
         # CHANGED (2026-10-20, the derivation fallback): each case where
         # code cannot derive the variable gives cannot_derive, with the
@@ -6004,7 +6028,7 @@ def run_agent(
         version = versions.pop()
         if version not in allowed:
             cannot_derive(variable, attempt, code_built.ISCO_RULE_LIMIT
-                          if variable == "occup" else
+                          if primary == "occup" else
                           f"the approved {version_name} is not an ISIC version")
             return True
         detail = proposal_of(state_of(detail_name)[0])
@@ -6875,8 +6899,15 @@ def run_agent(
                 payload_builder.PayloadBuildError, KeyError, TypeError, ValueError):
             copy_root = None
         store.discard(variable)
+        # CHANGED (2026-11-12, section 10): a second-job card whose primary
+        # card changed after it was built does not keep its approval in
+        # silence, even with the same numbers. Its card shows with the flag
+        # (reference_payload.primary_lines).
+        changed_primary = copy_root is not None \
+            and reference_payload.primary_changed(copy_root)
         try:
             if copy_root is not None and (copy_root / "proposal.json").is_file() \
+                    and not changed_primary \
                     and keep_approval(variable, attempt, copy_root, state_record):
                 live.close()
                 screen.dim(KEPT_SAME.format(variable=variable))
@@ -6913,6 +6944,11 @@ def run_agent(
         detail = schema_catalog.CODE_INPUTS.get(variable)
         if detail and proposal_review.talk_card(attempt) is not None:
             found |= {detail, code_built.VERSION_OF[detail]}
+        # CHANGED (2026-11-12, section 10): a second-job card reads the card
+        # of its primary counterpart, as a card reads its parent.
+        primary = schema_catalog.SECOND_JOB.get(variable)
+        if primary:
+            found.add(primary)
         return bool(found & set(names))
 
     def outcome_of(variable: str) -> str:

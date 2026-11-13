@@ -1,17 +1,19 @@
 # Deterministic proposal and result checks
 
 > **Integration status:** connected for the harmonization run (build B1).
-> The default `harmonization "<survey-folder>"` command runs the 9 agents of
+> The default `harmonization "<survey-folder>"` command runs the 10 agents of
 > the agent table, and it runs these checks after restricted local Python
 > calculates each carded variable. The waiting and deferred variables get no
 > check in the run.
 
 `checker_layer.check_result()` checks one locally computed variable. It never
 executes model-written code, edits a dataset or grants approval. Registry coverage
-is 51 active variables, four deterministic template derivatives and 18 deferred
+is 62 active variables, six deterministic template derivatives and 7 deferred
 outputs. The deferred outputs are `educat_isced`, its dependent `isced_version`,
-and the 16 variables that the owner deferred on 2026-09-30 (`subnatidsurvey`,
-`panel`, the second job, `t_hours_total`, `t_hours_others` and `njobs`).
+and the 5 variables that the owner deferred on 2026-09-30 and did not restore
+(`subnatidsurvey`, `panel`, `t_hours_total`, `t_hours_others` and `njobs`). The
+owner restored the second job on 2026-11-12. The check `second_job_universe`
+of a second-job variable gives a review line, never a stop.
 `check_registry()` compares active assignments with `schema-policies.json` and
 refuses scope drift. It also compares the handlers with the groups of `GROUPS`.
 A group whose variables are all deferred (Job count) keeps its handler, so the

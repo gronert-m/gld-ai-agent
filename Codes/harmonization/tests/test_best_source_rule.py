@@ -55,8 +55,11 @@ def flat(text: str) -> str:
 class TheContractTests(unittest.TestCase):
     def test_each_contract_holds_the_new_precedence_and_the_best_source_rule(self):
         # 9.5 item 1.
+        # CHANGED (2026-11-12, section 10): 62 contracts. It was 51. The
+        # owner added the 11 second-job variables, and each new contract
+        # holds the precedence and the rule too.
         found = contracts()
-        self.assertEqual(51, len(found))
+        self.assertEqual(62, len(found))
         for variable, contract in found.items():
             with self.subTest(variable=variable):
                 knowledge = contract["x-gld"]
@@ -87,7 +90,9 @@ class TheContractTests(unittest.TestCase):
             text = json.dumps(sections)
             if all(line in text for line in GENERIC):
                 on_pages += 1
-        self.assertEqual(40, on_pages)
+        # CHANGED (2026-11-12, section 10): 48 pages. It was 40. 8 of the 11
+        # second-job pages hold both generic lines.
+        self.assertEqual(48, on_pages)
 
     def test_the_contracts_on_disk_are_the_build(self):
         # 9.5 item 3, for the contracts of this rule: build_pair gives the

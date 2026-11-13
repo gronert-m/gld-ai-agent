@@ -217,7 +217,9 @@ class SchemaTests(unittest.TestCase):
         # "lets ignore panel for now", "Lets not code secondary employment for
         # now" and "can we remove t_hours_total and t_hours-others here and
         # njobs?" 51 output schemas.
-        self.assertEqual(51, len(with_step))
+        # CHANGED (2026-11-12, section 10): 62 output schemas. It was 51. The
+        # owner added the 11 second-job variables.
+        self.assertEqual(62, len(with_step))
         self.assertEqual({"direct_copy", "recode_or_standardize"},
                          with_step["subnatid1"])
         self.assertEqual({"direct_copy", "recode_or_standardize"},

@@ -3331,12 +3331,17 @@ def _make_schema(names: Sequence[str]) -> dict[str, Any]:
 # The tool tests the codes of one assembled column against the bundled lists.
 # The run counts the codes; the answer holds codes, list labels and counts.
 CLASSIFICATION_TOOL = "analyze_gld_classification"
-CLASSIFICATION_VARIABLES = {"industrycat_isic": "isic", "occup_isco": "isco"}
+# CHANGED (2026-11-12, section 10): the second-job codes get the tool too.
+CLASSIFICATION_VARIABLES = {"industrycat_isic": "isic", "occup_isco": "isco",
+                            "industrycat_isic_2": "isic", "occup_isco_2": "isco"}
 # CHANGED (2026-10-01, B3, R7): the tool tests only a column that the find
 # shortlisted for one of these industry and occupation variables. Owner:
 # "Yes it should accept only industry and occupation..."
 CLASSIFICATION_FIND_VARIABLES = ("industry_orig", "industrycat_isic", "industrycat10",
-                                 "occup_orig", "occup_isco", "occup")
+                                 "occup_orig", "occup_isco", "occup",
+                                 "industry_orig_2", "industrycat_isic_2",
+                                 "industrycat10_2", "occup_orig_2", "occup_isco_2",
+                                 "occup_2")
 # A value of a column that the tool may test: a code of 1 to 6 digits, one
 # section letter, or an ISCO-68 code with X or Y. Another value (for example
 # a name or free text) refuses the call, so no answer of a respondent reaches
@@ -3543,6 +3548,15 @@ def prompt_for_section(text: str, section: str | None,
     """
     sections = ({section} if variables is None else
                 {schema_catalog.agent_of(name) for name in variables})
+    # CHANGED (2026-11-12, section 10): a second-job variable has the rules
+    # of its primary counterpart, so its session also keeps the passage of
+    # the agent of that counterpart (JOB for whours_2, WAGE for
+    # wage_no_compen_2). The prompt of each other agent keeps its bytes.
+    names = variables if variables is not None else (
+        schema_catalog.agent_variables(section)
+        if section in schema_catalog.AGENT_CODES else ())
+    sections |= {schema_catalog.agent_of(schema_catalog.SECOND_JOB[name])
+                 for name in names if name in schema_catalog.SECOND_JOB}
     return _SECTION_PASSAGE.sub(
         lambda found: found["body"] if found["section"] in sections else "",
         str(text))
@@ -3555,6 +3569,23 @@ def prompt_for_section(text: str, section: str | None,
 # before.
 REFERENCE_PROMPT = HERE / "prompts" / "section-fill-reference.md"
 _FIRST_SECTION_MARK = re.compile(r"^<!-- section: ", re.M)
+
+
+# Added (2026-11-12, section 10): the rules of the primary card of a
+# second-job variable are in their own prompt file too. Only a fill whose
+# evidence holds the primary card gets them, so the prompt of each of the
+# nine other agents keeps its bytes.
+PRIMARY_PROMPT = HERE / "prompts" / "section-fill-second-job.md"
+
+
+def prompt_with_primary(text: str) -> str:
+    """The fill prompt text with the passage of the primary card (Added
+    2026-11-12, section 10), at the place of the reference passage."""
+    passage = PRIMARY_PROMPT.read_text(encoding="utf-8")
+    found = _FIRST_SECTION_MARK.search(str(text))
+    if found is None:
+        return str(text) + passage
+    return str(text)[:found.start()] + passage + str(text)[found.start():]
 
 
 def prompt_with_reference(text: str) -> str:
@@ -5047,6 +5078,11 @@ class VariableAgentSession:
         # (reference_payload.MATCH_NAME). A failed write leaves no record;
         # the accepted proposal stays.
         entry = getattr(self, "reference_entry", None)
+        # CHANGED (2026-11-12, section 10): a second-job variable has the
+        # primary card as its reference, and the record of that card
+        # (reference_payload.PRIMARY_NAME) goes beside the proposal, so its
+        # card can flag a primary card that changed after.
+        primary = getattr(self, "primary_entry", None)
         if isinstance(entry, Mapping):
             try:
                 survey_name, year = self.reference_survey
@@ -5055,7 +5091,17 @@ class VariableAgentSession:
                     reference_payload.match_record(
                         entry, getattr(self, "reference_match", None),
                         self._reference_target, variable=self.variable,
-                        reference_survey=survey_name, reference_year=year),
+                        reference_survey=survey_name, reference_year=year,
+                        lead=(reference_payload.PRIMARY_LEAD
+                              if entry is primary else None)),
+                    root=self.output_root)
+            except Exception:  # noqa: BLE001 - the proposal stays
+                pass
+        if isinstance(primary, Mapping):
+            try:
+                _atomic_json(
+                    self.proposal_path.parent / reference_payload.PRIMARY_NAME,
+                    reference_payload.primary_record(self.variable, primary),
                     root=self.output_root)
             except Exception:  # noqa: BLE001 - the proposal stays
                 pass
@@ -5619,6 +5665,10 @@ class SectionFillSession(VariableAgentSession):
         (prompt_with_reference). Another fill reads section-fill.md alone,
         as before."""
         text = FILL_PROMPT.read_text(encoding="utf-8")
+        # CHANGED (2026-11-12, section 10): and a fill whose evidence holds
+        # the primary card gets that passage first.
+        if reference_payload.PRIMARY_EVIDENCE_KEY in getattr(self, "evidence", {}):
+            text = prompt_with_primary(text)
         if reference_payload.EVIDENCE_KEY in getattr(self, "evidence", {}):
             text = prompt_with_reference(text)
         return prompt_for_section(text, self.section, self.variables)
@@ -5871,6 +5921,34 @@ class SectionFillSession(VariableAgentSession):
                 slot.reference_entry = reference["variables"].get(name)
                 slot.reference_survey = (str(reference.get("reference_survey")),
                                          reference.get("reference_year"))
+        # CHANGED (2026-11-12, section 10): the card of the primary
+        # counterpart of each second-job variable of the batch, which the
+        # run puts into the find (reference_payload.with_primary). Code adds
+        # the profile of each source column from assembled.dta. The primary
+        # card is the reference of the match record, so it comes before a
+        # block of an earlier year. A primary card with no proposal leaves
+        # the slot as it was.
+        primary = find.get(reference_payload.PRIMARY_FIND_KEY) \
+            if isinstance(find, Mapping) else None
+        if isinstance(primary, Mapping) and primary.get("variables"):
+            cards = copy.deepcopy(dict(primary))
+            for card in cards["variables"].values():
+                for item in card.get("inputs") or []:
+                    try:
+                        read = self.profiles.read([item["name"]])
+                        item["profile"] = reference_payload.small_profile(
+                            read["columns"][0], read["categories"].get(item["name"]))
+                    except (SectionSessionError, KeyError, IndexError):
+                        item["profile"] = None
+            self.evidence[reference_payload.PRIMARY_EVIDENCE_KEY] = cards
+            for name, slot in self.slots.items():
+                slot.reference_offered = True
+                card = cards["variables"].get(name)
+                if isinstance(card, Mapping) and card.get("proposal") is not None:
+                    slot.reference_entry = card
+                    slot.reference_survey = (card["primary_variable"],
+                                             card["primary_variable"])
+                    slot.primary_entry = card
         self.observed_requests = 0
         self.consecutive_no_progress = 0
         self._request_made_progress = False
@@ -5934,10 +6012,13 @@ class SectionFillSession(VariableAgentSession):
             # thesaurus_changes only with thesaurus matches.
             # CHANGED (2026-11-12, reference payload): the optional
             # reference_match only with a reference payload.
+            # CHANGED (2026-11-12, section 10): or with a primary card.
             proposal_transport.section_tool_schema(
                 names, thesaurus="thesaurus" in self.evidence,
                 **({"reference": True}
-                   if reference_payload.EVIDENCE_KEY in self.evidence else {})),
+                   if reference_payload.EVIDENCE_KEY in self.evidence
+                   or reference_payload.PRIMARY_EVIDENCE_KEY in self.evidence
+                   else {})),
             proposal_transport.repair_tool_schema(names),
         ]
         # CHANGED (2026-10-07, small [s] context): a subclass keeps a part of

@@ -20,6 +20,66 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## A tenth agent codes the secondary activity (hash: this commit)
+
+What changed: the command `harmonization "<survey folder>"` now runs 10
+**agents**. The new agent, Secondary activity (SEC), runs after the wage
+agent. It has one find and one fill, as each other agent has. It codes the
+11 **second-job variables**: `empstat_2`, `ocusec_2`, `whours_2`,
+`industry_orig_2`, `industrycat_isic_2`, `industrycat10_2`, `occup_orig_2`,
+`occup_isco_2`, `occup_2`, `wage_no_compen_2` and `unitwage_2`. Each one has
+the rules of its **primary counterpart**: the same strategies, the same
+codes, the same checks and the same card. Code derives `industrycat10_2`
+and `occup_2` from the detailed codes of the second job, and it computes the
+two **automatic variables** `industrycat4_2` and `occup_skill_2` after their
+parents. The second job has no version of its own: it uses `isic_version`
+and `isco_version` of the primary job. The catalog now has 75 variables: 62
+are active, 6 are automatic and 7 are deferred. It had 73: 51, 4 and 18.
+`wage_no_compen_2` and `unitwage_2` are new in the catalog. `firmsize_l_2`,
+`firmsize_u_2`, `wmonths_2`, `wage_total_2` and `njobs` do not change.
+
+The fill of the new agent gets the **primary card** of each variable as
+its first payload: the card of its primary counterpart in the same run,
+approved or a draft, with its sources, its construction and code mapping,
+its scope, its limitations and notes, and the profile of its source
+columns. The agent finds the second-job column that asks the same question
+and uses the primary logic again on it. Each such variable gets a **match
+record** with the primary variable as its reference. A primary card with no
+proposal (set to missing or unresolved) gives one line, and the variable
+gets a normal fill. When a run also has a **reference** of an earlier year,
+the fill gets both, and the primary card comes first.
+
+The check of the second-job universe now gives a flag on the card. Before,
+it took the approval key from the card, and no second-job card could be
+approved.
+
+The match record changed for every agent: when code finds a difference of
+type or codes in an input that the agent called "same", and the agent said
+"kept", the result is "kept with changes", and the card gives a flag.
+
+Why: the owner asked for it on 2026-11-12: "I want another find and fill a
+section after wage for secondary activity". He withdrew his decision of
+2026-09-30 for these variables: "whatever I said about second job
+variables, forget about that."
+
+What you will see: the plan page lists 10 agents, and the most requests of a
+whole run are 460 (they were 418). The cards of the new agent come last,
+with titles such as "Labour (SEC) 3/11 · whours_2". The do-file export
+writes their blocks. A survey with saved work of the first nine agents keeps
+that work: the run asks no question about it, and only the new agent runs.
+The summary line says "7 deferred by the plan". The NOTES of a second-job
+card say what the agent kept, for example "Same logic as empstat. Source:
+q45b in place of q45.", and "Built from the draft card of empstat." When
+the primary card changes after the second-job card was built from it, for
+example after [s] at the primary card, the second-job card gives a flag and
+does not keep its approval in silence. The document map keeps its
+nine sections, so a saved map stays valid. The new agent reads the map
+sections of the main job, industry, occupation and wage. The command
+harmonize-compare does not change: its reuse plan holds no second-job
+variable, so the new agent always runs its own find and fill.
+
+---
+
 ## The harmonization run uses the year before as a reference (hash: this commit)
 
 What changed: the command `harmonization "<survey folder>"` now looks for a

@@ -121,7 +121,10 @@ class WholeRunTests(rf.RunCase):
         self.assertEqual(len(card_order()), len(titles))
         self.assertFalse(any("TST_2024_LFS" in line for line in titles))
         # Each agent with no route makes one find; LS makes no model find.
-        self.assertEqual(["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE"],
+        # CHANGED (2026-11-12, section 10): the find of the tenth agent comes
+        # last, after WAGE. The list ended with "WAGE".
+        self.assertEqual(["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE",
+                          "SEC"],
                          script.sections("section_find_task"))
         # CHANGED (2026-09-30, B1 run loop, stage 3): DEM fills age, because
         # lstatus needs an approved age. Decision D1: "after age (DEM) and
@@ -171,7 +174,10 @@ class WholeRunTests(rf.RunCase):
         # four were on the waiting list and had no card.
         # Owner, 2026-10-04: "1 2 6 7... I think pretty much they are all
         # important".
-        self.assertIn("TST_2024_LFS: 9 approved, 1 skipped, 45 unresolved, 0 open",
+        # CHANGED (2026-11-12, section 10): 58 unresolved, it was 45. The 11
+        # second-job variables have no source on this fixture, and their 2
+        # automatic variables wait for their parents.
+        self.assertIn("TST_2024_LFS: 9 approved, 1 skipped, 58 unresolved, 0 open",
                       text)
         self.assertIn("0 requests", text)
         self.assertIn("0 tokens", text)
@@ -224,7 +230,9 @@ class WholeRunTests(rf.RunCase):
         # D: hsize, nlfreason, potential_lf, underemployment".
         # Owner, 2026-10-04: "1 2 6 7... I think pretty much they are all
         # important".
-        self.assertIn("TST_2024_LFS: 0 approved, 5 skipped, 1 unresolved, 49 open",
+        # CHANGED (2026-11-12, section 10): 62 open, it was 49: the 11
+        # second-job variables and their 2 automatic variables.
+        self.assertIn("TST_2024_LFS: 0 approved, 5 skipped, 1 unresolved, 62 open",
                       text)
         self.assertNotIn("waiting for build", text)
 
@@ -253,7 +261,9 @@ class WholeRunTests(rf.RunCase):
         # variables of the old waiting list are agent variables now.
         # Owner, 2026-10-04: "1 2 6 7... I think pretty much they are all
         # important".
-        self.assertIn("TST_2024_LFS: 0 approved, 5 skipped, 0 unresolved, 50 open",
+        # CHANGED (2026-11-12, section 10): 63 open, it was 50: the 11
+        # second-job variables and their 2 automatic variables.
+        self.assertIn("TST_2024_LFS: 0 approved, 5 skipped, 0 unresolved, 63 open",
                       text)
 
     def test_a_safe_failure_gives_1_and_the_summary(self):
@@ -286,7 +296,9 @@ class WholeRunTests(rf.RunCase):
         self.assertNotIn(survey_run.FAILED_MESSAGE, text)
         self.assertIn(section_run.AGENT_STOPPED_NO_CARD.format(code="JOB"),
                       " ".join(text.split()))
-        for later in ("IND", "OCC", "WAGE"):
+        # CHANGED (2026-11-12, section 10): the agent Secondary activity (SEC)
+        # comes last, after WAGE. The list ended with WAGE.
+        for later in ("IND", "OCC", "WAGE", "SEC"):
             self.assertIn(later, script.sections("section_find_task"))
         self.assertNotIn("JOB", script.sections("section_find_task"))
         self.assertIn(survey_run.CARDS_LINE.format(count=len(schema_catalog.AGENTS)),
@@ -411,7 +423,9 @@ class WholeRunTests(rf.RunCase):
             proposal = (attempt / "proposal.json").read_text()
             self.assertIn("(SectionSessionError)", proposal)
             self.assertNotIn("invented text", proposal)
-        for later in ("EDU", "JOB", "IND", "OCC", "WAGE"):
+        # CHANGED (2026-11-12, section 10): the agent Secondary activity (SEC)
+        # comes last, after WAGE. The list ended with WAGE.
+        for later in ("EDU", "JOB", "IND", "OCC", "WAGE", "SEC"):
             self.assertIn(later, script.sections("section_find_task"))
 
     def test_a_yes_at_the_retry_question_runs_the_find_again_now(self):
@@ -448,7 +462,12 @@ class WholeRunTests(rf.RunCase):
         # CHANGED (2026-10-05, option B): 12 requests, it was 13. The LS fill
         # fills lstatus, so the lstatus session and its request are gone. The
         # tokens are 12 x 3,250 = 39,000 (it was 13 x 3,250 = 42,250).
-        self.assertEqual(12, requests)
+        # CHANGED (2026-11-12, section 10): 13 requests, it was 12. The find
+        # of the agent Secondary activity adds one request. The tokens are
+        # 13 x 3,250 = 42,250 (it was 39,000), and 57 cards are unresolved
+        # (it was 44): the 11 second-job variables and their 2 automatic
+        # variables.
+        self.assertEqual(13, requests)
         end = lines[lines.index(next(line for line in lines
                                      if line.startswith("ok    TST_2024_LFS:"))):]
         # The line folds at 99 columns, so the tokens go on the next line.
@@ -474,9 +493,11 @@ class WholeRunTests(rf.RunCase):
         # variable gets no card. Now each of the four gets a card.
         # Owner, 2026-10-04: "1 2 6 7... I think pretty much they are all
         # important".
-        self.assertEqual("ok    TST_2024_LFS: 11 approved, 0 skipped, 44 unresolved, "
-                         "0 open, 18 deferred by the plan", end[0])
-        self.assertEqual("      12 requests, 39,000 tokens", end[1])
+        # CHANGED (2026-11-12, section 10): 7 deferred. It was 18. The owner
+        # restored the 11 second-job variables.
+        self.assertEqual("ok    TST_2024_LFS: 11 approved, 0 skipped, 57 unresolved, "
+                         "0 open, 7 deferred by the plan", end[0])
+        self.assertEqual("      13 requests, 42,250 tokens", end[1])
         joined = " ".join(line.strip() for line in end)
         self.assertNotIn("waiting for build", joined)
         self.assertTrue(all(len(line) <= 99 for line in end), end)
@@ -507,7 +528,9 @@ class WholeRunTests(rf.RunCase):
         # CHANGED (2026-10-04, build D2a): 51, with hsize, nlfreason,
         # potential_lf and underemployment. It was 47. Owner, 2026-10-04: "1 2
         # 6 7... I think pretty much they are all important".
-        self.assertEqual(51, schema_catalog.check_agent_table()["agents"])
+        # CHANGED (2026-11-12, section 10): 62, with the 11 second-job
+        # variables. It was 51.
+        self.assertEqual(62, schema_catalog.check_agent_table()["agents"])
 
 
 class LaborStatusAgentTests(rf.RunCase):

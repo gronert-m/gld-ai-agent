@@ -142,8 +142,24 @@ def template_block(variable: str) -> str:
 
 
 def template_labels(variable: str) -> dict[int, str]:
-    """The value labels of the template block of an automatic variable."""
-    return constructions.automatic_labels(template_block(variable))
+    """The value labels of the template block of an automatic variable.
+
+    CHANGED (2026-11-12, section 10): the block of industrycat4_2 has no
+    `la de` line. Its `label values` line names the labels of the block of
+    industrycat4, so the labels come from the block of the primary
+    counterpart."""
+    try:
+        return constructions.automatic_labels(template_block(variable))
+    except constructions.OperationError:
+        primary = _PRIMARY_AUTOMATIC.get(variable)
+        if primary is None:
+            raise
+        return constructions.automatic_labels(template_block(primary))
+
+
+# The automatic variable of the primary job whose block defines the value
+# labels that the block of a second-job automatic variable uses.
+_PRIMARY_AUTOMATIC = {"industrycat4_2": "industrycat4", "occup_skill_2": "occup_skill"}
 
 
 def variable_label(variable: str) -> str:

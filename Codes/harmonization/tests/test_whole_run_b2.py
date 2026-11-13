@@ -349,7 +349,12 @@ class WholeRunB2Tests(rf.RunCase):
         # build D: hsize, nlfreason, potential_lf, underemployment".
         # Owner, 2026-10-04: "1 2 6 7... I think pretty much they are all
         # important".
-        self.assertIn("TST_2024_LFS: 29 approved, 0 skipped, 26 unresolved, 0 open",
+        # CHANGED (2026-11-12, section 10): 39 unresolved, it was 26. The 11
+        # second-job variables have no source on this fixture, and their 2
+        # automatic variables wait for their parents. Owner, 2026-11-12: "I
+        # want another find and fill a section after wage for secondary
+        # activity".
+        self.assertIn("TST_2024_LFS: 29 approved, 0 skipped, 39 unresolved, 0 open",
                       text)
         self.assertNotIn("build B2", text)
         self.assertNotIn("waiting for build", text)

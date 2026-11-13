@@ -229,7 +229,11 @@ def max_requests(agents: Iterable | None = None) -> int:
     requests and one second look with the fill limit of the agent. The
     whole run counts 300 + 9 x 2 + (8 x 10 + 20) = 418, tier 1 counts
     240 + 2 x (2 + 20) = 284, and --section EDU counts 30 + 2 + 10 = 42.
-    Owner, 2026-10-28: "Yes, good Lets try to do everything"."""
+    Owner, 2026-10-28: "Yes, good Lets try to do everything".
+
+    CHANGED (2026-11-12, section 10): the whole run counts 460. The agent
+    Secondary activity adds 20 + 10 + 2 + 10 = 42 to the 418 of before. Its
+    fill keeps the limit of 10: the owner gave 20 to JOB only."""
     if agents is None:
         import schema_catalog  # noqa: PLC0415
 

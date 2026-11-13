@@ -2084,7 +2084,7 @@ only "yes" rebuilds them. A payload that stops loading later in the run,
 for an agent that the question did not name, stops the run with its cause.
 A **gateway error** stops the run with one line that names the agent, the
 step and the status. Since 2026-10-16 the rebuild question is the **resume
-question**. Since 2026-10-26 the run makes two passes over the 9 agents. The
+question**. Since 2026-10-26 the run makes two passes over the agents. The
 first pass runs the find and the fills of each agent, one after the other,
 with no card and no stop. The second pass shows all the cards, in agent
 order, with each **automatic variable** after its parent. A later agent
@@ -2234,9 +2234,10 @@ does not match its own hash is not used. Added on 2026-10-20 (owner: "Yes!
 no need to redo it...").
 
 **Agent.** One part of the **whole run** with its own payload, its own
-find and one fill. There are 9: SUR (survey), DEM (demography), GEO
+find and one fill. There are 10: SUR (survey), DEM (demography), GEO
 (geography), EDU (education), LS (labor status), JOB (main job), IND
-(industry), OCC (occupation) and WAGE (wage). The labor-status agent (LS)
+(industry), OCC (occupation), WAGE (wage) and SEC (secondary activity, from
+2026-11-12). The labor-status agent (LS)
 runs on the normal path since 2026-10-05 (option B): one find and one fill
 of minlaborage, lstatus and icls_v. With a document that is not a
 codebook, its find is the questionnaire read, and code builds the find from
@@ -2245,14 +2246,45 @@ find is the model find from the **column index**, as for every other agent
 (codebooks only since 2026-10-07). Before option B, lstatus ran on
 its own route path between the cards of `minlaborage` and `icls_v`.
 
-**Agent table.** The constant `schema_catalog.AGENTS`: the 9 **agents** in
+**Second-job variable.** A variable of the agent Secondary activity (SEC):
+`empstat_2`, `ocusec_2`, `whours_2`, `industry_orig_2`,
+`industrycat_isic_2`, `industrycat10_2`, `occup_orig_2`, `occup_isco_2`,
+`occup_2`, `wage_no_compen_2` and `unitwage_2`. It describes the second job
+of an employed person in the last 7 days. Only a person with a second job
+has a value. The table `schema_catalog.SECOND_JOB` holds the 11 names. Added
+on 2026-11-12 (owner: "we'll do a find and fill for all the secondary
+activity questions").
+
+**Primary counterpart.** The variable of the primary job that a
+**second-job variable** copies its rules from: the name with no `_2`, for
+example `empstat` for `empstat_2`. The second-job variable has the same
+strategies, operations, codes, checks and card. Its output schema is the
+schema of the primary counterpart with the names changed. The second job
+uses the `isic_version` and the `isco_version` of the primary job. Added on
+2026-11-12 (owner: "Yes, the pairs are correct").
+
+**Primary card.** The card of the **primary counterpart** of a
+**second-job variable** in the same run, which code gives the fill of that
+variable as its first payload (`primary_card` in the evidence). It holds
+the state of the card (approved, draft or skipped), the sources, the
+construction with the code mapping, the scope, the domain, the limitations,
+the notes and the profile of each source column. A card with no proposal
+gives `proposal` null, and the variable gets a normal fill. The **match
+record** of the second-job variable has the primary variable as its
+reference. The file `primary-card.json` beside the proposal names the
+primary card and the hash of its logic. When the logic of the primary card
+changes later, the second-job card gives a flag and does not keep its
+approval in silence. Added on 2026-11-12 (owner: "we need to give it the
+variable cards from the primary as a first step").
+
+**Agent table.** The constant `schema_catalog.AGENTS`: the 10 **agents** in
 run order, each with its variables in card order. Four marks go with it:
 `CODE_BUILT` (the 8 SUR variables that code builds), `CODE_DERIVED`
 (`isic_version` and `isco_version`), `CODE_COUNTED` (`hsize`, which code
 counts from the approved `hhid`, from 2026-10-04) and `AUTOMATIC_AFTER` (each
 parent with the **automatic variables** whose cards follow it). A check
 (`check_agent_table`) makes sure that the agents, the **waiting list** and
-the automatic variables equal the 51 coded variables and the 4 automatic
+the automatic variables equal the 62 coded variables and the 6 automatic
 variables of the catalog, with no variable in two places. A drift stops the
 run before any request.
 
@@ -2285,7 +2317,7 @@ Ctrl-C or a safe failure. It gives the approved, skipped, unresolved and
 open counts, the **stale approvals** when there are some, the deferred
 count, and the requests and tokens of the whole run. One counter serves
 all agents, and a reused saved step counts 0 requests. The counts cover the
-51 agent variables and the 4 **automatic variables**. A dim line below it
+62 agent variables and the 6 **automatic variables**. A dim line below it
 names the **waiting list** when it holds a variable (none from 2026-10-04).
 After a **gateway error**, the stop
 line of the error comes first and the summary line follows it (build B4a).
@@ -3352,10 +3384,11 @@ card has the keys `a`, `k` and `c` and no `s`, because no model made it.
 When the assembled data holds a column with the GLD name of the variable,
 the proposal keeps that column as `<name>_src`.
 
-**Automatic variable.** One of `educat5`, `educat4`, `industrycat4` and
-`occup_skill`. Code computes it from the approved result of its **parent**
-(`educat7`, `industrycat10` or `occup`) with the block of the official GLD
-template, with no model call. Its card comes after the card of its parent
+**Automatic variable.** One of `educat5`, `educat4`, `industrycat4`,
+`occup_skill`, `industrycat4_2` and `occup_skill_2` (the last two from
+2026-11-12). Code computes it from the approved result of its **parent**
+(`educat7`, `industrycat10`, `occup`, `industrycat10_2` or `occup_2`) with
+the block of the official GLD template, with no model call. Its card comes after the card of its parent
 and says "computed by code from the approved <parent>". A skipped or
 unresolved parent gives it the card "waits for <parent>", with the key `k`
 only. It has no proposal attempt; its records are in
@@ -3996,7 +4029,10 @@ the codes that are lost, added, renumbered or relabeled. Code also sets the
 extent: full when every input is the same, partial when at least one input
 matches, else none. The NOTES of the card show the record. A missing or
 invalid record never stops a proposal: the card then says that the agent
-gave no match record. The schema is
+gave no match record. When code finds a difference of type or codes in
+an input that the agent called "same", it changes a result "kept" to "kept
+with changes" and gives a flag (from 2026-11-12, section 10). For a
+**second-job variable**, the reference is its **primary card**. The schema is
 `Codes/harmonization/schemas/match-record.schema.json`. Added on 2026-11-12
 (owner: "we need a schema that describes the extent of the match").
 
@@ -5119,7 +5155,9 @@ notes, the tests that ran, the aggregate facts of each side and the GLD
 variables that use it.
 
 **Reuse plan.** `plan.json` in `Work/harmonization/reuse` of the new year:
-one entry for each of the 51 GLD variables of the 9 agents, with its class,
+one entry for each of the 51 GLD variables of the first 9 agents (the plan
+holds no **second-job variable**; the agent SEC always runs its own find and
+fill), with its class,
 its reasons, its raw inputs, its block and a card source. Its companion
 `comparison.json` holds one **comparison record** for each raw variable,
 and `report.md` is the readable report.
@@ -5304,7 +5342,8 @@ each request religiously so we have the total tokens").
 
 **Reservation (of a step).** The most requests that one step of the
 **evaluation** can use for a survey. Prep reserves 90n - 18 for n datasets,
-the run 718 (120 for the doc map and 598 for the agents), and the **judge** 2
+the run 780 (120 for the doc map and 660 for the 10 agents; it was 718 and
+598 for 9 agents before 2026-11-12), and the **judge** 2
 for each agent variable, or 160 before the run lists the variables. A
 survey starts a step only when the reservations of that step and of its
 later steps fit in the requests that are left. After a step, the batch

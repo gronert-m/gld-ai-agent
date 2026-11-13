@@ -1,0 +1,2317 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "3.4"
+    },
+    "variable": {
+      "const": "industrycat_isic_2"
+    },
+    "survey_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "input_revision": {
+      "type": "object",
+      "properties": {
+        "assembly_manifest": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string",
+              "minLength": 1
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "ref",
+            "sha256"
+          ],
+          "additionalProperties": false
+        },
+        "assembled_dataset": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "string",
+              "minLength": 1
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "ref",
+            "sha256",
+            "size"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "assembly_manifest",
+        "assembled_dataset"
+      ],
+      "additionalProperties": false
+    },
+    "shared_payload_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "The runtime fills this field from the task. It binds the proposal to the exact shared section payload."
+    },
+    "status": {
+      "enum": [
+        "proposed",
+        "partial",
+        "unresolved"
+      ]
+    },
+    "scope": {
+      "type": "object",
+      "properties": {
+        "row_unit": {
+          "enum": [
+            "person",
+            "person_period",
+            "household",
+            "survey"
+          ]
+        },
+        "applies_if": {
+          "$ref": "#/$defs/condition"
+        },
+        "reference_period": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "row_unit",
+        "applies_if",
+        "reference_period"
+      ],
+      "additionalProperties": false
+    },
+    "dependencies": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 0,
+      "uniqueItems": true,
+      "description": "GLD outputs actually referenced by this proposal's conditions or expressions. The runtime fills this field from the proposal."
+    },
+    "dependency_revisions": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$",
+        "description": "SHA-256 fingerprint of the approved result for the named proposal dependency."
+      }
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/source"
+      },
+      "minItems": 0
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/evidence"
+      },
+      "minItems": 0
+    },
+    "questions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/question"
+      },
+      "minItems": 0
+    },
+    "bindings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/binding"
+      },
+      "minItems": 0
+    },
+    "construction": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "strategy": {
+              "const": "verified_gld_variable_retained"
+            },
+            "source_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "alignment": {
+              "type": "object",
+              "properties": {
+                "definition": {
+                  "type": "object",
+                  "properties": {
+                    "evidence_refs": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "minItems": 1,
+                      "uniqueItems": true
+                    },
+                    "finding": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "evidence_refs",
+                    "finding"
+                  ],
+                  "additionalProperties": false
+                },
+                "universe": {
+                  "type": "object",
+                  "properties": {
+                    "evidence_refs": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "minItems": 1,
+                      "uniqueItems": true
+                    },
+                    "finding": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "evidence_refs",
+                    "finding"
+                  ],
+                  "additionalProperties": false
+                },
+                "reference_period": {
+                  "type": "object",
+                  "properties": {
+                    "evidence_refs": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "minItems": 1,
+                      "uniqueItems": true
+                    },
+                    "finding": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "evidence_refs",
+                    "finding"
+                  ],
+                  "additionalProperties": false
+                },
+                "codes_and_units": {
+                  "type": "object",
+                  "properties": {
+                    "evidence_refs": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "minItems": 1,
+                      "uniqueItems": true
+                    },
+                    "finding": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "evidence_refs",
+                    "finding"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "definition",
+                "universe",
+                "reference_period",
+                "codes_and_units"
+              ],
+              "additionalProperties": false
+            },
+            "evidence_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "strategy",
+            "source_id",
+            "alignment",
+            "evidence_refs",
+            "explanation"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "strategy": {
+              "const": "direct_copy"
+            },
+            "source_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "conversion": {
+              "enum": [
+                "identity",
+                "lossless_numeric",
+                "lossless_string"
+              ]
+            },
+            "evidence_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "strategy",
+            "source_id",
+            "conversion",
+            "evidence_refs",
+            "explanation"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "strategy": {
+              "const": "recode_or_standardize"
+            },
+            "source_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "mapping": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "source_codes": {
+                    "type": "array",
+                    "items": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "minItems": 1
+                  },
+                  "target": {
+                    "$ref": "#/$defs/value"
+                  },
+                  "evidence_refs": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1,
+                    "uniqueItems": true
+                  }
+                },
+                "required": [
+                  "source_codes",
+                  "target",
+                  "evidence_refs"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1
+            },
+            "unmapped": {
+              "enum": [
+                "missing_and_flag",
+                "preserve_nonmissing_source"
+              ]
+            },
+            "evidence_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "strategy",
+            "source_id",
+            "mapping",
+            "unmapped",
+            "evidence_refs",
+            "explanation"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "strategy": {
+              "const": "classification_crosswalk"
+            },
+            "source_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "crosswalk_reference": {
+              "type": "string",
+              "minLength": 1
+            },
+            "source_classification": {
+              "type": "string",
+              "minLength": 1
+            },
+            "target_classification": {
+              "type": "string",
+              "minLength": 1
+            },
+            "mapping_direction": {
+              "const": "source_to_target"
+            },
+            "ambiguous_matches": {
+              "const": "flag_for_review"
+            },
+            "unmatched": {
+              "const": "missing_and_flag"
+            },
+            "evidence_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "strategy",
+            "source_id",
+            "crosswalk_reference",
+            "source_classification",
+            "target_classification",
+            "mapping_direction",
+            "ambiguous_matches",
+            "unmatched",
+            "evidence_refs",
+            "explanation"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "strategy": {
+              "const": "recode_or_standardize"
+            },
+            "operation": {
+              "const": "pad_two_digit"
+            },
+            "source_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 6,
+              "description": "The full width of the code."
+            },
+            "width_basis": {
+              "enum": [
+                "documented",
+                "storage_type",
+                "short_code_pattern",
+                "code_list",
+                "broad_crosstab",
+                "undecided"
+              ],
+              "description": "The evidence that decides the width, in this order: documented (the column label, the codebook or the coding box), storage_type (a number loses a leading zero and keeps a trailing zero), short_code_pattern, code_list, broad_crosstab. undecided: no evidence decides."
+            },
+            "width_note": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "not": {
+                "pattern": "[\\r\\n]"
+              },
+              "description": "The evidence in a few words, for example \"column label\"."
+            },
+            "evidence_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "strategy",
+            "operation",
+            "source_id",
+            "width",
+            "width_basis",
+            "width_note",
+            "evidence_refs",
+            "explanation"
+          ],
+          "additionalProperties": false,
+          "description": "Code pads the code on the left with zeros to the width, takes the first two digits and adds \"00\" (the two-digit rule)."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "strategy": {
+              "const": "recode_or_standardize"
+            },
+            "operation": {
+              "const": "pad_full"
+            },
+            "source_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "width": {
+              "type": "integer",
+              "const": 4,
+              "description": "The width of the code lists: 4."
+            },
+            "width_basis": {
+              "enum": [
+                "documented",
+                "storage_type",
+                "short_code_pattern",
+                "code_list",
+                "broad_crosstab",
+                "undecided"
+              ],
+              "description": "The evidence that decides the width, in this order: documented (the column label, the codebook or the coding box), storage_type (a number loses a leading zero and keeps a trailing zero), short_code_pattern, code_list, broad_crosstab. undecided: no evidence decides."
+            },
+            "width_note": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "not": {
+                "pattern": "[\\r\\n]"
+              },
+              "description": "The evidence in a few words, for example \"column label\"."
+            },
+            "evidence_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "strategy",
+            "operation",
+            "source_id",
+            "width",
+            "width_basis",
+            "width_note",
+            "evidence_refs",
+            "explanation"
+          ],
+          "additionalProperties": false,
+          "description": "Code pads the code on the left with zeros to the width 4 and keeps every digit (the full-detail rule). Use it only when every padded code is in the code list of the version."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "strategy": {
+              "const": "classification_crosswalk"
+            },
+            "operation": {
+              "const": "crosswalk"
+            },
+            "source_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "table": {
+              "enum": [
+                "isco88_isco08",
+                "isic31_isic4",
+                "nace2_isic4"
+              ],
+              "description": "The bundled correspondence table: nace2_isic4 maps NACE Rev. 2 to isic_4 (UNSD); isic31_isic4 maps ISIC Rev. 3.1 to isic_4 (UNSD); isco88_isco08 maps ISCO-88 to isco_2008 (ILO, as the GLD repository holds it)."
+            },
+            "split_rule": {
+              "const": "unresolved",
+              "description": "A source code with two or more target codes stays missing and counts. The bundled tables hold no weights."
+            },
+            "evidence_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "explanation": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "strategy",
+            "operation",
+            "source_id",
+            "table",
+            "split_rule",
+            "evidence_refs",
+            "explanation"
+          ],
+          "additionalProperties": false,
+          "description": "Code maps each source code through the bundled table: a text loses its first dot (01.11 is 0111), and a code of 1 to 4 digits is padded on the left to 4. A code with one target gets it. A split code and a code that is not in the table stay missing. A classification with no bundled table needs an unresolved proposal."
+        }
+      ]
+    },
+    "domain": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "system": {
+              "const": "ISIC"
+            },
+            "target_revision": {
+              "enum": [
+                "isic_2",
+                "isic_3",
+                "isic_3.1",
+                "isic_4"
+              ]
+            },
+            "revision_evidence_refs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            },
+            "crosswalk": {
+              "type": "object",
+              "properties": {
+                "availability": {
+                  "enum": [
+                    "available",
+                    "not_found",
+                    "not_needed"
+                  ]
+                },
+                "reference": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "availability",
+                "reference",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "inspection_request": {
+              "type": "object",
+              "properties": {
+                "all_distinct_codes": {
+                  "const": true
+                },
+                "digit_levels": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 4
+                  },
+                  "minItems": 0,
+                  "uniqueItems": true
+                },
+                "reference_revisions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minItems": 1,
+                  "uniqueItems": true
+                },
+                "count_distinct_and_record_matches": {
+                  "const": true
+                },
+                "test_prefix_consistency": {
+                  "const": true
+                },
+                "check_within_person_detail": {
+                  "const": true
+                },
+                "preserve_leading_zeros": {
+                  "const": true
+                },
+                "test_documented_candidate_formats": {
+                  "const": true
+                }
+              },
+              "required": [
+                "all_distinct_codes",
+                "digit_levels",
+                "reference_revisions",
+                "count_distinct_and_record_matches",
+                "test_prefix_consistency",
+                "check_within_person_detail",
+                "preserve_leading_zeros",
+                "test_documented_candidate_formats"
+              ],
+              "additionalProperties": false
+            },
+            "representation": {
+              "enum": [
+                "numeric",
+                "section_letter"
+              ]
+            },
+            "accepted_detail_digits": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 2,
+              "maximum": 4
+            },
+            "source_selection": {
+              "type": "object",
+              "properties": {
+                "policy": {
+                  "const": "most_detailed_supported"
+                },
+                "all_sources_reviewed": {
+                  "const": true
+                },
+                "candidates": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "source_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "role": {
+                        "enum": [
+                          "coding_candidate",
+                          "triangulation_only"
+                        ]
+                      },
+                      "transformation": {
+                        "enum": [
+                          "as_documented",
+                          "restore_documented_width",
+                          "right_pad_documented_group",
+                          "take_supported_prefix",
+                          "two_digit_fallback",
+                          "section_letter",
+                          "documented_crosswalk"
+                        ]
+                      },
+                      "representation": {
+                        "enum": [
+                          "numeric",
+                          "section_letter",
+                          "broad_category"
+                        ]
+                      },
+                      "target_detail_digits": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 1,
+                        "maximum": 4
+                      },
+                      "assessment": {
+                        "enum": [
+                          "supported",
+                          "invalid_after_supported_formats",
+                          "contradicted_by_documentation"
+                        ]
+                      },
+                      "evidence_refs": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "minItems": 1,
+                        "uniqueItems": true
+                      },
+                      "explanation": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "source_id",
+                      "role",
+                      "transformation",
+                      "representation",
+                      "target_detail_digits",
+                      "assessment",
+                      "evidence_refs",
+                      "explanation"
+                    ],
+                    "additionalProperties": false,
+                    "allOf": [
+                      {
+                        "if": {
+                          "properties": {
+                            "role": {
+                              "const": "triangulation_only"
+                            }
+                          }
+                        },
+                        "then": {
+                          "properties": {
+                            "representation": {
+                              "const": "broad_category"
+                            },
+                            "target_detail_digits": {
+                              "type": "null"
+                            }
+                          }
+                        },
+                        "else": {
+                          "properties": {
+                            "representation": {
+                              "enum": [
+                                "numeric",
+                                "section_letter"
+                              ]
+                            }
+                          },
+                          "allOf": [
+                            {
+                              "if": {
+                                "properties": {
+                                  "representation": {
+                                    "const": "numeric"
+                                  }
+                                }
+                              },
+                              "then": {
+                                "properties": {
+                                  "target_detail_digits": {
+                                    "type": "integer",
+                                    "minimum": 2,
+                                    "maximum": 4
+                                  }
+                                }
+                              },
+                              "else": {
+                                "properties": {
+                                  "target_detail_digits": {
+                                    "type": "null"
+                                  }
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  "minItems": 1
+                },
+                "selected_candidate_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "higher_detail_reviews": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "detail_digits": {
+                        "type": "integer",
+                        "minimum": 2,
+                        "maximum": 4
+                      },
+                      "status": {
+                        "enum": [
+                          "not_available",
+                          "invalid_after_supported_formats",
+                          "contradicted_by_documentation"
+                        ]
+                      },
+                      "candidate_ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "minItems": 0,
+                        "uniqueItems": true
+                      },
+                      "evidence_refs": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "minItems": 1,
+                        "uniqueItems": true
+                      },
+                      "explanation": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "detail_digits",
+                      "status",
+                      "candidate_ids",
+                      "evidence_refs",
+                      "explanation"
+                    ],
+                    "additionalProperties": false,
+                    "allOf": [
+                      {
+                        "if": {
+                          "properties": {
+                            "status": {
+                              "const": "not_available"
+                            }
+                          }
+                        },
+                        "then": {
+                          "properties": {
+                            "candidate_ids": {
+                              "maxItems": 0
+                            }
+                          }
+                        },
+                        "else": {
+                          "properties": {
+                            "candidate_ids": {
+                              "minItems": 1
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "minItems": 0
+                }
+              },
+              "required": [
+                "policy",
+                "all_sources_reviewed",
+                "candidates",
+                "selected_candidate_id",
+                "higher_detail_reviews"
+              ],
+              "additionalProperties": false
+            },
+            "detail_policy": {
+              "const": "most_detailed_supported_then_uniform_two_digit_fallback"
+            }
+          },
+          "required": [
+            "system",
+            "target_revision",
+            "revision_evidence_refs",
+            "crosswalk",
+            "inspection_request",
+            "representation",
+            "accepted_detail_digits",
+            "source_selection",
+            "detail_policy"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "representation": {
+                    "const": "section_letter"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "accepted_detail_digits": {
+                    "type": "null"
+                  },
+                  "inspection_request": {
+                    "properties": {
+                      "digit_levels": {
+                        "maxItems": 0
+                      }
+                    }
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "accepted_detail_digits": {
+                    "type": "integer"
+                  },
+                  "inspection_request": {
+                    "properties": {
+                      "digit_levels": {
+                        "minItems": 1
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "preserve_and_compare": {
+      "type": "object",
+      "properties": {
+        "provided_source_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "preserved_names": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "source_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "source_id",
+              "name"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0
+        },
+        "comparison": {
+          "enum": [
+            "requested",
+            "not_possible",
+            "not_needed"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "provided_source_ids",
+        "preserved_names",
+        "comparison",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "affected_refs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 0,
+            "uniqueItems": true
+          },
+          "issue": {
+            "type": "string",
+            "minLength": 1
+          },
+          "needed_evidence": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "affected_refs",
+          "issue",
+          "needed_evidence"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0
+    }
+  },
+  "required": [
+    "schema_version",
+    "variable",
+    "survey_id",
+    "input_revision",
+    "shared_payload_sha256",
+    "status",
+    "scope",
+    "dependency_revisions",
+    "sources",
+    "evidence",
+    "questions",
+    "bindings",
+    "construction",
+    "domain",
+    "preserve_and_compare",
+    "limitations"
+  ],
+  "additionalProperties": false,
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:gld:output:industrycat_isic_2:3.4",
+  "title": "GLD industrycat_isic_2 agent output",
+  "description": "Survey-specific proposal bound to one approved assembled dataset. Source ids are exact assembled column names; raw-file provenance stays in the assembly manifest. Selected questions and bindings are supporting evidence only and cannot be executable inputs for this variable. Every executable GLD reference requires an approved-result fingerprint in dependency_revisions. No separate independently authored executable rule set. Unresolved is a valid answer.",
+  "$defs": {
+    "value": {
+      "type": "string",
+      "pattern": "^(?:[A-Z]|[0-9]{4})$"
+    },
+    "input": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "source_id": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "source_id"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "gld_variable": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "gld_variable"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "condition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "all": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/condition"
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "all"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "any": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/condition"
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "any"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "not": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "not"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "always": {
+              "const": true
+            }
+          },
+          "required": [
+            "always"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "unresolved": {
+              "const": true
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "unresolved",
+            "reason"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/input"
+            },
+            "operator": {
+              "enum": [
+                "eq",
+                "ne"
+              ]
+            },
+            "value": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "input",
+            "operator",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/input"
+            },
+            "operator": {
+              "enum": [
+                "lt",
+                "le",
+                "gt",
+                "ge"
+              ]
+            },
+            "value": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "input",
+            "operator",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/input"
+            },
+            "operator": {
+              "enum": [
+                "in",
+                "not_in",
+                "contains_any",
+                "contains_all"
+              ]
+            },
+            "value": {
+              "type": "array",
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "input",
+            "operator",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "left": {
+              "$ref": "#/$defs/input"
+            },
+            "operator": {
+              "enum": [
+                "eq",
+                "ne",
+                "lt",
+                "le",
+                "gt",
+                "ge"
+              ]
+            },
+            "right": {
+              "$ref": "#/$defs/input"
+            }
+          },
+          "required": [
+            "left",
+            "operator",
+            "right"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "expression": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/input"
+            }
+          },
+          "required": [
+            "input"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "literal": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "literal"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operator": {
+              "enum": [
+                "add",
+                "subtract",
+                "multiply",
+                "divide",
+                "minimum",
+                "maximum",
+                "floor",
+                "round",
+                "concatenate",
+                "extract_year",
+                "extract_month",
+                "completed_years",
+                "age_at_interview",
+                "count_by_group",
+                "normalize_weights"
+              ]
+            },
+            "arguments": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/expression"
+              },
+              "minItems": 1
+            },
+            "parameters": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "value": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "name",
+                  "value"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 0
+            }
+          },
+          "required": [
+            "operator",
+            "arguments",
+            "parameters"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "evidence": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "questionnaire",
+            "profile",
+            "codebook",
+            "survey_document",
+            "gld_rule",
+            "metadata",
+            "person_instruction"
+          ]
+        },
+        "reference": {
+          "type": "string",
+          "minLength": 1
+        },
+        "page": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "quote": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "reference",
+        "page",
+        "quote"
+      ],
+      "additionalProperties": false
+    },
+    "source": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact column name in the approved assembled dataset."
+        },
+        "kind": {
+          "enum": [
+            "raw_answer",
+            "provided_classification",
+            "derived_source"
+          ],
+          "description": "raw_answer: an assembled column as the survey file stores it, including values that the NSO derived, such as age. provided_classification: an NSO classification of the target variable, such as an employed flag. derived_source: a GLD variable that an earlier approved harmonization step produced. List it in dependencies."
+        },
+        "missing_codes": {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "missing_codes"
+      ],
+      "additionalProperties": false
+    },
+    "question": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "document_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "printed_id": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "text_en": {
+          "type": "string",
+          "minLength": 1
+        },
+        "wording": {
+          "enum": [
+            "original_english",
+            "translated_to_english"
+          ]
+        },
+        "response_type": {
+          "enum": [
+            "single_choice",
+            "multiple_choice",
+            "numeric",
+            "date",
+            "text",
+            "mixed"
+          ]
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "text_en": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "code",
+              "text_en"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0
+        },
+        "universe": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "routing": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "applies_if": {
+          "$ref": "#/$defs/condition"
+        },
+        "reference_period": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "evidence_refs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "id",
+        "document_id",
+        "printed_id",
+        "page",
+        "text_en",
+        "wording",
+        "response_type",
+        "options",
+        "universe",
+        "routing",
+        "applies_if",
+        "reference_period",
+        "evidence_refs"
+      ],
+      "additionalProperties": false
+    },
+    "binding": {
+      "type": "object",
+      "properties": {
+        "question_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "matched",
+            "missing",
+            "uncertain"
+          ]
+        },
+        "source_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "code_map": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "question_code": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "source_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "stored_codes": {
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "question_code",
+              "source_id",
+              "stored_codes"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0
+        },
+        "explanation": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "question_id",
+        "status",
+        "source_ids",
+        "code_map",
+        "explanation"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "matched"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "source_ids": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "missing"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "source_ids": {
+                "maxItems": 0
+              },
+              "code_map": {
+                "maxItems": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "route": {
+      "type": "object",
+      "properties": {
+        "when": {
+          "$ref": "#/$defs/condition"
+        },
+        "assign": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "variable": {
+                  "const": "industrycat_isic_2"
+                },
+                "value": {
+                  "$ref": "#/$defs/value"
+                }
+              },
+              "required": [
+                "variable",
+                "value"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "variable": {
+                  "const": "industrycat_isic_2"
+                },
+                "expression": {
+                  "$ref": "#/$defs/expression"
+                }
+              },
+              "required": [
+                "variable",
+                "expression"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "evidence_refs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "explanation": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "when",
+        "assign",
+        "evidence_refs",
+        "explanation"
+      ],
+      "additionalProperties": false
+    },
+    "interval": {
+      "type": "object",
+      "properties": {
+        "source_code": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "lower": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "upper": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "evidence_refs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "source_code",
+        "lower",
+        "upper",
+        "evidence_refs"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "allOf": [
+    {
+      "type": "object",
+      "required": [
+        "variable",
+        "status",
+        "construction"
+      ],
+      "properties": {
+        "variable": {
+          "const": "industrycat_isic_2"
+        },
+        "status": {
+          "enum": [
+            "proposed",
+            "partial",
+            "unresolved"
+          ]
+        },
+        "construction": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "strategy"
+          ],
+          "properties": {
+            "strategy": {
+              "enum": [
+                "verified_gld_variable_retained",
+                "direct_copy",
+                "recode_or_standardize",
+                "classification_crosswalk"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/value"
+            },
+            "mapping": {
+              "items": {
+                "properties": {
+                  "target": {
+                    "$ref": "#/$defs/value"
+                  }
+                }
+              }
+            },
+            "routes": {
+              "items": {
+                "properties": {
+                  "assign": {
+                    "properties": {
+                      "variable": {
+                        "const": "industrycat_isic_2"
+                      },
+                      "value": {
+                        "$ref": "#/$defs/value"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "proposed",
+                  "partial"
+                ]
+              },
+              "domain": {
+                "properties": {
+                  "crosswalk": {
+                    "properties": {
+                      "availability": {
+                        "const": "available"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "construction": {
+                "properties": {
+                  "strategy": {
+                    "const": "classification_crosswalk"
+                  }
+                }
+              },
+              "domain": {
+                "properties": {
+                  "crosswalk": {
+                    "properties": {
+                      "reference": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "construction": {
+                "type": "object",
+                "properties": {
+                  "operation": {
+                    "const": "pad_two_digit"
+                  }
+                },
+                "required": [
+                  "operation"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "domain": {
+                "properties": {
+                  "representation": {
+                    "const": "numeric"
+                  },
+                  "accepted_detail_digits": {
+                    "const": 2
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "construction": {
+                "type": "object",
+                "properties": {
+                  "operation": {
+                    "const": "pad_full"
+                  }
+                },
+                "required": [
+                  "operation"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "domain": {
+                "properties": {
+                  "representation": {
+                    "const": "numeric"
+                  },
+                  "accepted_detail_digits": {
+                    "const": 4
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "construction": {
+                "type": "object",
+                "properties": {
+                  "operation": {
+                    "const": "crosswalk"
+                  }
+                },
+                "required": [
+                  "operation"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "construction": {
+                "properties": {
+                  "table": {
+                    "enum": [
+                      "nace2_isic4",
+                      "isic31_isic4"
+                    ]
+                  }
+                }
+              },
+              "domain": {
+                "properties": {
+                  "representation": {
+                    "const": "numeric"
+                  },
+                  "accepted_detail_digits": {
+                    "const": 4
+                  },
+                  "crosswalk": {
+                    "properties": {
+                      "availability": {
+                        "const": "available"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "construction": {
+                "type": "object",
+                "properties": {
+                  "operation": {
+                    "const": "crosswalk"
+                  },
+                  "table": {
+                    "const": "nace2_isic4"
+                  }
+                },
+                "required": [
+                  "operation",
+                  "table"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "domain": {
+                "properties": {
+                  "target_revision": {
+                    "const": "isic_4"
+                  },
+                  "crosswalk": {
+                    "properties": {
+                      "reference": {
+                        "const": "nace2_isic4"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "construction": {
+                "type": "object",
+                "properties": {
+                  "operation": {
+                    "const": "crosswalk"
+                  },
+                  "table": {
+                    "const": "isic31_isic4"
+                  }
+                },
+                "required": [
+                  "operation",
+                  "table"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "domain": {
+                "properties": {
+                  "target_revision": {
+                    "const": "isic_4"
+                  },
+                  "crosswalk": {
+                    "properties": {
+                      "reference": {
+                        "const": "isic31_isic4"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "unresolved"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "construction": {
+                "type": "null"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "construction": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unresolved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "construction": {
+            "type": "null"
+          },
+          "domain": {
+            "type": "null"
+          },
+          "limitations": {
+            "minItems": 1
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "construction": {
+            "type": "object"
+          },
+          "domain": {
+            "type": "object"
+          },
+          "evidence": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "partial"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "limitations": {
+            "minItems": 1
+          }
+        }
+      }
+    }
+  ],
+  "x-contract": {
+    "file": "../contract schema/contract_industrycat_isic_2.json",
+    "source_sha256": "6ace5caf2f858cb6f7d71ae3ed7b9a385d8bc8af5e404f8be8ffcd4f2ba829a9",
+    "compiled_constraints": true,
+    "runtime_integration": "not_connected"
+  }
+}

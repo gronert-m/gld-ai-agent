@@ -308,20 +308,27 @@ class TheSkippedParentTests(JobRunCase):
         # property stays: the card pass makes no request for a later card;
         # the only request after the fills is the talk of [s]. Owner,
         # 2026-10-26: "all the variable cards would just happen in the end".
-        self.assertEqual(["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE"],
+        # CHANGED (2026-11-12, section 10): the agent Secondary activity (SEC)
+        # comes last, after WAGE. The list ended with WAGE.
+        self.assertEqual(["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE", "SEC"],
                          script.sections("section_find_task"))
         self.assertEqual(["DEM", "GEO", "LS", "JOB"],
                          script.sections("section_fill_task"))
         kinds = script.kinds()
         self.assertEqual(["card_conversation_task"],
                          kinds[kinds.index("card_conversation_task"):])
-        later = ["icls_v", *(name for code_ in ("JOB", "IND", "OCC", "WAGE")
+        # CHANGED (2026-11-12, section 10): the agent Secondary activity (SEC)
+        # comes last, after WAGE. The list ended with WAGE.
+        later = ["icls_v", *(name for code_ in ("JOB", "IND", "OCC", "WAGE", "SEC")
                              for name in schema_catalog.agent_variables(code_))]
         # The card names every parent with no approval, so a version
         # constant names its partner.
         parents = {"firmsize_u": "lstatus and firmsize_l",
                    "unempldur_u": "lstatus and unempldur_l",
                    "unitwage": "lstatus and wage_no_compen",
+                   # CHANGED (2026-11-12, section 10): the pair of the second
+                   # job, as unitwage.
+                   "unitwage_2": "lstatus and wage_no_compen_2",
                    "isic_version": "industrycat_isic",
                    "isco_version": "occup_isco"}
         for variable in later:
@@ -357,7 +364,10 @@ class TheSkippedParentTests(JobRunCase):
         # and underemployment get cards in JOB now (they were on the waiting
         # list). Owner, 2026-10-04: "1 2 6 7... I think pretty much they are
         # all important".
-        self.assertIn("TST_2024_LFS: 9 approved, 1 skipped, 45 unresolved", text)
+        # CHANGED (2026-11-12, section 10): 58 unresolved, it was 45: the 11
+        # second-job variables wait for lstatus, and their 2 automatic
+        # variables wait for their parents.
+        self.assertIn("TST_2024_LFS: 9 approved, 1 skipped, 58 unresolved", text)
 
     def test_k_on_firmsize_l_gives_firmsize_u_a_waits_for_card_and_no_new_fill(self):
         script = self.script()
@@ -644,7 +654,9 @@ class TheResumeTests(JobRunCase):
         # and underemployment get cards in JOB now (they were on the waiting
         # list). Owner, 2026-10-04: "1 2 6 7... I think pretty much they are
         # all important".
-        self.assertIn("TST_2024_LFS: 14 approved (1 stale), 0 skipped, 41 unresolved",
+        # CHANGED (2026-11-12, section 10): 54 unresolved, it was 41: the 11
+        # second-job variables and their 2 automatic variables.
+        self.assertIn("TST_2024_LFS: 14 approved (1 stale), 0 skipped, 54 unresolved",
                       text)
         # The other direction: with the real records, nothing is stale.
         code, lines, _held = self.run_all(None)
@@ -978,10 +990,14 @@ class TheFailedSessionTests(JobRunCase):
         # variable waits for lstatus, and the summary line does not change.
         # The owner accepted that a later fill is paid before its parent
         # card ("I think 2 is the relevant one").
-        self.assertEqual(["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE"],
+        # CHANGED (2026-11-12, section 10): the agent Secondary activity (SEC)
+        # comes last, after WAGE. The list ended with WAGE.
+        self.assertEqual(["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE", "SEC"],
                          script.sections("section_find_task"))
         self.assertEqual(["DEM", "GEO", "LS", "JOB"], script.sections("section_fill_task"))
-        later = ["icls_v", *(name for code_ in ("JOB", "IND", "OCC", "WAGE")
+        # CHANGED (2026-11-12, section 10): the agent Secondary activity (SEC)
+        # comes last, after WAGE. The list ended with WAGE.
+        later = ["icls_v", *(name for code_ in ("JOB", "IND", "OCC", "WAGE", "SEC")
                              for name in schema_catalog.agent_variables(code_))]
         for variable in later:
             self.assertEqual("waits_for", self.record(variable, "task.json")[
@@ -996,7 +1012,9 @@ class TheFailedSessionTests(JobRunCase):
         # and underemployment get cards in JOB now (they were on the waiting
         # list). Owner, 2026-10-04: "1 2 6 7... I think pretty much they are
         # all important".
-        self.assertIn("TST_2024_LFS: 9 approved, 0 skipped, 46 unresolved, 0 open",
+        # CHANGED (2026-11-12, section 10): 59 unresolved, it was 46: the 11
+        # second-job variables and their 2 automatic variables.
+        self.assertIn("TST_2024_LFS: 9 approved, 0 skipped, 59 unresolved, 0 open",
                       text)
         # A rerun shows no card and starts no lstatus session.
         code, lines, _held = self.run_all(None)

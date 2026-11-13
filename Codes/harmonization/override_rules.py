@@ -1089,6 +1089,15 @@ CONDITION_ROWS = {
         "text": ("The GLD contract of occup_isco asks for a crosswalk when the "
                  "crosswalk is available."),
         "rule": "asks for a crosswalk when the crosswalk is available"},
+    # CHANGED (2026-11-12, section 10): the same rule of the second-job codes.
+    ("industrycat_isic_2", "allOf/0/allOf/0"): {
+        "text": ("The GLD contract of industrycat_isic_2 asks for a crosswalk "
+                 "when the crosswalk is available."),
+        "rule": "asks for a crosswalk when the crosswalk is available"},
+    ("occup_isco_2", "allOf/0/allOf/0"): {
+        "text": ("The GLD contract of occup_isco_2 asks for a crosswalk when the "
+                 "crosswalk is available."),
+        "rule": "asks for a crosswalk when the crosswalk is available"},
 }
 
 # Each refusal site of schema_catalog._validate_references, by the code text
@@ -1235,8 +1244,9 @@ CHECKER_LINES = {
     # So the table has no row for them. They had a "blocked" row each.
     ("specialized_checks.py", "paired_interval", "fail"): ("rule", (), None),
     ("specialized_checks.py", "person_key", "blocked"): ("context", (), None),
-    ("specialized_checks.py", "second_job_universe", "blocked"): ("not_applicable", (), None),
-    ("specialized_checks.py", "second_job_universe", "fail"): ("not_applicable", (), None),
+    # CHANGED (2026-11-12, section 10): second_job_universe gives review
+    # now, and a review line leaves [a] open. So the table has no row for
+    # it. It had a "blocked" row and a "fail" row.
     ("specialized_checks.py", "subnatidsurvey_design", "blocked"): ("context", (), None),
     ("specialized_checks.py", "subnatidsurvey_design", "fail"): ("rule", (), None),
     ("specialized_checks.py", "wage_unit_pair", "fail"): ("rule", (), None),

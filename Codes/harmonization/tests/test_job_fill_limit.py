@@ -168,11 +168,16 @@ class TheLimitTests(unittest.TestCase):
         self.assertEqual(FIND + JOB_LIMIT + lens + JOB_LIMIT,
                          session_limits.max_requests([job]))
         self.assertEqual(FIND + TEN + lens + TEN, session_limits.max_requests([dem]))
-        self.assertEqual(418, session_limits.max_requests())
+        # CHANGED (2026-11-12, section 10): 460. It was 418. The agent
+        # Secondary activity adds a find (20), a fill (10), the user lens (2)
+        # and a second look (10).
+        self.assertEqual(460, session_limits.max_requests())
         self.assertEqual(len(schema_catalog.AGENTS) * (FIND + TEN + lens + TEN) + FIND
                          + 2 * (JOB_LIMIT - TEN), session_limits.max_requests())
+        # CHANGED (2026-11-12, section 10): 440. It was 398 (418 less 20).
+        # The whole run counts 460 with the agent Secondary activity.
         with mock.patch.object(session_limits, "JOB_FILL_REQUESTS", TEN):
-            self.assertEqual(398, session_limits.max_requests())
+            self.assertEqual(440, session_limits.max_requests())
 
     def test_the_remaining_count_counts_20_for_the_job_fill(self):
         job, dem = agent("JOB"), agent("DEM")
@@ -379,7 +384,10 @@ class ThePageTests(unittest.TestCase):
         # CHANGED (2026-10-28, second look): the maximum is 418, with the user
         # lens and the second look after each fill. It asserted "at most 300".
         words = [word for word in text.split() if word != fx.CLOCK]
-        self.assertIn("at most 418 requests in all", " ".join(words))
+        # CHANGED (2026-11-12, section 10): 460. It was 418. The agent
+        # Secondary activity adds a find (20), a fill (10), the user lens (2)
+        # and a second look (10).
+        self.assertIn("at most 460 requests in all", " ".join(words))
 
 
 if __name__ == "__main__":

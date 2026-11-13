@@ -67,7 +67,9 @@ DRAFT_SENTENCE = ("A draft may reference a variable in deferred_dependencies bef
                   "references only after the parent is approved.")
 NO_STOP = survey_run.NO_STOP_LINE.format(count=len(schema_catalog.AGENTS))
 CARDS = survey_run.CARDS_LINE.format(count=len(schema_catalog.AGENTS))
-FINDS = ["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE"]
+# CHANGED (2026-11-12, section 10): the agent Secondary activity (SEC) comes
+# last, after WAGE. The list ended with WAGE.
+FINDS = ["SUR", "DEM", "GEO", "EDU", "JOB", "IND", "OCC", "WAGE", "SEC"]
 CHANGE = "Count the answer 2 as the work route and change the proposal."
 
 
@@ -187,7 +189,9 @@ class TheOrderTests(rf.RunCase):
         first = rerun.sessions[0]
         self.assertEqual(("section_fill_task", "LS"), (first["kind"], first["section"]))
         self.assertEqual(["LS"], rerun.sections("section_fill_task"))
-        self.assertEqual(["JOB", "IND", "OCC", "WAGE"],
+        # CHANGED (2026-11-12, section 10): the agent Secondary activity (SEC)
+        # comes last, after WAGE. The list ended with WAGE.
+        self.assertEqual(["JOB", "IND", "OCC", "WAGE", "SEC"],
                          rerun.sections("section_find_task"))
         self.assertEqual(0, rerun.kinds().count("questionnaire_read_task"))
         self.assertEqual(rf.card_names(), rf.shown_cards(lines))
@@ -222,7 +226,10 @@ class TheOrderTests(rf.RunCase):
             session_limits.fill_requests("LS") + session_limits.after_fill_requests("LS")
             + sum(session_limits.find_requests(code) + session_limits.fill_requests(code)
                   + session_limits.after_fill_requests(code)
-                  for code in ("JOB", "IND", "OCC", "WAGE")), left)
+                  # CHANGED (2026-11-12, section 10): the agent Secondary
+                  # activity (SEC) comes last, after WAGE. The list ended with
+                  # WAGE.
+                  for code in ("JOB", "IND", "OCC", "WAGE", "SEC")), left)
         self.resumes_at_ls()
 
     def test_a_ctrl_c_in_the_ls_fill_resumes_at_ls(self):
@@ -602,7 +609,9 @@ class TheKeptCardTests(job.JobRunCase):
         return code, lines, held
 
     def test_yes_keeps_the_job_card_with_the_draft_pin(self):
-        # The first run decides every card but the last one (unitwage).
+        # The first run decides every card but the last one (unitwage_2).
+        # CHANGED (2026-11-12, section 10): the last card is unitwage_2, the
+        # last card of the agent Secondary activity. It was unitwage.
         answers = job.run_answers()[:-1]
         code, lines, held = self.run_all(self.script(), *answers)
         self.assertEqual((2, []), (code, held), "\n".join(lines))
@@ -618,7 +627,7 @@ class TheKeptCardTests(job.JobRunCase):
         self.assertEqual([], script.sessions)
         # whours keeps its approval in a kept card, now with the pin of the
         # kept lstatus approval, and the run shows only the open card.
-        self.assertEqual(["unitwage"], rf.shown_cards(lines))
+        self.assertEqual(["unitwage_2"], rf.shown_cards(lines))
         self.assertNotIn(section_run.CARRY_REFUSED.format(variable="whours"), text)
         self.assertEqual("approved", proposal_review.outcome(self.attempt("whours")))
         task = self.record("whours", "task.json")

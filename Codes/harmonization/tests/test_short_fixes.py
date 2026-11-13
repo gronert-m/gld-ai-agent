@@ -334,8 +334,12 @@ class TheWordingTests(unittest.TestCase):
             screen = plan_page.Screen(say=lines.append)
             survey_run.summary_line(screen, survey, section_run.RunState())
         text = [ESCAPE.sub("", line) for line in lines]
-        self.assertTrue(text[0].endswith(", 18 deferred by the plan"), text)
-        self.assertNotRegex(" ".join(text), r"18 deferred(?! by the plan)")
+        # CHANGED (2026-11-12, section 10): 7 deferred. It was 18. The owner
+        # restored the 11 second-job variables.
+        self.assertTrue(text[0].endswith(", 7 deferred by the plan"), text)
+        # CHANGED (2026-11-12, section 10): 7 deferred. It was 18. The owner
+        # restored the 11 second-job variables.
+        self.assertNotRegex(" ".join(text), r"7 deferred(?! by the plan)")
         # CHANGED (2026-10-04, build D2a): the waiting list is empty, so no
         # dim line names it, and the usage line is the last line. The test
         # asserted that the last line was "waiting for build D: hsize,

@@ -162,8 +162,15 @@ class TheSchemaTests(unittest.TestCase):
 
     def test_the_registry_and_the_policies(self):
         operation = catalog.OPERATIONS["band_midpoint"]
-        self.assertEqual(("imputation", ("wage_no_compen",), False),
+        # CHANGED (2026-11-12, section 10): wage_no_compen_2 has the
+        # operation too, as its primary counterpart. Its approved input is
+        # empstat_2, the status of the second job.
+        self.assertEqual(("imputation", ("wage_no_compen", "wage_no_compen_2"), False),
                          (operation.strategy, operation.variables, operation.code_only))
+        self.assertEqual(("empstat",),
+                         catalog.operation_inputs("band_midpoint", "wage_no_compen"))
+        self.assertEqual(("empstat_2",),
+                         catalog.operation_inputs("band_midpoint", "wage_no_compen_2"))
         # CHANGED (2026-10-05, the minimum ages from the data): the registry
         # also holds the code-only operation data_minimum, which reads the
         # approved age. Owner, 2026-10-05: "Use the data minimum". The

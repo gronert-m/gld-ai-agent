@@ -637,7 +637,9 @@ class WholeRunIssueTests(rf.RunCase):
         self.assertEqual(rf.card_names(), rf.shown_cards(lines))
         flags = issue_lines(lines)
         self.assertEqual(1, len(flags))
-        cards = lines.index(survey_run.CARDS_LINE.format(count=9))
+        # CHANGED (2026-11-12, section 10): the line names 10 agents. It
+        # named 9. The owner added the agent Secondary activity.
+        cards = lines.index(survey_run.CARDS_LINE.format(count=10))
         self.assertGreater(flags[0], cards)
         self.assertTrue(lines[flags[0] + 1].startswith("Saved work: "))
         title = next(index for index, line in enumerate(lines)
@@ -668,7 +670,9 @@ class WholeRunIssueTests(rf.RunCase):
         self.assertEqual([], held)
         self.assertEqual([], issue_lines(lines))
         self.assertEqual(["weight"], rf.shown_cards(lines))
-        cards = lines.index(survey_run.CARDS_LINE.format(count=9))
+        # CHANGED (2026-11-12, section 10): the line names 10 agents. It
+        # named 9. The owner added the agent Secondary activity.
+        cards = lines.index(survey_run.CARDS_LINE.format(count=10))
         title = next(index for index, line in enumerate(lines)
                      if line.endswith(" - weight"))
         self.assertGreater(title, cards)

@@ -975,7 +975,9 @@ class SectionRunTests(unittest.TestCase):
         run_page = plan_page.PlanPage(plan_page.Screen(say=plain.append), tasks,
                                       "TST_2024_LFS", proposal_only=True)
         run_page.show()
-        self.assertIn("run 9 agents in order", "\n".join(plain))
+        # CHANGED (2026-11-12, section 10): 10 agents. It was 9. The owner
+        # added the agent Secondary activity.
+        self.assertIn("run 10 agents in order", "\n".join(plain))
         self.assertNotIn("propose lstatus", "\n".join(plain))
         self.assertNotIn("find the GEO sources", "\n".join(plain))
 

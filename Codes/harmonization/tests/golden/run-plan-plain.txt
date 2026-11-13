@@ -4,11 +4,12 @@
 -- what this run does ----------------------------------------------
 11:23:45 1  use approved assembly            free
 11:23:45 2  build the payload of each agent  free, one Python profile pass each
-11:23:45 3  run 9 agents in order            billable
+11:23:45 3  run 10 agents in order           billable
 11:23:45      SUR 6 by model and 8 by code, DEM 5 by model and 1 by code,
 11:23:45      GEO 2, EDU 5, labor status 3, main job 11,
 11:23:45      industry 3 by model and 1 by code,
-11:23:45      occupation 3 by model and 1 by code, wage 2 variables
+11:23:45      occupation 3 by model and 1 by code, wage 2,
+11:23:45      secondary activity 11 variables
 11:23:45      each agent: one questionnaire read and one fill; after each
 11:23:45      fill, code computes the draft results with no request
 11:23:45      the user lens reads the draft results and the ILOSTAT rows
@@ -18,12 +19,12 @@
 11:23:45      or whose ILOSTAT rate differs by more than its limit
 11:23:45      the second look has the fill limit of the agent and stops
 11:23:45      after 3 requests with no progress
-11:23:45      at most 418 requests in all for harmonization sessions
+11:23:45      at most 460 requests in all for harmonization sessions
 11:23:45      the agents run one after the other, with no stop; all cards
 11:23:45      come after the last agent
 11:23:45 4  calculate and check              free, local Python
 11:23:45 5  show all cards at the end        free
-11:23:45 4 automatic variables, by code after their parent
+11:23:45 6 automatic variables, by code after their parent
 
 11:23:45 After the last GLD variable, the run automatically creates the draft do-file, checks it in Stata
 11:23:45 and saves a complete verified file in Programs.
@@ -47,5 +48,5 @@
 11:23:45 merged    LFS_Work_2024.dta, 1:1 on HouseholdID LineNo Quarter
 11:23:45 Prep assembled it on 2026-09-24.
 
-Type yes to run the 9 agents in order, start their billable sessions when needed, and show one card per variable for GEO_2024_LFS; any other response spawns an agent. 
+Type yes to run the 10 agents in order, start their billable sessions when needed, and show one card per variable for GEO_2024_LFS; any other response spawns an agent. 
 11:23:45 Nothing ran.

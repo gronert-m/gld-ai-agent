@@ -280,7 +280,10 @@ class TheDryRunTests(unittest.TestCase):
         self.assertEqual(0, status, text)
         self.assertIn("Result: PASSED. Every step of the chain passed.", text)
         draft = tools.last_draft
-        self.assertEqual(9, len(draft.files), draft.files)
+        # CHANGED (2026-11-12, section 10): 11 files. It was 9. The invented
+        # change is also on the page of empstat_2, and empstat_2 has a
+        # contract and an output schema again, so the draft builds them too.
+        self.assertEqual(11, len(draft.files), draft.files)
         self.assertIn(f"In the worktree: 0 of {len(draft.files)} files have CRLF line ends.",
                       text)
         self.assertEqual([], not_committed_bytes(draft.folder, draft.files))

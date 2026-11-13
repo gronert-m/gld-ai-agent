@@ -37,6 +37,45 @@ PROPOSAL_SCHEMA_VERSION = '3.4'
 # strategy to every numeric target. A code-only operation is built by code
 # (hhid, pid and the two derivations of S7). The fill does not show it, and
 # a model proposal that uses it gets the unresolved card.
+# CHANGED (2026-11-12, section 10): the second-job variables of the agent
+# Secondary activity, each with its primary counterpart. A second-job
+# variable takes every rule of its counterpart: the strategies, the
+# operations, the routes and the checks. Owner, 2026-11-12: "I want another
+# find and fill a section after wage for secondary activity" and "you're
+# reusing the same logic from the primary counterpart". He approved these
+# pairs the same day: "Yes, the pairs are correct."
+SECOND_JOB = {
+    'empstat_2': 'empstat',
+    'ocusec_2': 'ocusec',
+    'whours_2': 'whours',
+    'industry_orig_2': 'industry_orig',
+    'industrycat_isic_2': 'industrycat_isic',
+    'industrycat10_2': 'industrycat10',
+    'occup_orig_2': 'occup_orig',
+    'occup_isco_2': 'occup_isco',
+    'occup_2': 'occup',
+    'wage_no_compen_2': 'wage_no_compen',
+    'unitwage_2': 'unitwage',
+}
+
+
+def primary_of(variable):
+    """The primary counterpart of a second-job variable, or the variable
+    itself. Added (2026-11-12, section 10)."""
+    return SECOND_JOB.get(variable, variable)
+
+
+def second_job_name(variable, name):
+    """``name`` for the job of ``variable``: the second-job counterpart of
+    a primary name when ``variable`` is a second-job variable, else the
+    name. For example the pair of wage_no_compen_2 is unitwage_2. Added
+    (2026-11-12, section 10)."""
+    if variable not in SECOND_JOB:
+        return name
+    return next((second for second, primary in SECOND_JOB.items()
+                 if primary == name), name)
+
+
 class Operation(NamedTuple):
     """One operation; shared capabilities use operation_supports for scope."""
     name: str
@@ -51,18 +90,20 @@ OPERATIONS = {
     'date_month': Operation('date_month', 'calculation_or_derivation',
                             ('int_month',), False),
     'pad_two_digit': Operation('pad_two_digit', 'recode_or_standardize',
-                               ('industrycat_isic', 'occup_isco'), False),
+                               ('industrycat_isic', 'occup_isco',
+                                'industrycat_isic_2', 'occup_isco_2'), False),
     # CHANGED (2026-10-01, B3, R1): the full-detail rule. Owner: "Yes, they
     # should keep to 4 digits, if only the 0 is missing in the beginning,
     # and everything matches then lets keep it to four digits."
     'pad_full': Operation('pad_full', 'recode_or_standardize',
-                          ('industrycat_isic', 'occup_isco'), False),
+                          ('industrycat_isic', 'occup_isco',
+                           'industrycat_isic_2', 'occup_isco_2'), False),
     'concatenate_padded': Operation('concatenate_padded', 'calculation_or_derivation',
                                     ('hhid', 'pid'), True),
     'isic_broad_group': Operation('isic_broad_group', 'calculation_or_derivation',
-                                  ('industrycat10',), True),
+                                  ('industrycat10', 'industrycat10_2'), True),
     'isco_major_group': Operation('isco_major_group', 'calculation_or_derivation',
-                                  ('occup',), True),
+                                  ('occup', 'occup_2'), True),
     # CHANGED (2026-10-01, B4b item 16): the weight rule. Owner, 2026-10-01:
     # "a period weight gives weight_q = source and weight = source / k".
     # Code counts k, the periods of the period column in the file.
@@ -73,7 +114,7 @@ OPERATIONS = {
     # wage_no_compen using the midpoint, for the top band, just use the
     # minimum". A non-paid worker (approved empstat 2) gets 0.
     'band_midpoint': Operation('band_midpoint', 'imputation',
-                               ('wage_no_compen',), False),
+                               ('wage_no_compen', 'wage_no_compen_2'), False),
     # CHANGED (2026-10-04, build D2b): the crosswalk step. Owner, 2026-10-04:
     # "1 2 6 7 ... I think pretty much they are all important" (item 7 of
     # BUILD-PLAN.md section D: "The crosswalk step (four-digit NACE to
@@ -81,7 +122,8 @@ OPERATIONS = {
     # maps each source code through it. industry_orig and occup_orig keep
     # the original codes by their contract, so they get no crosswalk.
     'crosswalk': Operation('crosswalk', 'classification_crosswalk',
-                           ('industrycat_isic', 'occup_isco'), False),
+                           ('industrycat_isic', 'occup_isco',
+                            'industrycat_isic_2', 'occup_isco_2'), False),
     # CHANGED (2026-10-04, build D2a): hsize, a count per household. Code
     # counts the person records of each approved hhid, with no model call.
     # Owner, 2026-10-04: "1 2 6 7" and "I think pretty much they are all
@@ -209,6 +251,9 @@ CATEGORY_VARIABLES = (
     'urban', 'male', 'relationharm', 'marital', 'school', 'literacy',
     'educat7', 'lstatus', 'potential_lf', 'underemployment', 'nlfreason',
     'empstat', 'ocusec', 'contract', 'industrycat10', 'occup', 'unitwage',
+    # CHANGED (2026-11-12, section 10): the category variables of the second
+    # job, in the order of their policies.
+    'empstat_2', 'ocusec_2', 'industrycat10_2', 'occup_2', 'unitwage_2',
 )
 # CHANGED (2026-10-05, the number routes): the variables whose routes give a
 # number. A route gives a fixed number in its value (for example a bound of
@@ -220,7 +265,9 @@ CATEGORY_VARIABLES = (
 # category variables in the hotfix (bb2b593), then these three.
 # check_number_route_variables() compares the list with the policies and
 # the contracts.
-NUMBER_ROUTE_VARIABLES = ('firmsize_l', 'firmsize_u', 'wage_no_compen')
+# CHANGED (2026-11-12, section 10): wage_no_compen_2, as its counterpart.
+NUMBER_ROUTE_VARIABLES = ('firmsize_l', 'firmsize_u', 'wage_no_compen',
+                          'wage_no_compen_2')
 # CHANGED (2026-10-07, the later list, item g): the number route variable
 # whose route may give a blank: firmsize_u, for the open top band of a
 # firm-size question (its contract: "Open top intervals have a missing upper
@@ -251,6 +298,7 @@ CHAIN_VARIABLES = CATEGORY_VARIABLES + NUMBER_ROUTE_VARIABLES
 STRUCTURED_ROUTE_VARIABLES = frozenset({
     'ed_mod_age', 'school', 'literacy', 'educat7', 'educat_orig',
     'lstatus', 'wage_no_compen', 'unitwage',
+    'wage_no_compen_2', 'unitwage_2',
 })
 # CHANGED (2026-10-04, routes for every category variable): the variables
 # whose conditions may read a question (the input question_id): the
@@ -317,7 +365,10 @@ def _json_pointer(path):
 
 
 def catalog_scopes():
-    """Return the deterministic, disjoint 73-variable catalog scopes."""
+    """Return the deterministic, disjoint 75-variable catalog scopes.
+
+    CHANGED (2026-11-12, section 10): 75 variables. It was 73.
+    wage_no_compen_2 and unitwage_2 enter the catalog as active variables."""
     policies = json.loads((ROOT / 'schema-policies.json').read_text())
     sources = json.loads((ROOT / 'schema-sources.json').read_text())
     scopes = {
@@ -335,8 +386,8 @@ def catalog_scopes():
     }
     if overlaps:
         raise ValueError(f'Catalog scopes overlap: {overlaps}')
-    if sum(map(len, sets.values())) != 73:
-        raise ValueError('Catalog scopes must contain exactly 73 variables')
+    if sum(map(len, sets.values())) != 75:
+        raise ValueError('Catalog scopes must contain exactly 75 variables')
     return scopes
 
 
@@ -431,6 +482,16 @@ AGENTS = (
     Agent('OCC', 'Occupation', 'occupation',
           ('occup_orig', 'occup_isco', 'isco_version', 'occup')),
     Agent('WAGE', 'Wage', 'wage', ('wage_no_compen', 'unitwage')),
+    # CHANGED (2026-11-12, section 10): the tenth agent, after WAGE. One
+    # section with the normal find and the normal fill. Each variable is the
+    # second-job counterpart of a primary variable (SECOND_JOB), in the
+    # order of the primary agents. It has no version constant: the ISIC and
+    # ISCO versions are those of the primary job. Owner, 2026-11-12:
+    # "section 10 should be one section because it's a simple task".
+    Agent('SEC', 'Secondary activity', 'secondary activity',
+          ('empstat_2', 'ocusec_2', 'whours_2', 'industry_orig_2',
+           'industrycat_isic_2', 'industrycat10_2', 'occup_orig_2',
+           'occup_isco_2', 'occup_2', 'wage_no_compen_2', 'unitwage_2')),
 )
 AGENT_CODES = tuple(agent.code for agent in AGENTS)
 
@@ -505,6 +566,7 @@ TEMPLATE_SECTIONS = {
     'IND': 'Labour',
     'OCC': 'Labour',
     'WAGE': 'Labour',
+    'SEC': 'Labour',
 }
 
 # The waiting list. Its variables get no model call and no card, and the
@@ -554,6 +616,10 @@ AUTOMATIC_AFTER = {
     'educat7': ('educat5', 'educat4'),
     'industrycat10': ('industrycat4',),
     'occup': ('occup_skill',),
+    # CHANGED (2026-11-12, section 10): the two automatic variables of the
+    # second job follow their parents, as industrycat4 and occup_skill do.
+    'industrycat10_2': ('industrycat4_2',),
+    'occup_2': ('occup_skill_2',),
 }
 
 # A version constant comes after its partner card in the same agent. Owner,
@@ -635,6 +701,21 @@ NEEDS = {
     'isco_version': ('occup_isco',),
     'wage_no_compen': ('lstatus',),
     'unitwage': ('lstatus', 'wage_no_compen'),
+    # CHANGED (2026-11-12, section 10): the parents of the second-job
+    # variables. Each one needs lstatus, as its counterpart does, because
+    # its template block clears the people who are not employed. unitwage_2
+    # needs wage_no_compen_2 (PAIRS).
+    'empstat_2': ('lstatus',),
+    'ocusec_2': ('lstatus',),
+    'whours_2': ('lstatus',),
+    'industry_orig_2': ('lstatus',),
+    'industrycat_isic_2': ('lstatus',),
+    'industrycat10_2': ('lstatus',),
+    'occup_orig_2': ('lstatus',),
+    'occup_isco_2': ('lstatus',),
+    'occup_2': ('lstatus',),
+    'wage_no_compen_2': ('lstatus',),
+    'unitwage_2': ('lstatus', 'wage_no_compen_2'),
 }
 
 # CHANGED (2026-10-08, the education-age rule): the approved GLD columns that
@@ -656,7 +737,22 @@ EDUCATION_AGE_INPUTS = ('age', 'ed_mod_age')
 CODE_INPUTS = {
     'industrycat10': 'industrycat_isic',
     'occup': 'occup_isco',
+    # CHANGED (2026-11-12, section 10): code derives the broad variables of
+    # the second job from their detailed codes too, with the same fallback.
+    'industrycat10_2': 'industrycat_isic_2',
+    'occup_2': 'occup_isco_2',
 }
+
+
+def version_variable(detail):
+    """The version constant that code sets for a detailed code, or None.
+
+    Added (2026-11-12, section 10). A detailed code of the second job has
+    no version constant of its own. It uses the version of the primary job:
+    isic_version for industrycat_isic_2, isco_version for occup_isco_2."""
+    partner = primary_of(detail)
+    return next((version for version, name in VERSION_PARTNERS.items()
+                 if name == partner and version in CODE_DERIVED), None)
 
 # CHANGED (2026-10-01, B4b item 17): the approved GLD columns that a model
 # operation reads. band_midpoint gives 0 to a non-paid worker, so it reads the
@@ -671,6 +767,17 @@ OPERATION_INPUTS = {
     'band_midpoint': ('empstat',),
     'data_minimum': (DATA_MINIMUM_AGE,),
 }
+
+
+def operation_inputs(name, variable):
+    """The approved GLD columns that the operation ``name`` reads for
+    ``variable`` (OPERATION_INPUTS), or ().
+
+    Added (2026-11-12, section 10). A second-job variable reads the
+    second-job counterpart of each input that has one: band_midpoint of
+    wage_no_compen_2 reads empstat_2, the status of the second job."""
+    return tuple(second_job_name(variable, item)
+                 for item in OPERATION_INPUTS.get(name, ()))
 
 
 def operation_reads(proposal):
@@ -688,7 +795,7 @@ def operation_reads(proposal):
     operation = OPERATIONS.get(name) if isinstance(name, str) else None
     if operation is None or not operation_supports(name, proposal.get('variable')):
         return ()
-    return tuple(OPERATION_INPUTS.get(name, ()))
+    return operation_inputs(name, proposal.get('variable'))
 
 
 def named_gld_outputs(proposal):
@@ -728,6 +835,7 @@ PAIRS = {
     'firmsize_u': 'firmsize_l',
     'unempldur_u': 'unempldur_l',
     'unitwage': 'wage_no_compen',
+    'unitwage_2': 'wage_no_compen_2',
 }
 
 
@@ -1168,7 +1276,8 @@ def number_assignment(variable):
     gives a blank, and no later route runs for that person, as in the Stata
     block."""
     head = {'variable': {'const': variable}}
-    fixed = ('the midpoint of an earnings band' if variable == 'wage_no_compen'
+    fixed = ('the midpoint of an earnings band'
+             if primary_of(variable) == 'wage_no_compen'
              else 'a bound of a firm-size band')
     forms = [
         obj({**head, 'value': {**ref('value'), 'description': (
@@ -1334,7 +1443,8 @@ def definitions(variable, value):
             # expression is gone for these three, because the runtime runs no
             # expression in a route. Owner, 2026-10-05: "we should dadd that
             # fo rall variables taht allow multi_question_construction".
-            example = ('"monthly amount"' if variable == 'wage_no_compen'
+            example = ('"monthly amount"'
+                       if primary_of(variable) == 'wage_no_compen'
                        else '"10 to 19 workers"')
             assignment = number_assignment(variable)
         route = obj({
@@ -1623,8 +1733,13 @@ def strategy_shapes(variable, policy=None):
     return shapes
 
 
-def operation_shape(name):
+def operation_shape(name, variable=None):
     """The output-schema shape of one operation of the closed set.
+
+    CHANGED (2026-11-12, section 10): ``variable`` names the variable of the
+    schema. The derivation of a second-job variable names its own detailed
+    code (CODE_INPUTS). With no variable, the shape is the shape of the
+    primary variable, as before.
 
     Added (2026-10-01, B2 new constructions). Each shape has the strategy
     and the operation as constants, the fields that code needs to run it,
@@ -1712,7 +1827,8 @@ def operation_shape(name):
                      **common},
                     description=('Code gives each band code the midpoint of its band, '
                                  'and the lower bound to the open top band (upper '
-                                 'null). A non-paid worker (approved empstat 2) gets '
+                                 'null). A non-paid worker (approved '
+                                 + operation_inputs(name, variable)[0] + ' 2) gets '
                                  '0. Use it only when the survey has no exact amount.'))
     elif name == 'crosswalk':
         # Added (2026-10-04, build D2b): the crosswalk step. variable_constraints
@@ -1775,11 +1891,13 @@ def operation_shape(name):
                                  'another unit.'))
     elif name == 'isic_broad_group':
         shape = obj({**head,
-                     'detail_variable': {'const': CODE_INPUTS['industrycat10']},
+                     'detail_variable': {'const': CODE_INPUTS[
+                         second_job_name(variable, 'industrycat10')]},
                      'version': {'enum': list(ISIC_VERSIONS)}, **common})
     else:
         shape = obj({**head,
-                     'detail_variable': {'const': CODE_INPUTS['occup']},
+                     'detail_variable': {'const': CODE_INPUTS[
+                         second_job_name(variable, 'occup')]},
                      'version': {'enum': list(ISCO_DERIVED_VERSIONS)}, **common})
     if operation.code_only:
         shape['x-code-only'] = True
@@ -2118,13 +2236,17 @@ def domain_shape(variable, policy):
                     'date_evidence':obj({'birth_inputs':arr(ref('input'),1),'interview_inputs':arr(ref('input'),1),
                                          'formats':TEXT,'interview_reference_date':TEXT,'age_calculation_rule':TEXT})},
                    required=['source_form','unit','preferred_sources_unavailable'])
-    if variable == 'wage_no_compen':
+    # CHANGED (2026-11-12, section 10): the wage pair of the second job
+    # has the same domain. It names its own pair and the job "secondary".
+    if primary_of(variable) == 'wage_no_compen':
         return obj({'currency':TEXT,'monetary_scale':TEXT,'amount_reference_unit':TEXT,
-                    'paired_unit_variable':{'const':'unitwage'},'job':{'const':'primary'},
+                    'paired_unit_variable':{'const':second_job_name(variable, 'unitwage')},
+                    'job':{'const':'secondary' if variable in SECOND_JOB else 'primary'},
                     'reference_family':{'const':'seven_day'},'keep_valid_exact_amounts':{'const':True},
                     'included_component_source_ids':refs(1),'excluded_components_reason':TEXT})
-    if variable == 'unitwage':
-        return obj({'paired_amount_variable':{'const':'wage_no_compen'},'period_evidence_refs':refs(1),
+    if primary_of(variable) == 'unitwage':
+        return obj({'paired_amount_variable':{'const':second_job_name(variable, 'wage_no_compen')},
+                    'period_evidence_refs':refs(1),
                     'missing_when_amount_missing':{'const':True}})
     if variable == 'lstatus':
         # CHANGED (2026-09-29, check cleanup): the domain keeps only the
@@ -2312,7 +2434,7 @@ def variable_constraints(variable):
             'domain':{'properties':{'source_form':{'const':'age_band_years'},'preferred_sources_unavailable':{'allOf':[
                 {'contains':{'properties':{'source_form':{'const':'exact_age_years'}}}},
                 {'contains':{'properties':{'source_form':{'const':'age_from_dates'}}}}]}}}}}))
-    if variable == 'wage_no_compen':
+    if primary_of(variable) == 'wage_no_compen':
         constraints.append(on('imputation',{'properties':{'construction':{'properties':{
             'method':{'enum':['interval_midpoint','donor_mean']},'closed_band_rule':{'const':'midpoint'}}}}}))
     if variable.startswith(('industrycat_isic','occup_isco')):
@@ -2350,7 +2472,7 @@ def variable_constraints(variable):
         # crosswalk as available with the table as its reference, and the
         # target version of the table.
         tables = [table for table in CROSSWALK_TABLES.values()
-                  if table.variable == variable]
+                  if table.variable == primary_of(variable)]
         crosswalk = {'type': 'object', 'properties': {'operation': {'const': 'crosswalk'}},
                      'required': ['operation']}
         constraints.append({
@@ -2504,7 +2626,7 @@ def build_pair(variable, policy, metadata, sections, provenance, table_row):
                                                    if not (s == 'calculation_or_derivation'
                                                            and 'arithmetic' in operations
                                                            and variable != 'age')]
-                        + [operation_shape(name) for name in operations]},
+                        + [operation_shape(name, variable) for name in operations]},
         'domain':{'oneOf':[{'type':'null'},domain]},
         'preserve_and_compare':preserve_and_compare,
         'limitations':arr(obj({'affected_refs':refs(),'issue':TEXT,'needed_evidence':TEXT}))
@@ -2548,12 +2670,22 @@ def _check_build_scope(sources, policies, historical_rows):
         raise ValueError('Scope mismatch between sources and policies')
     if deferred & set(policies):
         raise ValueError('Deferred variables cannot have active policies')
-    if set(policies) - set(historical_rows) != restorations:
-        raise ValueError('Only audited scope restorations may sit outside the historical table')
+    # CHANGED (2026-11-12, section 10): a variable that the owner added to
+    # the catalog (catalog_scope_additions) may sit outside the historical
+    # table too. wage_no_compen_2 and unitwage_2 are the two additions.
+    additions=set(sources.get('catalog_scope_additions',{}))
+    if set(policies) - set(historical_rows) != restorations | additions:
+        raise ValueError('Only audited scope restorations and owner additions may sit '
+                         'outside the historical table')
     # CHANGED (2026-10-01, B2 new constructions): every policy operation must
     # be a registered operation of the variable with an allowed strategy.
+    # CHANGED (2026-11-12, section 10): a variable with no contract file yet
+    # is new in this build. The arithmetic check reads the value of the
+    # contract, so build_pair checks the operations of a new variable with
+    # the value schema of its page.
     for variable, policy in policies.items():
-        policy_operations(variable, policy)
+        if (ROOT / 'contract schema' / f'contract_{variable}.json').is_file():
+            policy_operations(variable, policy)
 
 
 def build():
@@ -2563,11 +2695,13 @@ def build():
         historical_rows={r['gld_variable']:r for r in csv.DictReader(stream)}
     _check_build_scope(sources, policies, historical_rows)
     rows={}
+    additions=sources.get('catalog_scope_additions',{})
     for variable in policies:
         rows[variable]=historical_rows.get(variable,{
             'gld_variable':variable,
             'historical_summary':'not_in_63_variable_table',
-            'catalog_scope_basis':'restored_after_false_automatic_exclusion',
+            'catalog_scope_basis':('added_by_owner_decision' if variable in additions
+                                   else 'restored_after_false_automatic_exclusion'),
         })
     for folder,prefix in [('contract schema','contract_'),('output schema','output_')]:
         for path in (ROOT/folder).glob(prefix+'*.json'):

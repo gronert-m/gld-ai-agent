@@ -8,7 +8,11 @@ skip_rules, min_age, reference_period and universe. The topic
 ``module_min_age`` of the design is the fact ``min_age``, so it is not a
 topic.
 
-The agent codes equal schema_catalog.AGENTS. A test keeps the two equal.
+The agent codes equal schema_catalog.AGENTS, but for the agent of the second
+job (SEC, 2026-11-12). A test keeps the two equal. SEC has no section of its
+own: a tenth section changes the map prompt, and a new prompt makes each
+stored map stale. Its find reads the sections of the primary counterparts of
+its variables (JOB, IND, OCC and WAGE).
 This module imports nothing outside the standard library.
 """
 from __future__ import annotations
