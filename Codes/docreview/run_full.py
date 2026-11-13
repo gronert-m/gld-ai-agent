@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import os
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -370,6 +371,9 @@ def run_full(
     if asked:
         live = False
         confirm = confirm_fn or input
+        if confirm_fn is None and _auto() is not None:
+            # A run with --auto: each question gets its automatic answer.
+            confirm = _auto().typed
         first_offer = True
         # One sentence, one question, once per session. A step that was
         # already asked (yes or no) never comes back in a later phase.
@@ -1609,6 +1613,22 @@ def _back_error() -> tuple[type[BaseException], ...]:
     return (doc_check.block_module().Back,)
 
 
+def _auto() -> Any:
+    """auto_run of Codes/readiness in a run with --auto, else None. Added
+    (2026-11-12, --auto)."""
+    if os.environ.get("GLD_AUTO", "").strip() != "1":
+        return None
+    try:
+        readiness = Path(__file__).resolve().parents[1] / "readiness"
+        if str(readiness) not in sys.path:
+            sys.path.insert(0, str(readiness))
+        import auto_run  # noqa: PLC0415
+
+        return auto_run
+    except Exception:  # noqa: BLE001 - the keyboard is closed then
+        return None
+
+
 def _ui_or_none() -> Any:
     try:
         readiness = Path(__file__).resolve().parents[1] / "readiness"
@@ -2319,6 +2339,9 @@ def main(argv: list[str] | None = None) -> int:
                              "answers only: a cache miss refuses the run (exit 2) instead "
                              "of calling.")
     args = parser.parse_args(argv)
+    if _auto() is not None:
+        # A run with --auto has no keyboard: a read gets the end of input.
+        _auto().close_keyboard()
     if doc_check.blocks_mode():
         # The vertical screen of harmonization-readiness prints its own
         # lines. Any line of the ui layer prints plainly.

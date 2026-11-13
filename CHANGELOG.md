@@ -279,6 +279,38 @@ recorded yet.
 
 ---
 
+## Automatic run: --auto for readiness and prep (hash: this commit)
+
+What changed: `harmonization-readiness "<survey folder>" --auto` and
+`harmonization-prep "<survey folder>" --auto` run from the start to the end
+with no question. The flag is your consent. Readiness converts the files,
+runs the paid document check and the paid document map, files the
+documents and copies `Doc` into the adaptation folder. Prep builds the
+profile, adds and writes the labels, and runs the paid classification, key
+search and duplicate step. No agent and no chat opens.
+
+Why: the owner asked for a run that "requires no more human approval". A
+run by hand stops at each question, and a run with a closed input skips
+each paid step.
+
+What you will see differently: only a run with `--auto` changes. An `AUTO`
+block at the start lists the paid steps that the run can start, with their
+request limits. Each question still prints, with its answer after it, for
+example `Type yes to convert (Enter skips): yes (--auto)`. A `--no-...`
+flag still turns its step off, and the `AUTO` block says so. Some things
+stay with a person. A file that looks like a data export with respondent
+rows is not sent to the model, and one line names it. The keep rule of a
+merge, a missing ReadMe, a document year that does not match and a source
+file whose conversion gave no `.dta` get no answer. The run lists each such
+point, each failed step and a NOT READY verdict at the end under `POINTS
+FOR A PERSON`, and it then ends with exit code 4. See **automatic run** in
+the glossary. A request of the remote mailbox cannot carry `--auto`, and
+the watcher removes the marks of an automatic run (`GLD_AUTO`,
+`GLD_AUTO_POINTS`) from the environment of each command. A run with no
+`--auto` has the same questions and the same screens as before.
+
+---
+
 ## Chat commands, analysis packages and file recovery (hash: this commit)
 
 What changed: both chat versions have a separate host-execution option for

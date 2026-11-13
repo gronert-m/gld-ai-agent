@@ -57,6 +57,24 @@ class WatchFlagCase(unittest.TestCase):
         status = watcher.run_request(request, runner=fake_run)
         return status, seen.get("command") or []
 
+    def test_the_marks_of_an_automatic_run_do_not_reach_the_command(self):
+        # GLD_AUTO=1 answers yes to a billable question. A watcher that
+        # starts in a shell with the mark must not pass it on.
+        seen = {}
+
+        def fake_run(command, **kwargs):
+            seen.update(kwargs["env"])
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with mock.patch.dict("os.environ", {"GLD_AUTO": "1",
+                                            "GLD_AUTO_POINTS": "points"}):
+            status = watcher.run_request(self.write_request("marks"),
+                                         runner=fake_run)
+        self.assertEqual(0, status["exit_code"])
+        self.assertIn("GLD_RUN_TIMEOUT_SECONDS", seen)
+        self.assertNotIn("GLD_AUTO", seen)
+        self.assertNotIn("GLD_AUTO_POINTS", seen)
+
     def run_refused(self, request):
         return watcher.run_request(
             request, runner=lambda *a, **k: self.fail("must not run"))

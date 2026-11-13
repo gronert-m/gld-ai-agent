@@ -52,6 +52,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+import auto_run  # noqa: E402
 import progress  # noqa: E402
 import theme  # noqa: E402
 
@@ -226,7 +227,8 @@ class Blocks:
             self.emit(self.c("c", corners[2] + hline * inner + corners[3]))
         else:
             self.emit(theme.plain_box(text))
-        if back:
+        if back and not auto_run.on():
+            # A run with --auto has no question to go back to.
             self.emit(self.c("dim", "  " + BACK_HINT))
         self.opened = False
 
@@ -401,6 +403,12 @@ class Blocks:
         # color of theme.py (cyan). It was yellow, the color of a flag.
         shown = " " * LABEL + (self.c(theme.QUESTION_COLOR, prompt.rstrip())
                                if self.styled else prompt.rstrip()) + " "
+        if auto_run.on():
+            # A run with --auto: the question prints with its automatic
+            # answer, and no read waits (auto_run).
+            answer, said = auto_run.answer(prompt, self._last_question)
+            self.emit(shown + said)
+            return answer
         reader = self._reader
         if reader is None:
             try:
