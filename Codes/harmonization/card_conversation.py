@@ -681,6 +681,9 @@ class CardConversation(section_session.SectionFillSession):
 
     REQUEST_LIMIT = MAX_TALK_REQUESTS
     LAST_REQUEST_NOTICE = False
+    # Added (2026-11-14, Fill procedure): the talk has its own steps, so its
+    # prompt does not hold the steps of a Fill batch.
+    FILL_PROCEDURE = False
     AGENT_NAME = TALK_AGENT_NAME
     # Added (2026-11-14, card procedure): the prompt holds the card
     # procedure, so each message gets REMINDER_NOTE and the runner gets
