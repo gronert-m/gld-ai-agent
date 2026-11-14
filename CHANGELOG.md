@@ -25,6 +25,107 @@ written for a person, not for a programmer. The rules:
 These entries are for the release after 0.1.0-rc24. The release has no
 number yet. Each entry names the merge commit of its work.
 
+### The run offers an agent before the export (commit: b2dc13a2)
+
+At the end of a whole run, the run shows the list of all cards and asks the
+question of a review as before. After Enter, the run asks a new question,
+the **agent question**: "Before we export the do-file, would you like to
+spawn an agent?" The question says what the agent can do and how many
+requests one message can use. It also says about how many tokens one
+request uses. The run computes that figure from the mean request of this
+run.
+
+Only a typed yes opens the **chat box of the general agent**. Any other
+answer prints "No request was sent." and the export goes on. In the chat
+box, a card name opens that card at no cost. Any other text goes to the
+**general agent**. The agent reads the cards, the GLD pages, the do-file
+blocks, the documents and the data, and it answers. Each message uses at
+most 20 requests.
+
+The agent can open a card for a change. The card agent of that card then
+starts on your exact words and uses at most 10 requests for each message.
+You decide on the card with its keys. Enter in the empty box ends the chat,
+and the export goes on. The agent can explain a GLD variable with no card,
+but it cannot write its block.
+
+The command --export-do does not ask the agent question. The agent records
+each request in a session transcript.
+
+Why: a person can ask about the cards, the documents and the data, or
+change a card, before the export writes the do-file.
+
+### The do-file reads like code that a person writes (commit: 7ba65010)
+
+The export writes each approved block of the do-file in a plain form. A
+block has no tempvar and no `gld_` name. After the assembly, one rename step
+gives each raw column that has a GLD name its **raw name (do-file)**,
+`__<name>_raw_<k>`, for example `__age_raw_0`. So no block copies, holds or
+restores a raw column. The screen shows one line with these renames.
+
+A block that the plain writer cannot write gets the **plain helper form**.
+It holds the compiled lines with plain helper names, such as `_scope1`,
+after one comment that gives the reason. If Stata does not pass the plain
+form, the free second try writes the block in the plain helper form, and
+the flag says so. If the new render fails, the do-file keeps the saved
+block with plain helper names. Lines around that block give the raw columns
+their old names.
+
+The card and its saved block do not change. The export proves the do-file
+with the value check in Stata, as before. The export no longer moves raw
+value labels aside. That step came with the entry "The do-file moves raw
+value labels aside only when a name clashes", and that entry keeps its
+words. Now a raw value label with a GLD label name stops Stata with error
+r(110). A repair cannot edit a label, and the release keeps this limit.
+
+Why: the do-file held tempvars, raw copies, holds and a label step. A
+person does not write code in that form, and the owner found the label step
+unnecessary.
+
+### The educat7 card shows the ILOSTAT limits (commit: b2dc13a2)
+
+The educat7 card now shows the limit column in the table of shares, as the
+lstatus and empstat cards do. A **limit flag** line names each count row
+that is more than 1% from ILOSTAT. The line shows only when the total is
+the same (within 0.1%) and only for the survey year. The note about educat7
+7 stays.
+
+The same limits now start the second look on educat7, through the **ILOSTAT
+trigger**. The second look prompt has an example for education: a gap that
+comes only from the ISCED levels against the educat7 codes is a definition.
+
+Why: before, a gap of educat7 started no second look, and the card showed
+no limit. The owner approved the educat7 mockup with these limits.
+
+### The second look tries the ILO approach (commit: b2dc13a2)
+
+The second look tries the way ILOSTAT codes a variable, the **ILO
+approach**. If that approach goes against the GLD definition or the
+questionnaire, the proposal stays. The card then shows the block ILO with
+the figures that code computes, and the do-file gets the note "ILO approach
+not used". To use the approach, tell the card agent. A change that uses the
+approach says "the ILO approach agrees with the GLD definition" in NOTES.
+
+Why: a variable such as lstatus can have more than one defensible coding.
+The owner asked the second look to test the coding of ILOSTAT, and to show
+it when the card does not use it.
+
+### A stray stop key asks before the run stops (commit: 95ccf513)
+
+A stray stop key at a card no longer ends the run at once. After the first
+card, a Ctrl+C at a question (or a Ctrl+Break on Windows) asks: "Stop the
+run? Your cards are saved. Type yes to stop, or press Enter to go on." This
+is the **stop question**. A typed yes stops the run as before. Any other
+answer brings the same question back. A second stop key or the end of input
+also stops the run.
+
+Before the first card, and while the agent works on a message, a stop key
+works as before. The chat box of the talk does not ask yet: there, Ctrl+C
+clears the draft, and Ctrl+Break stops the run. The Windows behavior needs
+a check on the laptop before the release.
+
+Why: a wrong key at a card ended the whole run, and the answer no to the
+Windows question could not bring it back.
+
 ### A failed export check asks before the billable repair (commit: 3c1dab7b)
 
 A failed Stata check of the export now asks one question before the
@@ -36,14 +137,18 @@ repair that passes still publishes the do-file, and one flag line says that
 the do-file now differs from the code of the cards. The repair tools have
 the form that the model runner reads. Before, the repair stopped before its
 first request. The final compare now applies the **labor clean-up** of the
-GLD template to minlaborage, so a person below the minimum working age no
+GLD template to minlaborage. So a person below the minimum working age no
 longer fails the export. If code cannot read that block of the template,
 the compare stays strict and shows one flag line. The final compare now
-lists every variable that differs. report.md shows the value pairs, and the
+lists every variable that differs. report.md shows the value pairs. The
 verification record and the repair agent get only the names, the row counts
 and whether a saved file exists. The run page and export-do.md say that the
 run asks before a billable repair. tests/paid_repair_smoke.py runs one
 repair with at most 4 requests, and its --scripted mode costs nothing.
+
+Why: the repair sends requests to a paid model, so a person must agree
+first. The final compare also flagged minlaborage for each person below the
+minimum working age, because Python did not apply the template block.
 
 ### Agents can fill at the same time (commit: fbfd3289)
 
@@ -63,8 +168,8 @@ more, the screen shows one plain line for each step, with the name of the
 agent. The first line gives the number of agents at the same time and says
 that Escape is off. An HTTP 429 of the gateway stops the run, and more
 agents at the same time make a 429 more likely. The benchmark answer of
-`weighted_shares` can differ from a run of one agent after the other,
-because it reads the drafts that exist at that time.
+`weighted_shares` can differ from a run of one agent after the other. It
+reads the drafts that exist at that time.
 
 ### The card agent plans first and reads the stored compare (commit: 1aa5586d)
 
@@ -79,6 +184,10 @@ rows of the card, the **fact compare**. Each message carries a short
 one message. The transcript report shows the tool calls of each message and
 if the agent wrote text before its first tool call.
 
+Why: in one talk on educat7, the agent said twice that it could not see the
+COMPARE rows. In another talk, it removed a limitation of the second look at
+once when the person asked to get closer to ILOSTAT.
+
 ### The Fill agent starts from what exists (commit: 1aa5586d)
 
 The Fill agent now gets a short procedure for each batch at the top of its
@@ -91,6 +200,9 @@ variable as unresolved with the reason, and goes on. Code counts no
 refusals. The card talk and the second look keep their own prompts, and
 those prompts do not hold this procedure.
 
+Why: the Fill agent had no fixed order for a batch. A start from existing
+work, a short plan and a stop after 2 refusals aim to save requests.
+
 ### lstatus 3 is the residual (commit: a53af02b)
 
 lstatus: code now gives 3 (outside the labor force) to each person with a
@@ -98,13 +210,16 @@ known age of minlaborage or more who has no 1 or 2. The agent writes routes
 for 1 and 2 only. The do-file gets the line
 `replace lstatus = 3 if missing(lstatus) & age >= minlaborage & !missing(age)`
 before the line for a missing age. The rule also gives 3 to a person of
-labor age outside the printed universe, and to a person with no 1 or 2
-after a copy or a formula. The card shows these people in the row "outside
+labor age outside the printed universe. It also gives 3 to a person with no
+1 or 2 after a copy or a formula. The card shows these people in the row "outside
 the labor force (no route 1 or 2, age >= minlaborage)". That row has no
 flag, and "no route fits" counts only the rest. LOGIC shows the
 **residual** before "otherwise". A saved route for 3 stays valid. On a
 resume, each saved lstatus approval that the residual changes opens again,
 with its dependents.
+
+Why: the owner asked that lstatus 3 be the residual of 1 and 2 at labor
+age. The agent no longer codes it.
 
 ### icls_v follows the routing in the data (commit: a53af02b)
 
@@ -117,6 +232,9 @@ and flag the card, and the person decides. The card and the do-file note
 show the counts. The find also lists the job questions for icls_v. The
 knowledge page of icls_v does not change in this release.
 
+Why: an agent set icls_v to ICLS-19 only because an own-use question
+existed. The employed count of that run was about 2 million below ILOSTAT.
+
 ### The industrycat10 card compares counts with ILOSTAT (commit: f6dc9c60)
 
 The industrycat10 card now compares our counts with ILOSTAT, code by code,
@@ -124,26 +242,34 @@ in the **industrycat10 count table**. The benchmark fetch makes one more
 free request to ILOSTAT. This request gets the employment by economic
 activity (EMP_TEMP_SEX_ECO_NB_A). It uses the same fetch question and adds
 no new question. The table groups the ISIC sections into the 10 codes of
-industrycat10. It uses ISIC Rev. 4 or ISIC Rev. 3.1, and the approved
-isic_version of the run picks the version. If the run has no isic_version,
-or ILOSTAT has no sections of that version in the year, the card shows the
-shares of the **broad sectors**: agriculture, industry and services. A cache
+industrycat10. The approved isic_version of the run picks the sections:
+those of ISIC Rev. 4, or those of Rev. 3.1 for Rev. 3.1 and Rev. 3. The
+card shows the shares of the **broad sectors** in two cases: the run has no
+isic_version, or ILOSTAT has no sections of that version in the year. The
+broad sectors are agriculture, industry and services. A cache
 from an earlier release has no industry counts, so the next run asks the
 fetch question again. The blank row of industrycat10 counts the employed
 persons only and uses the same words as the empstat card. The "not
 classified" row of ILOSTAT stays in the ILO total, and no GLD code gets it.
 
+Why: three broad shares cannot show which code differs from ILOSTAT. The
+owner asked for the detailed ILOSTAT counts by industry.
+
 ### A calculation of the card talk answers when it is ready (commit: 1aa5586d)
 
 A calculation of the card talk gives its answer as soon as the result is
 ready. If a calculation runs for more than 40 seconds, one line shows that
-it still runs and its **last step**, and the agent waits for it or stops it.
+it still runs and its **last step**. The agent then waits for it or stops it.
 A calculation ends after 120 seconds in all, and then no other calculation
 runs in that message. Each calculation line shows when the calculation
 ends. The line of a calculation that hit the time limit, was cancelled or
 was stopped also shows its last step. A refused calculation shows the
 reason on its line. The prompt asks for a short list of columns and one
 calculation at a time.
+
+Why: in one talk, two calculations ran to the old limit of 360 seconds, and
+the message took 12 minutes 45 seconds. The owner asked for no stall of 6
+minutes.
 
 ---
 

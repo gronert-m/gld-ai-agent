@@ -1373,8 +1373,8 @@ line, for example "benchmarks: 2 attached, 1 refreshed". A sweep
 error prints one warning line and never blocks the review.
 
 **Card procedure.** The ordered steps that the card agent follows on each
-message: read, decide and plan, run, adapt, answer, stop, change, and
-handle a refusal.
+message: read, decide and plan, run, adapt, ask one question, stop,
+change, handle a refusal, and answer first.
 
 **Reminder.** A short note that code adds to each message of the person, so
 that the card agent keeps to the message and plans first.
@@ -1387,6 +1387,10 @@ message, in the transcript report.
 
 **plan_written.** True when the card agent wrote text before its first tool
 call of a message, in the transcript report.
+
+**Stop question.** The question that a Ctrl+C or a Ctrl+Break at a card
+prompt shows. A typed yes stops the run. Any other answer goes on with the
+card.
 
 ## The entry command
 
@@ -1829,9 +1833,10 @@ four states for each condition and a `rename` of the result at the end. The
 owner calls it the code with "temp var". From 2026-10-28 a block keeps it only
 when it has no **readable Stata form** and no **plain form (Stata block)**. Its
 first code line is then one flag, for example "* Kept with tempvars: more than
-250 numbers in one condition". From the same day, the exported do-file keeps a
-saved block of the compiled form only when the new render keeps it too, when
-the new render fails, or when Stata does not pass the plain block.
+250 numbers in one condition". From 2026-11-14 the exported do-file holds no
+compiled form. A block that the plain writer refuses gets the **plain helper
+form**. A failed render keeps the saved block with plain helper names and a
+flag.
 
 **Plain form (Stata block).** The form of a saved Stata block with no temporary
 name, from 2026-10-28. It writes `gen` and `replace ... if` lines on the GLD
@@ -1862,11 +1867,9 @@ of a code), `_part1` (one part of a key), `_periods` (the count of the
 periods) or `_hh_row` (the order of the rows). Its name starts with "_", as
 the approved `_hh_row` of the GEO fill does. A name that the assembly holds
 already gets a number, for example `_hh_row2`. It takes the place of a
-temporary name of the **compiled form**. The export has two helpers of its
-own, from 2026-10-28: `_raw_<name>`, a copy of a raw column with a GLD name
-after the assembly, and `_hold_<name>`, the approved column while a later
-block reads the raw one. The export drops the raw copies before the final
-keep. The term **Helper (of an earlier year)** names another thing: a name of
+temporary name of the **compiled form**. From 2026-11-14 the export has no
+helper of its own. A **raw name (do-file)** takes the place of the raw
+copies and the holds. The term **Helper (of an earlier year)** names another thing: a name of
 the do-file of an earlier year.
 
 **Partial construction.** A labor-status proposal with the status `partial`. It
@@ -3361,6 +3364,18 @@ drafts differs from our count by 1 to 29 people, the check shows only
 "equal" or "different", because the gap of the two counts gives the weight
 of those people.
 
+**Limit flag.** A line on a card that names each count row more than 1% from
+ILOSTAT, or each share above its limit. The line shows only when the total
+is the same and only for the survey year. The lstatus, empstat and educat7
+cards show it.
+
+**ILOSTAT trigger.** The rule that starts the second look on a variable
+when a count or a share is outside its ILOSTAT limit. It covers lstatus,
+empstat and educat7.
+
+**ILO approach.** The way ILOSTAT codes a variable. The second look tries
+it. The card shows it in the block ILO when the second look sets it aside.
+
 **Share of rows.** A share that counts each row of the data once, with no
 weight (2026-11-04). It describes the file, not the population. A share of
 rows never stands next to a published figure. When a screen shows one, a
@@ -4077,8 +4092,8 @@ question, and no to paid work, to market-oriented production and to absence
 from a job.
 
 **Follow-up column.** A raw column of a job question in the reference
-period of the work question, which the questionnaire asks only of a person
-that it treats as working. Examples are employment status, industry,
+period of the work question. The questionnaire asks it only of a person that
+it treats as working. Examples are employment status, industry,
 occupation and hours of work.
 
 **Follow-up answer.** A real value in a **follow-up column**. A blank or a
@@ -4497,11 +4512,39 @@ export. Only a typed yes starts the billable repair.
 **Labor clean-up.** The block 'Correction min age' of section 8.13 of the
 GLD template. It blanks minlaborage and the other labor variables for a
 person whose known age is below minlaborage. The final compare of the
-export applies it.
+export applies it to minlaborage only.
 
 **Table of differences.** The list of each variable that differs in the
 final compare, with the row count. report.md and the **repair question**
 also show up to 10 value pairs.
+
+**General agent.** The agent that the run offers after the question of a
+review and before the export of the do-file. It reads the cards, the GLD
+pages, the do-file blocks, the documents and the data. It answers
+questions, and it can open a card for a change. It writes no block and
+decides no card.
+
+**Agent question.** The yes-or-no question before the export: "Before we
+export the do-file, would you like to spawn an agent?" Only a typed yes
+opens the chat box, and the yes sends no request.
+
+**Chat box of the general agent.** The box after a yes to the **agent
+question**. A card name opens the card at no cost. Other text goes to the
+agent. Enter in the empty box ends the chat.
+
+**Raw name (do-file).** The name that the export gives a raw column that has
+a GLD name, from 2026-11-14: `__<name>_raw_<k>`, for example `__age_raw_0`.
+k is the first free number from 0. If the name is too long, the export cuts
+the end of the GLD part, so the name has at most 32 characters. One rename
+step after the assembly writes these names, and a block reads the raw column
+by this name. An approved input of the block keeps its GLD name.
+
+**Plain helper form.** The last form of a do-file block, from 2026-11-14. It
+holds the lines of the **compiled form** with plain helper names, such as
+`_scope1` and `_route3`, after the comment `* Plain helper form: <reason>`.
+A local with a value becomes a helper column. The last line drops the
+helpers. A block that the plain writer refuses gets this form. A condition
+on a question and the second try after a failed Stata check get it too.
 
 ## The fidelity run
 
@@ -4964,7 +5007,7 @@ in wba. One line per call, refusals included: the code, the dataset, the
 It never holds the output, and it holds no code that has the shape of a
 password, a token or a key.
 
-**Last step.** The last step of a calculation that ended, for example "data
+**Last step.** The last step that a calculation finished, for example "data
 loaded". The line "still running" and the time-limit answer name it.
 
 ## Conversion
@@ -5456,8 +5499,8 @@ the codes whose division changes when the tool pads them to the width:
 documented width". It shows at most 20 of those codes.
 
 **industrycat10 count table.** The table on the industrycat10 card that
-compares the count of each industrycat10 code (1 to 10) with the ILOSTAT
-count of the ISIC sections of that code.
+compares the count of each industrycat10 code (1 to 10) with ILOSTAT.
+ILOSTAT gives the count of the ISIC sections of that code.
 
 **ISIC version (isic_version).** The ISIC revision that the person approved
 for the survey. It picks the ILOSTAT sections: ECO_ISIC4 for Rev. 4, and
