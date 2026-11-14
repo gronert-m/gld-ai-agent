@@ -12,8 +12,10 @@ catches the fault, (W) an assertion that correct work gets through.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -85,7 +87,7 @@ class TheWholeRunTests(tsl.BigRunCase):
                      *tsl.others(opening, "lstatus")],
                     [use(1)]]
 
-        attempt, record, replies, _lines = self.run_look(look)
+        attempt, record, replies, lines = self.run_look(look)
         # (C) A coding that is not defensible is not used, and a plain
         # submit after a test is refused.
         self.assertEqual(sl.NOT_CLOSEST.format(number=2, winner=1), replies[2]["reason"])
@@ -109,6 +111,10 @@ class TheWholeRunTests(tsl.BigRunCase):
         self.assertEqual((33.3, 33.3), (rate["ours"], rate["ilostat"]))
         self.assertEqual((False, AGAINST), (second["defensible"], second["against"]))
         self.assertNotIn("patch", first)
+        # (W) The card shows the table of the codings in the block ILO.
+        text = tsl.flat("\n".join(lines))
+        self.assertIn("codings of lstatus tested on the second look", text)
+        self.assertIn("Set aside: " + AGAINST.rstrip("."), text)
 
     def test_a_cut_session_leaves_the_fill_and_the_seventh_test_is_refused(self):
         def look(opening):
@@ -188,6 +194,53 @@ class TheRankTests(unittest.TestCase):
         tools = sl.coding_schemas(["lstatus"])
         for convert in (readiness_chat.to_responses_tools, readiness_chat.to_openai_tools):
             self.assertEqual(2, len(convert(list(tools))), convert.__name__)
+
+
+def candidate_row(number, ours, distance, own_use_work=None):
+    """One INVENTED row of the record, with the counts of code."""
+    counts = [{"key": key, "label": key, "ours": value, "ilostat": ILO[key],
+               "gap": value - ILO[key], "percent": round(100.0 * (value - ILO[key]) / ILO[key], 1)}
+              for key, value in zip(ILO, ours)]
+    return {"number": number, "words": f"Coding {number}", "reason": "INVENTED",
+            "defensible": True, "against": None, "own_use_work": own_use_work,
+            "counts": counts, "rates": [], "distance": distance, "people": "aged 15+",
+            "weight": "the approved weight"}
+
+
+class TheCardTests(unittest.TestCase):
+    """Test 4: the table of the codings on the card, and its flags."""
+
+    def test_the_card_flags_close_codings_and_icls_v(self):
+        rows = [candidate_row(0, (800, 100, 1100), 64.2),
+                candidate_row(1, (990, 104, 906), 6.9, True),
+                candidate_row(2, (988, 104, 908), 7.5)]
+        drafts = mock.Mock()
+        drafts.column.side_effect = lambda name: {"icls_v": ["ICLS-13", "ICLS-19"]}.get(name)
+        # (W) The helper flags a used coding with own-use work next to ICLS-19.
+        self.assertEqual("ICLS-19", sl.icls_flag(drafts, rows, 1))
+        # (C) A coding with no own-use work and a keep get no flag.
+        self.assertIsNone(sl.icls_flag(drafts, rows, 2))
+        self.assertIsNone(sl.icls_flag(drafts, rows, 0))
+        record = {"schema_version": "1.0", "variable": "lstatus", "outcome": "changed",
+                  ilo_approach.CANDIDATES: {"rows": rows, "winner": 1, "close": [2],
+                                            "used": 1, "icls_v": "ICLS-19"}}
+        held = tempfile.TemporaryDirectory()
+        self.addCleanup(held.cleanup)
+        attempt = Path(held.name) / "harmonization" / "variables" / "lstatus" / "attempts" / "a1"
+        attempt.mkdir(parents=True)
+        (attempt / review.SECOND_LOOK_FILE).write_text(json.dumps(record), encoding="utf-8")
+        screen = tia.Screen()
+        lines = ilo_approach.card_lines(screen, attempt, {"variable": "lstatus"})
+        review._block(screen, "ILO", lines)
+        text = tsl.flat("\n".join(screen.out))
+        # (W) Each coding shows, the close codings and icls_v get a flag, and
+        # no line passes the width of the card.
+        self.assertTrue(all(len(line) <= review.LINE_LIMIT for line in screen.out))
+        for number in range(3):
+            self.assertIn(f"{number} Coding {number}.", text)
+        self.assertIn("! Codings 1 and 2 are close to ILOSTAT. Code used coding 1.", text)
+        self.assertIn("! Coding 1 counts own-use production as work, but icls_v is ICLS-19.",
+                      text)
 
 
 if __name__ == "__main__":
