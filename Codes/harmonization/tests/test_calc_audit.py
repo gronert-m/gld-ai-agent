@@ -185,6 +185,10 @@ class TheRealTool(_Tool):
             ("df.groupby('region')[['age', 'wage']].mean().round(2).loc[2.0]",
              frame.groupby("region")[["age", "wage"]].mean().round(2)
              .loc[2.0].to_string()),
+            # Added (2026-11-14): the mode of code columns. Row 0 often
+            # holds the most common code of each column.
+            ("df[['q_work', 'region']].mode().iloc[0]",
+             frame[["q_work", "region"]].mode().iloc[0].to_string()),
         ]
         for code, figure in cases:
             with self.subTest(code=code):
@@ -236,13 +240,22 @@ class TheRealTool(_Tool):
                 "print(df[['age', 'q_work', 'region']].head(3)"
                 ".to_string(index=False))",
                 "text = df[['age', 'wage']].iloc[20:23].to_csv(index=False)\n"
-                "print('rows:', text)"):
+                "print('rows:', text)",
+                # Added (2026-11-14): one row rounded, and a text with no
+                # index that the code strips.
+                "df[['age', 'wage']].loc[7].round(1)",
+                "df[['age', 'wage']].loc[7].round(0)",
+                "print(df[['age', 'wage']].iloc[20:23]"
+                ".to_string(index=False).strip())"):
             with self.subTest(code=code):
                 answer = self.run_code(code)
                 self.assertEqual("held", answer.status, answer.text)
                 self.assertIn("held the output back", answer.text)
                 self.no_sentinel(answer.text)
         self.assertIn("(1 row)", self.run_code("df.loc[7]").text)
+        # Added (2026-11-14): a dict of three rows counts three rows.
+        self.assertIn("(3 rows)", self.run_code(
+            "print(df[['age', 'wage']].iloc[20:23].to_dict())").text)
         # The other direction: a text method whose text is not printed.
         answer = self.run_code(
             "text = df[['age', 'wage']].iloc[20:23].to_csv(index=False)\n"

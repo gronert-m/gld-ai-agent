@@ -59,7 +59,8 @@ def row_count(value, columns=None) -> int:
     row of df, for example df.loc[7], when its name is a label of the row
     index of df and its values are the values of that row in the snapshot
     ``columns``. An aggregate by column, for example a median or the means
-    of one region, has other values, so it is no row."""
+    of one region, has other values, so it is no row. The most common value
+    of a column points to no row, so the mode of each column is no row."""
     import pandas as pd
     if isinstance(value, str):
         return text_rows(value)
@@ -74,7 +75,9 @@ def row_count(value, columns=None) -> int:
 
 
 def _one_row(value, columns: dict) -> bool:
-    """True when the Series holds at least two values of one row of df."""
+    """True when the Series holds at least two values of one row of df,
+    and these values point to the row: two values that are not the most
+    common value of their column, or one value that few rows hold."""
     import pandas as pd
     name = value.name
     if name is None or not len(value):
@@ -84,7 +87,7 @@ def _one_row(value, columns: dict) -> bool:
             return False
     except TypeError:
         return False
-    same = 0
+    same = weight = 0
     for label, shown in value.items():
         if label not in columns:
             continue
@@ -95,21 +98,48 @@ def _one_row(value, columns: dict) -> bool:
         if isinstance(kept, pd.Series) or not _same(shown, kept):
             return False
         same += 1
-    return same >= 2
+        weight += _weight(columns[label], kept)
+    return same >= 2 and weight >= 2
+
+
+def _weight(column, kept) -> int:
+    """How much a value of one row points to that row. Added (2026-11-14).
+    0 for the most common value of the column, because the mode of each
+    column holds it. 2 for another value that fewer than SMALL_CELL rows
+    hold. 1 for any other value."""
+    try:
+        top = column.mode(dropna=True)
+        if len(top) and bool(top.iloc[0] == kept):
+            return 0
+        return 2 if int((column == kept).sum()) < SMALL_CELL else 1
+    except (TypeError, ValueError):
+        return 2
 
 
 def _same(shown, kept) -> bool:
-    """A printed value and a value of df are the same, also when the code
-    rounded the number to 2 decimals or more."""
+    """A printed value and a value of df are the same at the precision
+    that the code shows. CHANGED (2026-11-14): a whole number matches when
+    the difference is less than 1, so round(0) and astype(int) match. A
+    number with d decimals matches the value rounded to d decimals."""
     import math
     import pandas as pd
     try:
         if pd.isna(shown) and pd.isna(kept):
             return True
-        return math.isclose(float(shown), float(kept), rel_tol=1e-6,
-                            abs_tol=0.005)
+        number, value = float(shown), float(kept)
     except (TypeError, ValueError):
         return str(shown).strip() == str(kept).strip()
+    if number == value:
+        return True
+    if not (math.isfinite(number) and math.isfinite(value)):
+        return False
+    if number.is_integer():
+        return abs(number - value) < 1
+    text = repr(number)
+    if "e" in text or "." not in text:
+        return math.isclose(number, value, rel_tol=1e-9)
+    places = len(text.split(".")[1])
+    return abs(number - value) <= max(0.5 * 10 ** -places, 1e-6 * abs(value))
 
 
 # Added (2026-11-14, rows printed as CSV, a dict or a text with no index).
@@ -122,8 +152,9 @@ PROBE = 80
 
 
 def probe(made) -> str:
-    """The start of the text that a text method made."""
-    return (made if isinstance(made, str) else str(made))[:PROBE]
+    """The start of the text that a text method made. The probe drops the
+    blanks at the start, so the start still matches after strip()."""
+    return (made if isinstance(made, str) else str(made)).strip()[:PROBE]
 
 
 def printed(start: str, output: str) -> bool:

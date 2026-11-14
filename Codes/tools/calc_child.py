@@ -868,11 +868,19 @@ def main() -> None:
 
     # Added (2026-11-14, rows printed as CSV, a dict or a text with no
     # index). A text method notes the rows of df in the text that it makes.
-    # The rows count only if the output holds that text.
+    # The rows count only if the output holds that text. A call inside
+    # another text method notes nothing: to_dict of a table calls to_dict
+    # of each column, and the rows count one time.
+    inside = [0]
+
     def note_text(original):
         def wrapped(self, *args, **kwargs):
-            made = original(self, *args, **kwargs)
-            if state.get("armed") and made is not None:
+            inside[0] += 1
+            try:
+                made = original(self, *args, **kwargs)
+            finally:
+                inside[0] -= 1
+            if state.get("armed") and made is not None and not inside[0]:
                 try:
                     rows = calc_output_guard.row_count(self, columns)
                     if rows:
