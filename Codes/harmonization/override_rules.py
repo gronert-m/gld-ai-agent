@@ -485,6 +485,29 @@ def _shape(variable: str, strategy: str, schema: Mapping[str, Any]) -> dict[str,
     return copy.deepcopy(shape)
 
 
+def _add_operation_shape(one_of: list[Any], variable: str, strategy: str,
+                         operation: str, schema: Mapping[str, Any]) -> None:
+    """Add the shape of ``operation`` to construction.oneOf, when the
+    operation serves the variable, has ``strategy`` and has no shape there.
+    Added (2026-11-14, flag and do not block)."""
+    known = schema_catalog.OPERATIONS.get(operation)
+    if known is None or known.strategy != strategy \
+            or not schema_catalog.operation_supports(operation, variable):
+        return
+    if any(isinstance(shape, Mapping)
+           and ((shape.get("properties") or {}).get("operation") or {}).get("const")
+           == operation for shape in one_of):
+        return
+    try:
+        shape = schema_catalog.operation_shape(operation, variable)
+    except (KeyError, ValueError):
+        return
+    defined = {f"#/$defs/{name}" for name in (schema.get("$defs") or {})}
+    defined |= {f"#/definitions/{name}" for name in (schema.get("definitions") or {})}
+    if _refs(shape) <= defined:
+        one_of.append(shape)
+
+
 def schema_with_override(schema: Any, proposal: Any) -> Any:
     """The schema with the strategy of an override allowed for each rule
     that an override of the proposal covers (covered_faults): the enum of
@@ -520,6 +543,14 @@ def schema_with_override(schema: Any, proposal: Any) -> Any:
         shape = _shape(str(proposal.get("variable")), strategy, widened)
         if shape is not None:
             one_of.append(shape)
+    # CHANGED (2026-11-14, flag and do not block): the shape of the operation
+    # of the draft, when the operation serves the variable and has the
+    # strategy of the override. The policy lists no operation for the
+    # variable, so its output schema has no shape for it.
+    operation = (_construction(proposal) or {}).get("operation")
+    if isinstance(one_of, list) and isinstance(operation, str):
+        _add_operation_shape(one_of, str(proposal.get("variable")), strategy,
+                             operation, widened)
     for path, node in condition_nodes(widened):
         if path not in paths:
             continue

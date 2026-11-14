@@ -246,6 +246,27 @@ def pad_full(value: Any, width: int,
 PAD_OPERATIONS = {"pad_two_digit": pad_two_digit, "pad_full": pad_full}
 
 
+def join_text(texts: Sequence[str | None], separator: str) -> str | None:
+    """The texts joined by the separator, with no width and no padding.
+
+    Added (2026-11-14, flag and do not block). A blank part gives a blank
+    result, as concatenate_padded does and as the Stata form does."""
+    if any(text is None for text in texts):
+        return None
+    return separator.join(texts)
+
+
+def _join_separator(construction: Mapping[str, Any]) -> str:
+    """The separator of join_text. A separator outside the safe set raises
+    OperationError, because Stata writes it inside a string literal."""
+    separator = construction.get("separator", "")
+    if not isinstance(separator, str) \
+            or not re.fullmatch(schema_catalog.JOIN_SEPARATOR, separator):
+        raise OperationError("The separator of the text join holds a character "
+                             "that Stata cannot write")
+    return separator
+
+
 # ---------------------------------------------------------------------------
 # concatenate_padded
 # ---------------------------------------------------------------------------
@@ -1029,6 +1050,20 @@ def row_function(
             return concatenate_padded(texts, widths, names, separator), False
 
         return joined
+    if name == "join_text":
+        # Added (2026-11-14, flag and do not block): the text join.
+        names = [part["source_id"] for part in construction["parts"]]
+        columns = [column(source) for source in names]
+        if any(codes(source) for source in names):
+            raise OperationError("A column of the text join has declared missing codes")
+        separator = _join_separator(construction)
+
+        def joined_text(row: int) -> tuple[Any, bool]:
+            texts = [key_part_text(values[row], source)
+                     for values, source in zip(columns, names)]
+            return join_text(texts, separator), False
+
+        return joined_text
     if name == "divide_by_periods":
         # CHANGED (2026-10-01, B4b item 16): the weight rule.
         source = construction["source_id"]
@@ -1276,6 +1311,39 @@ def _join_lines(compiler: Any, parts: Sequence[Mapping[str, Any]], separator: st
             f"assert ustrlen({name}) <= {width}",
             f'replace {name} = substr("{zeros}", 1, {width} - ustrlen({name})) '
             f'+ {name} if {name} != ""',
+        ]
+    glue = f' + "{separator}" + '
+    present = " & ".join(f'{name} != ""' for name in names)
+    lines.append(f"replace {target} = {glue.join(names)} if ({guard}) & {present}")
+    return lines
+
+
+def _join_text_lines(compiler: Any, parts: Sequence[Mapping[str, Any]], separator: str,
+                     target: str, guard: str) -> list[str]:
+    """The Stata form of join_text. Added (2026-11-14, flag and do not
+    block). Each part is the text of its column, as _join_lines reads it,
+    with no width and no padding. A blank part leaves the target blank."""
+    lines: list[str] = []
+    names: list[str] = []
+    for part in parts:
+        source = part["source_id"]
+        if (compiler.sources.get(source) or {}).get("missing_codes"):
+            raise OperationError("A column of the text join has declared missing codes")
+        local = _local(compiler, "part")
+        name = f"`{local}'"
+        names.append(name)
+        lines += [
+            f"tempvar {local}",
+            f"capture confirm string variable {source}",
+            "if _rc == 0 {",
+            f"    generate strL {name} = {source}",
+            "}",
+            "else {",
+            f"    assert {source} == floor({source}) & abs({source}) < 2^53 "
+            f"if !missing({source})",
+            f'    generate strL {name} = strtrim(strofreal({source}, "%24.17g")) '
+            f"if !missing({source})",
+            "}",
         ]
     glue = f' + "{separator}" + '
     present = " & ".join(f'{name} != ""' for name in names)
@@ -1626,6 +1694,10 @@ def stata_lines(compiler: Any, construction: Mapping[str, Any], target: str,
     if name == "concatenate_padded":
         return _join_lines(compiler, construction["parts"],
                            construction.get("separator", "-"), target, guard)
+    if name == "join_text":
+        # Added (2026-11-14, flag and do not block).
+        return _join_text_lines(compiler, construction["parts"],
+                                _join_separator(construction), target, guard)
     if name == "divide_by_periods":
         # CHANGED (2026-10-01, B4b item 16).
         source = construction["source_id"]

@@ -100,6 +100,13 @@ OPERATIONS = {
                            'industrycat_isic_2', 'occup_isco_2'), False),
     'concatenate_padded': Operation('concatenate_padded', 'calculation_or_derivation',
                                     ('hhid', 'pid'), True),
+    # Added (2026-11-14, flag and do not block): the text join of the
+    # original-code variables. Owner, 2026-11-13: "The card agent should have
+    # a lot of capabilities". The policies do not list it, so it runs only
+    # when the person directs it, and the card flags it.
+    'join_text': Operation('join_text', 'calculation_or_derivation',
+                           ('educat_orig', 'industry_orig', 'occup_orig',
+                            'industry_orig_2', 'occup_orig_2'), False),
     'isic_broad_group': Operation('isic_broad_group', 'calculation_or_derivation',
                                   ('industrycat10', 'industrycat10_2'), True),
     'isco_major_group': Operation('isco_major_group', 'calculation_or_derivation',
@@ -1230,6 +1237,12 @@ def numeric_target(value_schema):
                     for code in codes))
 
 
+# Added (2026-11-14, flag and do not block): the characters of the separator
+# of join_text. Stata writes the separator inside a string literal, so the
+# set leaves out quotes, the macro characters and the backslash.
+JOIN_SEPARATOR = r'^[A-Za-z0-9 ._,;:/|()-]{0,8}$'
+
+
 def operation_supports(name, variable, *, value_schema=None):
     """Check an operation against its domain or the numeric output capability.
 
@@ -1839,6 +1852,16 @@ def operation_shape(name, variable=None):
                                        'width': {'type': 'integer', 'minimum': 1,
                                                  'maximum': 32}}), 1),
                      'separator': {'const': '-'}, **common})
+    elif name == 'join_text':
+        # Added (2026-11-14, flag and do not block): the parts and a
+        # separator, with no width and no padding.
+        shape = obj({**head,
+                     'parts': arr(obj({'source_id': TEXT}), 2, maxItems=8),
+                     'separator': {'type': 'string', 'pattern': JOIN_SEPARATOR},
+                     **common},
+                    description=('Code joins the text of each source column in '
+                                 'order, with the separator between them. A blank '
+                                 'part gives a blank result.'))
     elif name == 'divide_by_periods':
         # Added (2026-10-01, B4b item 16): the weight rule.
         shape = obj({**head, 'source_id': TEXT,
