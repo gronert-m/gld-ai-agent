@@ -287,7 +287,8 @@ class TheBlockTests(unittest.TestCase):
         screen = Screen()
         review._block(screen, "ILO", ilo_approach.card_lines(screen, root, PROPOSAL))
         # (W) The block equals the mockup, and no line passes the card width.
-        self.assertEqual(MOCKUP.split("\n"), screen.out)
+        # The literal holds no space at the end of a line.
+        self.assertEqual(MOCKUP.split("\n"), [line.rstrip() for line in screen.out])
         self.assertTrue(all(len(line) <= review.LINE_LIMIT for line in screen.out))
         # (W) The NOTES line of the kept card names the block.
         self.assertTrue(str(review.second_look_lines(root)[0]).endswith(
