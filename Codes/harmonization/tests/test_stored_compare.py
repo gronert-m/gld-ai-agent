@@ -927,7 +927,12 @@ class TheConversationTests(unittest.TestCase):
         for index in questions:
             self.assertIn("about 31,000 tokens a request, 3 to 6 requests",
                           " ".join(lines[index - 3:index]))
-        self.assertEqual(["talk", "talk"], [label for label, _tokens in seen])
+        # CHANGED (2026-11-14, [s] on every card): the first box of the talk
+        # shows the tokens of one request, so the first estimate comes
+        # before the message, and the line shows it. The two estimates of
+        # the token questions follow, as before. The list had two entries.
+        self.assertEqual(["talk", "talk", "talk"], [label for label, _tokens in seen])
+        self.assertIn(card_conversation.TOKENS_LINE.format(tokens=seen[0][1]), lines)
         self.assertEqual([], self.dry)
         self.assertIn("urban approved", text)
 
