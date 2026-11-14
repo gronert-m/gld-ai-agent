@@ -263,10 +263,11 @@ uses routes. These rules hold for every lstatus proposal:
   labor questions. This is questionnaire routing. It is not the GLD
   labor-age rule: code applies that rule after the routes, with the approved
   age and minlaborage. Leave minlaborage out of `dependencies`.
-- Build the employment routes first, then the unemployment routes for the
-  people who are not employed. Count own-use production only as the GLD
-  contract directs. A person is outside the labor force only when every
-  employment and unemployment route that applies is false.
+- Write routes for 1 (employed) and 2 (unemployed) only. Code gives 3
+  (outside the labor force) to each person with no 1 or 2 and a known age
+  of minlaborage or more. Write no route for 3. Build the employment routes
+  first, then the unemployment routes for the people who are not employed.
+  Count own-use production only as the GLD contract directs.
 - Give each route a short `label` that names its result, for example
   "unemployed, searched". Use at most 40 characters on one line.
 - For each step of the chain, the data logic uses the column of the
