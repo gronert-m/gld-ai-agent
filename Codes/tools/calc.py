@@ -810,12 +810,16 @@ def run_python(dataset: Path, code: str, scratch: Path, *,
             if not isinstance(status, dict):
                 status = {}
     output = out.decode("utf-8", "replace")
+    # CHANGED (2026-11-14, the output check): a status that the main
+    # program makes has "scanned" False, so _ran sends no output of it.
     if outcome != "done":
         status = {"status": outcome, "printed_chars": len(output),
-                  "rows": status.get("rows"), "columns": status.get("columns")}
+                  "rows": status.get("rows"), "columns": status.get("columns"),
+                  "scanned": False}
     elif not status:
         tail = err.decode("utf-8", "replace").strip()[-300:]
         status = {"status": "error", "printed_chars": len(output),
+                  "scanned": False,
                   "error": (f"the calculation process ended with no status "
                             f"(exit {proc.returncode if proc else '?'})"
                             + (f": {tail}" if tail else ""))}
@@ -1382,9 +1386,11 @@ class Calculator:
                 printed=int(result.get("printed_chars") or 0),
                 cap=CHILD_OUTPUT_CAP)
         # CHANGED (2026-11-14, the output check). A run with no check of its
-        # output (time limit, stop, crash) sends no output. A flagged output
-        # goes to the agent only after a typed yes.
-        if result.get("scanned") is not True:
+        # output (time limit, stop, crash, a failed check) has "scanned"
+        # False and sends no output. A flagged output goes to the agent only
+        # after a typed yes. A status line with no "scanned" field comes
+        # from a child that has no check (a test double).
+        if result.get("scanned") is False:
             if body.strip():
                 body = TEXTS["unchecked"]
                 # The main program wrote the first part of an error with no
@@ -1392,7 +1398,7 @@ class Calculator:
                 error = result.get("error")
                 if isinstance(error, str) and error.strip():
                     body += "\n" + error.split(":", 1)[0][:200]
-        else:
+        elif result.get("scanned") is True:
             what = held_what(result)
             if what and not self._send_held(call, what):
                 text, _ = fit(header, "", TEXTS["held"].format(

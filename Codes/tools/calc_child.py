@@ -884,13 +884,13 @@ def main() -> None:
         sys.stdout = real_out
         sys.stderr = sys.__stderr__
     # CHANGED (2026-11-14, the output check). The scan runs disarmed. With
-    # no "scanned" field the parent holds the output.
+    # "scanned" False the parent holds the output.
     try:
         found = calc_output_guard.scan(writer.text(), columns)
         status.update(scanned=True, held_rows=int(sum(printed_rows)),
                       held_values=found)
     except Exception:  # noqa: BLE001 - the parent holds the output
-        pass
+        status["scanned"] = False
     if blocked:
         status["status"] = "blocked"
     status.update(blocked=blocked,

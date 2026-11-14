@@ -22,8 +22,6 @@ import pandas as pd  # noqa: E402
 
 import calc  # noqa: E402
 
-# CHANGED (2026-11-14, the output check): the real child now sends
-# "scanned" after the check of the output, so the fake child does too.
 FAKE_CHILD = textwrap.dedent('''
     import json, sys, time
     job = json.load(open(sys.argv[1], encoding="utf-8"))
@@ -39,8 +37,7 @@ FAKE_CHILD = textwrap.dedent('''
     print("count: 7", flush=True)
     phase("finished")
     sys.stderr.write("CALC_STATUS " + json.dumps(
-        {"status": "ok", "rows": 5, "columns": 2, "printed_chars": 9,
-         "scanned": True, "held_rows": 0, "held_values": []}) + "\\n")
+        {"status": "ok", "rows": 5, "columns": 2, "printed_chars": 9}) + "\\n")
     sys.stderr.flush()
     time.sleep(names.get("after", 0))
 ''')
