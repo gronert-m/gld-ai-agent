@@ -58,6 +58,19 @@ MOVES = "That coding moves {moves}."
 LABEL_WIDTH = 34
 FIGURES = (("ours", 6), ("ILO approach", 14), ("ILOSTAT", 10), ("gap now", 9),
            ("gap after", 11))
+# Added (2026-11-14, lstatus candidates): the codings of lstatus that the
+# second look tests. Owner, 2026-11-13: "whichever one of those can
+# replicate the closest should be used". Code computes the figures of each
+# coding with the weight and ranks the codings. A coding that goes against
+# the GLD definitions never wins. The record keeps them as "candidates".
+CANDIDATES = "candidates"
+CANDIDATE_VARIABLES = ("lstatus",)
+MAX_CANDIDATES = 6
+# Two defensible codings are close when their distances differ by less than
+# CLOSE. The card flags them, and the person decides. The limit is an
+# ESTIMATE.
+CLOSE = 1.0
+FILL_CODING = "the coding of the fill"
 
 
 def field_schema(limit: int) -> dict[str, Any]:
@@ -270,6 +283,64 @@ def compute(drafter: Any, slot: Any, variable: str, proposal: Mapping[str, Any] 
     value.update(figures(variable, list(drafts.column(variable)), column, drafts,
                          year=drafter.year, cache=drafter.cache))
     return value
+
+
+def _known(*values: Any) -> bool:
+    return all(isinstance(value, (int, float)) for value in values)
+
+
+def candidate_figures(variable: str, column: Sequence[Any], drafts: Any, *,
+                      year: int | None, cache: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The figures of one coding, with the weight of ``drafts``: ours,
+    ILOSTAT and the gap of each count (also in percent of the ILOSTAT
+    count), the same of each rate, and the distance to ILOSTAT.
+
+    Added (2026-11-14, lstatus candidates). The distance is the sum of the
+    gaps of the counts in percent and of the gaps of the rates in points,
+    so a match of one count is not enough. A hidden figure gives no
+    distance. With no ILOSTAT count table, the value has one fault line."""
+    part = draft_results.ilostat_part(variable, column, drafts, year=year, cache=cache)
+    counts = part.get("counts") if part and part.get("held") else None
+    if not isinstance(counts, Mapping):
+        return {"fault": NO_TABLE.format(variable=variable)}
+    rows, rates = [], []
+    for row in counts.get("rows") or []:
+        mine, published = row.get("ours"), row.get("ilo")
+        known = _known(mine, published) and published > 0
+        rows.append({"key": row.get("key"), "label": row.get("label"), "ours": mine,
+                     "ilostat": published, "gap": mine - published if known else None,
+                     "percent": (_round(100.0 * (mine - published) / published)
+                                 if known else None)})
+    for share in counts.get("shares") or []:
+        mine, published = share.get("ours"), share.get("ilo")
+        rates.append({"key": share.get("key"), "label": share.get("label"),
+                      "ours": _round(mine) if _known(mine) else None,
+                      "ilostat": _round(published) if _known(published) else None,
+                      "gap": _round(mine - published) if _known(mine, published) else None})
+    gaps = [row["percent"] for row in rows] + [rate["gap"] for rate in rates]
+    distance = (_round(sum(abs(gap) for gap in gaps))
+                if gaps and None not in gaps else None)
+    return {"counts": rows, "rates": rates, "distance": distance,
+            "people": str(counts.get("people") or "the people of the table"),
+            "weight": _weight_words(drafts)}
+
+
+def rank(candidates: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """The choice of code among the tested codings (Added 2026-11-14,
+    lstatus candidates). "winner" is the number of the defensible coding
+    with the smallest distance, or None. "close" lists each other
+    defensible coding whose distance is less than CLOSE above it. A coding
+    that is not defensible never wins. With equal distances, the coding
+    that came first wins."""
+    ranked = sorted((item for item in candidates
+                     if item.get("defensible") is True and item.get("distance") is not None),
+                    key=lambda item: item["distance"])
+    if not ranked:
+        return {"winner": None, "close": []}
+    best = ranked[0]["distance"]
+    return {"winner": ranked[0]["number"],
+            "close": [item["number"] for item in ranked[1:]
+                      if item["distance"] - best < CLOSE]}
 
 
 def _codes_text(value: Any) -> str:
