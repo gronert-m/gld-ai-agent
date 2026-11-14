@@ -75,6 +75,16 @@ TALK_TOOLS = frozenset({LIST_TOOL, CARD_TOOL, DEFINITION_TOOL, BLOCK_TOOL})
 TALK_NOTE = (" In the talk on a card, use this tool for a question about another "
              "card or another variable of this run, for example how it was coded. "
              "Answer from the reply of this tool. Do not answer from memory.")
+# Added (2026-11-14, go back to a card): the tool of the talk on a card in
+# the card pass that opens an earlier card of the run (TalkCards).
+GO_TOOL = "go_to_card"
+GO_QUEUED = ("The talk on {current} ends after this reply. Then the card of "
+             "{variable} opens with its keys, and the person decides it again. "
+             "{current} has no decision now. Its card shows again after the card "
+             "of {variable}.")
+GO_SAME = "{variable} is the card of this talk."
+GO_LATER = ("{variable} comes after {current} in this run. Only an earlier card "
+            "can open.")
 # The most GLD pages of one read_gld_definition call. A page has 2 to 11
 # thousand characters.
 MAX_DEFINITIONS = 10
@@ -765,22 +775,82 @@ class TalkCards:
 
     names = TALK_TOOLS
 
-    def __init__(self, state: Any, survey: Path | str) -> None:
+    def __init__(self, state: Any, survey: Path | str, *,
+                 current: str | None = None) -> None:
         chat = SimpleNamespace(state=state, survey=Path(survey), changed=frozenset(),
                                template=template_adapter.Template.from_path())
         self.general = GeneralTools(chat)
+        # CHANGED (2026-11-14, go back to a card): ``current`` names the card
+        # of the talk in the card pass. Only that talk gets go_to_card.
+        self.current = current
+        if current is not None:
+            self.names = TALK_TOOLS | {GO_TOOL}
+
+    @property
+    def queued(self) -> str | None:
+        """The earlier card that go_to_card queued (state.go_to), or None."""
+        if self.current is None:
+            return None
+        return getattr(self.general.chat.state, "go_to", None)
 
     def schemas(self) -> list[dict[str, Any]]:
-        """The schemas of the read tools, each with TALK_NOTE."""
-        return [{**schema, "description": schema["description"] + TALK_NOTE}
-                for schema in self.general.schemas() if schema["name"] in TALK_TOOLS]
+        """The schemas of the read tools, each with TALK_NOTE, and
+        go_to_card in the talk of the card pass."""
+        found = [{**schema, "description": schema["description"] + TALK_NOTE}
+                 for schema in self.general.schemas() if schema["name"] in TALK_TOOLS]
+        if self.current is not None:
+            found.append({
+                "name": GO_TOOL,
+                "description": (
+                    "Go back to an earlier card of this run when the person asks "
+                    "for it. The talk on this card ends after your reply. Then the "
+                    "earlier card opens with its keys, and the person decides it "
+                    "again. This card has no decision and shows again after the "
+                    "earlier card. A new decision on the earlier card runs the "
+                    "later cards that read it again. Use this tool only when the "
+                    "person asks to go back to that card."),
+                "input_schema": {"type": "object", "properties": {"variable": {
+                    "type": "string",
+                    "description": "The GLD variable name of the earlier card."}},
+                    "required": ["variable"], "additionalProperties": False}})
+        return found
 
     def status_words(self, name: str, arguments: Any) -> str | None:
+        if name == GO_TOOL and self.current is not None:
+            return self.general.status_words(OPEN_TOOL, arguments)
         return self.general.status_words(name, arguments) if name in TALK_TOOLS else None
 
     def call(self, session: Any, name: str, arguments: Any) -> str:
-        """One call of a read tool. ``session`` is the card talk: it gives
-        the refusals and records the progress."""
+        """One call of a read tool, or of go_to_card. ``session`` is the card
+        talk: it gives the refusals and records the progress."""
+        if name == GO_TOOL and self.current is not None:
+            return self._go(session, arguments)
         if name not in TALK_TOOLS:
             raise ValueError(name)
         return self.general.call(session, name, arguments)
+
+    def _go(self, session: Any, arguments: Any) -> str:
+        """go_to_card: queue an earlier card of the run in state.go_to. It
+        changes no decision. The card loop opens the card after the talk."""
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments)
+            except ValueError:
+                arguments = {}
+        arguments = arguments if isinstance(arguments, Mapping) else {}
+        variable, review, refusal = self.general._card_review(session, arguments)
+        if refusal is not None:
+            return session._refused(refusal)
+        if review is None:
+            return session._refused(NO_CARD.format(variable=variable))
+        if variable == self.current:
+            return session._refused(GO_SAME.format(variable=variable))
+        order = list(self.general.chat.state.reviews)
+        if self.current not in order or order.index(variable) > order.index(self.current):
+            return session._refused(GO_LATER.format(variable=variable,
+                                                    current=self.current))
+        self.general.chat.state.go_to = variable
+        session._made_progress()
+        return section_session._canonical_json(
+            {"tool": GO_TOOL, "status": "queued", "variable": variable,
+             "result": GO_QUEUED.format(variable=variable, current=self.current)})
