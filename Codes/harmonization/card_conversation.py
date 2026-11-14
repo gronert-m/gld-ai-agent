@@ -355,6 +355,21 @@ STALL_LINE = "The agent stopped after {stalls} requests with no progress."
 # was "Revised {variable} proposal received. Recalculating and updating the
 # card...".
 REVISED = "Applying the change..."
+# Added (2026-11-14, card procedure): the short note that goes with each
+# message of the person under the key "reminder", and the note that the
+# runner adds after every PROCEDURE_NOTE_EVERY requests of one message.
+REMINDER_NOTE = (
+    "Reminder. Do only what this message asks. Plan first, in 2 to 4 lines. "
+    "Use the card before any tool. For a small change, send a patch. Give "
+    "the answer first.")
+PROCEDURE_NOTE = (
+    "Reminder. The person asked: \"{message}\".\n"
+    "{plan}\n"
+    "You used {used} of {limit} requests. If the plan is done, answer now.\n"
+    "If it is not, say in one line what is left.")
+PROCEDURE_PLAN = "Your plan was: \"{plan}\"."
+PROCEDURE_NO_PLAN = "You wrote no plan before your first tool call."
+PROCEDURE_NOTE_EVERY = 3
 STOPPED = "The conversation stopped: {reason}."
 # CHANGED (2026-10-27, the card agent): the dim line of the resolve turn of
 # an unresolved card, the flag line when that turn ends with no accepted
@@ -667,6 +682,10 @@ class CardConversation(section_session.SectionFillSession):
     REQUEST_LIMIT = MAX_TALK_REQUESTS
     LAST_REQUEST_NOTICE = False
     AGENT_NAME = TALK_AGENT_NAME
+    # Added (2026-11-14, card procedure): the prompt holds the card
+    # procedure, so each message gets REMINDER_NOTE and the runner gets
+    # PROCEDURE_NOTE. A session with no card procedure sets it to False.
+    CARD_PROCEDURE = True
     # Added (2026-11-12, session record): the talk writes its own
     # transcript (talk-transcripts), so it gets no session file.
     SESSION_RECORD = False
@@ -795,6 +814,9 @@ class CardConversation(section_session.SectionFillSession):
         # message (the label "agent" is then on the screen).
         self.change_reply: str | None = None
         self._interim_request: int | None = None
+        # Added (2026-11-14, card procedure): the first own text of the
+        # agent in this message, for PROCEDURE_NOTE.
+        self._plan_text: str | None = None
         self.status_shown = False
         self._message_cost = _new_cost()
         self._session_cost = _new_cost()
@@ -1121,6 +1143,10 @@ class CardConversation(section_session.SectionFillSession):
         else:
             asked = [("person_message", self.message),
                      ("person_message_number", self.message_number)]
+            # CHANGED (2026-11-14, card procedure): the message gets the
+            # short reminder of the procedure.
+            if self.CARD_PROCEDURE:
+                asked.append(("reminder", REMINDER_NOTE))
         return [*parts, ("card", self.card_facts), *waits, *earlier, *asked]
 
     # -- the tools of the talk ---------------------------------------------
@@ -1231,6 +1257,10 @@ class CardConversation(section_session.SectionFillSession):
             if self._fenced:
                 return
             self._interim_request = self.observed_requests + 1
+            # CHANGED (2026-11-14, card procedure): the first text of the
+            # message is the plan that PROCEDURE_NOTE repeats.
+            if self._plan_text is None:
+                self._plan_text = "\n".join(lines)
         for line in lines:
             self._status_lines(line)
 
@@ -1547,6 +1577,36 @@ class CardConversation(section_session.SectionFillSession):
             # CHANGED (2026-10-16, card log step 2): the cost and the tools
             # of the request, for agent_reply and revision_accepted.
             self._count_request(record)
+            # CHANGED (2026-11-14, card procedure): the procedure note.
+            self._queue_procedure_note(record)
+
+    def _queue_procedure_note(self, record: Mapping[str, Any]) -> None:
+        """Queue PROCEDURE_NOTE for the next request after requests 3, 6 and
+        9 of one message. The note goes only after a reply with tool calls,
+        and only when the runner queues it (queue_note). A runner with no
+        queue_note gets no note. Added (2026-11-14, card procedure)."""
+        if not self.CARD_PROCEDURE or self.message is None:
+            return
+        if record.get("status") == "error" or not record.get("tool_calls"):
+            return
+        used = self.observed_requests - (
+            getattr(self, "_message_limit", MAX_TALK_REQUESTS)
+            - MAX_TALK_REQUESTS)
+        if used <= 0 or used % PROCEDURE_NOTE_EVERY \
+                or used >= MAX_TALK_REQUESTS:
+            return
+        queue = getattr(self.runner, "queue_note", None)
+        if not callable(queue):
+            return
+        plan = (PROCEDURE_PLAN.format(plan=self._plan_text)
+                if self._plan_text else PROCEDURE_NO_PLAN)
+        note = PROCEDURE_NOTE.format(
+            message=self.message, plan=plan, used=used,
+            limit=MAX_TALK_REQUESTS)
+        try:
+            queue(note)
+        except Exception:  # noqa: BLE001 - a runner that refuses gets none
+            return
 
     def _count_request(self, record: Mapping[str, Any]) -> None:
         for spent in (self._message_cost, self._session_cost):
@@ -1680,6 +1740,7 @@ class CardConversation(section_session.SectionFillSession):
         # change and went into its revision_accepted.
         self.reason_for_change = None
         self._interim_request = None
+        self._plan_text = None
         self.status_shown = False
 
     def ask(self, message: str | None, *, keys: Any = None,
@@ -1743,9 +1804,13 @@ class CardConversation(section_session.SectionFillSession):
         before = self._requests()
         self._earlier_lines = []
         if self._asked:
-            text = section_session._canonical_json(
-                {"message_type": "person_message",
-                 "number": self.message_number, "text": self.message})
+            # CHANGED (2026-11-14, card procedure): the message gets the
+            # short reminder of the procedure.
+            later = {"message_type": "person_message",
+                     "number": self.message_number, "text": self.message}
+            if self.CARD_PROCEDURE:
+                later["reminder"] = REMINDER_NOTE
+            text = section_session._canonical_json(later)
         else:
             text = self._opening_text()
         asked = self._asked
