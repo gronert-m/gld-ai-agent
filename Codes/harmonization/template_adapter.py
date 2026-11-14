@@ -3816,6 +3816,7 @@ def plain_helper_lines(lines: Iterable[str], reason: str,
     the comment line."""
     taken = set(taken)
     names: dict[str, str] = {}
+    macros: dict[str, str] = {}
     body: list[str] = []
     for line in lines:
         declared = re.match(r"\s*tempvar\s+(.+)$", line)
@@ -3824,10 +3825,27 @@ def plain_helper_lines(lines: Iterable[str], reason: str,
                 stem = "_" + (local[4:] if local.startswith("gld_") else local)
                 names[local] = _free_helper(stem, taken)
             continue
+        # A local with a value, such as "local gld_k5 = r(N)", becomes a
+        # helper column. A local of a macro function, such as "local
+        # gld_fmt3 : format x", keeps its form with a plain name.
+        local = re.match(r"(\s*)local\s+(gld_\w+)\s*(=|:)\s*(.*)$", line)
+        if local:
+            indent, name, sign, value = local.groups()
+            if sign == "=":
+                names[name] = _free_helper("_" + name[4:], taken)
+                body.append(f"{indent}gen double {names[name]} = {value}")
+            else:
+                macros[name] = _free_helper("_" + name[4:], taken)
+                body.append(f"{indent}local {macros[name]} : {value}")
+            continue
         body.append(line)
     if names:
         pattern = re.compile("`(" + "|".join(map(re.escape, names)) + ")'")
         body = [pattern.sub(lambda match: names[match.group(1)], line)
+                for line in body]
+    if macros:
+        pattern = re.compile("`(" + "|".join(map(re.escape, macros)) + ")'")
+        body = [pattern.sub(lambda match: f"`{macros[match.group(1)]}'", line)
                 for line in body]
     gone: set[str] = set()
     for line in body:
