@@ -608,6 +608,26 @@ NOTES_FAILED = "The do-file notes were not saved: {reason}."
 NOTES_NO_PERSON = ("Only a message of the person can ask for a do-file note. "
                    "Write your own judgment calls as limitations.")
 NOTES_NOT_A_LIST = "notes must be a list of texts."
+# Added (2026-11-14, change result): the request after an accepted change.
+# The card loop runs the new attempt, then the agent reads the new result
+# once and says what changed. The request offers no tool that changes the
+# proposal, the map or the do-file notes.
+CHANGE_RESULT = "change_result"
+CHECK_RULE = ("The runtime accepted your change and ran the new attempt. "
+              "\"result\" holds the new numbers that code computed: the "
+              "counts and the COMPARE rows with the gap to the published "
+              "figures. Check if the change did what the person asked. Then "
+              "say in 2 to 4 lines what changed and how the numbers moved. "
+              "Answer in text only and call no tool. You cannot change the "
+              "proposal in this message.")
+CHECK_BLOCKED = CHANGE_TOOLS | {MAP_TOOL, NOTES_TOOL, README_TOOL}
+CHECK_REFUSED = "This message only reads the new result. It changes nothing."
+CHECK_NO_REQUEST = ("The message has no request left, so the agent does not "
+                    "read the new result.")
+CHECK_FAILED = "The agent did not read the new result: {reason}."
+# The keys of the card facts that the request holds: numbers that code
+# computed, with no row of the data.
+CHECK_KEYS = ("result_summary", "diagnostics", "checker_status")
 # CHANGED (2026-10-27, the card agent): the turns of the last talk of each
 # variable, {(survey, variable): [turn, ...]}. The next [s] on the same
 # variable in the same run gets them in ``earlier_messages``. The dict lives
@@ -751,6 +771,9 @@ class CardConversation(section_session.SectionFillSession):
     # of the run (general_tools.TalkCards), or None. __init__ sets it. The
     # class value serves a session that a test makes with no __init__.
     _cards: Any = None
+    # Added (2026-11-14, change result): True during the request after an
+    # accepted change (check_change).
+    _checking = False
 
     def _request_limit(self) -> int:
         """Each message keeps MAX_TALK_REQUESTS, also on a JOB card. Added
@@ -1455,6 +1478,10 @@ class CardConversation(section_session.SectionFillSession):
         comparison tool comes after the yes to the token question, and a no
         prints no status line. Before, a declined comparison still showed
         its line, for example "Searching the ILOSTAT series"."""
+        # Added (2026-11-14, change result): the request after an accepted
+        # change changes nothing.
+        if self._checking and name in CHECK_BLOCKED:
+            return self._refused(CHECK_REFUSED)
         offered = name in COMPARE_TOOLS \
             and any(tool.get("name") == name for tool in self.tools)
         with self._lock:
@@ -2041,6 +2068,48 @@ class CardConversation(section_session.SectionFillSession):
             raise section_session.SectionSessionError(
                 f"The model runner exceeded the {limit}-request "
                 "message limit.")
+        if (self.request_audit_failed or requests <= before
+                or self.request_logger.records != requests):
+            raise section_session.SectionSessionError(
+                "The value-free request audit is incomplete.")
+        return "" if reply is None else str(reply)
+
+    def check_change(self, result: Mapping[str, Any]) -> str | None:
+        """The reply to one more request after an accepted change, or None
+        when the message has no request left. None sends nothing.
+
+        Added (2026-11-14, change result). The request counts in the
+        requests of the message. It holds ``result``, the new numbers of the
+        new attempt, and CHECK_RULE. It offers no tool of CHECK_BLOCKED, and
+        the runner stops after one request. Owner, 2026-11-13: "why is it
+        that when a tool call is made, the result of the tool call is not
+        used..."."""
+        if self.observed_requests >= self._message_limit:
+            return None
+        with self._lock:
+            self._message_cost = _new_cost()
+            self._message_tools = []
+        stop_at = self.observed_requests + 1
+        self.runner.configure_limits(
+            max_requests=1,
+            should_stop=lambda: (self._fenced or self.request_audit_failed
+                                 or self.observed_requests >= stop_at))
+        text = section_session._canonical_json({
+            "message_type": CHANGE_RESULT, "number": self.message_number,
+            "rule": CHECK_RULE, "result": dict(result)})
+        self._transcribe("sent", kind=CHANGE_RESULT, number=self.message_number,
+                         text=text)
+        before = self._requests()
+        self.tools[:] = [tool for tool in self._all_tools
+                         if tool.get("name") not in CHECK_BLOCKED]
+        self._checking = True
+        try:
+            reply = self.runner.run_turn(text, retry_text=lambda: text)
+        finally:
+            self._checking = False
+            self.tools[:] = list(self._all_tools)
+        self._transcribe("turn_end", reply="" if reply is None else str(reply))
+        requests = self._requests()
         if (self.request_audit_failed or requests <= before
                 or self.request_logger.records != requests):
             raise section_session.SectionSessionError(
@@ -2805,6 +2874,11 @@ def talk(
     # Added (2026-11-14, [s] on every card): the automatic card or the group
     # card that the talk hosts (talk_host), or None.
     host: Mapping[str, Any] | None = None,
+    # Added (2026-11-14, change result): the card loop gets the check of the
+    # new result, as after_change(variable, check), and calls check(root)
+    # after it runs the new attempt and refreshes its COMPARE rows. None
+    # sends no request after a change.
+    after_change: Callable[[str, Callable[[Path], None]], None] | None = None,
 ) -> bool:
     """The conversation of one card. True when the runtime accepted a
     revised proposal: its attempt is then the current attempt. False when
@@ -3000,6 +3074,40 @@ def talk(
             turns.append({"number": last.get("number"), "at": last.get("at"),
                           "person_message": message, "reply": shown})
         _RECENT[key] = [dict(turn) for turn in turns]
+
+    def check_result(checked: CardConversation, name: str, log: Any,
+                     root: Path) -> None:
+        """One request with the new result of attempt ``root``, then its
+        reply on the screen and in the card log (Added 2026-11-14, change
+        result). An error gives one dim line, and the card shows."""
+        result = proposal_review.conversation_facts(root)
+        result = {key: result.get(key) for key in CHECK_KEYS}
+        rows = compare_fact(root, name)
+        if rows is not None:
+            result["compare"] = rows
+        failed = None
+        if before_turn is not None:
+            before_turn()
+        try:
+            reply = checked.check_change(result)
+        except Exception as error:  # noqa: BLE001 - one line, and the card shows
+            reply, failed = None, CHECK_FAILED.format(reason=_stop_reason(error))
+        finally:
+            if after_turn is not None:
+                after_turn()
+        if reply is None:
+            screen.dim(failed or CHECK_NO_REQUEST)
+            return
+        shown = "" if reply.strip() == FINISHED else reply
+        if shown.strip():
+            _show_reply(screen, shown)
+        if log is not None:
+            log.reply(LOG_MODE, shown, checked.message_tools,
+                      _spent(checked, "message_cost"),
+                      transcript=(transcript.relative if transcript is not None
+                                  and transcript.started else None))
+            log.warn(screen)
+        _record(transcript, screen)
 
     screen.dim(TALK_HELP)
     # CHANGED (2026-11-14, [s] on every card): the tokens of one request,
@@ -3231,6 +3339,11 @@ def talk(
             _record(transcript, screen, "talk_end", reason="accepted",
                     attempt=Path(held["attempt_root"]).name)
             screen.mark("done", REVISED, whole=True)
+            # Added (2026-11-14, change result): the card loop calls the
+            # check after it runs the new attempt.
+            if after_change is not None:
+                after_change(name, functools.partial(check_result, session,
+                                                     name, member_log))
             return True
         # CHANGED (2026-10-27, the card agent): the line WAITS_NO_CHANGE and
         # the switch of request_change to a change session are gone.

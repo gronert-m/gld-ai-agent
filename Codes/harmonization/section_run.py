@@ -3587,6 +3587,11 @@ def run_agent(
     state.calc = section_session.bind_calculations(
         survey, getattr(state, "calc", None), calc_warning)
     held: dict[str, Any] = {}
+    # Added (2026-11-14, change result): for each variable whose talk the
+    # runtime accepted a change in, the check of the new result
+    # (card_conversation.talk, after_change). The next card of the variable
+    # takes it.
+    change_checks: dict[str, Callable[[Path], None]] = {}
     payload: Any = None
     # CHANGED (2026-10-06, Escape stops one variable): the attempt names of
     # the cards of the variables that the person stopped in this run.
@@ -3624,10 +3629,16 @@ def run_agent(
         # ``converse`` callback of a card) go to the review.
         # CHANGED (2026-10-04, code compare): a card that shows a result gets
         # its stored comparison first.
+        # CHANGED (2026-11-14, change result): after a change, the agent
+        # reads the new result before the card shows: the stored COMPARE
+        # rows come first. A failed attempt drops the check.
         def call(root: Path, *, screen: plan_page.Screen, **options: Any):
             finish()
+            check = change_checks.pop(Path(root).parent.parent.name, None)
             if stored:
                 refresh_stored(root)
+                if check is not None:
+                    check(Path(root))
             return review(root, screen=screen, **options)
         return call
 
@@ -5369,6 +5380,10 @@ def run_agent(
             if _takes(talk, "cards"):
                 import general_tools  # noqa: PLC0415
                 options["cards"] = general_tools.TalkCards(state, survey)
+            # Added (2026-11-14, change result): the talk gives the check of
+            # the new result after an accepted change.
+            if _takes(talk, "after_change"):
+                options["after_change"] = change_checks.__setitem__
             earlier = state.paid_step
             try:
                 changed = talk(survey, payload_of(variable), variable=variable,

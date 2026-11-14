@@ -1078,7 +1078,8 @@ class TheChangeResultTests(unittest.TestCase):
             return script
 
         def talk_with(opening, _first):
-            if opening.get("message_type") == TALK:
+            asked = opening.get("person_message") or opening.get("text")
+            if asked == ttc.CHANGE:
                 changed.append(True)
                 return [("submit_variable_proposal",
                          {"variable": "urban", "proposal": geo.urban_recode()})]
