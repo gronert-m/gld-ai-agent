@@ -235,9 +235,14 @@ class TheFetchTests(unittest.TestCase):
         # + 5, and the education, occupation and status requests were own[2],
         # own[3] and own[4]. Owner, 2026-10-25: "So can we pull the counts
         # instead of the percent".
-        self.assertEqual(7, len(own))
-        self.assertEqual(own, opener.urls[-7:])
-        self.assertEqual(1 + 6 + 7, result["requests"])
+        # CHANGED (2026-11-14, industry counts): eight requests of their own,
+        # not seven: the industry series of ILOSTAT is a "counts" series now,
+        # with a request of its own in code form. It was 7, [-7:] and 1 + 6 + 7.
+        # The industry, occupation and status requests are own[5], own[6] and
+        # own[7]. The status request was own[6].
+        self.assertEqual(8, len(own))
+        self.assertEqual(own, opener.urls[-8:])
+        self.assertEqual(1 + 6 + 8, result["requests"])
         self.assertEqual(0, result["failed_requests"])
         self.assertIn("id=EMP_TEMP_SEX_AGE_NB_A&ref_area=TST&timefrom=2019"
                       "&timeto=2029&type=both&format=.csv&sex=SEX_T"
@@ -246,9 +251,14 @@ class TheFetchTests(unittest.TestCase):
         self.assertIn("id=POP_XWAP_SEX_AGE_EDU_NB_A&ref_area=TST&timefrom=2019"
                       "&timeto=2029&type=both&format=.csv&sex=SEX_T"
                       "&classif1=AGE_YTHADULT_YGE25", own[4])
+        # CHANGED (2026-11-14, industry counts): two more asserts: the
+        # industry request is own[5], and the status request own[7] has the
+        # fixed filters too.
+        self.assertIn("id=EMP_TEMP_SEX_ECO_NB_A&", own[5])
         self.assertTrue(own[5].endswith("type=both&format=.csv&sex=SEX_T"))
-        self.assertIn("id=EMP_TEMP_SEX_STE_NB_A&", own[6])
         self.assertTrue(own[6].endswith("type=both&format=.csv&sex=SEX_T"))
+        self.assertIn("id=EMP_TEMP_SEX_STE_NB_A&", own[7])
+        self.assertTrue(own[7].endswith("type=both&format=.csv&sex=SEX_T"))
         # (C) The replaced rate series get no request.
         self.assertFalse(any("EMP_DWAP" in url or "EAP_DWAP" in url for url in opener.urls))
         # (W) The counts of their own, as whole people, with each year of the
