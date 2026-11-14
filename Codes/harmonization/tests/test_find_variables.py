@@ -166,9 +166,9 @@ class TheSurFindTests(FindCase):
     def test_a_saved_find_that_lacks_hhid_starts_no_find_for_s(self):
         # The record of the first run is cut to the six model variables, so
         # it stands for a saved find that does not cover hhid and pid (for
-        # example a find of a time when the key was clear). [s] with a note
-        # on the keys_unclear card of hhid then fills hhid from an entry
-        # with no question, and no find runs again.
+        # example a find of a time when the key was clear). [s] on the
+        # keys_unclear card of hhid then opens the talk with an entry with no
+        # question, and no find runs again.
         code, lines, _script, _tools = self.run_agent(
             "SUR", answers={"survey constants": [None]})
         self.assertEqual(2, code, "\n".join(lines))
@@ -178,21 +178,27 @@ class TheSurFindTests(FindCase):
         for name in code_built.KEYS:
             del record["find"]["shortlist"][name]
         self.find_record_path("SUR").write_text(json.dumps(record))
+        # CHANGED (2026-11-14, [s] on every card): [s] on the keys_unclear
+        # card opens the talk with the message NOTE. Before, [s] asked for a
+        # note, and one fill of hhid ran with it. The test asserted that
+        # fill and its entry. Now it asserts the talk, its entry and no fill.
+        script = rf.RunScript()
+        script.talk_with = rf.change_then(lambda opening, first: [])
         code, lines, script, _tools = self.run_agent(
-            "SUR", answers={"hhid >": ["s"], "What should the agent change?": [NOTE]})
+            "SUR", script=script, answers={"hhid >": ["s"], "Ask the agent": [NOTE, ""]})
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual([], self.finds(script))
+        self.assertEqual([], self.fills(script))
         self.assertIn(section_run.NOT_IN_FIND.format(agent="SUR", variable="hhid"),
                       lines)
-        fills = self.fills(script)
-        self.assertEqual(1, len(fills))
-        fill = fills[0]["opening"]
-        self.assertEqual(NOTE, fill["human_review_feedback"])
+        (record_talk,) = rf.change_talks(script)
+        talk = record_talk["opening"]
+        self.assertEqual(NOTE, talk["person_message"])
         # The keys_unclear card has no source, so the entry has no column
         # (find check, round 1: covering reads the proposal of the card).
         self.assertEqual({"hhid": {"columns": [], "question_ids": []}},
-                         fill["evidence"]["shortlist"])
+                         talk["evidence"]["shortlist"])
         # The saved find does not change.
         self.assertEqual(record, self.saved_record("SUR"))
 
@@ -213,45 +219,46 @@ class TheSurFindTests(FindCase):
         self.assertTrue(all(columns == found[0] for columns in found))
         return found[0]
 
-    def test_s_on_a_failed_code_attempt_fills_from_its_source_columns(self):
+    def test_s_on_a_failed_code_attempt_talks_with_its_source_columns(self):
         # Find check, round 1. The key is clear, so hhid is not in the find.
         # The execution of the hhid code attempt fails once (an invented
-        # failure), and [s] with a note on its failure card sends hhid to a
-        # fill. The fill entry holds the source columns of the code
-        # proposal. Before, model_attempt_of gave None for the code attempt,
-        # so the entry had no column.
+        # failure), and [s] on its failure card opens the talk. The talk
+        # entry holds the source columns of the code proposal. Before,
+        # model_attempt_of gave None for the code attempt, so the entry had
+        # no column.
+        # CHANGED (2026-11-14, [s] on every card): the test was
+        # test_s_on_a_failed_code_attempt_fills_from_its_source_columns.
+        # [s] asked for a note, and one fill of hhid ran with it. The test
+        # asserted that fill and its entry. Now [s] opens the talk, as on a
+        # failure card of a model attempt. The failure card is an unresolved
+        # card, so the Enter in the empty first box starts the resolve turn,
+        # and NOTE is the second message.
         self.clear_keys()
-        real = section_run._runtime_inputs
         failed: list[str] = []
-
-        def execute(survey, payload, proposal, shared, task, **options):
-            if options.get("variable") == "hhid" and not failed:
-                failed.append("hhid")
-                raise proposal_executor.ProposalExecutionError(
-                    "invented execution failure of the test")
-            return real(survey, payload, proposal, shared, task, **options)
-
-        with mock.patch.object(section_run, "_runtime_inputs", execute):
+        script = rf.RunScript()
+        script.talk_with = rf.change_then(lambda opening, first: [])
+        with mock.patch.object(section_run, "_runtime_inputs",
+                               self.fail_hhid_once(failed)):
             code, lines, script, tools = self.run_agent(
-                "SUR", answers={"hhid >": ["s"],
-                                "What should the agent change?": [NOTE]})
+                "SUR", script=script,
+                answers={"hhid >": ["s"], "Ask the agent": ["", NOTE, ""]})
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual(["hhid"], failed)
         # The other direction: the find still does not cover hhid, and no
-        # second find runs.
+        # fill and no second find runs.
         self.assert_covers(script, tools, "SUR", SUR_MODEL)
+        self.assertEqual(["section_find_task", "card_conversation_task"],
+                         script.kinds())
         self.assertIn(section_run.NOT_IN_FIND.format(agent="SUR", variable="hhid"),
                       lines)
-        fills = self.fills(script)
-        self.assertEqual([["hhid"]], [[task["variable"] for task in
-                                       item["opening"]["tasks"]["variables"]]
-                                      for item in fills])
-        opening = fills[0]["opening"]
-        self.assertIn(NOTE, opening["human_review_feedback"])
+        (record,) = rf.change_talks(script)
+        talk = record["opening"]
+        self.assertIn("resolve", talk)
+        self.assertEqual(NOTE, record["openings"][1]["text"])
         columns = self.code_columns("hhid")
         self.assertEqual(["hhid"], columns)
         self.assertEqual({"hhid": {"columns": columns, "question_ids": []}},
-                         opening["evidence"]["shortlist"])
+                         talk["evidence"]["shortlist"])
 
     def test_s_on_a_code_attempt_that_cannot_run_talks_with_its_columns(self):
         # Find check, round 1. The gate refuses the hhid code attempt (an
@@ -396,116 +403,103 @@ class TheSurFindTests(FindCase):
         self.assertEqual({"hhid": {"columns": columns, "question_ids": []}},
                          talk["evidence"]["shortlist"])
 
-    def test_s_on_a_fill_failed_card_after_an_s_fill_talks_with_the_code_columns(self):
+    def test_s_again_after_a_talk_on_a_failed_code_attempt_talks_with_the_code_columns(self):
         # Find check, round 2. The execution of the hhid code attempt fails
-        # once (an invented failure), and [s] with a note sends hhid to a
-        # fill. The scripted fill gives no hhid proposal, so hhid gets the
-        # fill_failed card. A second [s] opens a conversation. The fill and
-        # the conversation both get the source columns of the code
-        # proposal. Before, the conversation entry had no column, because
-        # the fill_failed card has no proposal.
+        # once (an invented failure). [s] opens the talk, and the talk ends
+        # with no change, so the failure card shows again. A second [s]
+        # opens a second talk. Both talks get the source columns of the
+        # code proposal.
+        # CHANGED (2026-11-14, [s] on every card): the test was
+        # test_s_on_a_fill_failed_card_after_an_s_fill_talks_with_the_code_columns.
+        # The first [s] asked for a note and ran one fill. The scripted fill
+        # gave no hhid proposal, so hhid got the fill_failed card, and the
+        # second [s] opened the talk. A new run reaches no such card now,
+        # because [s] on a failed code attempt opens the talk. The test
+        # asserted the fill, the fill_failed origin and the entry of both
+        # sessions. Now it asserts two talks, no fill and the entry of both.
         self.clear_keys()
         failed: list[str] = []
         script = rf.RunScript()
-        # CHANGED (2026-10-08, no word triggers): the talk starts in question
-        # mode, whose opening holds no evidence. The scripted agent of
-        # question mode now calls request_change (rf.change_then), and the
-        # test reads the change session (rf.change_talks); the kinds hold one
-        # more conversation. Before, the words of NOTE opened change mode.
         script.talk_with = rf.change_then(lambda opening, first: [])
         with mock.patch.object(section_run, "_runtime_inputs",
                                self.fail_hhid_once(failed)):
             code, lines, script, tools = self.run_agent(
                 "SUR", script=script,
-                # CHANGED (2026-11-12, chat box first): [s] opens the chat
-                # box first, so the talk has one more answer, a "" before
-                # NOTE: the Enter in the empty first box, which starts the
-                # resolve turn. NOTE is the second message, as before.
-                # Owner, 2026-11-12: "it doesnt let me ask a question... it
-                # just auto-prompts for me".
                 answers={"hhid >": ["s", "s"],
-                         "What should the agent change?": [NOTE],
-                         "Ask the agent": ["", NOTE, ""]})
+                         "Ask the agent": ["", NOTE, "", "", NOTE, ""]})
         self.assertEqual(0, code, "\n".join(lines))
         self.assertEqual(["hhid"], failed)
-        self.assertIn("fill_failed", self.origins("hhid"))
+        self.assertEqual([code_built.CODE_BUILT], self.origins("hhid"))
         # The other direction: the find still does not cover hhid, and no
-        # second find runs.
+        # fill and no second find runs.
         self.assert_covers(script, tools, "SUR", SUR_MODEL)
-        # CHANGED (2026-10-27, the card agent): one session, so one
-        # conversation. The fill_failed card is an unresolved card, so its
-        # opening holds ``resolve`` (the resolve turn starts at once), and
-        # NOTE is its second message. The test asserted two conversations
-        # and NOTE as the person_message of the opening. Owner,
-        # 2026-10-26: "Yes please".
-        self.assertEqual(["section_find_task", "section_fill_task",
-                          "card_conversation_task"],
-                         script.kinds())
+        self.assertEqual(["section_find_task", "card_conversation_task",
+                          "card_conversation_task"], script.kinds())
         self.assertIn(section_run.NOT_IN_FIND.format(agent="SUR", variable="hhid"),
                       lines)
         columns = self.code_columns("hhid")
         self.assertEqual(["hhid"], columns)
         entry = {"hhid": {"columns": columns, "question_ids": []}}
-        record = rf.change_talks(script)[0]
-        fill, talk = (script.sessions[1]["opening"], record["opening"])
-        self.assertEqual(entry, fill["evidence"]["shortlist"])
-        self.assertIn("resolve", talk)
-        self.assertEqual(NOTE, record["openings"][1]["text"])
-        self.assertEqual(entry, talk["evidence"]["shortlist"])
+        records = rf.change_talks(script)
+        self.assertEqual(2, len(records))
+        for record in records:
+            self.assertIn("resolve", record["opening"])
+            self.assertEqual(NOTE, record["openings"][1]["text"])
+            self.assertEqual(entry, record["opening"]["evidence"]["shortlist"])
 
-    def test_the_rerun_of_an_interrupted_s_fill_keeps_the_code_columns(self):
+    def test_the_rerun_of_an_interrupted_s_talk_keeps_the_code_columns(self):
         # Find check, round 2. The execution of the hhid code attempt fails
-        # once (an invented failure), and [s] with a note sends hhid to a
-        # fill. A Ctrl-C (an invented KeyboardInterrupt) stops that fill, so
-        # the model attempt of hhid has no proposal yet. The rerun repeats
-        # the fill with the note, and its entry holds the source columns of
-        # the code proposal, as the first try did. Before, the repeated fill
-        # had no column.
+        # once (an invented failure), and [s] opens the talk. A Ctrl-C (an
+        # invented KeyboardInterrupt) stops the first request of the talk,
+        # so the run ends with 130 and hhid keeps its code attempt. The
+        # rerun shows the failure card again, and [s] opens the talk again.
+        # Its entry holds the source columns of the code proposal, as the
+        # first try did.
+        # CHANGED (2026-11-14, [s] on every card): the test was
+        # test_the_rerun_of_an_interrupted_s_fill_keeps_the_code_columns.
+        # [s] asked for a note and started one fill, and the Ctrl-C stopped
+        # that fill. The rerun repeated the fill with the note. The test
+        # asserted the model attempt with no proposal and the entry of both
+        # fills. Now [s] opens the talk, so the test asserts the code
+        # attempt that stays and the entry of both talks.
         self.clear_keys()
         failed: list[str] = []
         stops: list = []
         script = rf.RunScript()
-        real_fill = script.fill
 
-        def fill(opening):
-            names = [task["variable"] for task in opening["tasks"]["variables"]]
-            if names == ["hhid"] and not stops:
+        def turns(opening, first):
+            if not stops:
                 stops.append(opening["evidence"]["shortlist"])
                 raise KeyboardInterrupt
-            return real_fill(opening)
+            return []
 
-        script.fill = fill
+        script.talk_with = turns
         with mock.patch.object(section_run, "_runtime_inputs",
                                self.fail_hhid_once(failed)):
             code, lines, script, tools = self.run_agent(
                 "SUR", script=script,
-                answers={"hhid >": ["s"], "What should the agent change?": [NOTE]})
+                answers={"hhid >": ["s"], "Ask the agent": ["", NOTE, ""]})
         self.assertEqual(130, code, "\n".join(lines))
         self.assertEqual(["hhid"], failed)
         # The other direction: the find still does not cover hhid.
         self.assert_covers(script, tools, "SUR", SUR_MODEL)
-        pointer = json.loads((self.work / "variables" / "hhid"
-                              / "current.json").read_text())
-        current = self.work / pointer["attempt_ref"]
-        self.assertIsNone(json.loads((current / "task.json").read_text())
-                          .get("origin"))
-        self.assertFalse((current / "proposal.json").exists())
-        code, lines, script, _tools = self.run_agent("SUR", script=script)
+        self.assertEqual([code_built.CODE_BUILT], self.origins("hhid"))
+        code, lines, script, _tools = self.run_agent(
+            "SUR", script=script,
+            answers={"hhid >": ["s"], "Ask the agent": ["", NOTE, ""]})
         self.assertEqual(0, code, "\n".join(lines))
-        # No second find runs. The rerun repeats the hhid fill once.
-        self.assertEqual(["section_find_task", "section_fill_task",
-                          "section_fill_task"], script.kinds())
+        # No second find runs and no fill runs. The rerun opens one more talk.
+        self.assertEqual(["section_find_task", "card_conversation_task",
+                          "card_conversation_task"], script.kinds())
         self.assertIn(section_run.NOT_IN_FIND.format(agent="SUR", variable="hhid"),
                       lines)
         columns = self.code_columns("hhid")
         self.assertEqual(["hhid"], columns)
         entry = {"hhid": {"columns": columns, "question_ids": []}}
         self.assertEqual([entry], stops)
-        again = script.sessions[2]["opening"]
-        self.assertEqual(["hhid"], [task["variable"] for task in
-                                    again["tasks"]["variables"]])
-        self.assertIn(NOTE, again["human_review_feedback"])
-        self.assertEqual(entry, again["evidence"]["shortlist"])
+        again = rf.change_talks(script)[-1]
+        self.assertEqual(NOTE, again["openings"][1]["text"])
+        self.assertEqual(entry, again["opening"]["evidence"]["shortlist"])
 
 
 class AConstantThatDoesNotFitTests(FindCase):

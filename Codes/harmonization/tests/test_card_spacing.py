@@ -579,17 +579,45 @@ class TheSameWordsTests(unittest.TestCase):
         "recommend it. [y/N] y You overrode 1 rule. The card shows it as an "
         "override, and the do-file gets a note. ")
 
+    # CHANGED (2026-11-14, [s] on every card and the result of a change):
+    # the words that release 25 adds to the words of rc23, as (card, rc23
+    # words, new words). The keys card shows [s] (mockup of 13 November,
+    # section 3, decision 1). The first box of the GEO talk shows the
+    # tokens of one request (decision 27). After the accepted change, the
+    # agent reads the new result in one more request: its reply shows
+    # before the new card, and the run counts one more request of 1,200
+    # tokens. N stands for the token figure, which follows the size of the
+    # opening.
+    NEW_WORDS = (
+        ("keys card", "[a] approve all [k] skip",
+         "[a] approve all [s] spawn agent (billable) [k] skip", 2),
+        ("GEO cards with the override question",
+         "Esc stops this message. Ask the agent",
+         "Esc stops this message. This talk uses the agent: about N tokens a "
+         "request. Ask the agent", 1),
+        ("GEO cards with the override question",
+         "Applying the change... Geography (GEO) 1/2",
+         "Applying the change... agent │ The column Region gives the region. "
+         "It has 3 codes. Geography (GEO) 1/2", 1),
+        ("GEO cards with the override question", "3 requests, 3,600 tokens",
+         "4 requests, 4,800 tokens", 1))
+    TOKEN_FIGURE = re.compile(r"(?<=the agent: about )[\d,]+(?= tokens a request\.)")
+
     def test_each_card_has_the_words_of_rc23(self):
         golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
         self.assertEqual(sorted(CARDS), sorted(golden))
         geo = "GEO cards with the override question"
         self.assertEqual(1, golden[geo].count(self.QUESTION_WORDS))
         golden[geo] = golden[geo].replace(self.QUESTION_WORDS, "")
+        for name, old, new, count in self.NEW_WORDS:
+            self.assertEqual(count, golden[name].count(old), old)
+            golden[name] = golden[name].replace(old, new)
         for name, render in CARDS.items():
             with self.subTest(card=name):
                 lines = render()
                 self.assertGreater(len(lines), 5)
-                self.assertEqual(golden[name], card_words(lines))
+                self.assertEqual(golden[name],
+                                 self.TOKEN_FIGURE.sub("N", card_words(lines)))
                 # No line of a block or of the question is cut with "...". A
                 # status line such as "Applying the change..." is not one.
                 block = [line for line in lines if BLOCK_LINE.match(line)]
