@@ -133,6 +133,14 @@ variables", the maximum is 330 + 10 x 2 + (9 x 10 + 20) = 460, and the page
 names 6 automatic variables. The new goldens were made with
 write_golden_files() and checked by diff: only these five places change
 (lines 7, 11, 21, 26 and 48 of the plain file of before).
+
+CHANGED (2026-11-14, repair question): the two goldens changed once more.
+A failed Stata check now asks one question before the billable repair, so
+the run page says "Failed checks ask one question before billable code
+repair". The words "may start" and "automatically" are gone. The new
+goldens were made with write_golden_files() and checked by diff: only the
+three wrapped lines of that sentence change (lines 31 to 33 of the plain
+file and lines 33 to 35 of the styled file).
 """
 from __future__ import annotations
 

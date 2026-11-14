@@ -240,8 +240,9 @@ NO_REQUEST_LEFT = "no model request for harmonization sessions in this run"
 EXPORT_PLAN = (
     "After the last GLD variable, the run automatically creates the draft "
     "do-file, checks it in Stata and saves a complete verified file in Programs.",
-    "Initial generation and Stata checks are free. Failed checks may start "
-    f"billable code repair automatically: at most {session_limits.MAX_EXPORT_REQUESTS} extra requests and "
+    # CHANGED (2026-11-14, repair question): a failed check asks first.
+    "Initial generation and Stata checks are free. Failed checks ask one "
+    f"question before billable code repair: at most {session_limits.MAX_EXPORT_REQUESTS} extra requests and "
     f"{session_limits.MAX_EXPORT_REPAIRS} repair drafts; stop after "
     f"{session_limits.MAX_EXPORT_NO_PROGRESS} consecutive requests without progress.",
     "If finalization cannot finish, the draft and report stay in Work.",
