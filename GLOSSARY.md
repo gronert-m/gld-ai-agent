@@ -2595,8 +2595,9 @@ limitation. An override covers only the rule that the person answered. The
 answer goes to `override.json` of the new attempt, and `acceptance.json`
 lists each override. A later message on the same card keeps the override
 only for the same strategy and the same value of the **person-directed
-part**. A new rule on the same value gets a new question. A fill and a
-second look never keep an override with no question. Owner, 2026-11-03:
+part**. Before release 25, a new rule on the same value got a new
+question. Since release 25, a **directed change** gets no question. A fill
+and a second look never keep an override with no question. Owner, 2026-11-03:
 "if you say yes, then it will continue giving the proposal based on what
 you said to the agent."
 
@@ -2604,17 +2605,17 @@ you said to the agent."
 rule stopped a change that the person directed in a **card conversation**
 (2026-11-04). Since release 25, the card asks no such question. It applies
 the **directed change** with the flag "override:", a "* Note:" line in the
-do-file and an override record. The text is "Do you want to override this
-rule? We do not recommend it. [y/N]". Code asks it, never the agent. The
-card first names each rule in plain words. One question covers all the
+do-file and an override record. The text was "Do you want to override this
+rule? We do not recommend it. [y/N]". Code asked it, never the agent. The
+card first named each rule in plain words. One question covered all the
 rules of one change. Only two kinds of rule take an **override**. The first
 is the list of the strategies in the contract of the variable. The second
 is a contract rule that asks for one strategy in a case. An example is the
 crosswalk rule of industrycat_isic and occup_isco when the crosswalk is
-available. A stop that the program cannot pass gets no question. Such a
+available. A stop that the program cannot pass got no question. Such a
 stop is a value that Stata cannot write, a copy of a column of another
-kind, or a form that the card cannot run. y or yes is yes; n, no or Enter
-is no; other text gets one more ask. A no keeps the rule for the rest of
+kind, or a form that the card cannot run. y or yes was yes; n, no or Enter
+was no; other text got one more ask. A no kept the rule for the rest of
 the message.
 
 **Patch of the card proposal.** A small change that the agent of a **card
@@ -2766,17 +2767,19 @@ one plain line, "<variable> waits for <names>. The card does not change
 until it has an approved result.", and the card does not change. When every
 parent is approved now, the talk is the normal talk. On a waiting card of a
 variable that code makes (a version, `hsize`, or `industrycat10` and
-`occup` after their approved detailed variable), `s` shows one line and
-makes no request. Owner, 2026-10-20, issue 4: "Yes do this". Since
+`occup` after their approved detailed variable), `s` showed one line and
+made no request. Since release 25, `s` there opens the talk with the wait
+too. Owner, 2026-10-20, issue 4: "Yes do this". Since
 2026-10-27 the talk on a waiting card can change the card: the first
 message keeps the wait, the submit runs, and the check of the parent
 decides. The plain line of a change request is gone.
 
 **Billable key.** The mark "(billable)" after `[s] spawn agent` on a card.
-Since 2026-10-20 it shows only when `s` can make a model call: a **card
-conversation**, or a note that leads to a fill. A note that only runs code
-again, or that gives the **waiting card** again, makes no call, so its key
-has no mark.
+From 2026-10-20 it showed only when `s` could make a model call: a **card
+conversation**, or a note that led to a fill. A note that only ran code
+again, or that gave the **waiting card** again, made no call, so its key
+had no mark. Since release 25, `s` opens the talk on every card. Every talk
+is billable, so its key has the mark.
 
 **Column names.** The one list of every column name of the assembled
 dataset in the first message of a fill and of **question mode**

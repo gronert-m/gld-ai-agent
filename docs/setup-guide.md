@@ -836,8 +836,8 @@ stops it.
 Press Enter alone to go back, and nothing stops. After a stop, the other
 variables go on, and Ctrl+Break still stops the whole run. The gateway can
 still bill a request that you stopped. The card of the stopped variable says
-`stopped by you during the fill`. On that card, `s` asks for a note and runs
-one small fill, which the gateway bills. `k` skips the variable, and a resumed
+`stopped by you during the fill`. On that card, `s` opens the card
+conversation, which the gateway bills. `k` skips the variable, and a resumed
 run also counts the stop as a skip.
 
 In an `s` conversation, Esc stops only the current message. The gateway can

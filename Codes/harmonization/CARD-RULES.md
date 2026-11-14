@@ -1079,18 +1079,22 @@ unless the rule names a card.
      with no progress. Every request is paid, and the end line counts it.
      A failed request ends the conversation with one line ("The
      conversation stopped: ..."), and the card stays.
-   - [s] keeps the note ("What should the agent change? ") on the
+   - [s] kept the note ("What should the agent change? ") on the
      local-failure card, a card whose parent has no approval (other than a
      "waits for" card), the keys_unclear card, the person_stopped card
-     (CHANGED 2026-10-06, Escape stops one variable: [s] there runs one
+     (CHANGED 2026-10-06, Escape stops one variable: [s] there ran one
      small fill with the note, billable), and the cards that code rules
      decide: `isic_version`, `isco_version`, `hsize`, and `industrycat10`
      and `occup` when the detailed variable is approved. A card that code
-     built has no [s]. On the version pair card (build D2b), [s] is the [s]
+     built had no [s]. On the version pair card (build D2b), [s] is the [s]
      of the detailed variable; the version attempt of the pair stays
      undecided, and the revised detailed card gets a new version attempt.
      A note with no printable character, for example an Escape and Enter,
-     is no note.
+     is no note. CHANGED (2026-11-14, [s] on every card): [s] opens the
+     conversation on each of these cards, and they ask for no note. Only a
+     "waits for" card of industrycat10 or occup whose parents have an
+     approval now keeps the note. The card loop derives such a card before
+     it shows.
    - CHANGED (2026-10-20, the waiting cards; owner, issue 4 options A and
      B: "Yes do this"). [s] on every "waits for" card of a variable that an
      agent fills opens the conversation, the lstatus card included. While
@@ -1140,9 +1144,12 @@ unless the rule names a card.
      "(billable)" only when [s] can make a model call: a conversation, or
      a note that leads to a fill. The note of a card that code rules
      decide, the note of a card whose parent has no approval and the line
-     of a "waits for" card that code makes show "[s] spawn agent" with no
+     of a "waits for" card that code makes showed "[s] spawn agent" with no
      "(billable)". One rule decides it for every card
-     (section_run.spawn_billable).
+     (section_run.spawn_billable). CHANGED (2026-11-14, [s] on every
+     card): [s] opens the conversation on every card that shows, and every
+     conversation is billable. So the key says "(billable)" on every such
+     card. No card shows the line of a "waits for" card that code makes.
 9. The box "GLD HARMONIZATION · <survey>" shows once, before the first card
    of one harmonization command. A resumed run is a new command, so it
    shows the box again before its first card. The title box of each card
