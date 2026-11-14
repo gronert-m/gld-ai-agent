@@ -677,43 +677,60 @@ class Screen:
         asks STOP_QUESTION. A typed yes, the end of input or a second stop
         key ends the run with the KeyboardInterrupt, as before. Any other
         answer asks the first question again. Before the first card, a stop
-        key ends the run at once, as before, because no card is saved yet."""
+        key ends the run at once, as before, because no card is saved yet.
+
+        CHANGED (2026-11-14, stop key in the chat box): read_or_stop holds
+        these rules, so the chat box of the talk uses them too."""
         shown = self.c(color, prompt) if self.styled else prompt
         self.asking = True
-        while True:
-            try:
-                answer = self._read(shown)
-                break
-            except KeyboardInterrupt:
-                if not self.survey_shown:
-                    raise
-                self.end_prompt_line()
-                stop = self._read(self.c(color, STOP_QUESTION)
-                                  if self.styled else STOP_QUESTION)
-                if stop is None or stop.strip().lower() == "yes":
-                    raise KeyboardInterrupt from None
+        answer = self.read_or_stop(lambda: self._read(shown), color)
         self.asking = False
         if answer is not None and self._reads_input \
                 and not _terminal(sys.stdin):
             self.end_prompt_line()
         return answer
 
-    def _read(self, shown: str) -> str | None:
-        """One call of the input. None at the end of input.
+    def read_or_stop(self, read: Callable[[], str | None],
+                     color: str = theme.QUESTION_COLOR) -> str | None:
+        """The answer of ``read``. A stop key during the read can ask
+        STOP_QUESTION.
 
-        Added (2026-11-14, stray stop key). On Windows, Ctrl+Break raises
-        a KeyboardInterrupt only during the read, so the question can ask.
+        Added (2026-11-14, stop key in the chat box). The rules are those of
+        ask. After the first card of this screen, a stop key during the
+        read asks STOP_QUESTION. A typed yes, the end of input or a second
+        stop key ends the run with the KeyboardInterrupt. Any other answer
+        calls ``read`` again. On Windows, Ctrl+Break raises a
+        KeyboardInterrupt only during this call, so the question can ask.
         At other times, for example while the agent works on a message,
         Ctrl+Break stops the run as before."""
         caught, previous = _catch_break()
         try:
-            raw_answer = self._ask(shown)
-            return None if raw_answer is None else str(raw_answer)
-        except EOFError:
-            return None
+            while True:
+                try:
+                    return read()
+                except KeyboardInterrupt:
+                    if not self.survey_shown:
+                        raise
+                    self.end_prompt_line()
+                    stop = self._read(self.c(color, STOP_QUESTION)
+                                      if self.styled else STOP_QUESTION)
+                    if stop is None or stop.strip().lower() == "yes":
+                        raise KeyboardInterrupt from None
         finally:
             if caught:
                 signal.signal(signal.SIGBREAK, previous)
+
+    def _read(self, shown: str) -> str | None:
+        """Read one answer with the input of the screen. The answer is None
+        at the end of input.
+
+        Added (2026-11-14, stray stop key). CHANGED (2026-11-14, stop key in
+        the chat box): read_or_stop now sets the Ctrl+Break handler."""
+        try:
+            raw_answer = self._ask(shown)
+        except EOFError:
+            return None
+        return None if raw_answer is None else str(raw_answer)
 
 
 # Added (2026-11-14, stray stop key): the question after a stop key at a
