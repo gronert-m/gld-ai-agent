@@ -7046,17 +7046,27 @@ def _weight_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     return lines + _weight_sum_lines(screen, summary, checker, root)
 
 
-def _compare_block(screen: plan_page.Screen, root: Path, variable: str) -> None:
+def _compare_block(screen: plan_page.Screen, root: Path, variable: str,
+                   proposal: Mapping[str, Any] | None = None) -> None:
     """The COMPARE block: the comparison table of comparison.json, with its
     sources and years. An attempt with no comparison.json has no block.
 
     Added (2026-10-02, benchmarks). Owner addition 5: "The card shows the
-    comparison table with its sources and years." """
+    comparison table with its sources and years."
+
+    CHANGED (2026-11-14, ILO approach): the block ILO comes after COMPARE
+    when the second look set the ILO approach aside (ilo_approach.card_lines).
+    Owner, 2026-11-13: "Every set aside, call it ILO approach in card, only
+    when we decide not to use the ilo approach". """
     import benchmark_tools  # noqa: PLC0415
+    import ilo_approach  # noqa: PLC0415 - it imports this module
 
     lines = benchmark_tools.card_lines(screen, root, variable)
     if lines:
         _block(screen, "COMPARE", lines)
+    approach = ilo_approach.card_lines(screen, root, proposal)
+    if approach:
+        _block(screen, "ILO", approach)
 
 
 def _compare_stamp(root: Path) -> str | None:
@@ -9044,7 +9054,7 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
                                        checker=checker, root=root))
     # CHANGED (2026-10-02, benchmarks): the comparison with the published
     # figures (benchmark_tools.card_lines), when the attempt has one.
-    _compare_block(screen, root, variable)
+    _compare_block(screen, root, variable, proposal)
     notes = ([route_note_line(proposal)] if routed else []) \
         + _note_lines(proposal, _document_files(root))
     # CHANGED (2026-10-26, screen layout): each note is one whole text, and a
@@ -9667,7 +9677,7 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str,
     # CHANGED (2026-10-03, compare): the lstatus card shows the COMPARE block
     # too, when its attempt has comparison rows. Owner, 2026-10-03: "can you
     # compare our estimates with the official report or ILOSTAT?"
-    _compare_block(screen, root, variable)
+    _compare_block(screen, root, variable, proposal)
     notes = _note_lines(proposal, _document_files(root))
     render_note = result.get("render_note")
     if isinstance(render_note, str) and render_note.strip():
@@ -10553,6 +10563,10 @@ SECOND_LOOK_STOPPED = "stopped"
 SECOND_LOOK_UNCITED = "no question, page or data fact backs this change"
 SECOND_LOOK_CHANGE = "changed on a second look"
 SECOND_LOOK_KEEP = "kept on a second look: {reason}"
+# Added (2026-11-14, ILO approach): the end of the NOTES line of a card that
+# shows the block ILO, and of a change that uses the ILO approach.
+SECOND_LOOK_ILO_ASIDE = "; the ILO approach is set aside (block ILO)"
+SECOND_LOOK_ILO_USED = "the ILO approach agrees with the GLD definition"
 SECOND_LOOK_STOP = "second look did not finish ({stop}). The fill's coding stays."
 # The label of the line of the figure that the data can recreate (Added
 # 2026-10-28, second look follow-up).
@@ -10656,15 +10670,29 @@ def second_look_lines(attempt_root: Path | str) -> list[str]:
     if outcome == SECOND_LOOK_STOPPED:
         stop = _terminal_text(record.get("stop")).strip() or "it did not finish"
         return [DimNote(SECOND_LOOK_STOP.format(stop=stop))]
+    # CHANGED (2026-11-14, ILO approach): a change for a valid inclusion of
+    # an ILOSTAT gap uses the ILO approach, and the line says so. A keep that
+    # sets the approach aside names the block ILO.
+    import ilo_approach  # noqa: PLC0415 - it imports this module
+
     if outcome == SECOND_LOOK_CHANGED:
         verdict = _terminal_text(record.get("verdict")).strip()
-        notes.append(FlagNote(SECOND_LOOK_CHANGE + (f": {verdict}" if verdict else "")))
+        words = [verdict] if verdict else []
+        if ilostat and kind == "valid_inclusion":
+            words.append(SECOND_LOOK_ILO_USED)
+        notes.append(FlagNote(SECOND_LOOK_CHANGE + (": " + "; ".join(words) if words else "")))
     elif outcome == SECOND_LOOK_KEPT:
         reason = _terminal_text(record.get("reason")).strip()
         verdict = _terminal_text(record.get("verdict")).strip()
         line = SECOND_LOOK_KEEP.format(reason=reason or "no reason")
         if verdict:
             line = f"{line} ({verdict})"
+        try:
+            accepted = _accepted_proposal(Path(attempt_root))
+        except (ProposalReviewError, OSError, ValueError):
+            accepted = None
+        if ilo_approach.shown(record, accepted) is not None:
+            line += SECOND_LOOK_ILO_ASIDE
         notes.append(FlagNote(line) if kind in _FLAGGED_KEEPS else line)
     else:
         return []
@@ -10708,6 +10736,12 @@ def second_look_lines(attempt_root: Path | str) -> list[str]:
     fault = _terminal_text(record.get("note_fault")).strip()
     if fault:
         notes.append(FlagNote(fault))
+    # CHANGED (2026-11-14, ILO approach): the fault line of an ILO approach
+    # that code could not compute.
+    approach = record.get(ilo_approach.FIELD)
+    fault = _terminal_text(approach.get("fault") if isinstance(approach, Mapping) else "")
+    if fault.strip():
+        notes.append(FlagNote("ILO approach: " + fault.strip()))
     return notes
 
 
@@ -10777,6 +10811,7 @@ def review_failed_attempt(
     screen: plan_page.Screen,
     billable: bool = True,
     converse: Callable[[Path], bool] | None = None,
+    talk_first: bool = False,
 ) -> ReviewDecision:
     """Review a local failure and durably request a retry or skip it for now.
 
@@ -10790,7 +10825,12 @@ def review_failed_attempt(
     issue (design section 5.3). CHANGED (2026-11-12, chat box first): the
     chat box comes first, and an empty Enter in it starts the resolve turn
     (card_conversation.talk). A revised proposal returns "revised". With
-    None, [s] keeps the note and the retry of before."""
+    None, [s] keeps the note and the retry of before.
+
+    CHANGED (2026-11-02, the general agent): with ``talk_first`` and a
+    talk, the first pass of the keys acts as [s] with no question, because
+    the person asked for a change in the chat of the general agent. The key
+    row comes after the talk. False changes nothing."""
     root = _attempt_root(attempt_root)
     failure = _read_local_failure(root)
     if failure is None:
@@ -10816,12 +10856,18 @@ def review_failed_attempt(
 
     keys = _key_row(screen, approvable=False, code=False, billable=billable)
     prompt = _key_prompt(screen, _attempt_variable(root))
+    # CHANGED (2026-11-02, the general agent): the talk opens first.
+    pending = talk_first and converse is not None
     while True:
-        screen.blank()
-        screen.line(keys)
-        # CHANGED (2026-10-15, reply style): the key question and the
-        # note question have the question color of theme.py (cyan).
-        answer = screen.ask(prompt, color=QUESTION_COLOR)
+        if pending:
+            pending = False
+            answer = "s"
+        else:
+            screen.blank()
+            screen.line(keys)
+            # CHANGED (2026-10-15, reply style): the key question and the
+            # note question have the question color of theme.py (cyan).
+            answer = screen.ask(prompt, color=QUESTION_COLOR)
         if converse is not None and answer is not None \
                 and answer.strip().casefold() == "s":
             # CHANGED (2026-10-27, do-file notes): the card shows again after
@@ -10916,8 +10962,17 @@ def review_attempt(
     converse: Callable[[Path], bool] | None = None,
     pair: VersionPair | None = None,
     billable: bool = True,
+    talk_first: bool = False,
 ) -> ReviewDecision:
     """Show one checked lstatus routing result and save one typed decision.
+
+    CHANGED (2026-11-02, the general agent): with ``talk_first`` and a
+    ``converse`` callback, the first pass of the keys acts as [s] with no
+    question, because the person asked for a change in the chat of the
+    general agent. The card shows first, then the talk, then the key row.
+    False changes nothing. Owner, 2026-11-02: "lets add the general
+    harmonizaton agent, with lots of capabilities, to edit do fies and go
+    back to previous cards".
 
     CHANGED (2026-10-20, the waiting cards): ``billable`` False shows [s]
     with no "(billable)", because [s] on this card makes no model call. The
@@ -11014,11 +11069,17 @@ def review_attempt(
     keys = _key_row(screen, approvable=status in {"pass", "review"}
                     and not unresolved, code=not unresolved,
                     spawn=not by_code or talks, billable=billable)
+    # CHANGED (2026-11-02, the general agent): the talk opens first.
+    pending = talk_first and talks
     while True:
-        screen.blank()
-        screen.line(keys)
-        answer = screen.ask(_key_prompt(screen, variable),
-                            color=QUESTION_COLOR)
+        if pending:
+            pending = False
+            answer = "s"
+        else:
+            screen.blank()
+            screen.line(keys)
+            answer = screen.ask(_key_prompt(screen, variable),
+                                color=QUESTION_COLOR)
         if by_code and not talks and answer is not None \
                 and answer.strip().casefold() in {"s", "spawn"}:
             screen.mark("fail", CODE_BUILT_NO_SPAWN, whole=True)

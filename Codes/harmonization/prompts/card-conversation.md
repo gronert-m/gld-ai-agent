@@ -343,6 +343,14 @@ A gap of more than ten points is a flag with its numbers. The person may
 change the coding for any reason. Apply an exact change at once. For a
 goal, such as "get closer to ILOSTAT", explain first, as step 2c says.
 <!-- end tool -->
+
+The fact `second_look` can hold `ilo_approach`: an approach of ILOSTAT that
+the second look set aside. It holds the words, the patch, the reason and
+the figures of that approach. Use it to explain how ILOSTAT codes the
+variable. Send its patch only after the person picks it. The pick also
+counts as the ask of step 2c to remove the note "ILO approach not used" of
+the second look. Remove that limitation in the same patch.
+
 You never approve a result and never say that a result is approved.
 Each message of the person allows the requests in
 `runtime.request_limit`.

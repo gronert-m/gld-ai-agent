@@ -72,6 +72,7 @@ import benchmarks  # noqa: E402
 import card_log  # noqa: E402
 import checker_layer  # noqa: E402
 import draft_results  # noqa: E402
+import ilo_approach  # noqa: E402 - Added (2026-11-14, ILO approach)
 import proposal_executor  # noqa: E402
 import proposal_review  # noqa: E402
 import proposal_runtime  # noqa: E402
@@ -220,6 +221,11 @@ RECREATED_FORM = ("Give recreated as the share to compute: the variable, the cod
                   "the universe (among, age_min, age_max, sex) and the way in one line. "
                   "Code computes the figure with the weight. Do not type the figure.")
 RECREATED_WORDS = "{percent}% {words}, with {weight}. Way: {way}"
+# Added (2026-11-14, ILO approach): the refusal of a field ilo_approach that
+# does not have its form.
+ILO_FORM = ("Give ilo_approach as words (the approach), patch (a patch of the fill's "
+            "proposal) and not_used (the GLD rule or the question that it goes "
+            "against). Code computes every figure. Do not type a figure.")
 RECREATED_NONE = "no weighted figure ({reason}). Way: {way}"
 
 
@@ -1037,6 +1043,9 @@ def keep_schema(variables: Sequence[str]) -> dict[str, Any]:
                         "differ from the ILOSTAT population. true_result: the result is "
                         "right. no_fix: the documents and the data give no fix.")},
                 RECREATED: copy.deepcopy(RECREATED_FIELD),
+                # CHANGED (2026-11-14, ILO approach): the ILOSTAT approach that
+                # the keep sets aside. Code runs its patch in memory.
+                ilo_approach.FIELD: ilo_approach.field_schema(MAX_REASON),
             },
             "required": ["variable", "reason", "cause_kind"],
             "additionalProperties": False,
@@ -1416,16 +1425,30 @@ class SecondLookSession(section_session.SectionFillSession):
             if held is None:
                 return self._refused(RECREATED_FORM)
             figure = self._recreated(held)
+        # CHANGED (2026-11-14, ILO approach): code checks the patch of the
+        # approach and runs it in memory. No session accepts it. A refused
+        # patch gives a fault line, and the keep stays.
+        approach = None
+        if ilo_approach.FIELD in arguments:
+            spec = ilo_approach.spec_of(arguments.get(ilo_approach.FIELD), MAX_REASON)
+            if spec is None:
+                return self._refused(ILO_FORM)
+            approach = ilo_approach.compute(self.drafter, slot, variable,
+                                            self.fill_proposals.get(variable), spec)
         with self._stop_lock:
             slot.kept_by_look = True
             self.kept[variable] = {"reason": text, "cause_kind": cause}
             if figure:
                 self.kept[variable][RECREATED] = figure
+            if approach is not None:
+                self.kept[variable][ilo_approach.FIELD] = approach
             self._note_request_variable(variable)
             self._made_progress()
         reply = {"status": "kept", "variable": variable}
         if figure:
             reply[RECREATED] = figure
+        if approach is not None:
+            reply[ilo_approach.FIELD] = approach.get("fault") or "code computed the figures"
         return section_session._canonical_json(reply)
 
     def stop_text(self) -> str:
@@ -1458,16 +1481,22 @@ def with_implied_note(proposal: Mapping[str, Any], old: Mapping[str, Any] | None
     return found
 
 
-def with_definition_note(proposal: Mapping[str, Any], year: Any, reason: str) -> dict[str, Any]:
+def with_definition_note(proposal: Mapping[str, Any], year: Any, reason: str,
+                         note: str | None = None) -> dict[str, Any]:
     """The fill's proposal with DEFINITION_NOTE as one more limitation. The
     construction does not change. With no ILOSTAT year (a keep of a flag of
-    the lens with no ILOSTAT gap), the note is DEFINITION_PLAIN."""
+    the lens with no ILOSTAT gap), the note is DEFINITION_PLAIN.
+
+    CHANGED (2026-11-14, ILO approach): ``note`` takes the place of
+    DEFINITION_NOTE. A set-aside ILO approach gives the note "ILO approach
+    not used" (ilo_approach.note_text)."""
     found = copy.deepcopy(dict(proposal))
     text = reason.rstrip(".") + "."
     limitations = found.get("limitations")
     limitations = list(limitations) if isinstance(limitations, list) else []
     limitations.append({"affected_refs": [],
-                        "issue": (DEFINITION_NOTE.format(year=year, reason=text)
+                        "issue": (note if note
+                                  else DEFINITION_NOTE.format(year=year, reason=text)
                                   if year is not None
                                   else DEFINITION_PLAIN.format(reason=text)),
                         "needed_evidence": NOTE_EVIDENCE})
@@ -1645,11 +1674,18 @@ def run_look(survey: Path, payload: Any, *, section: str,
                                          cause_kind=keep["cause_kind"])}
             if keep.get(RECREATED):
                 record[RECREATED] = keep[RECREATED]
+            # CHANGED (2026-11-14, ILO approach): the record keeps the set-aside
+            # approach with the figures of code, and its note replaces the
+            # definition note.
+            approach = keep.get(ilo_approach.FIELD)
+            if approach is not None:
+                record[ilo_approach.FIELD] = approach
             target = fill_attempts[name]
             if keep["cause_kind"] == DEFINITION and fill_proposals[name] is not None \
                     and error is None:
-                note, fault = _note_by_code(session, name, fill_proposals[name],
-                                            _gap_year(triggers), keep["reason"])
+                note, fault = _note_by_code(
+                    session, name, fill_proposals[name], _gap_year(triggers), keep["reason"],
+                    text=ilo_approach.note_text(name, approach) if approach else None)
                 if note is not None:
                     record["note"] = note
                     record["before_ilostat"] = before_ilostat[name]
@@ -1678,12 +1714,13 @@ def run_look(survey: Path, payload: Any, *, section: str,
 
 
 def _note_by_code(session: SecondLookSession, variable: str, proposal: Mapping[str, Any],
-                  year: Any, reason: str) -> tuple[str | None, str | None]:
-    """Submit the fill's proposal with DEFINITION_NOTE through the slot of
-    the variable, with no request. (the note, None) when the runtime
-    accepts it, else (None, the fault in fixed words)."""
+                  year: Any, reason: str,
+                  text: str | None = None) -> tuple[str | None, str | None]:
+    """Submit the fill's proposal with DEFINITION_NOTE (or ``text``)
+    through the slot of the variable, with no request. (the note, None) when
+    the runtime accepts it, else (None, the fault in fixed words)."""
     slot = session.slots[variable]
-    copied = with_definition_note(proposal, year, reason)
+    copied = with_definition_note(proposal, year, reason, note=text)
     try:
         # The transport fills the task identity again from the trusted task.
         slot.dispatch(SUBMIT_TOOL, {"variable": variable, "proposal": copied})

@@ -90,7 +90,9 @@ import template_adapter  # noqa: E402
 MIN_PEOPLE = benchmark_tools.MIN_SHARE_ROWS
 # The ILOSTAT trigger of code covers these variables only (the default of the
 # design). The user lens covers every variable.
-TRIGGER_VARIABLES = ("lstatus", "empstat")
+# CHANGED (2026-11-14, second look on educat7): educat7 joins the trigger with
+# the same limits as lstatus and empstat.
+TRIGGER_VARIABLES = ("lstatus", "empstat", "educat7")
 # The age of the total check: the ILOSTAT population aged 15 and older.
 TOTAL_AGE = 15
 WEIGHT = "weight"

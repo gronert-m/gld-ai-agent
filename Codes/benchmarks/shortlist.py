@@ -377,7 +377,9 @@ COUNT_TABLES: dict[str, dict[str, Any]] = {
              "flag": "the share with at least completed primary"},
             {"key": "at_least_5", "label": "at least upper secondary",
              "flag": "the share with at least upper secondary"}),
-        "blank": "no educat7", "limit_flag": False, "same_tail": False,
+        # CHANGED (2026-11-14, educat7 limit flag): the card shows the limit
+        # column and the flag line for the count rows, as on lstatus.
+        "blank": "no educat7", "limit_flag": True, "same_tail": False,
         "note": "educat7", "group6": None},
     "empstat": {
         "kind": "codes", "id": "EMP_TEMP_SEX_STE_NB_A", "age_min": 15,

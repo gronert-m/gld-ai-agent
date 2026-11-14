@@ -230,7 +230,7 @@ class WhatStartsNothingTests(unittest.TestCase):
         record = {"variable": "lstatus", "ilostat": found, "summary": {"status": "ok"}}
         self.assertEqual([], dr.triggers("lstatus", record, year=2024))
 
-    def test_an_educat7_gap_starts_nothing(self):
+    def test_an_educat7_gap_starts_the_trigger(self):
         educat7 = [7] * 2000 + [None] * 20
         drafts = drafts_of(weight=WEIGHT, age=AGE, ed_mod_age=[6] * 2020, educat7=educat7)
         counts = {"EDU_ISCED11_TOTAL": 2_000_000, "EDU_ISCED11_X": 1_000_000,
@@ -245,9 +245,28 @@ class WhatStartsNothingTests(unittest.TestCase):
         shares = {share["key"]: (share["ours"], share["ilo"])
                   for share in found["counts"]["shares"]}
         self.assertEqual((100.0, 0.0), shares["at_least_5"])
-        # (C) ... and starts nothing: the ILOSTAT trigger is lstatus and
-        # empstat only.
-        self.assertEqual([], found["gaps"])
+        # CHANGED (2026-11-14, second look on educat7): the ILOSTAT trigger
+        # now holds educat7 with the same limits. Before, this gap started
+        # nothing.
+        # (C) ... and starts the trigger: both shares are above the limit.
+        self.assertEqual([("rate", "at_least_3"), ("rate", "at_least_5")],
+                         [(gap["kind"], gap["key"]) for gap in found["gaps"]])
+
+    def test_an_educat7_count_starts_the_trigger_above_1_percent(self):
+        # INVENTED counts. The total is the same as ILOSTAT.
+        def counts(primary):
+            return {"year": 2024,
+                    "total": {"ours": 1_000_000, "ilo": 1_000_000},
+                    "rows": [{"key": "primary", "label": "primary",
+                              "ours": primary, "ilo": 100_000}]}
+        # (C) A count 2% from ILOSTAT starts the trigger.
+        found = dr.ilostat_gaps("educat7", [], counts(102_000), year=2024,
+                                weight=dr.DRAFT)
+        self.assertEqual([("count", "primary", 2.0)],
+                         [(gap["kind"], gap["key"], gap["percent"]) for gap in found])
+        # (W) A count 0.5% from ILOSTAT starts nothing.
+        self.assertEqual([], dr.ilostat_gaps("educat7", [], counts(100_500), year=2024,
+                                             weight=dr.DRAFT))
 
     def test_a_row_6_years_away_starts_nothing(self):
         drafts = lstatus_drafts()

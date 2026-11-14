@@ -15,6 +15,10 @@ the real runner on 2026-11-14:
 The test covers the static lists of those files and the tool builders that
 need no session. The builders get INVENTED variable names. A session that
 builds its list in a method is covered by its own tests.
+
+CHANGED (2026-11-14, the general agent): the list of the six tools of the
+general agent (general_tools.GeneralTools.schemas) joins the scope. Its
+builder needs the GLD template only, and no session.
 """
 from __future__ import annotations
 
@@ -39,6 +43,9 @@ def static_lists(work: Path) -> dict[str, list]:
     """Each tool list that needs no session, by a label."""
     import benchmark_tools
     import data_checks
+    import general_tools
+    import template_adapter
+    from types import SimpleNamespace
     import duplicate_agent
     import export_repair
     import key_agent
@@ -54,6 +61,9 @@ def static_lists(work: Path) -> dict[str, list]:
         "wba.tool_schemas()": wba.tool_schemas(),
         "readiness_chat.CALL_TOOL": [readiness_chat.CALL_TOOL],
         "readiness_chat.DESCRIBE_TOOL": [readiness_chat.DESCRIBE_TOOL],
+        # CHANGED (2026-11-14, the general agent): the tools of the agent.
+        "general_tools.GeneralTools.schemas()": general_tools.GeneralTools(
+            SimpleNamespace(template=template_adapter.Template.from_path())).schemas(),
         "builders": [
             route_chain.tool_schema(["age"]),
             questionnaire_extract.tool_schema({"type": "object", "properties": {}}),
