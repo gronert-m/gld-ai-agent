@@ -7046,17 +7046,27 @@ def _weight_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     return lines + _weight_sum_lines(screen, summary, checker, root)
 
 
-def _compare_block(screen: plan_page.Screen, root: Path, variable: str) -> None:
+def _compare_block(screen: plan_page.Screen, root: Path, variable: str,
+                   proposal: Mapping[str, Any] | None = None) -> None:
     """The COMPARE block: the comparison table of comparison.json, with its
     sources and years. An attempt with no comparison.json has no block.
 
     Added (2026-10-02, benchmarks). Owner addition 5: "The card shows the
-    comparison table with its sources and years." """
+    comparison table with its sources and years."
+
+    CHANGED (2026-11-14, ILO approach): the block ILO comes after COMPARE
+    when the second look set the ILO approach aside (ilo_approach.card_lines).
+    Owner, 2026-11-13: "Every set aside, call it ILO approach in card, only
+    when we decide not to use the ilo approach". """
     import benchmark_tools  # noqa: PLC0415
+    import ilo_approach  # noqa: PLC0415 - it imports this module
 
     lines = benchmark_tools.card_lines(screen, root, variable)
     if lines:
         _block(screen, "COMPARE", lines)
+    approach = ilo_approach.card_lines(screen, root, proposal)
+    if approach:
+        _block(screen, "ILO", approach)
 
 
 def _compare_stamp(root: Path) -> str | None:
@@ -9044,7 +9054,7 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
                                        checker=checker, root=root))
     # CHANGED (2026-10-02, benchmarks): the comparison with the published
     # figures (benchmark_tools.card_lines), when the attempt has one.
-    _compare_block(screen, root, variable)
+    _compare_block(screen, root, variable, proposal)
     notes = ([route_note_line(proposal)] if routed else []) \
         + _note_lines(proposal, _document_files(root))
     # CHANGED (2026-10-26, screen layout): each note is one whole text, and a
@@ -9667,7 +9677,7 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str,
     # CHANGED (2026-10-03, compare): the lstatus card shows the COMPARE block
     # too, when its attempt has comparison rows. Owner, 2026-10-03: "can you
     # compare our estimates with the official report or ILOSTAT?"
-    _compare_block(screen, root, variable)
+    _compare_block(screen, root, variable, proposal)
     notes = _note_lines(proposal, _document_files(root))
     render_note = result.get("render_note")
     if isinstance(render_note, str) and render_note.strip():
@@ -10553,6 +10563,10 @@ SECOND_LOOK_STOPPED = "stopped"
 SECOND_LOOK_UNCITED = "no question, page or data fact backs this change"
 SECOND_LOOK_CHANGE = "changed on a second look"
 SECOND_LOOK_KEEP = "kept on a second look: {reason}"
+# Added (2026-11-14, ILO approach): the end of the NOTES line of a card that
+# shows the block ILO, and of a change that uses the ILO approach.
+SECOND_LOOK_ILO_ASIDE = "; the ILO approach is set aside (block ILO)"
+SECOND_LOOK_ILO_USED = "the ILO approach agrees with the GLD definition"
 SECOND_LOOK_STOP = "second look did not finish ({stop}). The fill's coding stays."
 # The label of the line of the figure that the data can recreate (Added
 # 2026-10-28, second look follow-up).
@@ -10656,15 +10670,29 @@ def second_look_lines(attempt_root: Path | str) -> list[str]:
     if outcome == SECOND_LOOK_STOPPED:
         stop = _terminal_text(record.get("stop")).strip() or "it did not finish"
         return [DimNote(SECOND_LOOK_STOP.format(stop=stop))]
+    # CHANGED (2026-11-14, ILO approach): a change for a valid inclusion of
+    # an ILOSTAT gap uses the ILO approach, and the line says so. A keep that
+    # sets the approach aside names the block ILO.
+    import ilo_approach  # noqa: PLC0415 - it imports this module
+
     if outcome == SECOND_LOOK_CHANGED:
         verdict = _terminal_text(record.get("verdict")).strip()
-        notes.append(FlagNote(SECOND_LOOK_CHANGE + (f": {verdict}" if verdict else "")))
+        words = [verdict] if verdict else []
+        if ilostat and kind == "valid_inclusion":
+            words.append(SECOND_LOOK_ILO_USED)
+        notes.append(FlagNote(SECOND_LOOK_CHANGE + (": " + "; ".join(words) if words else "")))
     elif outcome == SECOND_LOOK_KEPT:
         reason = _terminal_text(record.get("reason")).strip()
         verdict = _terminal_text(record.get("verdict")).strip()
         line = SECOND_LOOK_KEEP.format(reason=reason or "no reason")
         if verdict:
             line = f"{line} ({verdict})"
+        try:
+            accepted = _accepted_proposal(Path(attempt_root))
+        except (ProposalReviewError, OSError, ValueError):
+            accepted = None
+        if ilo_approach.shown(record, accepted) is not None:
+            line += SECOND_LOOK_ILO_ASIDE
         notes.append(FlagNote(line) if kind in _FLAGGED_KEEPS else line)
     else:
         return []
@@ -10708,6 +10736,12 @@ def second_look_lines(attempt_root: Path | str) -> list[str]:
     fault = _terminal_text(record.get("note_fault")).strip()
     if fault:
         notes.append(FlagNote(fault))
+    # CHANGED (2026-11-14, ILO approach): the fault line of an ILO approach
+    # that code could not compute.
+    approach = record.get(ilo_approach.FIELD)
+    fault = _terminal_text(approach.get("fault") if isinstance(approach, Mapping) else "")
+    if fault.strip():
+        notes.append(FlagNote("ILO approach: " + fault.strip()))
     return notes
 
 
