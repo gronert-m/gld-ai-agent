@@ -1328,14 +1328,21 @@ def _override_dry_run(session: ProposalDraftSession, candidate: dict[str, Any]) 
                                override_rules.RULE_CHECK)
     # CHANGED (2026-11-14, flag and do not block): the person directed the
     # whole construction, so code applies it with no question. The entries
-    # of override_granted carry the answer to the agent. No override record
-    # follows, because no question ran, so the receipt keeps no entry.
+    # of override_granted carry the answer to the agent.
+    # CHANGED (2026-11-14, early fixes): the hook override_directed of the
+    # card talk writes the override record with the answer "directed", so
+    # the receipt keeps the entries. A session with no hook keeps no record.
     candidate["limitations"] = [
         *(candidate.get("limitations") or []),
         *(override_rules.override_limitation(note) for note in notes)]
     answers = [override_rules.directed_answer(fault, variable) for fault in faults]
+    request_id = str(uuid.uuid4())
     session.override_granted = override_rules.receipt_entries(
-        faults, answers, proposal=candidate, request_id=str(uuid.uuid4()))
+        faults, answers, proposal=candidate, request_id=request_id)
+    directed = getattr(session, "override_directed", None)
+    if callable(directed):
+        directed({"request_id": request_id,
+                  "faults": [dict(fault) for fault in faults], "notes": notes})
     return True
 
 

@@ -947,6 +947,8 @@ class CardConversation(section_session.SectionFillSession):
             # the handling of the fill.
             slot.draft.override_ask = (functools.partial(self._override_question, slot)
                                        if person else None)
+            slot.draft.override_directed = (functools.partial(self._override_directed, slot)
+                                            if person else None)
             slot.draft.override_held = self._override_receipt if person else ()
             slot.draft.runtime_strategies = (
                 tuple(LSTATUS_STRATEGIES) if list(self.variables) == [LSTATUS]
@@ -1076,6 +1078,23 @@ class CardConversation(section_session.SectionFillSession):
         if answer == "none":
             self.override_stopped = True
         return answer
+
+    def _override_directed(self, slot: Any, request: Mapping[str, Any]) -> None:
+        """The override record of a change that the person directed in whole.
+
+        Added (2026-11-14, early fixes). The transport applies such a change
+        with no question. The record has the answer "directed" and no typed
+        answer. The card log gets override_answered, and the slot saves the
+        record as override.json in the new attempt, as after a yes."""
+        record = override_rules.answer_record(
+            request_id=str(request.get("request_id")), card=self._override_card(slot),
+            message_number=self.message_number or 1, answer="directed", typed=[],
+            faults=[dict(fault) for fault in request.get("faults") or []],
+            notes=[str(note) for note in request.get("notes") or []],
+            person_words=self.message or "", reason=self.reason_for_change,
+            new_attempt_id=slot.proposal_path.parent.name)
+        self._log_override("override_answered", "person", record)
+        slot.draft.override_record = record
 
     def _log_override(self, event: str, actor: str, record: Mapping[str, Any]) -> None:
         """One override event of the card log. The event id of the answer

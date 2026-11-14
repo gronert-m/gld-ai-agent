@@ -97,11 +97,26 @@ class TheDirectedChangeTests(agent.AgentCase):
         self.assertIn("override:", text)
         notes = template_adapter._note_lines(proposal)
         self.assertTrue(any(FIXED_NOTE[:40] in line for line in notes), notes)
-        # No question ran, so no override record and no override event follow.
-        self.assertFalse((revised / override_rules.RECORD_NAME).exists())
+        # CHANGED (2026-11-14, early fixes): no question ran, but the person
+        # directed the change, so code writes the override record with the
+        # answer "directed", the receipt entry and one override_answered
+        # event. Before, no record, no entry and no event followed.
+        record = json.loads((revised / override_rules.RECORD_NAME).read_text())
+        self.assertEqual([], override_rules.validate_record(record))
+        self.assertEqual(("directed", []), (record["answer"], record["typed"]))
+        self.assertEqual(FIXED, record["person_words"])
+        self.assertEqual(revised.name, record["new_attempt_id"])
+        self.assertEqual([FIXED_NOTE], record["do_file_notes"])
+        receipt = json.loads((revised / "acceptance.json").read_text())
+        (entry,) = receipt["overrides"]
+        self.assertEqual([], override_rules.validate_record(entry, "receipt_entry"))
+        self.assertEqual(record["request_id"], entry["request_id"])
         events = card_log.read_events(card_log.log_path(self.case.survey))
-        self.assertEqual([], [event for event in events
-                              if event["event"] in ("override_asked", "override_answered")])
+        (answered,) = [event for event in events
+                       if event["event"] in ("override_asked", "override_answered")]
+        self.assertEqual("override_answered", answered["event"])
+        self.assertEqual([], card_log.validate(answered))
+        self.assertEqual(["You overrode 1 rule."], card_log._entry(answered))
 
 
 class TheTransportTests(unittest.TestCase):

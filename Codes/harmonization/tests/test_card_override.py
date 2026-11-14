@@ -308,11 +308,13 @@ class TheTalkTests(agent.AgentCase):
                     for reply in talk["replies"]]
         self.assertEqual(["accepted", "accepted"], statuses, text)
         current = self.case.current("subnatid1")
-        # CHANGED (2026-11-14, flag and do not block): no question ran, so no
-        # override record follows and the receipt holds no entry. Each
-        # directed change passes again with the flag.
+        # CHANGED (2026-11-14, early fixes): the directed change of the first
+        # talk writes the record and the receipt entry. The second talk adds
+        # the held override back, so the new receipt keeps the entry, as in
+        # release 24.
         receipt = json.loads((current / "acceptance.json").read_text())
-        self.assertEqual([], receipt.get("overrides") or [])
+        self.assertEqual([override_rules.CONTRACT_LIST],
+                         [entry["rule_id"] for entry in receipt.get("overrides") or []])
         proposal = json.loads((current / "proposal.json").read_text())
         self.assertEqual([FIXED_NOTE], [item["issue"] for item in
                                         override_rules.override_limitations(proposal)])
@@ -1030,6 +1032,12 @@ class TheRecordTests(unittest.TestCase):
         self.assertIsNone(no["new_attempt_id"])
         broken = dict(yes, overridden=[])
         self.assertTrue(override_rules.validate_record(broken))
+        # A directed change acts as a yes: it names the override, and a
+        # directed record with no override is not valid.
+        directed = override_rules.answer_record(answer="directed", typed=[], **common)
+        self.assertEqual([], override_rules.validate_record(directed))
+        self.assertEqual(yes["overridden"], directed["overridden"])
+        self.assertTrue(override_rules.validate_record(dict(directed, overridden=[])))
         attributed = dict(yes, do_file_notes=["Coded by the reviewer."])
         self.assertTrue(override_rules.validate_record(attributed))
         # From the probes of the build check: an unclear answer and then the

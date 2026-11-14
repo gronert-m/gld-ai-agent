@@ -984,8 +984,10 @@ def answer_record(*, request_id: str, card: Mapping[str, Any], message_number: i
                   new_attempt_id: str | None) -> dict[str, Any]:
     """The override_answer record: the answer and what code did. A yes names
     the overridden rules, the new attempt, the card flags and the do-file
-    notes. A no or no answer names none of them."""
-    yes = answer == "yes"
+    notes. A no or no answer names none of them. CHANGED (2026-11-14, early
+    fixes): the answer "directed" of a change that the person directed in
+    whole acts as a yes."""
+    yes = answer in ("yes", "directed")
     record = {"schema_version": RECORD_VERSION, "kind": "override_answer",
               "request_id": request_id, "at": utc_now(), "card": dict(card),
               "message_number": max(int(message_number or 1), 1), "answer": answer,

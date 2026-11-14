@@ -349,10 +349,13 @@ class ThePatchTests(PatchCase):
         self.assertEqual([override_tests.FIXED_NOTE],
                          [item["issue"] for item in
                           override_rules.override_limitations(proposal)])
-        self.assertFalse((revised / "override.json").exists())
+        # CHANGED (2026-11-14, early fixes): the directed change writes the
+        # override record, but no question runs. Before, no record followed.
+        record = json.loads((revised / "override.json").read_text())
+        self.assertEqual("directed", record["answer"])
         names = [event["event"] for event in self.events()]
         self.assertNotIn("override_asked", names)
-        self.assertNotIn("override_answered", names)
+        self.assertIn("override_answered", names)
 
 class TheTransportTests(unittest.TestCase):
     def session(self, base=True):

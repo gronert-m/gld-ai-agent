@@ -333,11 +333,12 @@
           "minimum": 1
         },
         "answer": {
-          "description": "yes, no, or none when the input ended (Escape, no keyboard). none acts as no.",
+          "description": "yes, no, or none when the input ended (Escape, no keyboard). none acts as no. directed: the person directed the whole change, so code applied it with no question; it acts as yes (added 2026-11-14).",
           "enum": [
             "yes",
             "no",
-            "none"
+            "none",
+            "directed"
           ]
         },
         "overridden": {
@@ -400,7 +401,10 @@
       "if": {
         "properties": {
           "answer": {
-            "const": "yes"
+            "enum": [
+              "yes",
+              "directed"
+            ]
           }
         }
       },
