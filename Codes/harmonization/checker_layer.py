@@ -1899,6 +1899,13 @@ def _common(run):
             changed.append(name)
         elif _unchanged_view(values, run.after[output_name]):
             continue
+        elif name == var and var in schema_catalog.WEIGHT_VARIABLES:
+            # CHANGED (2026-11-14, text weight): a retained weight of 0 or
+            # less becomes missing (template_adapter.not_positive_rules), as
+            # the do-file line does. Each other row stays as it was.
+            if any(not equal(a, b) and not (numeric(a) and a <= 0 and stata_missing(b))
+                   for a, b in zip(values, run.after[output_name])):
+                changed.append(name)
         elif any(not equal(a, b) for a, b in zip(values, run.after[output_name])):
             changed.append(name)
     run.add('input_preservation', 'fail' if changed else 'pass', 'Input columns must remain intact, including supplied targets.', columns=changed)

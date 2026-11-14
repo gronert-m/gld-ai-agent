@@ -145,6 +145,22 @@ class TheReadRuleTests(unittest.TestCase):
         self.assertEqual(2, run.display["not_positive_rows"])
         self.assertNotIn("number_reads", run.display)
 
+    def test_a_retained_weight_may_lose_only_its_values_of_0_or_less(self):
+        from test_weight_card import weight_retained  # noqa: PLC0415
+
+        before = {"weight": [1.25, -1.5, 0.75]}
+
+        def preservation(after):
+            report = checks.check_result("weight", before, {"weight": after},
+                                         proposal=weight_retained(),
+                                         context=context(3, outside_executor=True))
+            return next(item["status"] for item in report["findings"]
+                        if item["check"] == "input_preservation")
+
+        self.assertEqual("pass", preservation([1.25, None, 0.75]))
+        # The other direction: another changed row still fails.
+        self.assertEqual("fail", preservation([1.0, None, 0.75]))
+
 
 @unittest.skipUnless(os.environ.get("GLD_STATA_EXE"), "GLD_STATA_EXE is not configured")
 class TheStataParityTests(unittest.TestCase):

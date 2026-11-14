@@ -48,14 +48,17 @@ class WeightArithmeticTests(unittest.TestCase):
                 execution = arithmetic.executor.execute_variable(
                     scaled_weight(variable), before, column_types={"raw_weight": "numeric"})
                 values = list(execution.result.after[variable])
-                self.assertEqual([1250.0, 1.25, None, None, 0.0], values[:5])
+                # CHANGED (2026-11-14, text weight): a weight of 0 becomes
+                # missing (the owner's decision of 2026-11-13).
+                self.assertEqual([1250.0, 1.25, None, None, None], values[:5])
                 self.assertAlmostEqual(2000.125, values[5], places=9)
                 self.assertEqual(original, before)
                 summary = execution.display["summary"]
                 self.assertEqual("weights", summary["form"])
                 self.assertEqual(3, summary["positive_rows"])
-                self.assertEqual(1, summary["zero_rows"])
-                self.assertEqual(2, summary["missing_rows"])
+                self.assertEqual(0, summary["zero_rows"])
+                self.assertEqual(3, summary["missing_rows"])
+                self.assertEqual(1, execution.display["not_positive_rows"])
                 self.assertAlmostEqual(3251.375, summary["weight_sum"], places=9)
                 self.assertEqual(1, execution.display["arithmetic"]["missing_code"])
 
