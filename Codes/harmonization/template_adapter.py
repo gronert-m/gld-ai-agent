@@ -354,9 +354,33 @@ def final_rules(variable: str, template: Template | None = None) -> tuple:
 
     CHANGED (2026-10-09, the lstatus group): the group rule (group_rules)
     comes first, because its line ends the slot, before the fixed lines of
-    the block."""
-    return group_rules(variable, template) + fixed_rules(variable, template) \
-        + education_age_rules(variable, template)
+    the block.
+
+    CHANGED (2026-11-14, lstatus residual): the residual of lstatus
+    (residual_rules) comes first, because its line is in the slot, before
+    the line for a blank age."""
+    fixed = fixed_rules(variable, template)
+    return residual_rules(variable, fixed) + group_rules(variable, template) \
+        + fixed + education_age_rules(variable, template)
+
+
+# Added (2026-11-14, lstatus residual): the line of the slot that gives 3
+# to each person with no 1 or 2 and a known age of minlaborage or more.
+RESIDUAL_LINE = ("replace lstatus = 3 if missing(lstatus) & age >= minlaborage "
+                 "& !missing(age)")
+
+
+def residual_rules(variable: str, fixed: tuple) -> tuple:
+    """(("labor_residual",),) for lstatus when its block has the labor-age
+    line, else (). The rule fills a blank lstatus with 3 where age and
+    minlaborage are known and age >= minlaborage (RESIDUAL_LINE).
+
+    Added (2026-11-14, lstatus residual). The agent writes routes for 1 and
+    2 only. The executor and the checker replay apply this rule as the
+    do-file does."""
+    if variable == "lstatus" and ("labor_age",) in fixed:
+        return (("labor_residual",),)
+    return ()
 
 
 def lstatus_rule(variable: str) -> tuple | None:
@@ -3443,6 +3467,10 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
         # slot ends with the line for a blank age.
         if proposal.get("variable") != "lstatus":
             raise ValueError("The labor-age rule belongs to lstatus only")
+        # CHANGED (2026-11-14, lstatus residual): the residual line comes
+        # before the line for a blank age. "!missing(age)" is necessary,
+        # because Stata sorts a missing age above every number.
+        body.append(RESIDUAL_LINE)
         body.append("replace lstatus = . if missing(age)")
     # CHANGED (2026-10-09, the lstatus group): the slot of a variable of an
     # lstatus group whose block has no line "lstatus != k" (industry_orig,

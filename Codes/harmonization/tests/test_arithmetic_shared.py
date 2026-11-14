@@ -74,7 +74,9 @@ SHARED_CASES = (
      {"raw_status": [3.0, 2.0, 1.0, 3.0, 2.0, 9.0, float("nan"), 0.0]},
      {"age": [30.0, 15.0, 40.0, 14.0, float("nan"), 30.0, 30.0, 30.0],
       "minlaborage": [15.0] * 8},
-     [1.0, 2.0, 3.0, None, None, None, None, 4.0]),
+     # CHANGED (2026-11-14, lstatus residual): rows 6 and 7 have no status
+     # and age 30, so the residual gives them 3. They were blank.
+     [1.0, 2.0, 3.0, None, None, 3, 3, 4.0]),
 )
 
 

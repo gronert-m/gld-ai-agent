@@ -900,7 +900,12 @@ class ProposalReviewTests(unittest.TestCase):
         self.assertIn(f"\n{pad}data\n{pad}\n{pad}1   lstatus = 1\n{pad}    One synthetic "
                       f"employment path requiring work and market orientation.\n"
                       f"{pad}      * q1 == 1 & q2 == 1\n", text)
-        self.assertIn(f"{pad}otherwise   lstatus = .\n{pad}    No route fits\n", text)
+        # CHANGED (2026-11-14, lstatus residual): code gives 3 after the
+        # routes, so the residual comes before "otherwise", and the people
+        # with no value have a blank age or an age below minlaborage.
+        self.assertIn(f"{pad}residual   lstatus = 3\n", text)
+        self.assertIn(f"{pad}otherwise   lstatus = .\n{pad}    The age is blank or "
+                      "below minlaborage.\n", text)
         # CHANGED (2026-09-29, card keys): the legend has one block per
         # source variable: its name, then its codes two spaces in, and one
         # blank line between two variables. This fixture has no saved

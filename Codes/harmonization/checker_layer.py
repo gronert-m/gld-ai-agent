@@ -646,7 +646,9 @@ def fixed_rule_inputs(rule: Sequence[Any]) -> tuple:
     kind = rule[0] if rule else None
     if kind in ('ne', 'missing') and len(rule) >= 2:
         return (str(rule[1]),)
-    if kind in ('labor_age', 'labor_age_known'):
+    # CHANGED (2026-11-14, lstatus residual): and the residual of lstatus
+    # (template_adapter.residual_rules).
+    if kind in ('labor_age', 'labor_age_known', 'labor_residual'):
         return ('age', 'minlaborage')
     # CHANGED (2026-10-08, the education-age rule): the rule of the section
     # "Correction min age" (template_adapter.education_age_rules).
@@ -707,10 +709,27 @@ def _fixed_rule_clears(rule: Sequence[Any], columns: Mapping[str, Sequence],
     return age < minimum
 
 
+# Added (2026-11-14, lstatus residual): the value that the residual gives.
+RESIDUAL_VALUE = 3
+
+
+def residual_fills(age: Any, minimum: Any) -> bool:
+    """True when the residual gives 3 to a person with a blank lstatus:
+    `age >= minlaborage & !missing(age)`. A blank minlaborage gives no 3,
+    because Stata sorts it above every number.
+
+    Added (2026-11-14, lstatus residual)."""
+    if missing(age) or missing(minimum):
+        return False
+    _labor_age_numbers(age, minimum)
+    return age >= minimum
+
+
 def apply_fixed_rules(variable: str, values: Sequence[Any],
                       rules: Sequence[Sequence[Any]],
                       columns: Mapping[str, Sequence[Any]], *,
-                      cleared_rows: list | None = None) -> tuple:
+                      cleared_rows: list | None = None,
+                      filled_rows: list | None = None) -> tuple:
     """Apply the fixed template lines of one variable to its values.
 
     Added (2026-09-30, B1 run loop). Spec R5: "Apply the fixed lines of the
@@ -729,6 +748,11 @@ def apply_fixed_rules(variable: str, values: Sequence[Any],
     rows) to it, in template order. The rows are the rows that the rule
     cleared. The executor counts the routes after the template lines with
     it. The values are the same with or without it.
+
+    CHANGED (2026-11-14, lstatus residual): the rule "labor_residual" fills
+    a blank value with 3 (residual_fills). It clears no value, so the
+    cleared count and ``cleared_rows`` do not count its rows. When
+    ``filled_rows`` is a list, it gets the rows that the rule filled.
     """
     result = list(values)
     cleared = 0
@@ -740,6 +764,14 @@ def apply_fixed_rules(variable: str, values: Sequence[Any],
             continue
         if any(len(columns[name]) != len(result) for name in inputs):
             raise ValueError(f'A fixed rule input of {variable} has another row count.')
+        if rule[0] == 'labor_residual':
+            for row, value in enumerate(result):
+                if stata_missing(value) and residual_fills(
+                        columns['age'][row], columns['minlaborage'][row]):
+                    result[row] = RESIDUAL_VALUE
+                    if filled_rows is not None:
+                        filled_rows.append(row)
+            continue
         rows = []
         for row, value in enumerate(result):
             if stata_missing(value):

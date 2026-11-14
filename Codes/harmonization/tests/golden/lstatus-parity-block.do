@@ -10,6 +10,7 @@
 	replace lstatus = 3 if lstatus == . & !missing(age) & age >= 10 ///
 	    & q_work == 2 & q_search == 2
 	clonevar lstatus_src_nso = nso_status
+	replace lstatus = 3 if missing(lstatus) & age >= minlaborage & !missing(age)
 	replace lstatus = . if missing(age)
 	replace lstatus = . if age < minlaborage
 	label var lstatus "Labor status"
