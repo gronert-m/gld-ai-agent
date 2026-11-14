@@ -298,3 +298,37 @@ def requests_left(agents: Iterable, decided: Mapping[str, Iterable[str]],
             if any(name not in done and name in agent.variables
                    for name in group))
     return total
+
+
+# Added (2026-11-14, parallel sections): the most sections that fill at the
+# same time. The setting GLD_PARALLEL_SECTIONS gives the number, from 0 to
+# PARALLEL_MAX. The default 0, and also 1, give the run of one section after
+# the other. Each session keeps its own request limit. More sessions at the
+# same time make an HTTP 429 of the gateway more likely, so the default is 0.
+PARALLEL_SECTIONS = 0
+PARALLEL_MAX = 4
+PARALLEL_ENV = "GLD_PARALLEL_SECTIONS"
+
+
+def parallel_sections() -> int:
+    """The most sections that fill at the same time (Added 2026-11-14,
+    parallel sections).
+
+    gld_settings.get reads PARALLEL_ENV: the environment wins, then the
+    config file of the person. A value that is not a whole number, or a
+    value below 0, gives PARALLEL_SECTIONS. A value above PARALLEL_MAX gives
+    PARALLEL_MAX. gld_settings imports no model module, so this module still
+    loads no model module. Codes/readiness goes at the end of sys.path, so
+    the import order of the other modules does not change."""
+    import sys  # noqa: PLC0415
+    from pathlib import Path  # noqa: PLC0415
+
+    folder = str(Path(__file__).resolve().parent.parent / "readiness")
+    if folder not in sys.path:
+        sys.path.append(folder)
+    import gld_settings  # noqa: PLC0415
+
+    text = gld_settings.get(PARALLEL_ENV, "").strip()
+    if not text.isascii() or not text.isdigit():
+        return PARALLEL_SECTIONS
+    return min(int(text), PARALLEL_MAX)

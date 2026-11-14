@@ -75,6 +75,7 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 import textwrap
+import threading
 from typing import Any, Callable
 
 HERE = Path(__file__).resolve().parent
@@ -109,6 +110,13 @@ FAILED_MESSAGE = "The run stopped safely before review was completed."
 NO_STOP_LINE = ("The {count} agents run one after the other, with no stop "
                 "between them. All cards come after the last agent.")
 CARDS_LINE = "The {count} agents are done. The cards follow in agent order."
+# Added (2026-11-14, sections in parallel): the first line of a run whose
+# agents fill at the same time, and the line of a resumed run, which runs
+# the agents one after the other.
+PARALLEL_LINE = ("Up to {most} of the {count} agents run at the same time. "
+                 "Escape is off. All cards come after the last agent.")
+RESUME_LINE = ("This run goes on from saved work, so the agents run one "
+               "after the other.")
 # The widest line of the summary, in columns.
 LINE_LIMIT = 99
 
@@ -206,6 +214,133 @@ def agent_failed(screen: plan_page.Screen, survey: Path,
                                     run="harmonization")
 
 
+class _RunStopped(Exception):
+    """A wait of a parallel run ended because the run stops."""
+
+
+class _Gates:
+    """The gates of the fills when agents run at the same time.
+
+    Added (2026-11-14, sections in parallel). An agent starts after the
+    pre-pass of the agent before it (prepared), so the pre-passes keep the
+    agent order. Its fill waits until its fill parents end
+    (schema_catalog.FILL_PARENTS). Its first draft step waits until each
+    earlier agent ends, so the drafts and the second looks keep the agent
+    order. A stop of the run ends each wait."""
+
+    def __init__(self, codes: list[str], stop: threading.Event) -> None:
+        self.codes = codes
+        self.stop = stop
+        self.cond = threading.Condition()
+        self.ready: set[str] = set()
+        self.ended: set[str] = set()
+
+    def prepared(self, code: str) -> None:
+        with self.cond:
+            self.ready.add(code)
+            self.cond.notify_all()
+
+    def done(self, code: str) -> None:
+        with self.cond:
+            self.ready.add(code)
+            self.ended.add(code)
+            self.cond.notify_all()
+
+    def _wait(self, codes: Any) -> None:
+        with self.cond:
+            while True:
+                # A stop of the run ends the agent here, also when its
+                # agents have ended, so that no new fill starts.
+                if self.stop.is_set():
+                    raise _RunStopped()
+                if set(codes) <= self.ended:
+                    return
+                self.cond.wait(0.5)
+
+    def wait_for_parents(self, code: str) -> None:
+        self._wait(schema_catalog.FILL_PARENTS.get(code, ()))
+
+    def wait_for_drafts(self, code: str) -> None:
+        self._wait(self.codes[:self.codes.index(code)])
+
+
+def _resumed(state: section_run.RunState) -> bool:
+    """True when the run goes on from saved work of an earlier run."""
+    scan = state.resume
+    return scan is not None and any(item.saved for item in scan.agents)
+
+
+def _fills_at_once(survey: Path, screen: plan_page.Screen,
+                   state: section_run.RunState, most: int, no_card: set[str],
+                   run_one: Callable[[str, Any], Any]) -> str | None:
+    """The finds and the fills of the agents, up to ``most`` at the same
+    time, each agent in its own thread.
+
+    Added (2026-11-14, sections in parallel). The main thread starts the
+    agents in agent order and waits with a timeout, so a Ctrl-C reaches it.
+    A Ctrl-C, a gateway error and the stop of the resume question set the
+    stop of the run: each session stops at its next request, and no agent
+    starts. After all threads end, the errors go out as in the run of one
+    agent after the other: the first stop error in agent order goes up,
+    and an error of one agent gives its unresolved cards."""
+    import readiness_chat  # noqa: PLC0415 - section_session puts it on the path
+
+    stop = readiness_chat.RUN_STOP
+    stop.clear()
+    codes = [agent.code for agent in schema_catalog.AGENTS]
+    gates = _Gates(codes, stop)
+    lock = threading.RLock()
+    outcome: dict[str, tuple[Any, ...]] = {}
+
+    def work(code: str) -> None:
+        try:
+            outcome[code] = ("done", run_one(code, section_run.SharedScreen(screen, lock)))
+        except BaseException as error:  # noqa: BLE001 - the main thread decides
+            outcome[code] = ("error", error, state.paid_step)
+            if not isinstance(error, Exception) \
+                    or isinstance(error, section_run.RebuildNotConfirmed) \
+                    or section_session.gateway_fault(error) is not None:
+                stop.set()
+        finally:
+            gates.done(code)
+
+    started = 0
+    state.gates = gates
+    try:
+        with gates.cond:
+            while True:
+                while (started < len(codes) and not stop.is_set()
+                       and started - len(gates.ended) < most
+                       and (started == 0 or codes[started - 1] in gates.ready)):
+                    threading.Thread(target=work, args=(codes[started],), daemon=True,
+                                     name=f"agent-{codes[started]}").start()
+                    started += 1
+                if len(gates.ended) == started \
+                        and (started == len(codes) or stop.is_set()):
+                    break
+                gates.cond.wait(0.5)
+    except KeyboardInterrupt:
+        stop.set()
+        raise
+    finally:
+        state.gates = None
+    errors = [(code, outcome[code][1], outcome[code][2]) for code in codes[:started]
+              if outcome[code][0] == "error"
+              and not isinstance(outcome[code][1], _RunStopped)]
+    for _code, error, step in errors:
+        if not isinstance(error, Exception) \
+                or isinstance(error, section_run.RebuildNotConfirmed) \
+                or section_session.gateway_fault(error) is not None:
+            state.paid_step = step
+            raise error
+    for code, error, _step in errors:
+        if agent_failed(screen, survey, state, code, error) is None:
+            no_card.add(code)
+    if any(outcome[code] == ("done", "paused") for code in codes[:started]):
+        return "paused"
+    return None
+
+
 # CHANGED (2026-10-27, check audit): the run has the switch that leaves an
 # unreadable questionnaire PDF out of the manifest. Prep keeps the error.
 @payload_builder.leaving_out_unreadable()
@@ -277,7 +412,18 @@ def run(
         # find and the fills of the 10 agents in order, with no card between
         # them. The second pass shows the cards in the order of before.
         count = len(schema_catalog.AGENTS)
-        screen.dim(NO_STOP_LINE.format(count=count))
+        # CHANGED (2026-11-14, sections in parallel): with the setting
+        # GLD_PARALLEL_SECTIONS at 2 or more, up to that many agents do
+        # their find and fill at the same time. A resumed run runs the
+        # agents one after the other, as before.
+        most = session_limits.parallel_sections()
+        if most >= 2 and not _resumed(state):
+            screen.dim(PARALLEL_LINE.format(most=most, count=count))
+        else:
+            screen.dim(NO_STOP_LINE.format(count=count))
+            if most >= 2:
+                screen.dim(RESUME_LINE)
+            most = 0
         # CHANGED (2026-10-27, check audit): the agents that stopped with an
         # error before their payload was built. Their cards pass shows
         # nothing, because the first line said why.
@@ -285,6 +431,19 @@ def run(
         for phase in (section_run.FILLS, section_run.CARDS):
             if phase == section_run.CARDS:
                 screen.dim(CARDS_LINE.format(count=count))
+            elif most >= 2:
+                def run_one(code: str, shared: Any) -> Any:
+                    return section_run.run_agent(
+                        survey, code, screen=shared, state=state,
+                        confirmation=confirmation, runner_factory=runner_factory,
+                        phase=phase, **injectables)
+
+                if _fills_at_once(survey, screen, state, most, no_card,
+                                  run_one) == "paused":
+                    screen.dim(PAUSED_MESSAGE)
+                    summary_line(screen, survey, state)
+                    return REVIEW_PENDING
+                continue
             for agent in schema_catalog.AGENTS:
                 if agent.code in no_card:
                     continue

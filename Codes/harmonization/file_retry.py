@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import threading
 import time
 from typing import Any, Callable
 
@@ -58,6 +59,12 @@ def rename(source: Any, target: Any, *, action: str = "move") -> None:
     _retry(lambda: os.rename(source, target), action, target)
 
 
+# Added (2026-11-14, sections in parallel). Agents of a parallel run append
+# to the same files from more than one thread. One write at a time keeps
+# each line whole.
+_APPEND_LOCK = threading.Lock()
+
+
 def append(path: Any, text: str) -> None:
     """Append ``text`` to a file. The open tries again after the short
     waits, as the replace does.
@@ -66,11 +73,12 @@ def append(path: Any, text: str) -> None:
     correction of 2026-10-03: "Retry the request-log append with the same
     file retry as _atomic_json (OneDrive locks)." Only the open tries
     again, so a line is never written twice."""
-    opened: list[Any] = []
-    _retry(lambda: opened.append(
-        open(path, "a", encoding="utf-8", newline="\n")), "append to", path)
-    with opened[0] as handle:
-        handle.write(text)
+    with _APPEND_LOCK:
+        opened: list[Any] = []
+        _retry(lambda: opened.append(
+            open(path, "a", encoding="utf-8", newline="\n")), "append to", path)
+        with opened[0] as handle:
+            handle.write(text)
 
 
 def remove(path: Any) -> None:

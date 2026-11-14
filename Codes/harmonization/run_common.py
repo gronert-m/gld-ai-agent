@@ -694,7 +694,12 @@ class _LiveLine:
         self.checked = False
         self.block: progress.LiveBlock | None = None
         self.printed: tuple[str, str] | None = None
-        self.log = not screen.styled and screen.stamp
+        # CHANGED (2026-11-14, sections in parallel): the screen of an agent
+        # in a parallel run (``parallel``) gets the plain form, one line for
+        # each step with the name of the agent, because more than one agent
+        # draws on it.
+        self.plain = bool(getattr(screen, "parallel", False))
+        self.log = self.plain or (not screen.styled and screen.stamp)
         self.active = False
         # CHANGED (2026-10-03, hotfix): the request in flight and the time
         # it started, or None. Owner, 2026-10-03: "its been checking the
@@ -824,7 +829,7 @@ class _LiveLine:
                 self.screen.dim(said, int(notice_indent))
             else:
                 self.screen.line(said, int(notice_indent))
-        if self.screen.styled:
+        if self.screen.styled and not self.plain:
             if self.block is None:
                 block = progress.LiveBlock(1).start(
                     self.screen.stream, tick=lambda: [self.text()])
