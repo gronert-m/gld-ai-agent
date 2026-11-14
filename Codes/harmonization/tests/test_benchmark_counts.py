@@ -1210,8 +1210,11 @@ class TheCardTests(CountCase):
                 self.assertFalse(any("..." in line for line in lines))
 
     def test_the_other_variables_have_no_count_table(self):
-        # (C) Only the three variables of the scope have a count table.
-        self.assertEqual({"lstatus", "educat7", "empstat"}, set(shortlist.COUNT_TABLES))
+        # (C) Only the four variables of the scope have a count table.
+        # CHANGED (2026-11-14, industry counts): industrycat10 has a
+        # count table too. The set was lstatus, educat7 and empstat.
+        self.assertEqual({"lstatus", "educat7", "empstat", "industrycat10"},
+                         set(shortlist.COUNT_TABLES))
         values = [1] * 26 + [0] * 14
         found = bt.register(bt.RunContext(
             survey=Path(self._tmp.name), folder=Path(self._tmp.name), country="GEO",

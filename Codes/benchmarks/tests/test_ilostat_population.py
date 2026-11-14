@@ -159,7 +159,9 @@ class TheFetchTests(unittest.TestCase):
         # rate series with a request each, so the stored series send 7
         # requests, not 5. Owner, 2026-10-25: "So can we pull the counts
         # instead of the percent".
-        self.assertEqual(14, result["requests"])
+        # CHANGED (2026-11-14, industry counts): 1 more request, the
+        # industry series of ILOSTAT in code form. It was 14.
+        self.assertEqual(15, result["requests"])
         self.assertIsNone(result["population_note"])
         cache = self.cache(result)
         self.assertEqual(3_700_000.0, benchmarks.population(cache))
@@ -209,7 +211,9 @@ class TheFetchTests(unittest.TestCase):
         # rate series with a request each, so the stored series send 7
         # requests, not 5. Owner, 2026-10-25: "So can we pull the counts
         # instead of the percent".
-        self.assertEqual(16, result["requests"])
+        # CHANGED (2026-11-14, industry counts): 1 more request, the
+        # industry series of ILOSTAT in code form. It was 16.
+        self.assertEqual(17, result["requests"])
         self.assertEqual(1, result["failed_requests"])
         self.assertEqual(1, benchmarks.failed_requests(cache))
 
@@ -240,7 +244,9 @@ class TheFetchTests(unittest.TestCase):
         # rate series with a request each, so the stored series send 7
         # requests, not 5. Owner, 2026-10-25: "So can we pull the counts
         # instead of the percent".
-        self.assertEqual((15, 0), (result["requests"], result["failed_requests"]))
+        # CHANGED (2026-11-14, industry counts): 1 more request, the
+        # industry series of ILOSTAT in code form. It was (15, 0).
+        self.assertEqual((16, 0), (result["requests"], result["failed_requests"]))
 
     def test_wdi_with_no_value_in_the_window_gives_both_from_ilostat(self):
         # (W) WDI answers, but its populations are more than 5 years away.
@@ -346,11 +352,14 @@ class TheFetchTests(unittest.TestCase):
         # rate series with a request each, so the stored series send 7
         # requests, not 5. Owner, 2026-10-25: "So can we pull the counts
         # instead of the percent".
-        self.assertEqual([(1, 14, "WDI, 9 rates and the population"),
-                          (2, 16, "ILOSTAT population aged 15+ (UN estimates)"),
-                          (3, 16, "ILOSTAT population aged 0 to 14 (UN estimates)")],
+        # CHANGED (2026-11-14, industry counts): the totals grow by 1,
+        # the industry series of ILOSTAT in code form: 14 is 15 and 16 is 17.
+        # The words do not change.
+        self.assertEqual([(1, 15, "WDI, 9 rates and the population"),
+                          (2, 17, "ILOSTAT population aged 15+ (UN estimates)"),
+                          (3, 17, "ILOSTAT population aged 0 to 14 (UN estimates)")],
                          heard[:3])
-        self.assertEqual(16, len(heard))
+        self.assertEqual(17, len(heard))
 
 
 class TheCacheTests(unittest.TestCase):

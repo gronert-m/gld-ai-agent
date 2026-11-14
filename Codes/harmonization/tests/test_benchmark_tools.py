@@ -330,8 +330,11 @@ class TheStartTests(unittest.TestCase):
         # CHANGED (2026-10-25, benchmark counts): the stored series send 2 more
         # requests (the lstatus counts), which answer, so the line counts 14
         # web requests. It said "3 of 12".
+        # CHANGED (2026-11-14, industry counts): the industry series of
+        # ILOSTAT sends 1 more request in code form, so the line counts 15 web
+        # requests. It said "3 of 14".
         self.assertEqual(["flag  benchmark fetch: population of 2024, WDI 1 of 9, "
-                          "ILOSTAT 0 of 11, 3 of 14 web requests failed"],
+                          "ILOSTAT 0 of 11, 3 of 15 web requests failed"],
                          held.lines[answered + 1:])
 
     # Added (2026-10-03, benchmarks finish, item 2). When every request of the
@@ -387,8 +390,11 @@ class TheStartTests(unittest.TestCase):
         # CHANGED (2026-10-25, benchmark counts): the stored series send 2 more
         # requests (the lstatus counts), which answer with no row, so the line
         # counts 16 web requests. It said "1 of 14".
+        # CHANGED (2026-11-14, industry counts): the industry series of
+        # ILOSTAT sends 1 more request in code form, so the line counts 17 web
+        # requests. It said "1 of 16".
         self.assertEqual("flag  benchmark fetch: no WDI population within 5 years of "
-                         "2024, WDI 0 of 9, ILOSTAT 0 of 11, 1 of 16 web requests "
+                         "2024, WDI 0 of 9, ILOSTAT 0 of 11, 1 of 17 web requests "
                          "failed. The weight card shows no population.",
                          held.lines[answered + 1])
 
