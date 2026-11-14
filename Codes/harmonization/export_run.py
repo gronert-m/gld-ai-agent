@@ -139,6 +139,7 @@ def _repair_yes(screen, result, report, event, table=()) -> bool:
     Screen.interactive, so the end of input on a run with no terminal ends
     as a no does."""
     import export_repair
+    import plan_page  # noqa: PLC0415 - the one question color
     screen.line(REPAIR_INTRO)
     # Added (2026-11-14, table of differences): the table of the last check.
     if table:
@@ -152,7 +153,9 @@ def _repair_yes(screen, result, report, event, table=()) -> bool:
         screen.line(REPAIR_TOKENS.format(first=first, later=later))
     except Exception:  # noqa: BLE001 - the count only informs the question
         screen.line(REPAIR_NO_TOKENS)
-    answer = screen.ask(REPAIR_ASK)
+    # CHANGED (2026-11-14, question color): the repair question uses the
+    # question color, as every other question does.
+    answer = screen.ask(REPAIR_ASK, color=plan_page.theme.QUESTION_COLOR)
     agreed = (answer or "").strip().lower() == "yes"
     event("repair_question", answer="yes" if agreed else "no")
     return agreed
