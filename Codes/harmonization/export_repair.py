@@ -41,9 +41,12 @@ logs stay local; no respondent values are available in these tools.
 
 
 def _tool(name, description, properties, required):
-    return {"type": "function", "function": {"name": name,
-        "description": description, "parameters": {"type": "object",
-        "properties": properties, "required": required, "additionalProperties": False}}}
+    # CHANGED (2026-11-14, flat tool form): both conversions of the real
+    # runner read name, description and input_schema at the top level. The
+    # old wrapper form raised KeyError before request 1.
+    return {"name": name, "description": description, "input_schema": {
+        "type": "object", "properties": properties, "required": required,
+        "additionalProperties": False}}
 
 
 TOOLS = [
@@ -195,6 +198,38 @@ def _progress_signature(report):
 def _feedback(report):
     return {"status": report.get("status"), "repairable": report.get("repairable", False),
             "diagnostic": report.get("repair", {})}
+
+
+def _opening(result, text, report):
+    # CHANGED (2026-11-14, token figures): the opening message moved out of
+    # RepairSession.run, so request_tokens counts the same text.
+    return json.dumps({"task": "Repair this saved export without changing approved results.",
+        "editable_blocks": list(_blocks(result, text)),
+        "read_only_blocks": ["whole_program"],
+        "assembled_column_names": list(result.columns),
+        "repair_constraints": {"commands": ["gen", "replace", "recode", "clonevar",
+            "rename", "drop", "destring", "tostring", "egen", "sort", "gsort", "tempvar"],
+            # CHANGED (2026-10-27, check audit): the lists of
+            # expression and egen functions are gone. The
+            # format names the file functions that stay banned.
+            "patch_format": "Exact complete lines, without a trailing newline; no prefixes, comments, flow control, I/O, file functions or label changes."},
+        "failure": _feedback(report)})
+
+
+CHARS_PER_TOKEN = 4
+
+
+def request_tokens(result, report):
+    """The two token figures of the repair question, as (first, later).
+
+    Added (2026-11-14, repair question). first is request 1: the system
+    text, the tools and the opening message, over CHARS_PER_TOKEN. later
+    also holds the draft do-file once, as one read of whole_program adds it
+    to each later request."""
+    text = result.path.read_text(encoding="utf-8")
+    chars = len(SYSTEM) + len(json.dumps(TOOLS)) + len(_opening(result, text, report))
+    first = -(-chars // CHARS_PER_TOKEN)
+    return first, -(-(chars + len(text)) // CHARS_PER_TOKEN)
 
 
 class RepairSession:
@@ -361,18 +396,7 @@ class RepairSession:
                 survey_id=Path(self.result.survey).name, system=SYSTEM,
                 tools=TOOLS, request_limit=MAX_REQUESTS)
             def opening():
-                text = self._current_text()
-                return json.dumps({"task": "Repair this saved export without changing approved results.",
-                    "editable_blocks": list(_blocks(self.result, text)),
-                    "read_only_blocks": ["whole_program"],
-                    "assembled_column_names": list(self.result.columns),
-                    "repair_constraints": {"commands": ["gen", "replace", "recode", "clonevar",
-                        "rename", "drop", "destring", "tostring", "egen", "sort", "gsort", "tempvar"],
-                        # CHANGED (2026-10-27, check audit): the lists of
-                        # expression and egen functions are gone. The
-                        # format names the file functions that stay banned.
-                        "patch_format": "Exact complete lines, without a trailing newline; no prefixes, comments, flow control, I/O, file functions or label changes."},
-                    "failure": _feedback(self.report)})
+                return _opening(self.result, self._current_text(), self.report)
             self.runner.run_turn(opening(), retry_text=opening)
         except Exception as error:
             self.stop_reason = f"Repair stopped ({type(error).__name__}); all drafts and logs were kept."

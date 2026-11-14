@@ -68,7 +68,8 @@ class FullExportRunTests(unittest.TestCase):
 
         def scripted_builder(provider, system, tools, dispatch, *, observer):
             self.assertEqual("company", provider)
-            self.assertIn("submit_export_repair", [tool["function"]["name"] for tool in tools])
+            # CHANGED (2026-11-14, flat tool form): a tool has its name at the top level.
+            self.assertIn("submit_export_repair", [tool["name"] for tool in tools])
             control = RequestControl()
 
             def turn(opening):
