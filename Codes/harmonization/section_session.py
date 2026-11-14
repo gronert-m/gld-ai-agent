@@ -320,9 +320,11 @@ EXECUTABLE_STRATEGIES = (
 )
 # CHANGED (2026-10-01, B2 new constructions): the operations of the closed
 # set that a model may pick (decision E1). The code-only operations stay out.
+# CHANGED (2026-11-14, flag and do not block): the directed_only operations
+# stay out too. The fill schema has no shape for them.
 EXECUTABLE_OPERATIONS = tuple(
     name for name, operation in schema_catalog.OPERATIONS.items()
-    if not operation.code_only)
+    if not operation.code_only and not operation.directed_only)
 
 
 def model_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
@@ -432,13 +434,22 @@ def executable_strategies(variables: Sequence[str]) -> list[str]:
     return names
 
 
-def executable_operations(variables: Sequence[str]) -> dict[str, list[str]]:
+def executable_operations(variables: Sequence[str], *,
+                          directed: bool = False) -> dict[str, list[str]]:
     """The operations that the model may pick, for each variable of a batch
-    that has one. Added (2026-10-01, B2 new constructions)."""
+    that has one. Added (2026-10-01, B2 new constructions).
+
+    CHANGED (2026-11-14, flag and do not block): ``directed`` adds the
+    directed_only operations. The card talk passes it, and the fill does
+    not."""
+    listed = [name for name, operation in schema_catalog.OPERATIONS.items()
+              if name in EXECUTABLE_OPERATIONS
+              or (directed and operation.directed_only and not operation.code_only)]
     result: dict[str, list[str]] = {}
     for variable in variables:
-        names = [name for name in EXECUTABLE_OPERATIONS
-                 if schema_catalog.operation_supports(name, variable)]
+        names = [name for name in listed
+                 if schema_catalog.operation_supports(name, variable,
+                                                      directed=directed)]
         if names:
             result[variable] = names
     return result
@@ -5692,6 +5703,8 @@ class SectionFillSession(VariableAgentSession):
     # CHANGED (2026-10-27, the card agent marks): True when the output schema
     # of the opening keeps the code-only operation shapes (talk_schema). The
     # card talk sets it; the fill keeps model_schema.
+    # CHANGED (2026-11-14, flag and do not block): the card talk also lists
+    # the directed_only operations (runtime_operations).
     CODE_ONLY_SHAPES = False
 
     # CHANGED (2026-10-01, B4b item 28): the limit of a fill. The lines that
@@ -6199,7 +6212,7 @@ class SectionFillSession(VariableAgentSession):
                 # CHANGED (2026-10-05, hotfix of the strategy list): the list
                 # holds the routes when the batch holds a route variable.
                 "executable_strategies": executable_strategies(self.variables),
-                "executable_operations": executable_operations(self.variables),
+                "executable_operations": self.runtime_operations(),
                 # CHANGED (2026-10-04, routes for every category variable):
                 # the variables of the batch that may use the routes.
                 **({"route_variables": route_variables(self.variables)}
@@ -6464,6 +6477,13 @@ class SectionFillSession(VariableAgentSession):
                 self._request_made_progress = True
             if slot._request_stalled:
                 self._request_stalled = True
+
+    def runtime_operations(self) -> dict[str, list[str]]:
+        """The runtime part executable_operations. Added (2026-11-14, flag
+        and do not block): the card talk (CODE_ONLY_SHAPES) also lists the
+        directed_only operations. The fill does not, because its schema has
+        no shape for them."""
+        return executable_operations(self.variables, directed=self.CODE_ONLY_SHAPES)
 
     def _chain_facts(self) -> dict[str, Any] | None:
         """The runtime part route_chain of a batch with route variables

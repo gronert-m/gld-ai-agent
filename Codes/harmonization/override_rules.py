@@ -492,7 +492,8 @@ def _add_operation_shape(one_of: list[Any], variable: str, strategy: str,
     Added (2026-11-14, flag and do not block)."""
     known = schema_catalog.OPERATIONS.get(operation)
     if known is None or known.strategy != strategy \
-            or not schema_catalog.operation_supports(operation, variable):
+            or not schema_catalog.operation_supports(operation, variable,
+                                                     directed=True):
         return
     if any(isinstance(shape, Mapping)
            and ((shape.get("properties") or {}).get("operation") or {}).get("const")
@@ -685,7 +686,7 @@ def run_gate(proposal: Any, *, runtime_strategies: Iterable[str] | None,
                 and not schema_catalog.operation_supports(operation, variable):
             return {"rule_id": "number_operation", "operation": operation,
                     "pointer": "/construction/operation"}
-        if not schema_catalog.operation_supports(operation, variable):
+        if not schema_catalog.operation_supports(operation, variable, directed=True):
             return {"rule_id": "operation_list", "operation": operation,
                     "variables": list(known.variables),
                     "pointer": "/construction/operation"}

@@ -271,23 +271,24 @@ def _join_separator(construction: Mapping[str, Any]) -> str:
 # concatenate_padded
 # ---------------------------------------------------------------------------
 
-def key_part_text(value: Any, column: str) -> str | None:
+def key_part_text(value: Any, column: str, noun: str = "key column") -> str | None:
     """The text of one key part, or None for a blank part.
 
     A text stays as stored; only "" is blank, as Stata's missing() reads a
     text. A number must be whole and below 2**53. Another value raises
-    OperationError."""
+    OperationError. CHANGED (2026-11-14, flag and do not block): ``noun``
+    names the column in the error. The text join passes "source column"."""
     if isinstance(value, str):
         return value if value != "" else None
     if checker_layer.stata_missing(value):
         return None
     if isinstance(value, bool) or not isinstance(value, Real):
-        raise OperationError(f"A part of the key column {column} is not a code")
+        raise OperationError(f"A part of the {noun} {column} is not a code")
     number = float(value)
     if not math.isfinite(number) or not number.is_integer():
-        raise OperationError(f"The key column {column} holds a number with a fraction")
+        raise OperationError(f"The {noun} {column} holds a number with a fraction")
     if abs(number) >= EXACT_WHOLE:
-        raise OperationError(f"The key column {column} holds a number that is too large")
+        raise OperationError(f"The {noun} {column} holds a number that is too large")
     return str(int(number))
 
 
@@ -998,7 +999,8 @@ def row_function(
     name = operation_of(construction)
     variable = proposal.get("variable")
     operation = schema_catalog.OPERATIONS.get(name)
-    if operation is None or not schema_catalog.operation_supports(name, variable) \
+    if operation is None \
+            or not schema_catalog.operation_supports(name, variable, directed=True) \
             or construction.get("strategy") != operation.strategy:
         raise OperationError(f"The operation of the {variable} proposal is not "
                              "registered for it")
@@ -1059,7 +1061,7 @@ def row_function(
         separator = _join_separator(construction)
 
         def joined_text(row: int) -> tuple[Any, bool]:
-            texts = [key_part_text(values[row], source)
+            texts = [key_part_text(values[row], source, "source column")
                      for values, source in zip(columns, names)]
             return join_text(texts, separator), False
 

@@ -206,6 +206,32 @@ class TheJoinTests(unittest.TestCase):
         self.assertIn(f"\n{PASSED}\n", output, output[-6000:])
 
 
+class TheJoinListTests(unittest.TestCase):
+    """Only the card talk lists the text join. The fill schema has no shape
+    for it, so a fill model that picks it gets a refusal."""
+
+    def test_the_card_talk_lists_join_text_and_the_fill_does_not(self):
+        import section_session  # noqa: PLC0415
+        self.assertNotIn("join_text", section_session.EXECUTABLE_OPERATIONS)
+        names = ["int_year", "educat_orig", "industry_orig", "occup_orig",
+                 "industry_orig_2", "occup_orig_2"]
+        fill = object.__new__(section_session.SectionFillSession)
+        talk = object.__new__(card_conversation.CardConversation)
+        fill.variables = talk.variables = names
+        year = {"int_year": ["date_year", "arithmetic"]}
+        self.assertEqual(year, fill.runtime_operations())
+        self.assertEqual({**year, **{name: ["join_text"] for name in names[1:]}},
+                         talk.runtime_operations())
+
+    def test_a_bad_part_of_the_join_names_the_source_column(self):
+        import proposal_executor  # noqa: PLC0415
+        from test_construction_stata_parity import python_values  # noqa: PLC0415
+        accepted, _session = directed_join()
+        with self.assertRaisesRegex(proposal_executor.ProposalExecutionError,
+                                    "^The source column EduA holds a number with a fraction$"):
+            python_values(accepted, {"EduA": [3.5], "EduB": ["x"]}, JOIN_TYPES, {}, {})
+
+
 class TheAnswerTests(unittest.TestCase):
     def test_the_answer_to_the_agent_names_the_rule_in_plain_words(self):
         fault = {"rule_id": override_rules.CONTRACT_LIST,

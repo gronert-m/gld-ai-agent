@@ -82,6 +82,10 @@ class Operation(NamedTuple):
     strategy: str
     variables: tuple
     code_only: bool
+    # Added (2026-11-14, flag and do not block): True when the operation runs
+    # only as a change that the person directs in the card talk. The fill
+    # list and the policy menus leave it out.
+    directed_only: bool = False
 
 
 OPERATIONS = {
@@ -106,7 +110,8 @@ OPERATIONS = {
     # when the person directs it, and the card flags it.
     'join_text': Operation('join_text', 'calculation_or_derivation',
                            ('educat_orig', 'industry_orig', 'occup_orig',
-                            'industry_orig_2', 'occup_orig_2'), False),
+                            'industry_orig_2', 'occup_orig_2'), False,
+                           directed_only=True),
     'isic_broad_group': Operation('isic_broad_group', 'calculation_or_derivation',
                                   ('industrycat10', 'industrycat10_2'), True),
     'isco_major_group': Operation('isco_major_group', 'calculation_or_derivation',
@@ -1243,16 +1248,22 @@ def numeric_target(value_schema):
 JOIN_SEPARATOR = r'^[A-Za-z0-9 ._,;:/|()-]{0,8}$'
 
 
-def operation_supports(name, variable, *, value_schema=None):
+def operation_supports(name, variable, *, value_schema=None, directed=False):
     """Check an operation against its domain or the numeric output capability.
 
     Schema compilation passes its effective value schema so a new numeric
     output does not need an existing generated contract. Runtime callers use
     the active catalog and its canonical contract, which retain the output's
     ranges, integer rules and category codes.
+
+    CHANGED (2026-11-14, flag and do not block): a directed_only operation
+    serves its variables only with ``directed``. The check and the run of a
+    directed change pass it. The menus of the policies and the fill do not.
     """
     operation = OPERATIONS.get(name)
     if operation is None:
+        return False
+    if operation.directed_only and not directed:
         return False
     if name != 'arithmetic':
         return variable in operation.variables

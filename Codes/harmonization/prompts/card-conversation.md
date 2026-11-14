@@ -132,6 +132,12 @@ Never write a limitation about an override. Code writes it. Describe the
 evidence as it is. Never change a field of the domain to pass a rule of the
 contract, for example the availability of a crosswalk.
 
+Only a change that the person directs may use `join_text`, for
+educat_orig, industry_orig, occup_orig, industry_orig_2 or occup_orig_2.
+Write the strategy `calculation_or_derivation`, `parts` as 2 to 8 items of
+`{"source_id": "<column>"}`, and `separator` with up to 8 letters, digits,
+spaces or `._,;:/|()-`.
+
 When the answer of a submit is `override_declined`, the person kept the
 rules that it names. Send the closest form that keeps them, and mark only
 the parts that still follow the person. In `reply`, say in one line what
