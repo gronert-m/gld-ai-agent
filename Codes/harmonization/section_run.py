@@ -227,6 +227,7 @@ to end_review.
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -238,6 +239,7 @@ from pathlib import Path
 import re
 import sys
 import textwrap
+import threading
 import types
 from typing import Any, Callable, Mapping, Sequence
 import uuid
@@ -1268,9 +1270,18 @@ class RunState:
     CHANGED (2026-10-03, retry question): ``retry`` holds the agents whose
     failed find the person agreed to run again at the start
     (run_start.StartCheck.retry). Empty: no find runs again.
+
+    CHANGED (2026-11-14, sections in parallel): ``lock`` guards the counter
+    and the open variables when agents run at the same time. Each thread
+    has its own ``paid_step``, so a gateway stop names the step of the
+    agent that failed. ``gates`` are the gates of a parallel run
+    (survey_run), or None in a run of one agent after the other.
     """
 
     def __init__(self) -> None:
+        self.lock = threading.RLock()
+        self._local = threading.local()
+        self.gates: Any = None
         self.usage: dict[str, int] = {"requests": 0, "tokens": 0}
         self.payloads: dict[str, payload_builder.PayloadBuild] = {}
         self.payload_sections: dict[str, str] = {}
@@ -1336,6 +1347,42 @@ class RunState:
         # wrote (run_agent, issue_card). The free retry of a later run
         # (retry_issue_cards) leaves them as they are.
         self.issue_cards: set[str] = set()
+
+    @property
+    def paid_step(self) -> tuple[str, str] | None:
+        return getattr(self._local, "paid_step", None)
+
+    @paid_step.setter
+    def paid_step(self, value: tuple[str, str] | None) -> None:
+        self._local.paid_step = value
+
+
+class SharedScreen:
+    """The screen of one agent in a parallel run.
+
+    Added (2026-11-14, sections in parallel). The agents share one screen.
+    Each call holds one lock, so two agents never draw at the same time.
+    The live line shows one plain line for each step (``parallel``)."""
+
+    parallel = True
+
+    def __init__(self, screen: Any, lock: Any) -> None:
+        object.__setattr__(self, "_screen", screen)
+        object.__setattr__(self, "lock", lock)
+
+    def __getattr__(self, name: str) -> Any:
+        value = getattr(self._screen, name)
+        if not callable(value):
+            return value
+        lock = self.lock
+
+        def locked(*args: Any, **kwargs: Any) -> Any:
+            with lock:
+                return value(*args, **kwargs)
+        return locked
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        setattr(self._screen, name, value)
 
 
 def draft_step(survey: Path, payload: Any, section: str, *, state: RunState,
@@ -3434,8 +3481,11 @@ def run_agent(
     def tell(**fields: Any) -> None:
         tokens = fields.get("tokens")
         if tokens is not None:
-            usage["requests"] += 1
-            usage["tokens"] += max(int(tokens), 0)
+            # CHANGED (2026-11-14, sections in parallel): agents that run at
+            # the same time add to the one counter of the run.
+            with getattr(state, "lock", None) or contextlib.nullcontext():
+                usage["requests"] += 1
+                usage["tokens"] += max(int(tokens), 0)
         live.tell(**fields)
 
     def refresh_stored(root: Path) -> None:
@@ -3752,8 +3802,13 @@ def run_agent(
                 payload, section)
         except Exception:  # noqa: BLE001 - the find gives the real error
             return
-        document_access.confirm_exports(survey, shared, screen,
-                                        before_ask=live.close)
+        # CHANGED (2026-11-14, sections in parallel): in a parallel run the
+        # question holds the lock of the screen until the answer. The
+        # question marks the survey as asked before the answer, so another
+        # agent waits here and then reads the answer.
+        with getattr(screen, "lock", None) or contextlib.nullcontext():
+            document_access.confirm_exports(survey, shared, screen,
+                                            before_ask=live.close)
 
     def model_find() -> Mapping[str, Any]:
         """The find session of the agent, or its saved find (find_or_load).
@@ -4531,6 +4586,13 @@ def run_agent(
         return folder
 
     def find_again(error: BaseException | None) -> bool:
+        # CHANGED (2026-11-14, sections in parallel): in a parallel run the
+        # question holds the lock of the screen until the answer, so no
+        # other agent draws into it.
+        with getattr(screen, "lock", None) or contextlib.nullcontext():
+            return _find_again(error)
+
+    def _find_again(error: BaseException | None) -> bool:
         """The retry question at once after a failed find or a saved find
         that went to the archive (Added 2026-10-27, check audit). True on a
         yes, so the find runs again in this run (paid). Enter, another
@@ -4769,7 +4831,10 @@ def run_agent(
         options: dict[str, Any] = {}
         if section == "TIER1" and fill is section_session.run_section_fill:
             options["batch_proposals"] = saved_batch_proposals()
-        keys = KEYS() if _takes_stop(fill) else None
+        # CHANGED (2026-11-14, sections in parallel): Escape is off when
+        # agents run at the same time (state.gates).
+        keys = (KEYS() if _takes_stop(fill) and getattr(state, "gates", None) is None
+                else None)
         if keys is not None:
             options.update(keys=keys, stop_question=stop_question)
             screen.dim(STOP_HELP)
@@ -7366,6 +7431,19 @@ def run_agent(
                 small.append((variable, note))
             else:
                 batch.append(variable)
+        # CHANGED (2026-11-14, sections in parallel): in a parallel run the
+        # open variables of this agent are open for the later agents right
+        # after the pre-pass, and the next agent can start. A variable that
+        # waits for a parent stays open when it goes to a fill, because its
+        # fill comes. The update after the fills below then does not run.
+        gates = getattr(state, "gates", None) if phase == FILLS else None
+        if gates is not None:
+            filling = {*batch, *(name for name, _note in small)}
+            with state.lock:
+                state.open_earlier |= {
+                    name for name in variables if name in open_names
+                    and (name in filling or _origin(state_of(name)[0]) != WAITS_FOR)}
+            gates.prepared(section)
         if batch or small:
             needed = [*batch, *(name for name, _note in small)]
             # CHANGED (2026-10-04, find variables): the find variables are
@@ -7417,6 +7495,10 @@ def run_agent(
                 # Before, tier 1 had one fill for the whole batch. Owner,
                 # 2026-10-20: "i dont want to approv elstatus, i want it in
                 # one run.. all of them".
+                # CHANGED (2026-11-14, sections in parallel): the fills wait
+                # until the agents of schema_catalog.FILL_PARENTS end.
+                if gates is not None:
+                    gates.wait_for_parents(section)
                 groups = [names for group in schema_catalog.fill_groups(section)
                           for names in [[name for name in batch if name in group]]
                           if names]
@@ -7436,6 +7518,12 @@ def run_agent(
                                       if names[0] in items), names)
                         looked = [name for name in needed if name in group]
                         noted = [name for name, _note in small]
+                        # CHANGED (2026-11-14, sections in parallel): the
+                        # first draft step waits until each earlier agent
+                        # ends, so the drafts and the second looks keep the
+                        # agent order.
+                        if gates is not None and number == 1:
+                            gates.wait_for_drafts(section)
                         if draft_step(survey, payload, section, state=state,
                                       variables=variables, names=looked, noted=noted,
                                       column_loader=held["columns"], screen=screen):
@@ -7463,9 +7551,10 @@ def run_agent(
             # failed fill, a "no source" card or an unclear key waited, also
             # after [s] on that card gave an approval. Owner, 2026-10-26:
             # "The stale benchmarks need to be updated".
-            state.open_earlier |= {name for name in variables
-                                   if name in open_names
-                                   and _origin(state_of(name)[0]) != WAITS_FOR}
+            if gates is None:
+                state.open_earlier |= {name for name in variables
+                                       if name in open_names
+                                       and _origin(state_of(name)[0]) != WAITS_FOR}
             state.filled[section] = (
                 payload, {key: value for key, value in held.items()
                           if key != "columns"}, set(fresh))
