@@ -3587,10 +3587,9 @@ def run_agent(
     state.calc = section_session.bind_calculations(
         survey, getattr(state, "calc", None), calc_warning)
     held: dict[str, Any] = {}
-    # Added (2026-11-14, change result): for each variable whose talk the
-    # runtime accepted a change in, the check of the new result
-    # (card_conversation.talk, after_change). The next card of the variable
-    # takes it.
+    # Added (2026-11-14, change result): this map holds one check for each
+    # variable whose talk ended with an accepted change. The talk gives the
+    # check through after_change. The next card of the variable runs it.
     change_checks: dict[str, Callable[[Path], None]] = {}
     payload: Any = None
     # CHANGED (2026-10-06, Escape stops one variable): the attempt names of
