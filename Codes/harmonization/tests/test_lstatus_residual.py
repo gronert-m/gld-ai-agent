@@ -90,7 +90,7 @@ class ResidualTests(unittest.TestCase):
         self.assertEqual([1, 2, None, None, 1, None], done.result.after["lstatus"])
         self.assertEqual("pending_dependencies",
                          done.display["labor_age_gate"]["status"])
-        self.assertEqual(0, done.display["residual_rows"])
+        self.assertNotIn("residual_rows", done.display)
 
     def test_a_saved_route_for_3_gives_the_same_values(self):
         done = run(with_always_three())

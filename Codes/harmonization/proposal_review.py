@@ -328,8 +328,19 @@ _TEMPLATE_UNIVERSE = "template_universe"
 _HEAD_RULE_ROWS = "head_rule_rows"
 # CHANGED (2026-10-08, the education-age rule): and the rule of the section
 # "Correction min age" (template_adapter.education_age_rules).
+# CHANGED (2026-11-14, lstatus residual): and the residual of lstatus
+# (template_adapter.residual_rules).
 _RULE_ARITY = {"ne": 3, "missing": 2, "labor_age": 1, "labor_age_known": 1,
-               "education_age": 1}
+               "education_age": 1, "labor_residual": 1}
+# Added (2026-11-14, lstatus residual): the people that the residual gave 3
+# (proposal_executor.execute_lstatus). A result has the key only when the
+# residual gave 3 to some people.
+_RESIDUAL_ROWS = "residual_rows"
+# The row of the route table and the LOGIC words of the residual.
+RESIDUAL_ROW = "outside the labor force (no route 1 or 2, age >= minlaborage)"
+RESIDUAL_WHEN = "missing(lstatus) & age >= minlaborage & !missing(age)"
+RESIDUAL_MEANING = ("Code gives 3 to each person with no 1 or 2 and a known age "
+                    "of minlaborage or more.")
 _RULE_INPUT = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,31}\Z")
 # CHANGED (2026-10-04, the minimum ages): the data minimum of minlaborage
 # and ed_mod_age (proposal_executor.data_minimum).
@@ -1570,7 +1581,10 @@ def _check_arithmetic(diagnostics: Mapping[str, Any], summary: Any,
             or not _summary_count(missing) \
             or not _summary_count(summary.get("total_rows")):
         raise problem
-    blank = missing - _count(diagnostics.get("out_of_scope_rows")) \
+    # CHANGED (2026-11-14, lstatus residual): the residual gave 3 to some
+    # people that the counts below hold as blank, so they count here too.
+    blank = missing + _count(diagnostics.get(_RESIDUAL_ROWS)) \
+        - _count(diagnostics.get("out_of_scope_rows")) \
         - _count(diagnostics.get("scope_unknown_rows"))
     if sum(held[name] for name in _ARITHMETIC_BLANKS) != blank:
         raise problem
@@ -1727,8 +1741,10 @@ def _read_result(root: Path) -> dict[str, Any] | None:
     # after a route.
     # CHANGED (2026-10-05, option B): and the counts of the data steps of a
     # chain from the data (_check_chain_steps below).
+    # CHANGED (2026-11-14, lstatus residual): and the people that the
+    # residual gave 3.
     optional = {*_ROUTE_STATE_COUNTS, _ANSWERED_ANYWAY, _TEMPLATE_CLEARED,
-                _CHAIN_STEPS, _ARITHMETIC}
+                _CHAIN_STEPS, _ARITHMETIC, _RESIDUAL_ROWS}
     if not isinstance(diagnostics, Mapping) \
             or set(diagnostics) - optional - {_AFTER_RULE} != expected_diagnostics:
         raise ProposalReviewError(
@@ -2141,6 +2157,10 @@ def _execution_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
     # display holds one. A 0 for a count that was not made would be false.
     if _summary_count(display.get(_ANSWERED_ANYWAY)):
         counts[_ANSWERED_ANYWAY] = display[_ANSWERED_ANYWAY]
+    # CHANGED (2026-11-14, lstatus residual): the people that the residual
+    # gave 3, when there are some.
+    if _summary_count(display.get(_RESIDUAL_ROWS)) and display[_RESIDUAL_ROWS]:
+        counts[_RESIDUAL_ROWS] = display[_RESIDUAL_ROWS]
     after_rule = {_AFTER_RULE: True} if display.get(_AFTER_RULE) is True else {}
     routes: list[dict[str, Any]] = []
     seen_routes: set[int] = set()
@@ -3682,7 +3702,8 @@ def _logic_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
         return line
     codes, columns = _stata_codes(proposal)
     title = chain_title(proposal)
-    lines = (_question_lines(screen, construction, proposal, heading=title)
+    lines = (_question_lines(screen, construction, proposal, heading=title,
+                             residual=True)
              if construction.get("routes") else [])
     steps = chain_step_lines(screen, proposal, result) \
         if construction.get("routes") else []
@@ -3732,6 +3753,13 @@ def _logic_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
                                  parts, f"/construction/routes/{number - 1}"))
     fallback = ("No route fits" if construction.get("routes")
                 else "No mapping fits")
+    # CHANGED (2026-11-14, lstatus residual): code gives 3 after the routes,
+    # so the people with no value are the people with a blank age or an age
+    # below minlaborage.
+    if construction.get("routes"):
+        lines += _data_route(screen, "residual", gld(3), [RESIDUAL_WHEN],
+                             RESIDUAL_MEANING)
+        fallback = "The age is blank or below minlaborage."
     lines += ["", _route_head(screen, "otherwise", gld(None))]
     lines += _wrap_at(fallback, ROUTE_TEXT, " " * ROUTE_TEXT)
     return lines + ([""] + _codes_lines(screen, proposal, used, root)
@@ -3948,7 +3976,8 @@ def _question_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
                     gap: str = "  ",
                     widths: Sequence[int] = _CHAIN_WIDTHS,
                     spaced: bool = True,
-                    heading: str = "questionnaire") -> list[str]:
+                    heading: str = "questionnaire",
+                    residual: bool = False) -> list[str]:
     """The questionnaire table: for each route, the chain of questions and
     answers that leads to its conclusion.
 
@@ -4031,6 +4060,14 @@ def _question_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
         lines += ["", _route_head(screen, str(number), result)]
         tree = _answer_tree(route.get("questionnaire_when", route.get("when")), questions)
         lines += _route_bullets(screen, tree, name, place)
+    # CHANGED (2026-11-14, lstatus residual): ``residual`` adds the residual
+    # of lstatus before "otherwise".
+    if residual:
+        bullet = screen.marks["bullet"]
+        lines += ["", _route_head(screen, "residual", conclusion(3))]
+        lines += _wrap_at("no 1 or 2, and the age is minlaborage or more",
+                          ROUTE_BULLET + len(bullet) + 1,
+                          " " * ROUTE_BULLET + screen.c("c", bullet) + " ")
     lines += ["", _route_head(screen, "otherwise", otherwise)]
     return lines
 
@@ -5268,6 +5305,11 @@ def _route_table(proposal: Mapping[str, Any],
         value = item.get("assigned_value")
         rows.append((str(number), (describe or _route_words)(route, value),
                      _gld_cell(variable, route, value), _count(item.get("rows"))))
+    # CHANGED (2026-11-14, lstatus residual): the people that the residual
+    # gave 3 get a row after the routes. The row has no flag.
+    residual = _count(diagnostics.get(_RESIDUAL_ROWS))
+    if residual:
+        rows.append(("-", RESIDUAL_ROW, _gld_cell(variable, None, 3), residual))
     outside = _count(diagnostics.get("out_of_scope_rows"))
     words = _outside_words(proposal)
     # CHANGED (2026-10-08, the education-age rule): the people that the rule

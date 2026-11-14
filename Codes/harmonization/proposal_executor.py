@@ -285,6 +285,7 @@ def _apply_fixed_rules(
     columns: Mapping[str, Sequence[Any]],
     *,
     cleared_rows: Optional[list] = None,
+    filled_rows: Optional[list] = None,
 ) -> tuple[list[Any], int, tuple]:
     """The fixed template lines of one variable, with trusted inputs only.
 
@@ -300,7 +301,10 @@ def _apply_fixed_rules(
     CHANGED (2026-10-08, the education-age rule): the rules are
     template_adapter.final_rules, so the rule of the section "Correction min
     age" follows the fixed lines of the block, as in the do-file. The
-    checker replay applies the same rules."""
+    checker replay applies the same rules.
+
+    CHANGED (2026-11-14, lstatus residual): ``filled_rows`` gets the rows
+    that the residual of lstatus filled with 3."""
     try:
         try:
             from . import template_adapter  # noqa: PLC0415
@@ -308,7 +312,7 @@ def _apply_fixed_rules(
             import template_adapter  # noqa: PLC0415
         return checker_layer.apply_fixed_rules(
             variable, values, template_adapter.final_rules(variable), columns,
-            cleared_rows=cleared_rows)
+            cleared_rows=cleared_rows, filled_rows=filled_rows)
     except ValueError as error:
         raise ProposalExecutionError(
             f"The fixed lines of the {variable} block cannot run "
@@ -811,6 +815,7 @@ def _build_display(
     route_states: Optional[Mapping[str, int]] = None,
     answered_anyway_rows: Optional[int] = None,
     template_cleared: Optional[Sequence[Mapping[str, Any]]] = None,
+    residual_rows: int = 0,
 ) -> dict[str, Any]:
     total = len(values)
 
@@ -873,6 +878,9 @@ def _build_display(
         # route counts above are counted after the rule.
         **({"template_cleared": list(template_cleared)} if template_cleared
            else {}),
+        # CHANGED (2026-11-14, lstatus residual): the people that the
+        # residual gave 3, when there are some.
+        **({"residual_rows": residual_rows} if residual_rows else {}),
         "result_revision": revision,
     }
 
@@ -1008,6 +1016,11 @@ def execute_lstatus(
     # the template lines): the index of the route of each row, for the
     # counts after the labor-age rule.
     chosen: list[Optional[int]] = [None] * row_count
+    # CHANGED (2026-11-14, lstatus residual): the rows that no route fits
+    # and the rows that a route could not decide. The residual takes its
+    # rows off these counts.
+    no_route_rows: set[int] = set()
+    undecided_rows: set[int] = set()
     route_walk = checker_layer.RouteDiagnostics(
         routes, proposal_copy.get("questions", [])
     )
@@ -1087,8 +1100,10 @@ def execute_lstatus(
             chosen[row] = index
         elif outcome == "unknown":
             unresolved_route_rows += 1
+            undecided_rows.add(row)
         else:
             no_true_route_rows += 1
+            no_route_rows.add(row)
 
     # The official lstatus template applies the labor-age rule after its main
     # construction.  Reproduce that rule only when both inputs are approved
@@ -1103,10 +1118,15 @@ def execute_lstatus(
     # cleared after a route get a count of their own. The values do not
     # change.
     cleared_rows: list = []
+    filled_rows: list = []
     values, labor_age_rows_set_missing, pending = _apply_fixed_rules(
         "lstatus", values, {**dependency_values, **approved_values},
-        cleared_rows=cleared_rows)
+        cleared_rows=cleared_rows, filled_rows=filled_rows)
     labor_age_gate_status = "pending_dependencies" if pending else "applied"
+    # CHANGED (2026-11-14, lstatus residual): "No route fits" and "could not
+    # be decided" count only the people that the residual did not fill.
+    no_true_route_rows -= len(no_route_rows.intersection(filled_rows))
+    unresolved_route_rows -= len(undecided_rows.intersection(filled_rows))
     # CHANGED (2026-10-04, lstatus fix A3, F20): the route counts are the
     # people that each route gives after the labor-age rule, as NUMBERS
     # counts them. Before, the route table counted them in their route,
@@ -1140,6 +1160,7 @@ def execute_lstatus(
         route_states=route_walk.counts,
         answered_anyway_rows=answered_anyway_rows,
         template_cleared=template_cleared,
+        residual_rows=len(filled_rows),
     )
     display["route_counts_after_rule"] = True
     if operation is not None:
