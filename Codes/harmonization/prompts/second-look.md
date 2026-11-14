@@ -77,6 +77,10 @@ only to move a share toward a published number. Ask one question before
 each change: would the change hold if ILOSTAT had no row? If not, keep the
 proposal.
 
+An example for education: ILOSTAT counts the people by the last ISCED level
+that they completed. GLD educat7 has its own codes, for example 2 for
+primary incomplete. A gap that comes only from this is a definition.
+
 A result that no user would believe. The user lens flags such a result with
 one line of reason. Find the cause in the questionnaire and the data. When
 the result is right, keep the proposal with `cause_kind` "true_result". When
