@@ -1294,17 +1294,26 @@ class TheWholeRunTests(WholeRunCase):
 
     def test_8_a_card_with_no_card_agent_says_so_once(self):
         text = self.text1()
-        for name in ("hsize", "educat5", "year"):
+        # CHANGED (2026-11-14, [s] on every card): the waiting card of hsize
+        # and the failed code attempt of year have a card agent now, so the
+        # request of the chat opens their talk. The test asserted the line
+        # NO_CARD_AGENT and no talk for them. The talk of this test takes no
+        # host, so educat5 keeps the line.
+        for name in ("educat5",):
             with self.subTest(variable=name):
                 self.assertEqual(1, text.count(general_agent.NO_CARD_AGENT.format(
                     variable=name)))
                 self.assertFalse([item for item in self.talks if item["variable"] == name])
+        for name in ("hsize", "year"):
+            with self.subTest(variable=name):
+                self.assertEqual(0, text.count(general_agent.NO_CARD_AGENT.format(
+                    variable=name)))
+                self.assertTrue([item for item in self.talks if item["variable"] == name])
         for name in ("urban", "subnatid1", "age"):
             self.assertEqual(0, text.count(general_agent.NO_CARD_AGENT.format(
                 variable=name)))
         # The year copy failed its run, so its card was the local-failure card
-        # of a card that code built, which has no card agent. The person
-        # skipped it there.
+        # of a card that code built. The person skipped it there.
         self.assertIn("year > k", self.lines1)
         year = self.current("year")
         self.assertIn("-year-reopened-", year.name)
@@ -1321,9 +1330,14 @@ class TheWholeRunTests(WholeRunCase):
         self.assertIn("age", self.state1.approved)
         self.assertEqual({}, self.state1.card_requests)
         # The next card of the queue opened.
-        self.assertGreater(text.index(general_agent.NO_CARD_AGENT.format(variable="hsize")),
-                           text.index(general_agent.QUEUE_FAILED.format(
-                               variable="age", reason="RuntimeError")))
+        # CHANGED (2026-11-14, [s] on every card): the hsize card has a card
+        # agent now, so its talk opens in place of the line NO_CARD_AGENT.
+        # The test found that line after the failure line. It now finds the
+        # hsize card after the failure line, and the talk of hsize.
+        failed = text.index(general_agent.QUEUE_FAILED.format(
+            variable="age", reason="RuntimeError"))
+        self.assertIn("hsize", text[failed:])
+        self.assertTrue([item for item in self.talks if item["variable"] == "hsize"])
 
     def test_14_a_replay_of_the_finished_survey_reaches_the_chat_with_no_request(self):
         self.assertEqual(0, self.code2, "\n".join(self.lines2))

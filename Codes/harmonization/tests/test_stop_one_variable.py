@@ -1108,40 +1108,44 @@ class TheGeoRunTests(StopRunCase):
         self.assertIn(section_run.STOP_NONE, lines)
         self.assertIn("ok    subnatid1 approved", lines)
 
-    def test_s_on_the_card_asks_for_a_note_and_runs_one_small_fill(self):
+    def test_s_on_the_card_opens_the_talk(self):
+        # CHANGED (2026-11-14, [s] on every card): [s] on the stopped card
+        # opens the talk, and the typed text is its first message. The test
+        # asserted the note prompt, one small fill with the note and no talk
+        # question.
         script = StopRunScript()
         code, lines, text = self.run_stop(script, "yes", "1", "s", NOTE, "a", "a")
         self.assertEqual(0, code, text)
-        self.assertIn("What should the agent change? " + NOTE, lines)
-        self.assertIn("flag  Agent revision requested", lines)
-        self.assertIn("ok    Revised subnatid1 proposal received", lines)
-        fills = self.fills(script)
-        self.assertEqual(2, len(fills))
-        self.assertEqual(NOTE, fills[1]["opening"]["human_review_feedback"])
+        self.assertNotIn("What should the agent change? " + NOTE, lines)
+        self.assertIn(card_conversation.TALK_QUESTION + NOTE, lines)
+        self.assertIn("ok    " + card_conversation.REVISED, lines)
+        # The talk is no fill: the fill of the run stays the only fill.
+        self.assertEqual(1, len(self.fills(script)))
         self.assertIn("ok    subnatid1 approved", lines)
-        self.assertNotIn(card_conversation.TALK_QUESTION, text)
 
-    def test_escape_in_the_small_fill_of_s_needs_a_typed_yes(self):
-        # [s] on the stopped card runs one small fill with the note. An
-        # Escape in that fill has one open variable, so it asks for a yes.
+    def test_a_talk_with_no_change_shows_the_stopped_card_again(self):
+        # CHANGED (2026-11-14, [s] on every card): the test was
+        # test_escape_in_the_small_fill_of_s_needs_a_typed_yes. [s] on the
+        # stopped card ran one small fill with the note, and an Escape in
+        # that fill asked for a typed yes. [s] opens the talk now, so no
+        # such fill runs. test_escape_in_the_conversation_still_cuts_one_message
+        # covers an Escape in the talk. This test keeps the other parts: the
+        # stopped card shows again after a talk with no change, [k] skips
+        # it, and the fill keeps its one row.
         script = StopRunScript()
-        script.escape_at = {1, 2}
-        code, lines, text = self.run_stop(script, "yes", "1", "s", NOTE, "yes",
-                                          "k", "a")
+        script.talk_with = lambda opening, first: []
+        code, lines, text = self.run_stop(script, "yes", "1", "s", NOTE, "", "k", "a")
         self.assertEqual(0, code, text)
-        self.assertIn("Stop subnatid1? Type yes to stop it (Enter goes back): yes",
-                      lines)
-        self.assertIn("flag  " + section_run.NO_REVISED_STOPPED.format(
-            variable="subnatid1"), lines)
-        # The stopped card shows again, and [k] skips it.
-        self.assertEqual(2, lines.count(title_of("subnatid1")))
+        self.assertNotIn(card_conversation.REVISED, text)
+        # The keys of the stopped card come again, and [k] skips it. A talk
+        # with no change prints no second card.
+        self.assertEqual(1, lines.count(title_of("subnatid1")))
+        self.assertEqual(2, sum(line.startswith("subnatid1 > ") for line in lines))
         self.assertEqual("stopped by you during the fill",
                          logic(card_of(lines, "subnatid1")))
         self.assertIn("flag  subnatid1 skipped for now", lines)
-        self.assertEqual(2, len(self.fills(script)))
-        # Each fill request kept its row.
-        self.assertEqual(["completed", "completed"],
-                         [row["status"] for row in self.fill_rows()])
+        self.assertEqual(1, len(self.fills(script)))
+        self.assertEqual(["completed"], [row["status"] for row in self.fill_rows()])
 
     def fills(self, script):
         return [item for item in script.sessions
@@ -1262,8 +1266,9 @@ class TheCardRuleTests(unittest.TestCase):
         self.assertEqual(("stopped by you during the fill", False),
                          review.unresolved_logic({}, {"origin": "person_stopped"}))
         self.assertIn("person_stopped", section_run._NEEDED)
-        # [s] on this card keeps the note: the origin is not a talk origin.
-        self.assertNotIn("person_stopped", section_run._TALK_FROM)
+        # CHANGED (2026-11-14, [s] on every card): [s] on this card opens the
+        # talk, so the origin is a talk origin. It asserted the other way.
+        self.assertIn("person_stopped", section_run._TALK_FROM)
         self.assertNotIn("person_stopped", section_run._DERIVE_FROM)
 
     def test_the_section_page_names_the_key(self):

@@ -344,23 +344,28 @@ class TheNewDetailTests(DerivedTalkCase):
 
 
 class TheWaitingCardTests(DerivedTalkCase):
-    def test_the_card_that_waits_for_the_version_keeps_its_line(self):
+    def test_the_card_that_waits_for_the_version_opens_the_talk(self):
         # Code sets no version here, so the version keeps its own card, and
         # [k] skips it. industrycat10 then waits for isic_version.
+        # CHANGED (2026-11-14, [s] on every card): [s] on this card opens the
+        # talk with the wait. The test asserted the free key, the line
+        # WAITS_NO_AGENT and no talk question. The talk took the "k" as its
+        # message, so an empty line ("Ask") ends the talk before [k].
         with mock.patch.object(code_built, "version_proposal",
                                lambda *_args, **_kwargs: None):
             code, text, _asked = self.run_agent("IND", {
                 "industrycat_isic": ["a"], "isic_version": ["k"],
-                "industrycat10": ["s", "k"]})
+                "industrycat10": ["s", "k"], "Ask": [""]})
         self.assertEqual("done", code, text)
         card = self.card(text, "industrycat10")
         self.assertIn("waits for isic_version", card)
-        self.assertNotIn("(billable)", card)
-        self.assertIn(section_run.WAITS_NO_AGENT.format(
+        self.assertIn("(billable)", card)
+        self.assertNotIn(section_run.WAITS_NO_AGENT.format(
             variable="industrycat10", names="isic_version", them="it has"),
             flat(text))
+        # The empty first line ends the talk with no request.
         self.assertEqual([], self.talks())
-        self.assertNotIn(card_conversation.TALK_QUESTION, text)
+        self.assertIn(card_conversation.TALK_QUESTION.strip(), text)
         self.assertEqual("waits_for", self.task("industrycat10")["origin"])
 
 
