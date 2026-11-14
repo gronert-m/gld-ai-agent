@@ -1102,10 +1102,15 @@ unless the rule names a card.
      an approved result.", and no change session starts. When every parent
      is approved now, the conversation is the normal one, so a change gives
      the card its proposal. On a "waits for" card of a variable that code
-     makes, [s] shows one line, "<variable> waits for <names>. Code makes
+     makes, [s] showed one line, "<variable> waits for <names>. Code makes
      <variable> after it has an approved result, so no agent runs.", and
-     saves no note. Before, [s] kept the note on every "waits for" card,
+     saved no note. Before, [s] kept the note on every "waits for" card,
      and only the lstatus card got a line (2026-10-04, lstatus fix A1).
+     CHANGED (2026-11-14, [s] on every card): [s] on a "waits for" card
+     of a variable that code makes also opens the conversation with the
+     wait, so no card shows that line now. A "waits for" card of
+     industrycat10 or occup whose parents have an approval now gets its
+     result from code before it shows.
    - CHANGED (2026-10-20, the earlier decisions; owner, issue 3, design
      B). A card that an earlier run decided shows no card, as before. At
      the end of the run (a section run, the Tier 1 run or the whole run),
