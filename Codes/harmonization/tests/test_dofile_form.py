@@ -5,18 +5,18 @@ the do-file form (template_adapter.render_proposal with do_file). The card
 keeps its bytes. Real Stata runs each case. Set GLD_STATA_EXE to the Stata
 program to run the Stata tests.
 
-1. Each case of test_plain_stata_parity.py, in the do-file form, gives the
-   executor rows in Stata. A blank number cell of a source column is .a in
-   Stata. The cases of a text of spaces and of a negative code meet each
-   form too.
-2. The fixture export of test_readable_export.py passes the value check,
-   and a planted fault fails it.
-4. A raw column that is an approved input of the block keeps its GLD name.
-5. The plain helper form of each case gives the compiled values in Stata.
-6. A failed render passes Stata with the restore wrapper and fails with no
-   wrapper.
-7. 260 whole codes give one inrange() line, 260 codes with gaps give the
-   helper _universe, and 250 codes keep inlist().
+- Each case of test_plain_stata_parity.py, in the do-file form, gives the
+  executor rows in Stata. A blank number cell of a source column is .a in
+  Stata. The cases of a text of spaces and of a negative code meet each
+  form too.
+- The fixture export of test_readable_export.py passes the value check,
+  and a planted fault fails it.
+- A raw column that is an approved input of the block keeps its GLD name.
+- The plain helper form of each case gives the compiled values in Stata.
+- A failed render passes Stata with the restore wrapper and fails with no
+  wrapper.
+- 260 whole codes give one inrange() line, 260 codes with gaps give the
+  helper _universe, and 250 codes keep inlist().
 
 golden/dofile-form.json holds the do-file form of each case. Every column,
 code and value here is invented. No model call and no network call happen.
