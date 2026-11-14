@@ -1471,7 +1471,7 @@ def _negate(expression: tuple) -> tuple:
 # "!(q_work == 1)". Each step is an exact Stata negation, also on a missing
 # value. A test of another shape keeps the form of _negate.
 _COMPARE = re.compile(r'([A-Za-z_][A-Za-z0-9_]*) (==|!=|>=|<=|>|<) '
-                      r'(-?[0-9][0-9.e+-]*|"[^"`$]*"|\.[a-z]?)')
+                      r'(-?[0-9][0-9.e+-]*|"[^"`$]*"|\.[a-z]?|int\([A-Za-z_][A-Za-z0-9_]*\))')
 _OPPOSITE = {"==": "!=", "!=": "==", ">=": "<", "<": ">=", "<=": ">", ">": "<="}
 
 
@@ -1492,6 +1492,56 @@ def _one_call(text: str) -> bool:
             if depth == 0:
                 return index == len(text) - 1
     return False
+
+
+def _whole(value: Any) -> bool:
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value) and float(value).is_integer())
+
+
+def _long_list(compiler: "_Compiler", name: str, values: list,
+               negate: bool) -> tuple:
+    """The do-file test of a number list past the Stata limit (added
+    2026-11-14, plain do-file). Whole numbers in runs give inrange() terms
+    and the test "name == int(name)", which keeps a code such as 2.5
+    outside. Else the helper _universe takes the list, in commands of 200
+    numbers, before the lines of the block."""
+    if all(_whole(value) for value in values):
+        numbers = sorted({int(value) for value in values})
+        runs, start = [], 0
+        while start < len(numbers):
+            end = start
+            while end + 1 < len(numbers) and numbers[end + 1] == numbers[end] + 1:
+                end += 1
+            runs.append((numbers[start], numbers[end]))
+            start = end + 1
+        if sum(1 if low == high else 2 for low, high in runs) <= _CONDITION_NUMBERS:
+            try:
+                if negate:
+                    terms = [(f"{name} != {low}" if low == high else
+                              f"!inrange({name}, {low}, {high})", "atom", ())
+                             for low, high in runs]
+                    return _join([_join(terms, "&"),
+                                  (f"{name} != int({name})", "atom", ())], "|")
+                terms = [(f"{name} == {low}" if low == high else
+                          f"inrange({name}, {low}, {high})", "atom", ())
+                         for low, high in runs]
+                return _join([_join(terms, "|"),
+                              (f"{name} == int({name})", "atom", ())], "&")
+            except _NotReadable:
+                pass
+    key = (name, tuple(values))
+    helper = compiler.do_file_lists.get(key)
+    if helper is None:
+        helper = _free_helper("_universe", _taken_names(compiler))
+        compiler.do_file_lists[key] = helper
+        compiler.do_file_helpers.append(helper)
+        compiler.do_file_pre.append(f"gen byte {helper} = 0")
+        for start in range(0, len(values), _INLIST_NUMBERS):
+            chunk = ", ".join(_literal(value)
+                              for value in values[start:start + _INLIST_NUMBERS])
+            compiler.do_file_pre += _wrap(f"replace {helper} = 1 if inlist({name}, {chunk})")
+    return f"{helper} {'!=' if negate else '=='} 1", "atom", ()
 
 
 def _number_runs(numbers: list[int]) -> str:
@@ -1602,6 +1652,12 @@ class _Readable:
         if len(values) == 1:
             return (f"{name} {'!=' if negate else '=='} {_literal(values[0])}",
                     "atom", ())
+        # CHANGED (2026-11-14, plain do-file): in the do-file form, a number
+        # list past the Stata limit becomes inrange() terms or the helper
+        # _universe. Before, the block kept the compiled form.
+        if (self.compiler.do_file and kind != "string"
+                and len(values) > _CONDITION_NUMBERS):
+            return _long_list(self.compiler, name, values, negate)
         size = _INLIST_STRINGS if kind == "string" else _INLIST_NUMBERS
         parts = [(("!" if negate else "") + f"inlist({name}, "
                   + ", ".join(_literal(value) for value in values[start:start + size])
@@ -3505,6 +3561,10 @@ def _plain_lines(compiler: "_Compiler") -> list[str] | None:
     # compiled form with the flag, so a fault never stops a run. Before, five
     # kinds of error did, and another error stopped the render.
     except Exception as error:  # noqa: BLE001
+        # CHANGED (2026-11-14, plain do-file): a refused block keeps no
+        # helper of a condition.
+        compiler.do_file_pre, compiler.do_file_helpers = [], []
+        compiler.do_file_lists = {}
         reason = error.args[0] if isinstance(error, _NotReadable) and error.args \
             else None
         compiler.plain_flag = _FLAG_HEAD + _FLAG_WORDS.get(reason, _FLAG_OTHER)
