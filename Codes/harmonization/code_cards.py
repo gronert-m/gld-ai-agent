@@ -232,6 +232,29 @@ def save_map(survey: Path, variable: str, parent: ParentState,
         indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+_CODE_TEXT = re.compile(r"-?[0-9]+")
+
+
+def map_block(variable: str, code_map: Mapping[str, Any] | None) -> str:
+    """The template block, with one replace line after the recode line for
+    each parent code of the map. With no map, the template block."""
+    block = template_block(variable)
+    if not code_map:
+        return block
+    parent = constructions.AUTOMATIC_PARENT[variable]
+    lines = block.split("\n")
+    at = next(index for index, line in enumerate(lines)
+              if line.strip().startswith("recode ")) + 1
+    extra = []
+    for key, code in code_map.items():
+        if not _CODE_TEXT.fullmatch(str(key)) \
+                or (code is not None and not _CODE_TEXT.fullmatch(str(code))):
+            raise CodeCardsError(f"The map of {variable} holds a code that is not a number.")
+        extra.append(f"\treplace {variable} = {'.' if code is None else code} "
+                     f"if {parent} == {key}")
+    return "\n".join(lines[:at] + extra + lines[at:])
+
+
 def _mapped(values: Sequence[Any], parents: Sequence[Any],
             code_map: Mapping[str, Any] | None) -> list[Any]:
     """``values`` with the code of the map for each parent code that the map
@@ -426,7 +449,7 @@ def write_records(survey: Path, variable: str, parent: ParentState,
             **({"code_map": code_map} if code_map else {}),
         })
         proposal_review._write_immutable(folder / BLOCK,
-                                         template_block(variable).encode("utf-8"))
+                                         map_block(variable, code_map).encode("utf-8"))
         # The record depends on the parent result and the pinned formula
         # only, so a later run writes the same bytes. The universe words of
         # the card come from the parent at render time.
@@ -809,7 +832,7 @@ def automatic_step(survey: Path, variable: str, parent: ParentState, *,
             return "paused"
         folded = answer.strip().casefold()
         if folded in {"c", "code"}:
-            for line in template_block(variable).rstrip("\n").splitlines():
+            for line in map_block(variable, code_map).rstrip("\n").splitlines():
                 screen.line(proposal_review._code_line(screen, line))
             continue
         if folded in {"s", "spawn"}:

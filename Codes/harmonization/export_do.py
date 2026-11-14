@@ -378,6 +378,10 @@ def _automatic_record(survey: Path, variable: str, parents: dict[str, ExportReco
                                     identity=parent.identity)
     folder = code_cards.record_folder(survey, variable, state)
     run_common._reject_link_components(folder, run_common._harmonization_root(survey))
+    # CHANGED (2026-11-14, [s] on every card): the record of a map of the
+    # talk holds the map in its derivation, and its block has one replace
+    # line for each code of the map (code_cards.map_block).
+    code_map = code_cards.live_map(survey, variable, state)
     # CHANGED (2026-10-26, set to missing): an automatic card set to missing
     # keeps the missing placeholder, with the reason of the decision.
     if code_cards.decision(folder) == "missing":
@@ -400,7 +404,8 @@ def _automatic_record(survey: Path, variable: str, parents: dict[str, ExportReco
     checker = _read(folder / code_cards.CHECKER)
     expected = {"schema_version": "1.0", "variable": variable,
                 "parent": parent.variable, "parent_result_revision": parent.result_revision,
-                "formula_sha256": rule["formula_sha256"], "provenance": rule["provenance"]}
+                "formula_sha256": rule["formula_sha256"], "provenance": rule["provenance"],
+                **({"code_map": code_map} if code_map else {})}
     if derivation != expected or approval.get("decision") != "approve" \
             or approval.get("variable") != variable \
             or approval.get("parent") != parent.variable \
@@ -417,7 +422,7 @@ def _automatic_record(survey: Path, variable: str, parents: dict[str, ExportReco
     proposal_review._verify_pointer(folder, checker.get("result"), code_cards.RESULT)
     block = proposal_review._verify_pointer(folder, result.get("rendered_block"), code_cards.BLOCK)
     text = block.read_text(encoding="utf-8")
-    if text != code_cards.template_block(variable):
+    if text != code_cards.map_block(variable, code_map):
         raise ExportError("The automatic block differs from its pinned formula.")
     identity = {**parent.identity, "result_revision": result["result_revision"]}
     return ExportRecord(variable, folder, None, "", None, identity, text,
