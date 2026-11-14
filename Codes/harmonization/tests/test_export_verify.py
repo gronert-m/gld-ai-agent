@@ -102,6 +102,66 @@ class TestValues(ExportFixture):
         self.assertEqual("final_compare", report["repair"]["phase"])
         self.assertEqual("age", report["repair"]["block"])
 
+    def finish_with(self, expected: dict, columns: dict) -> dict:
+        """Run verify_export with INVENTED replay values and final columns.
+        Added (2026-11-14, table of differences)."""
+        self.expected = expected
+        self.result.included = tuple(expected)
+        report_md = self.work / "report.md"
+        report_md.write_text("Stata verification has not run.\n", encoding="utf-8")
+        self.result.report_path = report_md
+        assembled = self.work / "assembly.dta"
+        assembled.write_bytes(self.approved.read_bytes())
+        final = self.work / "final.dta"
+        pd.DataFrame({"id": [1., 2., 3.], "raw_age": [30., 20., float("nan")], **columns,
+                      verify.ROW_TOKEN: [2., 1., 3.], "_gld_export_k0": [1., 2., 3.]}
+                     ).to_stata(final, write_index=False, version=118)
+        with mock.patch.object(verify, "_run", side_effect=[assembled, final]), \
+                mock.patch.object(verify, "_expected_labels", return_value={}), \
+                mock.patch.dict(sys.modules, {"export_do": SimpleNamespace(replay_export=lambda result: self.expected)}):
+            return verify.verify_export(self.result, stata_exe=sys.executable)
+
+    def test_each_variable_that_differs_is_in_the_table_and_no_value_is_in_the_record(self):
+        # Added (2026-11-14, table of differences). The values 999 and 777
+        # are INVENTED. Both variables differ, and the record names both.
+        report = self.finish_with(
+            {"age": [20.1, 30.1, None], "sex": [1., 2., 1.]},
+            {"age": [30.1, 999., float("nan")], "sex": [777., 1., 1.]})
+        self.assertEqual("failed", report["status"])
+        self.assertEqual(["age", "sex"], [entry["variable"] for entry in report["mismatches"]])
+        self.assertEqual([1, 1], [entry["rows"] for entry in report["mismatches"]])
+        self.assertEqual("age", report["repair"]["block"])
+        self.assertIn("It also differs for sex.", report["reason"])
+        record = shown_text(report, self.tmp.name)
+        self.assertNotIn("999", record)
+        self.assertNotIn("777", record)
+        report_md = (self.work / "report.md").read_text(encoding="utf-8")
+        self.assertIn("20.1 -> 999: 1 rows", report_md)
+        self.assertIn("2 -> 777: 1 rows", report_md)
+
+    def test_a_person_below_the_minimum_age_passes_with_the_labor_clean_up(self):
+        # Added (2026-11-14, the minlaborage compare). INVENTED rows: the
+        # person with id 2 has age 20.1 and a minimum of 25, so the template
+        # blanks minlaborage for that person.
+        import labor_cleanup
+        expected = {"age": [20.1, 30.1, None], "minlaborage": [25., 15., 15.]}
+        columns = {"age": [30.1, 20.1, float("nan")], "minlaborage": [15., float("nan"), 15.]}
+        report = self.finish_with(dict(expected), columns)
+        self.assertEqual("passed", report["status"], report)
+        self.assertNotIn("compare_flags", report)
+        text = labor_cleanup.template_adapter.Template.from_path().text
+        changed = text.replace('local lab_vars "minlaborage ', 'local lab_vars "')
+        self.assertNotEqual(text, changed)
+        with mock.patch.object(labor_cleanup.template_adapter.Template, "from_path",
+                               return_value=SimpleNamespace(text=changed)):
+            report = self.finish_with(dict(expected), columns)
+        self.assertEqual("failed", report["status"])
+        self.assertEqual([labor_cleanup.FLAG], report["compare_flags"])
+        self.assertEqual("minlaborage", report["mismatches"][0]["variable"])
+        report_md = (self.work / "report.md").read_text(encoding="utf-8")
+        self.assertIn(labor_cleanup.FLAG, report_md)
+        self.assertIn("25 -> blank: 1 rows", report_md)
+
     def test_the_shown_text_finds_a_value_but_not_a_random_part(self):
         """Added (2026-10-28, a test that failed by chance). The two
         directions of shown_text: "999" inside a sha256 or inside the name of

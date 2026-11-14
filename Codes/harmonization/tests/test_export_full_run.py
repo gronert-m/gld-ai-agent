@@ -68,7 +68,8 @@ class FullExportRunTests(unittest.TestCase):
 
         def scripted_builder(provider, system, tools, dispatch, *, observer):
             self.assertEqual("company", provider)
-            self.assertIn("submit_export_repair", [tool["function"]["name"] for tool in tools])
+            # CHANGED (2026-11-14, flat tool form): a tool has its name at the top level.
+            self.assertIn("submit_export_repair", [tool["name"] for tool in tools])
             control = RequestControl()
 
             def turn(opening):
@@ -88,8 +89,9 @@ class FullExportRunTests(unittest.TestCase):
             return readiness_chat.ChatRunner(provider, system, [], turn, control=control)
 
         lines = []
-        screen = plan_page.Screen(say=lines.append, plain=True,
-            ask=lambda _: self.fail("Automatic finalization must not ask another question."))
+        # CHANGED (2026-11-14, repair question): this run must repair, so the
+        # repair question gets a yes. The run asks no other question.
+        screen = plan_page.Screen(say=lines.append, plain=True, ask=lambda _prompt: "yes")
         with mock.patch.object(export_do, "export_survey", return_value=result) as generate, \
                 mock.patch.object(readiness_chat, "build_runner", side_effect=scripted_builder) as build, \
                 mock.patch("builtins.input", side_effect=AssertionError("Unexpected sign-in or confirmation")):

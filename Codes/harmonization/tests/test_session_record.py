@@ -322,24 +322,10 @@ class TheFindAndFillTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 
-# export_repair.TOOLS has each tool in the wrapper form of chat completions
-# ({"type": "function", "function": {...}}). The real runner reads the name
-# of a tool at its top level, so it does not take that form (a fault of
-# before this build, named in the report of the build). The tests give the
-# same three tools in the form of the runner, so the session makes requests.
-FLAT_TOOLS = [{"name": tool["function"]["name"],
-               "description": tool["function"]["description"],
-               "input_schema": tool["function"]["parameters"]}
-              for tool in export_repair.TOOLS]
-
-
+# CHANGED (2026-11-14, flat tool form): export_repair.TOOLS now has the
+# form of the runner. FLAT_TOOLS and its patch are gone, and the tests use
+# export_repair.TOOLS as it is.
 class TheExportRepairTests(repair_tests.Fixture):
-    def setUp(self):
-        super().setUp()
-        patch = mock.patch.object(export_repair, "TOOLS", FLAT_TOOLS)
-        patch.start()
-        self.addCleanup(patch.stop)
-
     def repair(self, record: bool = True, append=None):
         gateway = base.Gateway([
             {"text": "An invented line of the repair agent.",
@@ -384,7 +370,7 @@ class TheExportRepairTests(repair_tests.Fixture):
         self.assertEqual(export_repair.SYSTEM, started["system_prompt"]["text"])
         self.assertEqual(gateway.kwargs[0]["instructions"],
                          started["system_prompt"]["text"])
-        self.assertEqual(FLAT_TOOLS, started["tools"]["list"])
+        self.assertEqual(export_repair.TOOLS, started["tools"]["list"])
         self.assertEqual(sent_tools(gateway), started["tools"]["list"])
         self.assertEqual(["read_export_block", "submit_export_repair",
                           "explain_export_failure"], started["tools"]["names"])

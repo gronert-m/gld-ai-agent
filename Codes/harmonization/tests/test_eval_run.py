@@ -375,8 +375,11 @@ class Built(Exception):
 
 class TheRepairSwitchTests(repair_fixtures.Fixture):
 
-    def run_export(self, *, session, **options) -> int:
-        screen = plan_page.Screen(say=self.lines.append, plain=True, ask=no_input)
+    def run_export(self, *, session, ask=no_input, **options) -> int:
+        # CHANGED (2026-11-14, repair question): the default now asks before
+        # the repair. The test of the default answers yes. Each other test
+        # keeps no_input.
+        screen = plan_page.Screen(say=self.lines.append, plain=True, ask=ask)
         with mock.patch.object(export_do, "export_survey", return_value=self.result), \
                 mock.patch.object(export_verify, "verify_export",
                                   side_effect=[self.failure] * 3), \
@@ -414,7 +417,7 @@ class TheRepairSwitchTests(repair_fixtures.Fixture):
                 return self.result, failure
 
         # (W) With the default, a failed Stata check builds the session.
-        code = self.run_export(session=Session)
+        code = self.run_export(session=Session, ask=lambda _prompt: "yes")
         self.assertEqual(2, code, "\n".join(self.lines))
         self.assertEqual(1, len(built))
         self.assertNotIn(export_run.NO_REPAIR_LINE, self.lines)
