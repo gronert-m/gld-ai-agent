@@ -86,8 +86,11 @@ TESTED_OURS = "ours: the counts of each coding with {weight}, {people}. Code com
 TESTED_STOPPED = "The second look stopped before it chose a coding. The coding of the fill stays."
 TESTED_NOT_USED = ("Coding {number} is defensible and closer to ILOSTAT, but the second look "
                    "did not use it.")
-TESTED_CLOSE = ("Codings {numbers} are close to ILOSTAT. Code used coding {used}. You decide: "
-                "tell the card agent which coding to use.")
+# CHANGED (2026-11-14, a stopped look names no used coding, and the look chose it, not code).
+TESTED_CLOSE = ("Codings {numbers} are close to ILOSTAT. The second look used coding {used}. "
+                "You decide: tell the card agent which coding to use.")
+TESTED_CLOSE_STOPPED = ("Codings {numbers} are close to ILOSTAT. You decide: tell the card "
+                        "agent which coding to use.")
 TESTED_ICLS = ("Coding {number} counts own-use production as work, but icls_v is {icls}. "
                "Check icls_v and lstatus together.")
 
@@ -486,9 +489,11 @@ def candidate_lines(screen: Any, record: Mapping[str, Any] | None) -> list[str]:
     elif winner is not None and used != winner and used not in close:
         lines += _fold(flag + TESTED_NOT_USED.format(number=winner), room)
     if winner is not None and close:
-        lines += _fold(flag + TESTED_CLOSE.format(numbers=_numbers_text([winner, *close]),
-                                                  used=used if used is not None else winner),
-                       room)
+        # CHANGED (2026-11-14, a stopped look used no coding, so the line names none).
+        numbers = _numbers_text([winner, *close])
+        words = (TESTED_CLOSE_STOPPED.format(numbers=numbers) if used is None
+                 else TESTED_CLOSE.format(numbers=numbers, used=used))
+        lines += _fold(flag + words, room)
     if value.get("icls_v"):
         lines += _fold(flag + TESTED_ICLS.format(number=used, icls=value["icls_v"]), room)
     return lines

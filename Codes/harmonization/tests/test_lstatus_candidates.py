@@ -238,9 +238,21 @@ class TheCardTests(unittest.TestCase):
         self.assertTrue(all(len(line) <= review.LINE_LIMIT for line in screen.out))
         for number in range(3):
             self.assertIn(f"{number} Coding {number}.", text)
-        self.assertIn("! Codings 1 and 2 are close to ILOSTAT. Code used coding 1.", text)
+        self.assertIn("! Codings 1 and 2 are close to ILOSTAT. The second look used coding 1.",
+                      text)
         self.assertIn("! Coding 1 counts own-use production as work, but icls_v is ICLS-19.",
                       text)
+        # (C) A stopped look with close codings keeps the flag and names no used coding.
+        record.update(outcome="stopped")
+        record[ilo_approach.CANDIDATES].update(used=None, icls_v=None)
+        (attempt / review.SECOND_LOOK_FILE).write_text(json.dumps(record), encoding="utf-8")
+        screen = tia.Screen()
+        review._block(screen, "ILO", ilo_approach.card_lines(screen, attempt,
+                                                             {"variable": "lstatus"}))
+        text = tsl.flat("\n".join(screen.out))
+        self.assertIn("The coding of the fill stays.", text)
+        self.assertIn("! Codings 1 and 2 are close to ILOSTAT. You decide:", text)
+        self.assertNotIn("used coding", text)
 
 
 if __name__ == "__main__":
