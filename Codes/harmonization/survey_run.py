@@ -396,6 +396,10 @@ def run(
     # run keeps, after a yes to the resume question.
     state.carry = frozenset(getattr(start, "carry", None) or ())
     state.old_rules = frozenset(getattr(start, "old_rules", None) or ())
+    # The stop of an earlier run in this process must not stop this run.
+    import readiness_chat  # noqa: PLC0415 - section_session puts it on the path
+
+    readiness_chat.RUN_STOP.clear()
     try:
         try:
             schema_catalog.check_agent_table()

@@ -225,6 +225,17 @@ class TheParallelRunTests(rf.RunCase):
         self.assertIsNotNone(script.mark)
         self.assertEqual([], script.sent[script.mark:])
 
+    def test_a_stop_of_an_earlier_run_does_not_stop_the_next_run(self):
+        # An earlier run in the same process left the stop set. The next run
+        # of one agent after the other must send its first request.
+        script = GatedScript()
+        seen = []
+        script.before[(FIND, "SUR")] = lambda: seen.append(readiness_chat.RUN_STOP.is_set())
+        readiness_chat.RUN_STOP.set()
+        code, lines = self.run_with(1, script, *rf.card_answers())
+        self.assertEqual([False], seen[:1], "\n".join(lines))
+        self.assertEqual(0, code, "\n".join(lines))
+
 
 class TheRunStopTests(unittest.TestCase):
     def tearDown(self):
