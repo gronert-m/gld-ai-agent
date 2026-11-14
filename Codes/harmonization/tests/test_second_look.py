@@ -468,8 +468,13 @@ class TheValidInclusionTests(BigRunCase):
         # CHANGED (2026-10-28, second look follow-up): the words of the card
         # lines are plain now (owner: "Avoid ai sounding comments or prose.").
         # It asserted "second look changed this card: aligned with ILOSTAT".
-        self.assertEqual(review.SECOND_LOOK_CHANGE + ": " + sl.VERDICT_ALIGNED, notes[0])
-        self.assertEqual("changed on a second look: now matches ILOSTAT", notes[0])
+        # CHANGED (2026-11-14, ILO approach): a change for a valid inclusion
+        # of an ILOSTAT gap uses the ILO approach, so the line ends with
+        # SECOND_LOOK_ILO_USED. It asserted the line with the verdict only.
+        self.assertEqual(review.SECOND_LOOK_CHANGE + ": " + sl.VERDICT_ALIGNED + "; "
+                         + review.SECOND_LOOK_ILO_USED, notes[0])
+        self.assertEqual("changed on a second look: now matches ILOSTAT; the ILO approach "
+                         "agrees with the GLD definition", notes[0])
         self.assertIsInstance(review.second_look_lines(attempt)[0], review.FlagNote)
         # It asserted "cause: a valid inclusion that the second look added".
         self.assertTrue(any(note.startswith("cause: " + review.SECOND_LOOK_CAUSES[
