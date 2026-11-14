@@ -2285,8 +2285,12 @@ def calc_asker(screen: Any, *,
             screen.blank()
             for line in lines:
                 screen.line(shown(line), 4)
-            answer = screen.ask("Type yes to run this calculation: ",
-                                color=QUESTION_COLOR)
+            # CHANGED (2026-11-14, the output check): a held output asks to send
+            # the output, and flagged code asks to run the code.
+            prompt = ("Type yes to send this output to the agent: "
+                      if lines and str(lines[0]).startswith("SEND ")
+                      else "Type yes to run this calculation: ")
+            answer = screen.ask(prompt, color=QUESTION_COLOR)
             if answer is None:
                 screen.end_prompt_line()
                 return None

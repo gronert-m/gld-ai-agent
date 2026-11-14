@@ -849,6 +849,10 @@ class TheGuardTests(AgentCase):
         ask = card_conversation.calc_asker(screen)
         self.assertFalse(ask(["print(1)"]))
         self.assertEqual(["Type yes to run this calculation: "], asked)
+        # A held output asks to send the output, because a yes sends it.
+        asked.clear()
+        self.assertFalse(ask(["SEND the output of a calculation on x.dta to the agent?"]))
+        self.assertEqual(["Type yes to send this output to the agent: "], asked)
 
     def test_a_planted_value_reaches_no_status_line_log_or_card(self):
         # 9.4 item 4. The column respondent_name of the fixture holds the
