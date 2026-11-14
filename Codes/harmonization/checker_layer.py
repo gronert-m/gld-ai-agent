@@ -654,6 +654,10 @@ def fixed_rule_inputs(rule: Sequence[Any]) -> tuple:
     # "Correction min age" (template_adapter.education_age_rules).
     if kind == 'education_age':
         return schema_catalog.EDUCATION_AGE_INPUTS
+    # CHANGED (2026-11-14, text weight): the rule of 0 or less reads the
+    # value of the variable only (template_adapter.not_positive_rules).
+    if kind == 'not_positive':
+        return ()
     raise ValueError('The fixed template rule is not known.')
 
 
@@ -679,8 +683,12 @@ def education_age_clears(age: Any, minimum: Any) -> bool:
 
 
 def _fixed_rule_clears(rule: Sequence[Any], columns: Mapping[str, Sequence],
-                       row: int) -> bool:
+                       row: int, value: Any = None) -> bool:
     kind = rule[0]
+    # CHANGED (2026-11-14, text weight): `replace weight = . if weight <= 0`.
+    # ``value`` is the value of the variable on the row.
+    if kind == 'not_positive':
+        return numeric(value) and value <= 0
     if kind == 'ne':
         value = columns[rule[1]][row]
         # Stata: a missing input differs from every code.
@@ -776,7 +784,7 @@ def apply_fixed_rules(variable: str, values: Sequence[Any],
         for row, value in enumerate(result):
             if stata_missing(value):
                 continue
-            if _fixed_rule_clears(rule, columns, row):
+            if _fixed_rule_clears(rule, columns, row, value):
                 result[row] = None
                 cleared += 1
                 rows.append(row)
@@ -1205,9 +1213,63 @@ def contract(variable):
     return json.loads(path.read_text()) if path.is_file() else None
 
 
+# Added (2026-11-14, text weight): the replay copy of the read rule of a
+# text weight (proposal_executor._text_number). The code is separate, and
+# the rule is the same.
+_REPLAY_NUMBER_TEXT = re.compile(
+    r'[+-]?(?:[0-9]+[.]?[0-9]*|[.][0-9]+)(?:[eE][+-]?[0-9]+)?', re.ASCII)
+
+
+def _replay_text_number(value):
+    """The number of one value of a text weight source, or None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, Real):
+        return value if math.isfinite(value) else None
+    if not isinstance(value, str):
+        return None
+    text = value.strip(' ')
+    if not _REPLAY_NUMBER_TEXT.fullmatch(text):
+        return None
+    number = float(text)
+    if not math.isfinite(number):
+        return None
+    return int(number) if number.is_integer() else number
+
+
+def replay_number_view(variable, proposal, before):
+    """``before`` with each source of a weight proposal that has the key
+    conversion "text_to_number" read as a number. The replay of the copy
+    and of the formula then reads the same numbers as the executor. A
+    declared text missing code gives missing. Another proposal gets
+    ``before`` back.
+
+    Added (2026-11-14, text weight)."""
+    if variable not in schema_catalog.WEIGHT_VARIABLES \
+            or not isinstance(proposal, Mapping) or not isinstance(before, Mapping):
+        return before
+    view = None
+    for source in proposal.get('sources') or []:
+        if not isinstance(source, Mapping) \
+                or source.get('conversion') != 'text_to_number':
+            continue
+        name = source.get('id')
+        if name not in before:
+            continue
+        codes = [code for code in source.get('missing_codes') or []
+                 if isinstance(code, str)]
+        view = dict(before) if view is None else view
+        view[name] = [None if isinstance(value, str) and value in codes
+                      else _replay_text_number(value) for value in before[name]]
+    return before if view is None else view
+
+
 class Run:
     def __init__(self, variable, before, after, proposal, context):
         self.variable = variable
+        # CHANGED (2026-11-14, text weight): a text weight source with the
+        # key conversion is read as a number (replay_number_view).
+        before = replay_number_view(variable, proposal, before)
         self.before = before
         self.after = after
         self.raw_proposal = proposal

@@ -358,10 +358,30 @@ def final_rules(variable: str, template: Template | None = None) -> tuple:
 
     CHANGED (2026-11-14, lstatus residual): the residual of lstatus
     (residual_rules) comes first, because its line is in the slot, before
-    the line for a blank age."""
+    the line for a blank age.
+
+    CHANGED (2026-11-14, text weight): the rule of 0 or less (not_positive_rules)
+    comes last."""
     fixed = fixed_rules(variable, template)
     return residual_rules(variable, fixed) + group_rules(variable, template) \
-        + fixed + education_age_rules(variable, template)
+        + fixed + education_age_rules(variable, template) \
+        + not_positive_rules(variable)
+
+
+def not_positive_rules(variable: str) -> tuple:
+    """(("not_positive", variable),) for weight and weight_q, else (). The
+    rule sets a weight of 0 or less to missing (NOT_POSITIVE_LINE).
+
+    Added (2026-11-14, text weight). The rule holds for every weight card,
+    with a text source or a number source."""
+    if variable in schema_catalog.WEIGHT_VARIABLES:
+        return (("not_positive", variable),)
+    return ()
+
+
+# Added (2026-11-14, text weight): the line of the slot of a weight. Stata
+# sorts a missing value above every number, so a blank stays blank.
+NOT_POSITIVE_LINE = "replace {variable} = . if {variable} <= 0"
 
 
 # Added (2026-11-14, lstatus residual): the line of the slot that gives 3
