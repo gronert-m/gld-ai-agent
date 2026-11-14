@@ -8,6 +8,10 @@ series, POP_XWAP_SEX_AGE_EDU_NB_A (ilo_edu.csv) and EMP_TEMP_SEX_STE_NB_A
 answer with no filter. ``Opener`` answers a request of the fetch as the API
 does: it keeps the rows of the sex, classif1 and classif2 of the URL. It
 makes no network call.
+
+CHANGED (2026-11-14, industry counts): ilo_eco.csv in both folders is the
+public answer of the industry series in code form, with the broad sectors
+and the ISIC sections. fixtures/ilostat_gha_2025 holds the GHA copy.
 """
 from __future__ import annotations
 
@@ -26,6 +30,7 @@ FILES = {
     "POP_XWAP_SEX_AGE_NB_A": "ilo_POP_XWAP_SEX_AGE_NB_A.csv",
     "POP_XWAP_SEX_AGE_EDU_NB_A": "ilo_edu.csv",
     "EMP_TEMP_SEX_STE_NB_A": "ilo_ste.csv",
+    "EMP_TEMP_SEX_ECO_NB_A": "ilo_eco.csv",
 }
 FILTERS = ("sex", "classif1", "classif2")
 EMPTY = '"ref_area","source","indicator","sex","classif1","time","obs_value"\n'
