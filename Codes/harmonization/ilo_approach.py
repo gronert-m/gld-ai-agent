@@ -246,8 +246,10 @@ def figures(variable: str, ours: Sequence[Any], approach: Sequence[Any], drafts:
     fewer than MIN_PEOPLE people has no figure of ours or of the approach
     (draft_results.ilostat_part hides it). "moves" lists each pair of codes
     that the approach changes, with no count."""
-    first = draft_results.ilostat_part(variable, ours, drafts, year=year, cache=cache)
-    second = draft_results.ilostat_part(variable, approach, drafts, year=year, cache=cache)
+    first = draft_results.ilostat_part(variable, ours, drafts, year=year, cache=cache,
+                                         exact_shares=True)
+    second = draft_results.ilostat_part(variable, approach, drafts, year=year, cache=cache,
+                                          exact_shares=True)
     if not first or not second or not first.get("held") or not second.get("held"):
         return {"fault": NO_TABLE.format(variable=variable)}
     after = {row["key"]: row for row in _shares(variable, second)}
@@ -321,7 +323,8 @@ def candidate_figures(variable: str, column: Sequence[Any], drafts: Any, *,
     gaps of the counts in percent and of the gaps of the rates in points,
     so a match of one count is not enough. A hidden figure gives no
     distance. With no ILOSTAT count table, the value has one fault line."""
-    part = draft_results.ilostat_part(variable, column, drafts, year=year, cache=cache)
+    part = draft_results.ilostat_part(variable, column, drafts, year=year, cache=cache,
+                                      exact_shares=True)
     counts = part.get("counts") if part and part.get("held") else None
     if not isinstance(counts, Mapping):
         return {"fault": NO_TABLE.format(variable=variable)}

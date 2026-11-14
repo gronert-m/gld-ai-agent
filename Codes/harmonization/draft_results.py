@@ -972,8 +972,8 @@ def _code_table(variable: str, valued: Sequence[tuple[Any, float]]) -> dict[str,
 
 
 def ilostat_part(variable: str, column: Sequence[Any], drafts: Any, *,
-                 year: int | None, cache: Mapping[str, Any] | None
-                 ) -> dict[str, Any] | None:
+                 year: int | None, cache: Mapping[str, Any] | None,
+                 exact_shares: bool = False) -> dict[str, Any] | None:
     """The stored ILOSTAT rows of the draft of one variable, or None for a
     variable with no stored series or a run with no benchmark context.
 
@@ -997,7 +997,12 @@ def ilostat_part(variable: str, column: Sequence[Any], drafts: Any, *,
     CHANGED (2026-11-04, benchmark weights): with no weight (NO_WEIGHT), or
     a weight that is blank in every row (BLANK_WEIGHT), each figure of ours
     is None, the ILOSTAT figures stay, and "ours_note" says why. Before, each
-    row had a weight of 1, so ours was a count of rows."""
+    row had a weight of 1, so ours was a count of rows.
+
+    CHANGED (2026-11-14, early fixes): with exact_shares, the kept shares
+    are not rounded. A caller that subtracts two shares rounds the gap
+    itself. Before, the gap of the ILO approach came from rounded rates, so
+    one card showed -16.7 in the second look and -16.6 in the block."""
     if variable not in shortlist.VARIABLES or year is None or cache is None:
         return None
     values = list(column)
@@ -1037,7 +1042,7 @@ def ilostat_part(variable: str, column: Sequence[Any], drafts: Any, *,
                 share["ours"] = None
                 share["small"] = True
             for name in ("ours", "ilo"):
-                if isinstance(share.get(name), float):
+                if isinstance(share.get(name), float) and not exact_shares:
                     share[name] = round(share[name], 1)
     for group in record["groups"]:
         for row in group.get("rows") or []:

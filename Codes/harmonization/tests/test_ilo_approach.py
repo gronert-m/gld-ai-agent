@@ -186,8 +186,9 @@ class TheSetAsideTests(tsl.BigRunCase):
         note = added[0]["issue"]
         self.assertTrue(note.startswith("ILO approach not used. " + WORDS), note)
         self.assertIn("moves lstatus 3 to 2", note)
-        # The rates of the table have one decimal: 16.7 against 33.3.
-        self.assertIn("closes the gap of 16.6 points in unemployment rate", note)
+        # The gap comes from the rates before rounding: 1/6 against 1/3 is
+        # 16.67 points, so the note and the second look both say 16.7.
+        self.assertIn("closes the gap of 16.7 points in unemployment rate", note)
         self.assertTrue(note.endswith(NOT_USED), note)
         # (C) The definition note does not come too.
         self.assertFalse(any("difference in definitions or assumptions" in str(item)
