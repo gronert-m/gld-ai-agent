@@ -351,8 +351,8 @@ the compare stays strict and shows one flag line. The final compare now
 lists every variable that differs. report.md shows the value pairs. The
 verification record and the repair agent get only the names, the row counts
 and whether a saved file exists. The run page and export-do.md say that the
-run asks before a billable repair. tests/paid_repair_smoke.py runs one
-repair with at most 4 requests, and its --scripted mode costs nothing.
+run asks before a billable repair. The script tests/paid_repair_smoke.py
+runs one repair with at most 4 requests, and its --scripted mode costs nothing.
 
 Why: the repair sends requests to a paid model, so a person must agree
 first. The final compare also flagged minlaborage for each person below the

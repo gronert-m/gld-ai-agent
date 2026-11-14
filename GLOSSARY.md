@@ -1399,7 +1399,7 @@ automatic/talk-map.json. It holds while the parent keeps the same approved
 result.
 
 **Host route.** The way a talk opens on a card that has no payload task of
-its own, such as an automatic card or a group card. The session uses the
+its own. An automatic card and a group card are such cards. The session uses the
 payload task of the parent or of the members.
 
 **Token figure.** The line in the first box of a talk that shows the tokens
@@ -3422,8 +3422,9 @@ it. The card shows it in the block ILO when the second look sets it aside.
 memory with `test_coding`. Code computes its counts and gaps with the
 weight.
 
-**Distance (to ILOSTAT).** The sum of the gaps of the three lstatus counts,
-in percent of the ILOSTAT count, and of the three rates, in points.
+**Distance (to ILOSTAT).** The sum of the gaps of the three lstatus counts
+and of the three rates. A count gap is in percent of the ILOSTAT count, and
+a rate gap is in points.
 
 **Close codings.** Two defensible codings whose distances differ by less
 than 1.0. The card flags them, and the person decides.
@@ -4120,8 +4121,8 @@ with changes" and gives a flag (from 2026-11-12, section 10). For a
 (owner: "we need a schema that describes the extent of the match").
 
 **Fill parents.** The agents whose fills must end before the fill of an
-agent starts, when agents fill at the same time (`GLD_PARALLEL_SECTIONS` of
-2 or more). Code keeps them in `schema_catalog.FILL_PARENTS`. They come
+agent starts. This applies when agents fill at the same time
+(`GLD_PARALLEL_SECTIONS` of 2 or more). Code keeps them in `schema_catalog.FILL_PARENTS`. They come
 from the inputs that a variable reads from an earlier agent, for example
 `age` of Demography for Labor status. The run of one agent after the other
 does not use them.
@@ -4135,13 +4136,14 @@ primary-job card for a second-job variable, last year's harmonization, or
 none.
 
 **Residual (lstatus).** The rule that gives lstatus 3 to each person with
-no 1 or 2 after the routes and a known age of minlaborage or more. Code
+no 1 or 2 after the routes. It applies only to a person with a known age of
+minlaborage or more. Code
 applies it in Python, in the checker replay and in the do-file. It is
 pending when the age or minlaborage is not approved.
 
 **Own-use-only person.** A person who answers yes to the own-use production
-question, and no to paid work, to market-oriented production and to absence
-from a job.
+question. The person also answers no to paid work, to market-oriented
+production and to absence from a job.
 
 **Follow-up column.** A raw column of a job question in the reference
 period of the work question. The questionnaire asks it only of a person that
@@ -4567,8 +4569,8 @@ person whose known age is below minlaborage. The final compare of the
 export applies it to minlaborage only.
 
 **Table of differences.** The list of each variable that differs in the
-final compare, with the row count. report.md and the **repair question**
-also show up to 10 value pairs.
+final compare, with the row count. The file report.md and the **repair
+question** also show up to 10 value pairs.
 
 **General agent.** The agent that the run offers after the question of a
 review and before the export of the do-file. It reads the cards, the GLD
@@ -4586,7 +4588,7 @@ agent. Enter in the empty box ends the chat.
 
 **Raw name (do-file).** The name that the export gives a raw column that has
 a GLD name, from 2026-11-14: `__<name>_raw_<k>`, for example `__age_raw_0`.
-k is the first free number from 0. If the name is too long, the export cuts
+The number k is the first free number from 0. If the name is too long, the export cuts
 the end of the GLD part, so the name has at most 32 characters. One rename
 step after the assembly writes these names, and a block reads the raw column
 by this name. An approved input of the block keeps its GLD name.
