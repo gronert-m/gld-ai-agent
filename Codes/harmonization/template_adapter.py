@@ -1466,6 +1466,83 @@ def _negate(expression: tuple) -> tuple:
     return f"!({expression[0]})", "atom", ()
 
 
+# Added (2026-11-14, plain do-file): the positive form of "not a test" for
+# the do-file, as a harmonizer writes it: "q_work != 1" in place of
+# "!(q_work == 1)". Each step is an exact Stata negation, also on a missing
+# value. A test of another shape keeps the form of _negate.
+_COMPARE = re.compile(r'([A-Za-z_][A-Za-z0-9_]*) (==|!=|>=|<=|>|<) '
+                      r'(-?[0-9][0-9.e+-]*|"[^"`$]*"|\.[a-z]?)')
+_OPPOSITE = {"==": "!=", "!=": "==", ">=": "<", "<": ">=", "<=": ">", ">": "<="}
+
+
+def _one_call(text: str) -> bool:
+    """True when ``text`` is one function call, such as inlist(x, 1, 2)."""
+    match = re.match(r"[a-z][a-z0-9]*\(", text)
+    if not match:
+        return False
+    depth, quoted = 0, False
+    for index in range(match.end() - 1, len(text)):
+        char = text[index]
+        if char == '"':
+            quoted = not quoted
+        elif not quoted and char == "(":
+            depth += 1
+        elif not quoted and char == ")":
+            depth -= 1
+            if depth == 0:
+                return index == len(text) - 1
+    return False
+
+
+def _number_runs(numbers: list[int]) -> str:
+    """The numbers of a recode rule: a run of three or more as "a/b"."""
+    parts, start = [], 0
+    while start < len(numbers):
+        end = start
+        while end + 1 < len(numbers) and numbers[end + 1] == numbers[end] + 1:
+            end += 1
+        if end - start >= 2:
+            parts.append(f"{numbers[start]}/{numbers[end]}")
+        else:
+            parts += [str(number) for number in numbers[start:end + 1]]
+        start = end + 1
+    return " ".join(parts)
+
+
+def _continued(head: str, words: list[str]) -> list[str]:
+    """One command of ``head`` and ``words``, continued with "///" at 80
+    columns. A continued line has an indent of 4 spaces."""
+    lines, line = [], head
+    for word in words:
+        if len(line) + 1 + len(word) + len(" ///") > _READABLE_WIDTH:
+            lines.append(line + " ///")
+            line = "    " + word
+        else:
+            line += " " + word
+    return [*lines, line]
+
+
+def _positive_not(expression: tuple) -> tuple:
+    """The test that ``expression`` is false, in the positive form."""
+    text, kind, members = expression
+    if kind == "true":
+        return _FALSE
+    if kind == "false":
+        return _TRUE
+    if kind in ("and", "or"):
+        return _join([_positive_not(member) for member in members],
+                     "|" if kind == "and" else "&")
+    compare = _COMPARE.fullmatch(text)
+    if compare:
+        name, sign, value = compare.groups()
+        return f"{name} {_OPPOSITE[sign]} {value}", "atom", ()
+    if text.startswith("!") and _one_call(text[1:]):
+        return text[1:], "atom", ()
+    if _one_call(text):
+        return "!" + text, "atom", ()
+    return _negate(expression)
+
+
 def _blank_value(value: Any) -> bool:
     """True for a value that the executor reads as blank ("" and null too)."""
     return checker_layer.missing(value)
@@ -1836,6 +1913,8 @@ def _readable_lines(compiler: "_Compiler") -> list[str] | None:
     try:
         readable = _Readable(compiler)
         scope = readable.truth(proposal["scope"]["applies_if"], True)
+        if compiler.do_file:
+            return _do_file_routes(compiler, readable, scope)
         # CHANGED (2026-10-28, readable export): the line "* Universe:
         # <test>" is gone, because each replace line holds the universe
         # test. Owner, 2026-10-28: "Avoid ai sounding comments or prose."
@@ -1858,6 +1937,47 @@ def _readable_lines(compiler: "_Compiler") -> list[str] | None:
         return lines
     except (_NotReadable, UnsupportedConstruction):
         return None
+
+
+def _do_file_routes(compiler: "_Compiler", readable: "_Readable",
+                    scope: tuple) -> list[str]:
+    """The lstatus routes in the do-file form (added 2026-11-14, plain
+    do-file). It is the form of the GLD files of BGD 2013 and LBR 2010: one
+    line for each route, "missing(lstatus)" on a later route so that the
+    first true route wins, and the universe in one line at the end. A route
+    that is not decided gives no value, and no later route can give one. So
+    one comment takes the place of the rest of the routes."""
+    variable = compiler.variable
+    construction = compiler.proposal["construction"]
+    lines = [f"gen byte {variable} = ."]
+    for number, route in enumerate(construction["routes"], start=1):
+        value = route["assign"].get("value")
+        if isinstance(value, bool) or value not in _ROUTE_WORDS:
+            raise _NotReadable("route value")
+        comment = "* " + _route_comment(number, _route_label(route), compiler) \
+            .split(": ", 1)[1]
+        when = route["when"]
+        if isinstance(when, Mapping) and "unresolved" in when:
+            words = f"{comment}: the route is not decided, so it gives no code"
+            lines.append(words if len(words) <= _READABLE_WIDTH else
+                         "* The next route is not decided, so it gives no code")
+            break
+        condition = readable.truth(when, True)
+        if number > 1:
+            condition = _join([(f"missing({variable})", "atom", ()), condition], "&")
+        _check_limits(condition[0])
+        head = f"replace {variable} = {_literal(value)}"
+        lines += [comment, *_wrap(head if condition[1] == "true"
+                                  else f"{head} if {condition[0]}")]
+    if scope[1] == "false":
+        lines.append(f"replace {variable} = .")
+    elif scope[1] != "true":
+        outside = _positive_not(scope)
+        _check_limits(outside[0])
+        lines += _wrap(f"replace {variable} = . if {outside[0]}")
+    for entry in compiler.proposal["preserve_and_compare"]["preserved_names"]:
+        lines.append(f"clonevar {_name(entry['name'])} = {_name(entry['source_id'])}")
+    return lines
 
 
 # CHANGED (2026-10-04, routes for every category variable): the category
@@ -2446,6 +2566,11 @@ class _Plain:
     # -- the parts of every block ------------------------------------------
 
     def start(self) -> list[str]:
+        # CHANGED (2026-11-14, plain do-file): the do-file form has no
+        # "confirm new variable" line, because no column has a GLD name
+        # after the rename of the export.
+        if self.compiler.do_file:
+            return []
         if self.target == self.variable and not self.self_same:
             return [f"confirm new variable {self.variable}"]
         return []
@@ -2469,7 +2594,11 @@ class _Plain:
             return []
         if self.scope[1] == "false":
             return [f"replace {target} = {self.blank}"]
-        return self.command(f"replace {target} = {self.blank}", _negate(self.scope))
+        # CHANGED (2026-11-14, plain do-file): the do-file form writes the
+        # test in the positive form, for example "q_work != 1".
+        outside = (_positive_not(self.scope) if self.compiler.do_file
+                   else _negate(self.scope))
+        return self.command(f"replace {target} = {self.blank}", outside)
 
     def finish(self) -> list[str]:
         lines = []
@@ -2829,12 +2958,20 @@ class _Plain:
             piece = self.helper(f"_part{number}")
             pieces.append(piece)
             known = self.atom(f"!missing({source})")
-            lines += self.either(
-                f"confirm string variable {source}", [f"gen strL {piece} = {source}"],
-                [*self.inner(f"assert {source} == floor({source}) & abs({source}) "
-                             "< 2^53", known),
-                 *self.inner(f'gen strL {piece} = strtrim(strofreal({source}, '
-                             '"%24.17g"))', known)])
+            text = [f"gen strL {piece} = {source}"]
+            number = [*self.inner(f"assert {source} == floor({source}) & abs({source}) "
+                                  "< 2^53", known),
+                      *self.inner(f'gen strL {piece} = strtrim(strofreal({source}, '
+                                  '"%24.17g"))', known)]
+            # CHANGED (2026-11-14, plain do-file): the do-file form keeps
+            # one branch when the column type is trusted.
+            kind = self.compiler.types.get(source) if self.compiler.do_file else None
+            if kind == "string":
+                lines += text
+            elif kind == "numeric":
+                lines += [line.strip() for line in number]
+            else:
+                lines += self.either(f"confirm string variable {source}", text, number)
             lines += [f"assert ustrlen({piece}) <= {width}",
                       *self.line(f'replace {piece} = substr("{"0" * width}", 1, '
                                     f'{width} - ustrlen({piece})) + {piece}',
@@ -2878,6 +3015,8 @@ class _Plain:
                 lines += self.line(f"replace {target} = {value}",
                                       self.atom(f'regexm({detail}, "{pattern}")'))
             return lines + self.universe_clear()
+        if self.compiler.do_file:
+            return self.isic_recode(detail, version, lines)
         division = self.helper("_division")
         lines += self.line(f"gen strL {division} = substr({detail}, 1, 2)",
                               self.atom(f'regexm({detail}, "^[0-9][0-9][0-9][0-9]$")'))
@@ -2894,6 +3033,33 @@ class _Plain:
             lines += self.line(f"replace {target} = {group}", test)
         return lines + self.universe_clear()
 
+    def isic_recode(self, detail: str, version: str, lines: list[str]) -> list[str]:
+        """The do-file form of isic_broad_group (added 2026-11-14, plain
+        do-file): the division in one gen line and one recode line, as in the
+        GLD files of LBR 2010, BGD 2013 and MNG 2022. The section letters
+        keep their lines, because a code can be a letter only."""
+        operations = _operations()
+        target = self.target
+        if self.compiler.types.get(detail) == "string":
+            lines = [line for line in lines
+                     if line != f"confirm string variable {detail}"]
+        lines += self.line(f"gen double {target} = real(substr({detail}, 1, 2))",
+                           self.atom(f'regexm({detail}, "^[0-9][0-9][0-9][0-9]$")'))
+        groups = operations.INDUSTRYCAT10[version]
+        sections = operations.ISIC_SECTIONS[version]
+        rules = []
+        for group in sorted(set(groups.values())):
+            divisions = sorted({code for letter, value in groups.items() if value == group
+                                for code in range(sections[letter][0],
+                                                  sections[letter][1] + 1)})
+            rules.append(f"({_number_runs(divisions)} = {group})")
+        lines += _continued(f"recode {target}", [*rules, "(else = .)"])
+        for group in sorted(set(groups.values())):
+            letters = [letter for letter, value in groups.items() if value == group]
+            lines += self.line(f"replace {target} = {group}",
+                               self.readable.inlist(detail, letters, "string", False))
+        return lines + self.universe_clear()
+
     def isco_group(self, name: str) -> list[str]:
         """Write isco_major_group (constructions._isco_lines).
 
@@ -2902,8 +3068,12 @@ class _Plain:
         Owner, 2026-10-28: "Avoid ai sounding comments or prose."
         """
         detail = _name(self.construction["detail_variable"])
+        # CHANGED (2026-11-14, plain do-file): no type guard in the do-file
+        # form when the column type is a trusted text.
+        guard = [] if (self.compiler.do_file and self.compiler.types.get(detail)
+                       == "string") else [f"confirm string variable {detail}"]
         return ["* Major group from the first digit of the ISCO code",
-                f"confirm string variable {detail}", *self.start(),
+                *guard, *self.start(),
                 *self.line(f"gen double {self.target} = real(substr({detail}, 1, 1))",
                               self.atom(f'regexm({detail}, "^[1-9][0-9][0-9][0-9]$")')),
                 *self.line(f"replace {self.target} = 10",
@@ -2917,6 +3087,9 @@ class _Plain:
         that it does not know."""
         source = _name(self.construction["source_id"])
         period = _name(self.construction["period_id"])
+        kind = self.compiler.types.get(period)
+        if self.compiler.do_file and kind in ("string", "numeric"):
+            return self.period_lines(source, period, kind)
         value = self.helper("_period_value")
         tag = self.helper("_period_tag")
         count = self.helper("_periods")
@@ -2939,6 +3112,23 @@ class _Plain:
                 "}",
                 *self.line(f"gen double {self.target} = {source} / {count}",
                               self.known(source)),
+                *self.universe_clear()]
+
+    def period_lines(self, source: str, period: str, kind: str) -> list[str]:
+        """The do-file form of divide_by_periods (added 2026-11-14, plain
+        do-file). A blank period value gets no tag. The assert stops the
+        do-file when the period column has no value, because Python stops
+        there too."""
+        tag = self.helper("_period_tag")
+        count = self.helper("_periods")
+        whom = "the weight" if self.variable == "weight" else self.variable
+        blank = self.atom(f'strtrim({period}) != ""') if kind == "string" else None
+        return [*self.comments(f"Divide {whom} by the number of values of {period}"),
+                *self.line(f"egen byte {tag} = tag({period})", blank),
+                f"egen double {count} = total({tag})",
+                f"assert {count} > 0",
+                *self.line(f"gen double {self.target} = {source} / {count}",
+                           self.known(source)),
                 *self.universe_clear()]
 
     def bands(self, name: str) -> list[str]:
@@ -3007,6 +3197,12 @@ class _Plain:
             columns = [column for column, _width in self.compiler.household_period]
             comment += " and " + " and ".join(columns)
             period, key = self.period_key(key)
+        if self.compiler.do_file and not period:
+            # CHANGED (2026-11-14, plain do-file): one egen line counts the
+            # people and keeps the order of the rows.
+            return [comment, *_wrap(f"egen double {self.target} = count(1) if "
+                                    f"!missing({key}), by({key})"),
+                    *self.universe_clear()]
         return [comment, *self.start(), *period, *self.row_lines(),
                 *self.line(f"bysort {key}: gen double {self.target} = _N",
                               self.atom(f"!missing({key})")),
