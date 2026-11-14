@@ -1185,9 +1185,10 @@ def _pack_gate(name: str, args: dict) -> bool:
 
 
 def _calc_ask(lines: list[str]) -> bool | None:
-    """The typed yes of a calculation with a calculation flag. With no
-    keyboard, input() raises EOFError, and None says that no person is
-    here, so the code does not run. Added (2026-10-07, calculation tool)."""
+    """The typed yes of a calculation with a calculation flag, or of a held
+    output. With no keyboard, input() raises EOFError, and None says that
+    no person is here, so the code does not run and the output stays held.
+    Added (2026-10-07, calculation tool)."""
     # CHANGED (2026-11-14, the output check): a held output asks to send
     # the output, and flagged code asks to run the code.
     action = ("send this output to the agent"

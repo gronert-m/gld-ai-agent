@@ -3556,7 +3556,10 @@ def record_key_lines(compiler: "_Compiler") -> list[str]:
     the rule counts as one value. Each time part is read by the name that
     holds its raw values. CHANGED (2026-11-04, check round 1 of the build):
     that is the raw name. The export restores the raw column around the
-    block when an earlier block replaced it (export_do._raw_sources)."""
+    block when an earlier block replaced it. CHANGED (2026-11-14, plain
+    do-file): export_do._raw_sources is gone. The export renames each raw
+    column with a GLD name after the assembly (export_do.raw_renames), and
+    the block reads the new name."""
     parts = compiler.household_period
     proposal = compiler.proposal
     if compiler.variable != "pid" or not parts or proposal.get("status") == "unresolved" \

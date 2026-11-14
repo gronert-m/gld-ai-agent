@@ -1576,9 +1576,11 @@ def period_key_lines(compiler: Any, parts: Sequence[Sequence[Any]], key: str,
     its raw name. An earlier block of the same GLD name (year, int_month,
     wave, panel or visit_no, for example) can replace that column. The
     export then restores the raw column around the block, as it does for a
-    raw source of the block (export_do._raw_sources). Before, the lines
-    read <name>_src for a code-built constant, a name that exists only when
-    code built that constant."""
+    raw source of the block. Before, the lines read <name>_src for a
+    code-built constant, a name that exists only when code built that
+    constant. CHANGED (2026-11-14, plain do-file): export_do._raw_sources
+    is gone. The export renames each raw column with a GLD name after the
+    assembly (export_do.raw_renames), and the block reads the new name."""
     lines: list[str] = []
     names: list[str] = []
     zeros = "0" * MAX_KEY_WIDTH

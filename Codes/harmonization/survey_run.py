@@ -493,6 +493,9 @@ def run(
         # may call the agent (general_agent.chat_for). Owner, 2026-11-02:
         # "lets add the general harmonizaton agent, with lots of
         # capabilities". With no chat, end_review asks as before.
+        # CHANGED (2026-11-14, the general agent): the question of a review
+        # stays. The agent question comes after it, and only a yes opens
+        # the chat (section_run.end_review).
         chat = general_agent.chat_for(survey, runner_factory) if end_review else None
         if end_review and section_run.end_review(
                 screen, state, **({"chat": chat} if chat is not None else {})) == "paused":

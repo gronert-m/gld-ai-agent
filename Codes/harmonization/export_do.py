@@ -1287,7 +1287,7 @@ def _compose(template, records, pending, columns, setup, assembly_body, aliases,
 
     CHANGED (2026-10-28, readable export): an approved block uses
     ExportRecord.do_file_block, the plain form or the saved block. The raw
-    copies and the holds are plain helper columns (_restores), with one
+    copies and the holds are plain helper columns (restores), with one
     comment above each restore, and the raw copies are dropped before the
     final keep.
     Owner, 2026-10-26: "that's really annoying to have all the
@@ -1343,8 +1343,9 @@ def _compose(template, records, pending, columns, setup, assembly_body, aliases,
         text = re.sub(pattern, pending_age, text, flags=re.S)
     # CHANGED (2026-11-12, no source copies): the final keep line and the
     # order line name only the GLD variables. Before, they also named each
-    # copy of a source column that a proposal asked for. ``aliases`` now
-    # only reserves names for the helpers (_restores).
+    # copy of a source column that a proposal asked for. From 2026-11-14
+    # (plain do-file), ``aliases`` is empty, because no block keeps a copy
+    # of a raw column.
     text, count = re.subn(r"(?m)^([ \t]*keep countrycode [^\n]+)$",
                          lambda m: FINAL_KEEP_MARKER + "\n" + m[1], text)
     if count != 1:

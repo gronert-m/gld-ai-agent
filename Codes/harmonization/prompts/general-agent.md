@@ -81,7 +81,9 @@ the variable stays missing in a normal run.
 <!-- tool: read_dofile_block -->
 Use `read_dofile_block` to see the Stata block of a variable as the do-file
 writes it. `source` says where the block comes from: the newest do-file
-draft, the card, or the template.
+draft, the card, or the template. The block of the card can differ from the
+do-file. The do-file renames a raw column that has a GLD name and writes
+the plain form.
 <!-- end tool -->
 <!-- tool: change_card -->
 When the person asks for a change to a card, call `change_card` with the

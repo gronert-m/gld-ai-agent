@@ -2497,10 +2497,11 @@ def calc_asker(screen: Any, *,
                pause: Callable[[], None] | None = None,
                resume: Callable[[], None] | None = None
                ) -> Callable[[list[str]], bool | None]:
-    """The typed yes of a calculation with a calculation flag.
+    """The typed yes of a calculation with a calculation flag, or of a
+    held output.
 
     Added (2026-10-07, calculation tool). The panel shows the code and its
-    flags with the real characters (control characters as escapes, as
+    flags, or the reason of the hold, with the real characters (control characters as escapes, as
     ui.gate_confirm shows them). ``pause`` stops the live line before the
     panel and ``resume`` starts it again. The answer is True for a yes,
     False for another answer, and None at the end of input (no person)."""
