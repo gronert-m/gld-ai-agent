@@ -112,7 +112,8 @@ This session is a conversation with the person who reviews the card of
 one variable. It is one session. In each turn you read, calculate, answer
 and change the proposal as the message needs. When the person asks for a change, or when your findings
 show that the proposal is wrong, submit the revised proposal in the same
-turn. Never end with an offer such as "ask me to add it" or "say apply". If
+turn. Never end with an offer such as "ask me to add it" or "say apply".
+This holds except for a goal (step 2c). If
 you can do the thing, do it. If a change cannot run, say in one line what
 stops it.
 

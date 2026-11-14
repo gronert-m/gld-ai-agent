@@ -1399,7 +1399,7 @@ automatic/talk-map.json. It holds while the parent keeps the same approved
 result.
 
 **Host route.** The way a talk opens on a card that has no payload task of
-its own, such as an automatic card or a group card. The session uses the
+its own. An automatic card and a group card are such cards. The session uses the
 payload task of the parent or of the members.
 
 **Token figure.** The line in the first box of a talk that shows the tokens
@@ -2056,9 +2056,9 @@ its own current pointer (for example `payloads/current-GEO.json`), so the
 labor-status payload stays. Then the **find session** runs, the evidence is
 trimmed to the **shortlist**, and the **fill session** runs. After that the
 run shows one card per variable in card order. `a` or `k` moves to the next
-variable. `s` on a model card opens a **card conversation** with the agent
-of the variable; on the other cards `s` asks for a note and starts one
-small fill session for that variable alone (changed in build B4b). A rerun
+variable. `s` opens a **card conversation** with the agent
+of the variable on every card. Before release 25, `s` on the other cards
+asked for a note and started one small fill session for that variable alone. A rerun
 makes no request for a saved step and starts at the
 first variable with no decision. Before the agent runs, the section run
 reuses current **approved columns**, including approvals from a tier run.
@@ -2519,7 +2519,7 @@ fix) the lstatus card opens the talk too, with the saved questionnaire
 extract and the labor-status rules (since 2026-10-05, option B: the LS
 payload, the LS find and the **column index**; before, the LAB payload), and a revised lstatus
 proposal gets no automatic revision. On the lstatus card that waits for a
-parent, `s` says why no agent runs. The
+parent, `s` opens the talk with the wait. The
 code is `card_conversation.py`. Build B4b, item 13 (owner, 2026-10-01: "lets
 just do A... then that convesatoin agent can also revise the proposal").
 Since 2026-10-02 the question is cyan, and the reply comes under the dim
@@ -2583,7 +2583,9 @@ part. The term "Reviewer note" is gone with the line "Coded by the
 reviewer". Owner, 2026-10-27: "Not say or log that it was done by me."
 
 **Override.** The yes of the person to the **override question** for one
-change in a **card conversation** (2026-11-04). Code adds one limitation to
+change in a **card conversation** (2026-11-04). Since release 25, a
+**directed change** gets an override with no question, and its record has
+the answer "directed". Code adds one limitation to
 the proposal for each rule that the person overrode. Every later check
 reads it and allows the strategy of the change. These checks are the checks
 after the run, the template, the later fills and the export. The card shows
@@ -2593,24 +2595,27 @@ limitation. An override covers only the rule that the person answered. The
 answer goes to `override.json` of the new attempt, and `acceptance.json`
 lists each override. A later message on the same card keeps the override
 only for the same strategy and the same value of the **person-directed
-part**. A new rule on the same value gets a new question. A fill and a
-second look never keep an override with no question. Owner, 2026-11-03:
+part**. Before release 25, a new rule on the same value got a new
+question. Since release 25, a **directed change** gets no question. A fill
+and a second look never keep an override with no question. Owner, 2026-11-03:
 "if you say yes, then it will continue giving the proposal based on what
 you said to the agent."
 
-**Override question.** The question that the card asks when a contract
-rule stops a change that the person directed in a **card conversation**
-(2026-11-04). The text is "Do you want to override this
-rule? We do not recommend it. [y/N]". Code asks it, never the agent. The
-card first names each rule in plain words. One question covers all the
+**Override question.** The question that the card asked when a contract
+rule stopped a change that the person directed in a **card conversation**
+(2026-11-04). Since release 25, the card asks no such question. It applies
+the **directed change** with the flag "override:", a "* Note:" line in the
+do-file and an override record. The text was "Do you want to override this
+rule? We do not recommend it. [y/N]". Code asked it, never the agent. The
+card first named each rule in plain words. One question covered all the
 rules of one change. Only two kinds of rule take an **override**. The first
 is the list of the strategies in the contract of the variable. The second
 is a contract rule that asks for one strategy in a case. An example is the
 crosswalk rule of industrycat_isic and occup_isco when the crosswalk is
-available. A stop that the program cannot pass gets no question. Such a
+available. A stop that the program cannot pass got no question. Such a
 stop is a value that Stata cannot write, a copy of a column of another
-kind, or a form that the card cannot run. y or yes is yes; n, no or Enter
-is no; other text gets one more ask. A no keeps the rule for the rest of
+kind, or a form that the card cannot run. y or yes was yes; n, no or Enter
+was no; other text got one more ask. A no kept the rule for the rest of
 the message.
 
 **Patch of the card proposal.** A small change that the agent of a **card
@@ -2706,8 +2711,9 @@ variables go on. A request in flight ends, and its request-log row stays.
 A stop starts no request. The line "<variable> stopped. The other variables
 go on." follows, and the fill line counts "1 stopped by you". The variable
 gets an **unresolved card** with the origin `person_stopped`: its LOGIC
-line is "stopped by you during the fill", [s] asks for a note and runs one
-small fill (billable), and [k] skips. Its receipt has the status "failed"
+line is "stopped by you during the fill", [s] opens the **card
+conversation** (billable), and [k] skips. Before release 25, [s] asked for
+a note and ran one small fill. Its receipt has the status "failed"
 and "stopped_by": "person", also after a Ctrl-C, so a rerun never fills it
 again by itself. A rerun treats that card with no decision as a skipped
 card: no card shows, and the counts give it as unresolved. Ctrl-C
@@ -2761,17 +2767,19 @@ one plain line, "<variable> waits for <names>. The card does not change
 until it has an approved result.", and the card does not change. When every
 parent is approved now, the talk is the normal talk. On a waiting card of a
 variable that code makes (a version, `hsize`, or `industrycat10` and
-`occup` after their approved detailed variable), `s` shows one line and
-makes no request. Owner, 2026-10-20, issue 4: "Yes do this". Since
+`occup` after their approved detailed variable), `s` showed one line and
+made no request. Since release 25, `s` there opens the talk with the wait
+too. Owner, 2026-10-20, issue 4: "Yes do this". Since
 2026-10-27 the talk on a waiting card can change the card: the first
 message keeps the wait, the submit runs, and the check of the parent
 decides. The plain line of a change request is gone.
 
 **Billable key.** The mark "(billable)" after `[s] spawn agent` on a card.
-Since 2026-10-20 it shows only when `s` can make a model call: a **card
-conversation**, or a note that leads to a fill. A note that only runs code
-again, or that gives the **waiting card** again, makes no call, so its key
-has no mark.
+From 2026-10-20 it showed only when `s` could make a model call: a **card
+conversation**, or a note that led to a fill. A note that only ran code
+again, or that gave the **waiting card** again, made no call, so its key
+had no mark. Since release 25, `s` opens the talk on every card. Every talk
+is billable, so its key has the mark.
 
 **Column names.** The one list of every column name of the assembled
 dataset in the first message of a fill and of **question mode**
@@ -3417,8 +3425,9 @@ it. The card shows it in the block ILO when the second look sets it aside.
 memory with `test_coding`. Code computes its counts and gaps with the
 weight.
 
-**Distance (to ILOSTAT).** The sum of the gaps of the three lstatus counts,
-in percent of the ILOSTAT count, and of the three rates, in points.
+**Distance (to ILOSTAT).** The sum of the gaps of the three lstatus counts
+and of the three rates. A count gap is in percent of the ILOSTAT count, and
+a rate gap is in points.
 
 **Close codings.** Two defensible codings whose distances differ by less
 than 1.0. The card flags them, and the person decides.
@@ -4115,8 +4124,8 @@ with changes" and gives a flag (from 2026-11-12, section 10). For a
 (owner: "we need a schema that describes the extent of the match").
 
 **Fill parents.** The agents whose fills must end before the fill of an
-agent starts, when agents fill at the same time (`GLD_PARALLEL_SECTIONS` of
-2 or more). Code keeps them in `schema_catalog.FILL_PARENTS`. They come
+agent starts. This applies when agents fill at the same time
+(`GLD_PARALLEL_SECTIONS` of 2 or more). Code keeps them in `schema_catalog.FILL_PARENTS`. They come
 from the inputs that a variable reads from an earlier agent, for example
 `age` of Demography for Labor status. The run of one agent after the other
 does not use them.
@@ -4130,13 +4139,14 @@ primary-job card for a second-job variable, last year's harmonization, or
 none.
 
 **Residual (lstatus).** The rule that gives lstatus 3 to each person with
-no 1 or 2 after the routes and a known age of minlaborage or more. Code
+no 1 or 2 after the routes. It applies only to a person with a known age of
+minlaborage or more. Code
 applies it in Python, in the checker replay and in the do-file. It is
 pending when the age or minlaborage is not approved.
 
 **Own-use-only person.** A person who answers yes to the own-use production
-question, and no to paid work, to market-oriented production and to absence
-from a job.
+question. The person also answers no to paid work, to market-oriented
+production and to absence from a job.
 
 **Follow-up column.** A raw column of a job question in the reference
 period of the work question. The questionnaire asks it only of a person that
@@ -4562,8 +4572,8 @@ person whose known age is below minlaborage. The final compare of the
 export applies it to minlaborage only.
 
 **Table of differences.** The list of each variable that differs in the
-final compare, with the row count. report.md and the **repair question**
-also show up to 10 value pairs.
+final compare, with the row count. The file report.md and the **repair
+question** also show up to 10 value pairs.
 
 **General agent.** The agent that the run offers after the question of a
 review and before the export of the do-file. It reads the cards, the GLD
@@ -4581,7 +4591,7 @@ agent. Enter in the empty box ends the chat.
 
 **Raw name (do-file).** The name that the export gives a raw column that has
 a GLD name, from 2026-11-14: `__<name>_raw_<k>`, for example `__age_raw_0`.
-k is the first free number from 0. If the name is too long, the export cuts
+The number k is the first free number from 0. If the name is too long, the export cuts
 the end of the GLD part, so the name has at most 32 characters. One rename
 step after the assembly writes these names, and a block reads the raw column
 by this name. An approved input of the block keeps its GLD name.
@@ -4953,7 +4963,8 @@ with a push.
 
 **Calculation.** A short Python program that an agent writes and
 `run_calculation` runs on one dataset, read only, in its own process, for at
-most 360 seconds. The agent gets what the program prints, at most 6,000
+most 360 seconds. In the **card conversation**, one call waits at most 40
+seconds, and a calculation stops after 120 seconds in all (release 25). The agent gets what the program prints, at most 6,000
 bytes. The readiness chat (its readiness, prep and plan stages), wba and the
 **card conversation** have the tool. The **find session** and the **fill
 session** of a **section run** do not (CHANGED 2026-10-08; owner: "ok yes
