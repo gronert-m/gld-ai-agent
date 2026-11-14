@@ -43,10 +43,21 @@ _NUMBER = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?(?![\w.])")
 _SPLIT = re.compile(r"[\s,;:()\[\]{}'\"=|]+")
 
 
+class Snapshot(dict):
+    """{column label: column}. It also keeps the counts of each column that
+    _rare reads, so the counts are made one time per run. CHANGED
+    (2026-11-14, a loop over rows ran to the time limit)."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.counts: dict = {}
+
+
 def snapshot(frame, skip=()) -> dict:
     """The columns of the loaded data, taken before the code runs. The code
     can put a new column in df. The snapshot keeps the loaded one."""
-    return {name: frame[name] for name in frame.columns if name not in skip}
+    return Snapshot((name, frame[name]) for name in frame.columns
+                    if name not in skip)
 
 
 def row_count(value, columns=None) -> int:
@@ -58,9 +69,11 @@ def row_count(value, columns=None) -> int:
     counts its rows under a row index header (text_rows). A Series is one
     row of df, for example df.loc[7], when its name is a label of the row
     index of df and its values are the values of that row in the snapshot
-    ``columns``. An aggregate by column, for example a median or the means
-    of one region, has other values, so it is no row. The most common value
-    of a column points to no row, so the mode of each column is no row."""
+    ``columns``. CHANGED (2026-11-14, a median of codes for one group): it
+    is one row only when one of these values is rare (_rare). An aggregate
+    by column, for example a median, the mode or the means of one region,
+    holds no rare value, so it is no row. A row of common values only (a
+    code, an age, a blank) is also no row."""
     import pandas as pd
     if isinstance(value, str):
         return text_rows(value)
@@ -76,8 +89,7 @@ def row_count(value, columns=None) -> int:
 
 def _one_row(value, columns: dict) -> bool:
     """True when the Series holds at least two values of one row of df,
-    and these values point to the row: two values that are not the most
-    common value of their column, or one value that few rows hold."""
+    and one of them is rare, so the values point to the row."""
     import pandas as pd
     name = value.name
     if name is None or not len(value):
@@ -87,7 +99,8 @@ def _one_row(value, columns: dict) -> bool:
             return False
     except TypeError:
         return False
-    same = weight = 0
+    same = 0
+    rare = False
     for label, shown in value.items():
         if label not in columns:
             continue
@@ -98,22 +111,30 @@ def _one_row(value, columns: dict) -> bool:
         if isinstance(kept, pd.Series) or not _same(shown, kept):
             return False
         same += 1
-        weight += _weight(columns[label], kept)
-    return same >= 2 and weight >= 2
+        rare = rare or _rare(columns, label, kept)
+    return same >= 2 and rare
 
 
-def _weight(column, kept) -> int:
-    """How much a value of one row points to that row. Added (2026-11-14).
-    0 for the most common value of the column, because the mode of each
-    column holds it. 2 for another value that fewer than SMALL_CELL rows
-    hold. 1 for any other value."""
+def _rare(columns: dict, label, kept) -> bool:
+    """True when fewer than SMALL_CELL rows of the column hold the value.
+    Added (2026-11-14). A blank and the most common value of the column are
+    never rare: the mode of each column and a blank group hold them."""
+    import pandas as pd
     try:
-        top = column.mode(dropna=True)
-        if len(top) and bool(top.iloc[0] == kept):
-            return 0
-        return 2 if int((column == kept).sum()) < SMALL_CELL else 1
+        if pd.isna(kept):
+            return False
+        cache = getattr(columns, "counts", {})
+        if label not in cache:
+            column = columns[label]
+            top = column.mode(dropna=True)
+            cache[label] = (top.iloc[0] if len(top) else None,
+                            column.value_counts(dropna=True))
+        top, counts = cache[label]
+        if top is not None and bool(top == kept):
+            return False
+        return int(counts.get(kept, 0)) < SMALL_CELL
     except (TypeError, ValueError):
-        return 2
+        return True
 
 
 def _same(shown, kept) -> bool:

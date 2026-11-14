@@ -55,6 +55,21 @@ def _frame() -> pd.DataFrame:
         "ind_number": [float(code) if code else None for code in codes],
         "ind_text": [(code if i % 2 else code[:5]) if code else ""
                      for i, code in enumerate(codes)],
+        # Added (2026-11-14). Region 1 is a city region: most of its rows
+        # are urban with schooling 3, and the other regions hold 0 and 2.
+        # Row 1 holds the median of region 1 (1, 3) and is in region 2.
+        "urban": [1.0 if (i % 3 == 0 and i % 7) or i == 1 else 0.0
+                  for i in range(n)],
+        "educ": [3.0 if (i % 3 == 0 and i % 5) or i == 1 else 2.0
+                 for i in range(n)],
+        # Status 3 is out of the labour force and status 2 has no job.
+        # The industry and the pay are blank for each of them.
+        "lstatus": [3.0 if i % 4 == 3 else 2.0 if i % 10 == 2 else 1.0
+                    for i in range(n)],
+        "industry": [10.0 + i % 3 if i % 4 != 3 and i % 10 != 2 else None
+                     for i in range(n)],
+        "pay": [500.0 + i * 7.5 if i % 4 != 3 and i % 10 != 2 else None
+                for i in range(n)],
     })
 
 
@@ -189,6 +204,25 @@ class TheRealTool(_Tool):
             # holds the most common code of each column.
             ("df[['q_work', 'region']].mode().iloc[0]",
              frame[["q_work", "region"]].mode().iloc[0].to_string()),
+            # Added (2026-11-14): the median, the mode and a loop over the
+            # medians of code columns for one group. Row 1 holds the same
+            # values, but each value is common, so the output is no row.
+            ("df.groupby('region')[['urban', 'educ']].median().loc[1.0]",
+             frame.groupby("region")[["urban", "educ"]].median()
+             .loc[1.0].to_string()),
+            ("df.groupby('region')[['urban', 'educ']]"
+             ".agg(lambda s: s.mode().iloc[0]).loc[1.0]",
+             frame.groupby("region")[["urban", "educ"]]
+             .agg(lambda s: s.mode().iloc[0]).loc[1.0].to_string()),
+            ("for k, r in df.groupby('region')[['urban', 'educ']].median()"
+             ".iterrows():\n    print(k, r.to_dict())",
+             "1.0 " + str(frame.groupby("region")[["urban", "educ"]]
+                          .median().loc[1.0].to_dict())),
+            # Added (2026-11-14): a median that is blank for a whole group.
+            # Row 3 is also blank, but a blank points to no person.
+            ("df.groupby('lstatus')[['industry', 'pay']].median().loc[3.0]",
+             frame.groupby("lstatus")[["industry", "pay"]].median()
+             .loc[3.0].to_string()),
         ]
         for code, figure in cases:
             with self.subTest(code=code):
@@ -253,6 +287,11 @@ class TheRealTool(_Tool):
                 self.assertIn("held the output back", answer.text)
                 self.no_sentinel(answer.text)
         self.assertIn("(1 row)", self.run_code("df.loc[7]").text)
+        # Added (2026-11-14): codes of one row with a pay that one row has.
+        # The scan leaves this pay alone, because it is in no tail.
+        answer = self.run_code("df[['urban', 'educ', 'pay']].loc[25]")
+        self.assertEqual("held", answer.status, answer.text)
+        self.assertIn("(1 row)", answer.text)
         # Added (2026-11-14): a dict of three rows counts three rows.
         self.assertIn("(3 rows)", self.run_code(
             "print(df[['age', 'wage']].iloc[20:23].to_dict())").text)
@@ -261,6 +300,27 @@ class TheRealTool(_Tool):
             "text = df[['age', 'wage']].iloc[20:23].to_csv(index=False)\n"
             "print(len(text) > 0)")
         self.assertEqual("ok", answer.status, answer.text)
+
+    def test_a_loop_of_text_methods_over_many_rows_ends_in_time(self):
+        """Added (2026-11-14). The check of each row reads the counts of a
+        column one time per run. 30,000 INVENTED rows."""
+        n = 30_000
+        frame = pd.DataFrame({"code": [float(i % 7) for i in range(n)],
+                              "age": [float(15 + i % 60) for i in range(n)],
+                              "pay": [100.0 + i * 0.25 for i in range(n)]})
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "survey"
+            dataset = root / "data" / "assembled.dta"
+            dataset.parent.mkdir(parents=True)
+            frame.to_stata(dataset, write_index=False, version=118)
+            tool = calc.Calculator(root, scratch=root / "scratch",
+                                   log_dir=root / "log", dataset=dataset,
+                                   person=False, time_limit=30)
+            answer = tool.call({"code": (
+                "n = 0\nfor _, r in df.iterrows():\n"
+                "    n += len(r.to_dict()) + len(str(r))\nprint(n > 0)")})
+        self.assertEqual("ok", answer.status, answer.text)
+        self.assertIn("True", answer.text)
 
     def test_a_typed_yes_sends_a_held_output(self):
         code = "print(df['respondent_name'].iloc[0])"
