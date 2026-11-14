@@ -6447,13 +6447,18 @@ def run_agent(
             return "done"
         live.done()
         state.attempt = roots[0]
-        found = code_cards.review_group(roots, screen=screen)
+        # CHANGED (2026-11-14, [s] on every card): the group card gets its
+        # talk. A member that the talk changed leaves the group, because its
+        # new attempt is no code attempt, so the group card shows again.
+        found = code_cards.review_group(roots, screen=screen,
+                                        converse=group_converse(members))
         # CHANGED (2026-11-04, rotation panel): [t] of the keys card keeps or
         # leaves out the time part of hhid and pid. Code saves the choice,
         # builds new attempts of both keys, and shows the card again. The
         # person's word is final.
-        if found == code_cards.TIME_PART:
-            toggle_time_part()
+        if found in (code_cards.TIME_PART, code_cards.TALKED):
+            if found == code_cards.TIME_PART:
+                toggle_time_part()
             return group_step(members)
         return found
 
@@ -6519,15 +6524,102 @@ def run_agent(
                 row_count=shared["scope"]["row_count"])
         return held["automatic"]
 
+    def host_converse(variable: str, owner: str,
+                      host: Callable[[Any], dict[str, Any]],
+                      waiting: Sequence[str] = ()) -> Callable[[Any], bool] | None:
+        """[s] on an automatic card or a group card: the talk that hosts the
+        card (card_conversation, the host route), or None when the talk of
+        the run takes no host (Added 2026-11-14, [s] on every card).
+
+        ``owner`` is the agent variable whose payload task the session
+        uses: the parent of an automatic variable, or the first member of
+        a group. ``host`` builds the host from the argument of [s]. A card
+        whose parent has no approval gets the wait."""
+        if not _takes(talk, "host"):
+            return None
+
+        def converse(card: Any) -> bool:
+            live.close()
+            built = host(card)
+            options: dict[str, Any] = {}
+            if waiting:
+                options["waits_for"] = card_conversation.waits_facts(
+                    waiting, {name: plan_page.front_door("<survey folder>",
+                                                         "--section", code)
+                              for name in waiting if (code := _agent_code_of(name))})
+
+            def before_turn() -> None:
+                live.label = f"{section} {variable}"
+                live.step("talk", child_screen.WAITING)
+
+            first = Path(card[0] if isinstance(card, (list, tuple)) else card)
+            earlier = state.paid_step
+            try:
+                return talk(survey, payload_of(owner), variable=variable,
+                            card_attempt=first, section=section_of(owner),
+                            find=None, column_loader=loader_of(owner),
+                            runner_factory=runner_factory, screen=screen,
+                            status=tell, before_turn=before_turn,
+                            after_turn=live.close, host=built, **options)
+            finally:
+                state.paid_step = earlier
+
+        return converse
+
+    def automatic_converse(child: str, parent: str,
+                           found: code_cards.ParentState) -> Callable[[Any], bool] | None:
+        """The talk of the card of one automatic variable (Added 2026-11-14,
+        [s] on every card). The facts hold the parent, its approved result
+        revision, the template block, the template labels and the counts of
+        the card, and no data value. A map applies only after an approval
+        of the parent, so a waiting card offers no parent code."""
+        approved = found.decision == "approved"
+        labels = code_cards.template_labels(child)
+        codes = [code_cards.code_key(item.get("value"))
+                 for item in proposal_review._knowledge(parent).get("value_labels") or []
+                 if isinstance(item, Mapping)] if approved else []
+
+        def host(folder: Any) -> dict[str, Any]:
+            result = Path(folder) / code_cards.RESULT
+            summary = (json.loads(result.read_text(encoding="utf-8")).get("summary")
+                       if result.is_file() else None)
+            return {"kind": "automatic", "variable": child, "parent": parent,
+                    "labels": {str(code): label for code, label in labels.items()},
+                    "parent_codes": codes,
+                    "facts": {"variable": child, "parent": parent,
+                              "parent_result_revision": (found.identity or {}).get(
+                                  "result_revision"),
+                              "template_block": code_cards.template_block(child),
+                              "template_labels": {str(code): label
+                                                  for code, label in labels.items()},
+                              "counts": summary},
+                    "accept": lambda code_map: code_cards.save_map(
+                        survey, child, found, code_map)}
+
+        return host_converse(child, parent, host, () if approved else (parent,))
+
+    def group_converse(members: Sequence[str]) -> Callable[[Any], bool] | None:
+        """The talk of a group card, one session for every member on the
+        card (Added 2026-11-14, [s] on every card)."""
+        def host(roots: Any) -> dict[str, Any]:
+            return {"kind": "group",
+                    "members": {Path(root).parents[1].name: Path(root)
+                                for root in roots}}
+
+        return host_converse(members[0], members[0], host)
+
     def automatic(child: str, parent: str) -> str:
-        """Step 8: the card of one automatic variable after its parent."""
+        """Step 8: the card of one automatic variable after its parent.
+
+        CHANGED (2026-11-14, [s] on every card): the card gets its talk."""
         found = parent_state(survey, state, parent)
         if found is None:
             raise SectionRunError(f"The {parent} card has no decision.")
         live.done()
         state.attempt = None
         return code_cards.automatic_step(survey, child, found,
-                                         inputs=automatic_inputs(), screen=screen)
+                                         inputs=automatic_inputs(), screen=screen,
+                                         converse=automatic_converse(child, parent, found))
 
     # CHANGED (2026-10-05, option B): route_review is gone. Every lstatus
     # card shows through show_card, with the stored comparison
@@ -7225,10 +7317,12 @@ def run_agent(
         if not roots:
             return "done", ()
         try:
-            found = code_cards.review_group(roots, screen=screen)
+            found = code_cards.review_group(roots, screen=screen,
+                                            converse=group_converse(members))
             # CHANGED (2026-11-04, rotation panel): [t] of the keys card.
-            if found == code_cards.TIME_PART:
-                toggle_time_part()
+            if found in (code_cards.TIME_PART, code_cards.TALKED):
+                if found == code_cards.TIME_PART:
+                    toggle_time_part()
                 return ("end" if group_step(members) == "paused" else "done"), tuple(names)
             if found == "paused":
                 return "end", tuple(names)
@@ -7276,7 +7370,8 @@ def run_agent(
             state.attempt = None
             return "end" if code_cards.automatic_step(
                 survey, child, held, inputs=automatic_inputs(), screen=screen,
-                again=True) == "paused" else "done"
+                again=True,
+                converse=automatic_converse(child, parent, held)) == "paused" else "done"
 
         def recheck_child() -> str:
             if found() is None:
