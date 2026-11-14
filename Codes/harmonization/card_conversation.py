@@ -3182,7 +3182,17 @@ def talk(
                          if slot.accepted_persisted), variable)
             held["attempt_root"] = held.get("attempt_roots", {}).get(
                 name, held["attempt_root"])
-            fields: dict[str, Any] = {"conversation_of": card_root.name}
+            # CHANGED (2026-11-14, group revision): the new attempt and its
+            # card log event name the card attempt of the accepted member.
+            member_root, member_log = card_root, talk_log
+            if host is not None and host.get("kind") == "group" \
+                    and name in host["members"]:
+                member_root = Path(host["members"][name])
+                member_log = (card_log.TalkLog(survey, variable=name,
+                                               section=section,
+                                               card_attempt=member_root)
+                              if talk_log is not None else None)
+            fields: dict[str, Any] = {"conversation_of": member_root.name}
             if message is not None:
                 fields["human_review_feedback"] = message
                 # CHANGED (2026-10-27, the card agent marks): the UTC date of
@@ -3207,9 +3217,9 @@ def talk(
             # CHANGED (2026-10-16, card log step 2): revision_accepted waits
             # for the result of the revision; the card loop writes it after
             # the execution (card_log.release_revision).
-            if talk_log is not None:
+            if member_log is not None:
                 event = card_log.revision_event(
-                    talk_log, held["attempt_root"],
+                    member_log, held["attempt_root"],
                     reason=getattr(session, "reason_for_change", None),
                     last_message=message, spent=_spent(session, "session_cost"))
                 if event is None:
@@ -3217,7 +3227,7 @@ def talk(
                     talk_log.warn(screen)
                 else:
                     card_log.hold_revision(survey, held["attempt_root"], event,
-                                           card_root)
+                                           member_root)
             _record(transcript, screen, "talk_end", reason="accepted",
                     attempt=Path(held["attempt_root"]).name)
             screen.mark("done", REVISED, whole=True)

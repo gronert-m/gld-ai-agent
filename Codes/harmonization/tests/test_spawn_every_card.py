@@ -176,6 +176,11 @@ class SpawnEveryCardTests(sa.SecondaryActivityRunTests):
         self.assertIn("replace industrycat4_2 = 4 if industrycat10_2 == 1", do_file)
         report = export_verify.verify_export(result, stata_exe=os.environ["GLD_STATA_EXE"])
         self.assertEqual("passed", report["status"], report)
+        # With no saved values, the replay applies the map and gets the
+        # approved result.
+        with mock.patch.object(export_do.approved_values, "load", return_value=None):
+            again = export_do.export_survey(self.survey)
+        self.assertIn("industrycat4_2", again.included)
         # The other direction: after a new parent result (the marker names
         # an INVENTED earlier result), the template card shows the flag.
         marker_path = (self.work / "variables" / "industrycat4_2" / code_cards.FOLDER
@@ -220,6 +225,15 @@ class SpawnEveryCardTests(sa.SecondaryActivityRunTests):
         self.assertIn("harmonization approved", after)
         self.assertNotIn("veralt approved", after)
         self.assertIn("veralt > k", after)
+
+
+class MapBlockTest(unittest.TestCase):
+    def test_a_map_on_a_block_with_no_recode_line(self):
+        block = code_cards.map_block("occup_skill", {"1": "2"}).split("\n")
+        line = "\treplace occup_skill = 2 if occup == 1"
+        self.assertIn(line, block)
+        self.assertLess(block.index(line), next(
+            index for index, text in enumerate(block) if text.strip().startswith("la de")))
 
 
 if __name__ == "__main__":

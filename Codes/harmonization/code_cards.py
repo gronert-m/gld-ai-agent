@@ -243,8 +243,7 @@ def map_block(variable: str, code_map: Mapping[str, Any] | None) -> str:
         return block
     parent = constructions.AUTOMATIC_PARENT[variable]
     lines = block.split("\n")
-    at = next(index for index, line in enumerate(lines)
-              if line.strip().startswith("recode ")) + 1
+    at = _map_line(variable, lines)
     extra = []
     for key, code in code_map.items():
         if not _CODE_TEXT.fullmatch(str(key)) \
@@ -253,6 +252,24 @@ def map_block(variable: str, code_map: Mapping[str, Any] | None) -> str:
         extra.append(f"\treplace {variable} = {'.' if code is None else code} "
                      f"if {parent} == {key}")
     return "\n".join(lines[:at] + extra + lines[at:])
+
+
+def _map_line(variable: str, lines: Sequence[str]) -> int:
+    """The index where the replace lines of a map go. CHANGED (2026-11-14,
+    a block with no recode line): the lines go after the recode line, else
+    after the last line that sets the variable, else before the labels."""
+    words = [line.strip().split() for line in lines]
+    for index, word in enumerate(words):
+        if word[:1] == ["recode"]:
+            return index + 1
+    sets = [index for index, word in enumerate(words)
+            if word[:1] in (["gen"], ["replace"]) and variable in word[1:3]]
+    if sets:
+        return sets[-1] + 1
+    for index, word in enumerate(words):
+        if word[:1] in (["la"], ["label"]):
+            return index
+    raise CodeCardsError(f"The block of {variable} has no place for the map.")
 
 
 def _mapped(values: Sequence[Any], parents: Sequence[Any],
@@ -1498,7 +1515,7 @@ def key_ids_words(info: Mapping[str, Any] | None) -> str:
 def _group_key_row(screen: plan_page.Screen, *, approvable: bool,
                    time_words: str | None = None, spawn: bool = False) -> str:
     """[a] approve all (when every member can be approved), [k] skip and
-    [c] show the harmonization code. No [s] (decision B2-D14).
+    [c] show the harmonization code.
 
     CHANGED (2026-11-04, rotation panel): the keys card adds [t], which keeps
     or leaves out the time part of hhid and pid (``time_words``).

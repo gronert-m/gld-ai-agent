@@ -452,6 +452,11 @@ def _replay_record(survey: Path, record: ExportRecord,
         rule = code_cards.trusted_record(record.variable)
         parent = store.column(rule["parents"][0])
         values = constructions.automatic_values(record.variable, parent, rule["formula"])
+        # CHANGED (2026-11-14, map on replay): the replay applies the map of
+        # the talk, as the approval did. _automatic_record checked the map of
+        # the derivation against the live map.
+        code_map = _read(record.attempt / code_cards.DERIVATION).get("code_map")
+        values = code_cards._mapped(values, list(parent), code_map)
         revision = proposal_executor._result_revision(values, record.variable)
         return values, revision
     # CHANGED (2026-10-27, check audit): the pin test is gone. It refused an
