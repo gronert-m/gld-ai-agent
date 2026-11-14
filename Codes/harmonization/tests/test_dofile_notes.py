@@ -85,6 +85,9 @@ SAFE_CAVEAT = "Read macro' and global not this here and there."
 ADDED = "ok    " + card_conversation.NOTE_ADDED.format(note=CAVEAT)
 
 
+# The line of the saved block that the do-file form leaves out (2026-11-14).
+GUARD = "\tconfirm new variable urban\n"
+
 class _Terminal(io.StringIO):
     def isatty(self) -> bool:
         return True
@@ -526,8 +529,11 @@ class TheMissingCardTests(NotesRunCase):
         # "* Set to missing" or "* Not harmonized: <reason>", with no final
         # period. It read "* Export placeholder: <words>." Owner, 2026-10-28:
         # "Avoid ai sounding comments or prose."
+        # CHANGED (2026-11-14, plain do-file): the placeholder block has no
+        # "capture drop" line, because no column has a GLD name after the
+        # rename step. The fourth line was "\tcapture drop male".
         self.assertEqual(["*<_male_>", "\t* Set to missing",
-                          "\t* Note: " + CAVEAT, "\tcapture drop male"],
+                          "\t* Note: " + CAVEAT, "\tgen double male = ."],
                          block.splitlines()[:4])
         for words in ("reviewer", "by you", "person"):
             self.assertNotIn(words, block)
@@ -580,7 +586,9 @@ class TheModelCardTests(NotesRunCase):
         manifest = json.loads(result.manifest_path.read_text())
         record, = [item for item in manifest["records"] if item["variable"] == "urban"]
         self.assertEqual(hashlib.sha256(saved).hexdigest(), record["block_sha256"])
-        self.assertEqual(saved.decode("utf-8").rstrip(),
+        # CHANGED (2026-11-14, plain do-file): the do-file form of the block
+        # has no "confirm new variable" line. The rest is the saved block.
+        self.assertEqual(saved.decode("utf-8").rstrip().replace(GUARD, ""),
                          block.replace("\t* Note: " + CAVEAT + "\n", ""))
         # The replay passes with the same notes. A note that changes after
         # the export is a change of a pinned input.
@@ -621,7 +629,9 @@ class TheModelCardTests(NotesRunCase):
         result = export_do.export_survey(self.survey)
         block = block_of(result.path.read_text(), "urban")
         saved = (self.current("urban") / review.RENDERED_BLOCK).read_text(encoding="utf-8")
-        self.assertEqual(saved.rstrip(), block)
+        # CHANGED (2026-11-14, plain do-file): the do-file form of the block
+        # has no "confirm new variable" line. The rest is the saved block.
+        self.assertEqual(saved.rstrip().replace(GUARD, ""), block)
 
     def test_an_unsafe_note_is_safe_on_the_card_in_the_file_and_in_the_do_file(self):
         lines, _script = self.run_all(
@@ -707,7 +717,9 @@ class TheDecisionPinTests(NotesRunCase):
         block = block_of(result.path.read_text(), "urban")
         self.assertNotIn("* Note:", block)
         saved = (current / review.RENDERED_BLOCK).read_text(encoding="utf-8")
-        self.assertEqual(saved.rstrip(), block)
+        # CHANGED (2026-11-14, plain do-file): the do-file form of the block
+        # has no "confirm new variable" line. The rest is the saved block.
+        self.assertEqual(saved.rstrip().replace(GUARD, ""), block)
         self.assertEqual((), result.notes_changed)
 
     def test_a_new_decision_on_the_reopened_card_keeps_the_new_note(self):

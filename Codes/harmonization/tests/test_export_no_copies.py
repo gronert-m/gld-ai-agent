@@ -158,18 +158,23 @@ class TheNoCopiesExportTests(unittest.TestCase):
         forms = {record.variable: record.form for record in self.plain.records}
         self.assertEqual({**dict.fromkeys(readable.PLAIN, export_do.FORM_PLAIN),
                           **dict.fromkeys(readable.SAVED, export_do.FORM_SAVED)}, forms)
-        self.assertEqual({export_do.FORM_SAVED},
+        # CHANGED (2026-11-14, plain do-file): the second try gives the plain
+        # helper form. It was FORM_SAVED.
+        self.assertEqual({export_do.FORM_HELPER},
                          {record.form for record in self.saved.records})
-        # Each saved block and each new plain block holds the line of its
-        # copy, so the do-file of before held it too.
+        # Each saved block and each new block holds the line of its copy, so
+        # the do-file of before held it too. CHANGED (2026-11-14, plain
+        # do-file): a new block reads the renamed source.
         for result in (self.plain, self.saved):
             for record in result.records:
                 name, source = next((alias, source) for variable, alias, source in COPIES
                                     if variable == record.variable)
                 with self.subTest(variable=record.variable, form=record.form):
                     self.assertIn(f"clonevar {name} = {source}\n", record.block)
-                    if record.form == export_do.FORM_PLAIN:
-                        self.assertIn(f"clonevar {name} = {source}\n", record.plain_block)
+                    if record.form in (export_do.FORM_PLAIN, export_do.FORM_HELPER):
+                        renamed = record.renames.get(source, source)
+                        self.assertIn(f"clonevar {name} = {renamed}\n",
+                                      record.plain_block)
 
     def test_no_block_of_the_do_file_copies_a_source_column(self):
         for form, result in self.forms():
@@ -178,20 +183,22 @@ class TheNoCopiesExportTests(unittest.TestCase):
                 self.assertIsNone(COPY_LINE.search(text))
                 for name in NAMES:
                     self.assertNotRegex(text, rf"(?<![A-Za-z0-9_]){name}(?![A-Za-z0-9_])")
-                # The hidden raw copies of the export stay.
-                self.assertIn("clonevar _raw_age = age\n", text)
-                self.assertIn("* age starts from the raw age\ncapture drop age\n"
-                              "clonevar age = _raw_age\n*<_age_>", text)
-                self.assertIn("* Drop the raw copies\ndrop _raw_age _raw_hhid _raw_pid "
-                              "_raw_weight\n" + export_do.FINAL_KEEP_MARKER, text)
+                # CHANGED (2026-11-14, plain do-file): one rename step takes
+                # the place of the hidden raw copies of the export.
+                self.assertIn("rename age __age_raw_0\n", text)
+                self.assertNotIn("_raw_age", text)
+                self.assertNotIn("capture drop", text)
 
     def test_a_block_is_its_block_with_no_copy_line(self):
         for form, result in self.forms():
             text = result.path.read_text(encoding="utf-8")
             for record in result.records:
                 name, source = record.left_out[0]
-                whole = record.plain_block if record.form == export_do.FORM_PLAIN \
-                    else record.block
+                # CHANGED (2026-11-14, plain do-file): a new block (plain or
+                # plain helper form) reads the renamed source.
+                new = record.form in (export_do.FORM_PLAIN, export_do.FORM_HELPER)
+                whole = record.plain_block if new else record.block
+                source = record.renames.get(source, source) if new else source
                 with self.subTest(form=form, variable=record.variable):
                     lines = whole.rstrip("\n").split("\n")
                     copy = [line for line in lines
@@ -236,7 +243,9 @@ class TheNoCopiesExportTests(unittest.TestCase):
                         (attempt / "rendered-block.do").read_bytes()).hexdigest(),
                         item["block_sha256"])
                     if form == "saved":
-                        self.assertEqual(("saved", export_do.STATA_REASON),
+                        # CHANGED (2026-11-14, plain do-file): the plain
+                        # helper form. It was "saved".
+                        self.assertEqual(("plain helper", export_do.STATA_REASON),
                                          (item["form"], item["form_reason"]))
 
     def test_report_md_has_one_line_with_the_count_and_the_names(self):
@@ -274,7 +283,9 @@ class TheNoCopiesExportTests(unittest.TestCase):
         text = result.path.read_text(encoding="utf-8")
         records = {record.variable: record for record in result.records}
         self.assertEqual((), records["age"].left_out)
-        self.assertIn("\tclonevar age_orig = age\n", readable.block_of(text, "age"))
+        # CHANGED (2026-11-14, plain do-file): the copy reads the renamed raw
+        # age. It read age.
+        self.assertIn("\tclonevar age_orig = __age_raw_0\n", readable.block_of(text, "age"))
         self.assertIn("confirm numeric variable age_orig", readable.block_of(text, "male"))
         # The other copies are gone, and the final lines name no copy.
         self.assertEqual(1, len(re.findall(COPY_LINE, text)))
@@ -332,7 +343,10 @@ class TheNamesTests(unittest.TestCase):
         found = export_do._without_copies((year, reads), ("year", "x"), self.template)
         self.assertEqual((), found[0].left_out)
         self.assertIn("clonevar year_src = year", found[0].do_file_block())
-        self.assertIn("year", export_do._raw_sources(found[0]))
+        # CHANGED (2026-11-14, plain do-file): _raw_sources is gone. The
+        # renames of the block hold the source of the copy that stays.
+        self.assertEqual({"year": "__year_raw_0"},
+                         export_do._used_renames(found[0], {"year": "__year_raw_0"}))
         # The other direction: a comment that names the copy does not keep it.
         found = export_do._without_copies((year, says), ("year", "x"), self.template)
         self.assertEqual((("year_src", "year"),), found[0].left_out)
@@ -344,12 +358,13 @@ class TheNamesTests(unittest.TestCase):
         pending = dict.fromkeys(self.template.blocks, "skipped")
         urban = record("urban", ["gen double urban = q1", "clonevar age_kept = age"],
                        [("age_kept", "age")], ["q1"])
-        self.assertIn("age", export_do._raw_sources(urban))
+        # CHANGED (2026-11-14, plain do-file): _raw_sources is gone, and no
+        # block restores a raw column. The asserts on _raw_sources went.
         found = export_do._without_copies((urban,), ("q1", "age"), self.template)
-        self.assertNotIn("age", export_do._raw_sources(found[0]))
         text = export_do._compose(self.template, found, pending, ("q1", "age"), [],
                                   "use raw, clear", {})
         self.assertNotIn("uses the raw age", text)
+        self.assertNotIn("clonevar", text)
         self.assertNotIn("age_kept", text)
 
     @unittest.skipUnless(STATA, "GLD_STATA_EXE is not configured")
@@ -468,7 +483,9 @@ class TheNoCopiesStataTests(unittest.TestCase):
     def test_stata_passes_the_saved_form_and_the_final_file_has_only_gld_variables(self):
         first = export_do.export_survey(self.case.survey)
         result = export_do.export_survey(self.case.survey, saved=all_saved(first))
-        self.assertEqual({export_do.FORM_SAVED}, {item.form for item in result.records})
+        # CHANGED (2026-11-14, plain do-file): the plain helper form. It was
+        # FORM_SAVED.
+        self.assertEqual({export_do.FORM_HELPER}, {item.form for item in result.records})
         report = self.check(result)
         for variable in ("age", "weight"):
             found, expected = self.values(result, report, variable)
@@ -488,7 +505,8 @@ class TheNoCopiesStataTests(unittest.TestCase):
         with mock.patch.object(template_adapter._Plain, "lines", lines):
             result = export_do.export_survey(self.case.survey)
         text = result.path.read_text(encoding="utf-8")
-        self.assertIn("\tclonevar age_orig = age\n", readable.block_of(text, "age"))
+        # CHANGED (2026-11-14, plain do-file): the renamed raw age.
+        self.assertIn("\tclonevar age_orig = __age_raw_0\n", readable.block_of(text, "age"))
         self.check(result)
 
     def test_with_the_copy_lines_back_stata_stops_at_the_second_copy(self):

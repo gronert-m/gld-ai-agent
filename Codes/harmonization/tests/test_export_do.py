@@ -90,7 +90,10 @@ class ExportTests(unittest.TestCase):
         text = self.result.path.read_text()
         self.assertIn('gen strL hhid = ""', text)
         self.assertIn('gen double weight = .', text)
-        self.assertIn('capture drop weight', text)
+        # CHANGED (2026-11-14, plain do-file): the placeholder block has no
+        # "capture drop" line, because no column has a GLD name after the
+        # rename step. It asserted 'capture drop weight'.
+        self.assertNotIn('capture drop weight', text)
         self.assertIn('label var weight', text)
         self.assertEqual(1, text.count(export_do.ASSEMBLY_END))
         self.assertEqual(1, text.count(export_do.FINAL_KEEP_MARKER))
@@ -105,7 +108,9 @@ class ExportTests(unittest.TestCase):
         # invented dataset has none, so the do-file has no step. The test
         # looked for the comment of the step in every do-file. Owner,
         # 2026-11-12: "Thats completely unnecessary in my opinion".
-        self.assertNotIn(export_do.RAW_LABELS_COMMENT, text)
+        # CHANGED (2026-11-14, plain do-file): the label step is gone for
+        # good, with RAW_LABELS_COMMENT. The words of the comment stay out.
+        self.assertNotIn("Move aside the raw value labels", text)
         self.assertNotIn("gld_export_label", text)
 
     def test_new_export_does_not_overwrite_prior_candidate(self):
@@ -280,9 +285,22 @@ class ExportTests(unittest.TestCase):
         # renders with the inputs of the approval. Each block keeps the saved
         # form, and export.json records it with the sha256 of its block in
         # the do-file.
-        manifest = json.loads(self.result.manifest_path.read_text())
-        text = self.result.path.read_text()
-        records = {record.variable: record for record in self.result.records}
+        # CHANGED (2026-11-14, plain do-file): the byte check uses the card
+        # render with no rename, because the do-file form differs on purpose.
+        # So the export of the check renders as the card does.
+        real_render = export_do.template_adapter.render_proposal
+
+        def card(*args, **kwargs):
+            kwargs.pop("do_file", None)
+            return real_render(*args, **kwargs)
+
+        with mock.patch.object(export_do.template_adapter, "render_proposal",
+                               side_effect=card), \
+                mock.patch.object(export_do, "raw_renames", return_value={}):
+            card_result = export_do.export_survey(self.fixture.survey)
+        manifest = json.loads(card_result.manifest_path.read_text())
+        text = card_result.path.read_text()
+        records = {record.variable: record for record in card_result.records}
         self.assertIn("lstatus", records)
         for item in manifest["records"]:
             with self.subTest(variable=item["variable"]):
@@ -293,7 +311,11 @@ class ExportTests(unittest.TestCase):
                 self.assertEqual(export_do._block_sha256(text, item["variable"]),
                                  item["dofile_block_sha256"])
                 self.assertIsNotNone(item["dofile_block_sha256"])
-        self.assertEqual((), self.result.form_flags)
+        self.assertEqual((), card_result.form_flags)
+        # The do-file form differs from the saved block on purpose.
+        forms = {record.variable: record.form for record in self.result.records
+                 if record.proposal is not None}
+        self.assertEqual({export_do.FORM_PLAIN}, set(forms.values()))
         # The other direction: a render with no labor-age rule gives another
         # lstatus block, because the saved block ends with the line of the
         # rule. So the export takes the plain form, and the test sees it.
@@ -486,55 +508,46 @@ class ComposeTests(unittest.TestCase):
         self.assertEqual(1, text.count(export_do.FINAL_KEEP_MARKER))
         self.assertIn('keep if inlist(_merge, 1, 3)', text)
 
-    def test_cross_block_raw_source_is_restored_around_only_its_consumer(self):
+    def test_the_rename_step_follows_the_assembly_end(self):
+        # CHANGED (2026-11-14, plain do-file): one rename step after the
+        # assembly end takes the place of the raw copy and of the hold and
+        # restore around the block. A block reads the raw column by its new
+        # name, and an approved input of the block keeps its GLD name. The
+        # test was test_cross_block_raw_source_is_restored_around_only_its_consumer.
         template = template_adapter.Template.from_path()
         pending = dict.fromkeys(template.blocks, 'skipped')
         proposal = {'sources':[{'id':'age','kind':'raw_answer'}],
                     'preserve_and_compare':{'preserved_names':[]}}
         record = export_do.ExportRecord('urban', Path('/tmp/attempt'), None, 'GEO',
-                    proposal, {}, '*<_urban_>\ngen urban = age\n*</_urban_>', 'r')
-        text = export_do._compose(template, (record,), pending, ('age',), [], 'use raw, clear', {})
-        # CHANGED (2026-10-28, readable export): the helpers are the plain
-        # columns _raw_age and _hold_age, with one comment above the restore.
-        # They were the tempvars gld_export_raw_0 and gld_export_hold_0.
-        # Owner, 2026-10-26: "that's really annoying to have all the temp var
-        # in there".
-        block = text[text.index('* urban uses the raw age'):text.index('*</_urban_>')]
-        self.assertIn("clonevar _hold_age = age\ndrop age\nclonevar age = _raw_age\n", block)
-        self.assertIn('gen urban = age', block)
-        self.assertIn("*</_urban_>\ndrop age\nrename _hold_age age", text)
-        self.assertIn("clonevar _raw_age = age\n", text)
-        self.assertIn("* Drop the raw copies\ndrop _raw_age\n" + export_do.FINAL_KEEP_MARKER,
-                      text)
-        self.assertNotIn("tempvar", text)
-        self.assertNotIn("gld_export_raw", text)
-        self.assertNotIn("gld_export_hold", text)
+                    proposal, {}, '*<_urban_>\ngen urban = __age_raw_0\n*</_urban_>', 'r')
+        renames = export_do.raw_renames(('age',), template)
+        self.assertEqual({'age': '__age_raw_0'}, renames)
+        self.assertEqual(renames, export_do._used_renames(record, renames))
+        text = export_do._compose(template, (record,), pending, ('age',), [], 'use raw, clear',
+                                  {}, renames=renames)
+        self.assertIn(export_do.ASSEMBLY_END + "\n* Rename the raw columns that have a GLD "
+                      "name\nrename age __age_raw_0\n", text)
+        self.assertIn('gen urban = __age_raw_0', text)
+        for mark in ('_hold_', '_raw_age', 'clonevar', 'uses the raw age',
+                     'Drop the raw copies', 'tempvar'):
+            self.assertNotIn(mark, text)
         dependency = replace(record, inputs=('age',))
-        text = export_do._compose(template, (dependency,), pending, ('age',), [], 'use raw, clear', {})
-        self.assertNotIn('_hold_age', text)
-        self.assertNotIn('uses the raw age', text)
+        self.assertEqual({}, export_do._used_renames(dependency, renames))
 
-    def test_a_helper_name_that_a_column_holds_gets_a_number(self):
-        # Added (2026-10-28, readable export): the raw copy and the hold take
-        # a number when a column of the data has the name, as the plain
-        # writer names _hh_row2. The columns are invented.
+    def test_a_raw_name_that_a_column_holds_gets_the_next_number(self):
+        # CHANGED (2026-11-14, plain do-file): the new name of a raw column
+        # takes the next number when a column holds the name. The columns
+        # are invented. The test was test_a_helper_name_that_a_column_holds_gets_a_number,
+        # about the helpers _raw_age2 and _hold_age2, which are gone.
         template = template_adapter.Template.from_path()
         pending = dict.fromkeys(template.blocks, 'skipped')
-        proposal = {'sources': [{'id': 'age', 'kind': 'raw_answer'}],
-                    'preserve_and_compare': {'preserved_names': []}}
-        record = export_do.ExportRecord('urban', Path('/tmp/attempt'), None, 'GEO',
-                    proposal, {}, '*<_urban_>\ngen urban = age\n*</_urban_>', 'r')
-        columns = ('age', '_raw_age', '_hold_age')
-        text = export_do._compose(template, (record,), pending, columns, [],
-                                  'use raw, clear', {})
-        self.assertIn("clonevar _raw_age2 = age\n", text)
-        self.assertIn("clonevar _hold_age2 = age\ndrop age\nclonevar age = _raw_age2\n",
-                      text)
-        self.assertIn("rename _hold_age2 age", text)
-        self.assertNotIn("clonevar _raw_age = age", text)
-        raw, holds = export_do._restores(template, (record,), columns, {})
-        self.assertEqual({'age': '_raw_age2'}, raw)
-        self.assertEqual({'urban': {'age': '_hold_age2'}}, holds)
+        columns = ('age', '__age_raw_0')
+        renames = export_do.raw_renames(columns, template)
+        self.assertEqual({'age': '__age_raw_1'}, renames)
+        text = export_do._compose(template, (), pending, columns, [], 'use raw, clear', {},
+                                  renames=renames)
+        self.assertIn("rename age __age_raw_1\n", text)
+        self.assertNotIn("rename age __age_raw_0", text)
 
     def test_one_name_of_a_copy_in_two_blocks_does_not_stop_the_export(self):
         # CHANGED (2026-11-12, no source copies): two approved blocks with

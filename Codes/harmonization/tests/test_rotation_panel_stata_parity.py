@@ -181,9 +181,16 @@ class RotationPanelStataParityTests(unittest.TestCase):
 EARLIER_VALUE = 7.0
 
 
-def earlier_record(column: str, alias: str) -> export_do.ExportRecord:
-    """An invented GLD block of ``column`` that replaces the raw column."""
-    block = "\n".join([f"*<_{column}_>", f"clonevar {alias} = {column}", f"drop {column}",
+def raw_name(column: str) -> str:
+    """The name that the rename step of the export gives the raw ``column``."""
+    return export_do.raw_renames((column,), template_adapter.Template.from_path())[column]
+
+
+def earlier_record(column: str, alias: str, source: str) -> export_do.ExportRecord:
+    """An invented GLD block of ``column`` that reads the raw column ``source``
+    and writes its own value."""
+    block = "\n".join([f"*<_{column}_>", f"clonevar {alias} = {source}",
+                       *([f"drop {column}"] if source == column else []),
                        f"gen double {column} = {EARLIER_VALUE:g}", f"*</_{column}_>"])
     proposal = {"sources": [{"id": column, "kind": "raw_answer"}],
                 "preserve_and_compare": {"preserved_names": [{"source_id": column,
@@ -194,27 +201,27 @@ def earlier_record(column: str, alias: str) -> export_do.ExportRecord:
 
 def export_lines(column: str, alias: str, later: export_do.ExportRecord,
                  raw_columns: tuple[str, ...], *, restore: bool = True) -> list[str]:
-    """The lines that the export writes for ``later``: the raw copy of
-    ``column``, the earlier block of ``column`` and the block of ``later``
-    with the restore lines around it. With ``restore`` False the block of
-    ``later`` stands alone, as before this build."""
+    """The lines that the export writes for ``later``: the rename step, the
+    earlier block of ``column`` and the block of ``later``. CHANGED
+    (2026-11-14, plain do-file): the rename step takes the place of the raw
+    copy and of the restore lines. With ``restore`` False no rename runs,
+    so the block of ``later`` reads the GLD value of ``column``, as a block
+    with no restore did before."""
     template = template_adapter.Template.from_path()
     pending = dict.fromkeys(template.blocks, "skipped")
-    text = export_do._compose(template, (earlier_record(column, alias), later), pending,
-                              raw_columns, [], "use raw, clear", {})
+    renames = export_do.raw_renames(raw_columns, template) if restore else {}
+    earlier = earlier_record(column, alias, renames.get(column, column))
+    text = export_do._compose(template, (earlier, later), pending, raw_columns, [],
+                              "use raw, clear", {}, renames=renames)
 
     def segment(start: str, end: str) -> list[str]:
         first = text.index(start)
         last = text.index(end, first)
         return text[first:text.index("\n", last)].splitlines()
 
-    raw = f"clonevar _raw_{column} = {column}"
-    lines = [raw, *segment(f"* {column} starts from the raw {column}", f"*</_{column}_>")]
-    if restore:
-        lines += segment(f"* {later.variable} uses the raw {column}",
-                         f"rename _hold_{column} {column}")
-    else:
-        lines += later.block.splitlines()
+    lines = segment(export_do.RENAME_COMMENT, f"rename {column} ") if restore else []
+    lines += [*segment(f"*<_{column}_>", f"*</_{column}_>"),
+              *segment(f"*<_{later.variable}_>", f"*</_{later.variable}_>")]
     self_check = [f"assert {column} == {EARLIER_VALUE:g}"]
     return [*lines, *self_check] if restore else lines
 
@@ -228,8 +235,12 @@ def hsize_export(column: str, alias: str, *, restore: bool = True) -> tuple[list
         proposal, before, approved_columns={"hhid": HHID},
         column_types={column: "numeric", "x": "numeric"},
         household_period=period).result.after["hsize"]
+    # CHANGED (2026-11-14, plain do-file): the export renders the block with
+    # the renamed time part. With ``restore`` False the block reads the name
+    # of the GLD block.
+    shown = [(raw_name(column) if restore else column, 2)]
     block = render(proposal, column_types={"x": "numeric"}, available_columns={"x"},
-                   household_period=period)
+                   household_period=shown, do_file=restore)
     later = export_do.ExportRecord("hsize", Path("/tmp/hsize"), None, "DEM", proposal, {},
                                    block, "r", inputs=("hhid",),
                                    render={"household_period": period})
@@ -250,8 +261,13 @@ def head_export(*, restore: bool = True) -> tuple[list[str], list]:
     values = executor.execute_variable(
         proposal, source, column_types=types, approved_columns=HEAD_APPROVED,
         household_period=period).result.after["relationharm"]
-    block = render(proposal, column_types=types, available_columns=set(source),
-                   household_period=period)
+    # CHANGED (2026-11-14, plain do-file): the renamed time part.
+    names = {"wave": raw_name("wave")} if restore else {}
+    block = render(export_do._renamed_proposal(proposal, names),
+                   column_types={names.get(k, k): v for k, v in types.items()},
+                   available_columns={names.get(k, k) for k in source},
+                   household_period=[(names.get(c, c), w) for c, w in period],
+                   do_file=restore)
     later = export_do.ExportRecord("relationharm", Path("/tmp/head"), None, "DEM", proposal,
                                    {}, block, "r", inputs=("hhid", "pid", "male", "age"),
                                    render={"household_period": period})
@@ -277,8 +293,14 @@ def pid_export(*, restore: bool = True) -> list[str]:
     proposal = proposals(key, roles, columns, types)["pid"]
     values = executor.execute_variable(proposal, columns,
                                        column_types=types).result.after["pid"]
-    block = render(proposal, column_types=types, available_columns=set(columns),
-                   household_period=list(plan.household_period))
+    # CHANGED (2026-11-14, plain do-file): the renamed time part.
+    names = {"int_month": raw_name("int_month")} if restore else {}
+    block = render(export_do._renamed_proposal(proposal, names),
+                   column_types={names.get(k, k): v for k, v in types.items()},
+                   available_columns={names.get(k, k) for k in columns},
+                   household_period=[(names.get(c, c), w)
+                                     for c, w in plan.household_period],
+                   do_file=restore)
     later = export_do.ExportRecord("pid", Path("/tmp/pid"), None, "SUR", proposal, {}, block,
                                    "r", render={"household_period": list(plan.household_period)})
     return ["* case: pid after the GLD block of int_month",
@@ -310,7 +332,9 @@ class TheExportRestoreTests(unittest.TestCase):
         text.append(f'display "{PASSED}"')
         output = run_stata("\n".join(text) + "\n")
         self.assertIn(f"\n{PASSED}\n", output, output[-6000:])
-        self.assertIn("capture noisily isid pid int_month, missok", output)
+        # CHANGED (2026-11-14, plain do-file): the check line reads the raw
+        # month by its new name. It read int_month.
+        self.assertIn(f"capture noisily isid pid {raw_name('int_month')}, missok", output)
         self.assertNotIn(REPEAT, output)
 
     def test_the_block_alone_reads_the_gld_value(self):
