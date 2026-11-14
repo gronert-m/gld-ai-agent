@@ -74,6 +74,7 @@ module.
 from __future__ import annotations
 
 import re
+import signal
 import sys
 import textwrap
 from dataclasses import dataclass
@@ -669,19 +670,75 @@ class Screen:
         CHANGED (2026-10-17, later list): the default is
         theme.QUESTION_COLOR (cyan), the one color of every question
         (owner, 2026-10-15: "they should be all consistent"). It was bold
-        ("b"). A caller that wants another color passes it."""
+        ("b"). A caller that wants another color passes it.
+
+        CHANGED (2026-11-14, stray stop key): after the first card of this
+        screen (``survey_shown``), a Ctrl+C or a Ctrl+Break at the question
+        asks STOP_QUESTION. A typed yes, the end of input or a second stop
+        key ends the run with the KeyboardInterrupt, as before. Any other
+        answer asks the first question again. Before the first card, a stop
+        key ends the run at once, as before, because no card is saved yet."""
         shown = self.c(color, prompt) if self.styled else prompt
         self.asking = True
-        try:
-            raw_answer = self._ask(shown)
-            answer = None if raw_answer is None else str(raw_answer)
-        except EOFError:
-            answer = None
+        while True:
+            try:
+                answer = self._read(shown)
+                break
+            except KeyboardInterrupt:
+                if not self.survey_shown:
+                    raise
+                self.end_prompt_line()
+                stop = self._read(self.c(color, STOP_QUESTION)
+                                  if self.styled else STOP_QUESTION)
+                if stop is None or stop.strip().lower() == "yes":
+                    raise KeyboardInterrupt from None
         self.asking = False
         if answer is not None and self._reads_input \
                 and not _terminal(sys.stdin):
             self.end_prompt_line()
         return answer
+
+    def _read(self, shown: str) -> str | None:
+        """One call of the input. None at the end of input.
+
+        Added (2026-11-14, stray stop key). On Windows, Ctrl+Break raises
+        a KeyboardInterrupt only during the read, so the question can ask.
+        At other times, for example while the agent works on a message,
+        Ctrl+Break stops the run as before."""
+        caught, previous = _catch_break()
+        try:
+            raw_answer = self._ask(shown)
+            return None if raw_answer is None else str(raw_answer)
+        except EOFError:
+            return None
+        finally:
+            if caught:
+                signal.signal(signal.SIGBREAK, previous)
+
+
+# Added (2026-11-14, stray stop key): the question after a stop key at a
+# prompt. Windows asks "Terminate batch job (Y/N)?" only after the run stopped.
+STOP_QUESTION = ("Stop the run? Your cards are saved. "
+                 "Type yes to stop, or press Enter to go on. ")
+
+
+def _break_to_interrupt(signum: int, frame: Any) -> None:
+    raise KeyboardInterrupt
+
+
+def _catch_break() -> tuple[bool, Any]:
+    """Make Ctrl+Break raise a KeyboardInterrupt (Windows only).
+
+    Added (2026-11-14, stray stop key). It gives (True, the old handler),
+    or (False, None) when the system has no SIGBREAK or this is not the
+    main thread."""
+    if not hasattr(signal, "SIGBREAK"):
+        return False, None
+    try:
+        previous = signal.signal(signal.SIGBREAK, _break_to_interrupt)
+    except (ValueError, OSError):
+        return False, None
+    return True, signal.SIG_DFL if previous is None else previous
 
 
 def _terminal(stream: Any) -> bool:

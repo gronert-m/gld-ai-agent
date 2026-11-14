@@ -3,7 +3,8 @@
 Added (2026-11-14, stray stop key). Owner, 2026-11-13: "it asked me if i
 want to terminate session then i said no, then it ended the whole thing."
 A Ctrl+C (or a Ctrl+Break on Windows) at a question of plan_page.Screen.ask
-asks inside the tool if the person wants to stop the run. A typed yes, the
+asks inside the tool if the person wants to stop the run, after the first
+card of the screen. A typed yes, the
 end of input or a second stop key ends the run as before. Any other answer
 asks the first question again. While the agent works on a message, no
 question shows, and a stop key goes up as before.
@@ -48,8 +49,12 @@ def fake_ask(answers):
     return ask, prompts
 
 
-def screen_for(ask) -> plan_page.Screen:
-    return plan_page.Screen(say=lambda line: None, ask=ask)
+def screen_for(ask, card_shown: bool = True) -> plan_page.Screen:
+    """A screen that showed a card (proposal_review.card_box sets
+    ``survey_shown``), or no card yet."""
+    screen = plan_page.Screen(say=lambda line: None, ask=ask)
+    screen.survey_shown = card_shown
+    return screen
 
 
 class StopKeyTests(unittest.TestCase):
@@ -112,6 +117,13 @@ class StopKeyTests(unittest.TestCase):
         self.assertIn(STOP, prompts[0])
         self.assertEqual(prompts[1], "Your message: ")
         self.assertFalse(screen.asking)
+
+        # Before the first card, nothing is saved. A stop key ends the run
+        # at once, as before.
+        ask, prompts = fake_ask([KeyboardInterrupt])
+        with self.assertRaises(KeyboardInterrupt):
+            screen_for(ask, card_shown=False).ask(KEY)
+        self.assertEqual(prompts, [KEY])
 
 
 if __name__ == "__main__":
