@@ -13,7 +13,11 @@ index of df (row_count). Such a table shows rows of the data.
 
 The check reads the text of the columns, and the numbers with a decimal
 part or with 5 digits or more. A whole number of 4 digits or less is also a
-count, an age or a year, so the check leaves it alone. The check helps
+count, an age or a year, so the check leaves it alone. A number counts only
+when it is also in a tail of its column: fewer than SMALL_CELL rows have
+that value or a value further out (the largest income, the smallest
+weight). A median or a quartile of a column with many rows is in no tail,
+so it prints with no question. The check helps
 against a normal mistake. Code that sets out to hide a value can get past
 it, so the prompt still says to print counts and summaries only.
 """
@@ -91,6 +95,13 @@ def scan(text: str, columns: dict, limit: int = SMALL_CELL) -> list[dict]:
                 continue
             seen = values[hit].unique()
             counts = values[values.isin(seen)].value_counts()
+            # CHANGED (2026-11-14, a median by group printed with no yes):
+            # a number counts only in a tail of its column.
+            ordered = values.sort_values().to_numpy()
+            below = ordered.searchsorted(counts.index.to_numpy(), "right")
+            above = len(ordered) - ordered.searchsorted(
+                counts.index.to_numpy(), "left")
+            counts = counts[(below < limit) | (above < limit)]
         else:
             texts = column.dropna().astype(str).str.strip()
             seen = [value for value in texts.unique()
