@@ -2758,7 +2758,12 @@ def _talk_message(screen: Any, terminal: bool, *, first_unresolved: bool = False
 
     CHANGED (2026-11-12, chat box first): ``first_unresolved`` is True for
     the first box of an unresolved card. The question and the grey text are
-    then RESOLVE_QUESTION and RESOLVE_PLACEHOLDER, on every screen."""
+    then RESOLVE_QUESTION and RESOLVE_PLACEHOLDER, on every screen.
+
+    CHANGED (2026-11-14, stop key in the chat box): the chat box reads
+    through screen.read_or_stop. After the first card, a Ctrl+Break
+    (Windows) in the box asks the stop question of screen.ask. A plain
+    Ctrl+C still clears the draft."""
     import ui  # noqa: PLC0415 - Codes/readiness
 
     # CHANGED (2026-11-14, the general agent): the first box of an
@@ -2767,12 +2772,16 @@ def _talk_message(screen: Any, terminal: bool, *, first_unresolved: bool = False
         question, placeholder = RESOLVE_QUESTION, RESOLVE_PLACEHOLDER
     if not (terminal and ui.multiline_ready()):
         return screen.ask(question, color=QUESTION_COLOR)
+
+    def read() -> str | None:
+        try:
+            return ui.ask_message(question, color=bool(screen.styled),
+                                  placeholder=placeholder)
+        except EOFError:
+            return None
+
     screen.asking = True
-    try:
-        answer = ui.ask_message(question, color=bool(screen.styled),
-                                placeholder=placeholder)
-    except EOFError:
-        answer = None
+    answer = screen.read_or_stop(read, QUESTION_COLOR)
     screen.asking = False
     return answer
 
