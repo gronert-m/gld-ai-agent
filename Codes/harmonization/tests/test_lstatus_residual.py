@@ -120,6 +120,33 @@ class ResidualTests(unittest.TestCase):
         self.assertIn("missing(lstatus) & age >= minlaborage & !missing(age)",
                       logic)
 
+    # Added (2026-11-14, residual outside the universe). The printed universe
+    # is narrower than the labor age. The residual gives 3 to two people
+    # outside the universe, so the counts must add up without them as blank.
+    def test_the_counts_add_up_when_the_universe_is_narrower(self):
+        import test_lstatus_fix as fix
+        proposal = fix.with_age_scope(fix.routed_proposal(), 20)
+        proposal["status"] = "proposed"
+        # INVENTED people: three in the universe, two of 17 and 16 outside it.
+        ages = [30, 40, 50, 17, 16]
+        lines, _report, decision, run = fix.TheCardTests(
+            "test_skip_names_the_variable").card(
+            proposal, {"q1": [1, 2, 2, 1, 2], "q2": [1, 1, 2, 1, 2],
+                       "agecol": ages},
+            {"age": ages, "minlaborage": [15] * 5}, "a")
+        self.assertEqual([1, 3, 3, 3, 3], run.result.after["lstatus"])
+        self.assertEqual(2, run.display["residual_outside_rows"])
+        card = "\n".join(plain(lines))
+        self.assertNotIn("do not add up", card)
+        self.assertRegex(card, r"Outside the labor force\s+4\s+80\.0%")
+        self.assertRegex(card, r"outside the universe \(agecol < 20 or blank\)"
+                               r"\s+\. missing\s+0")
+        self.assertRegex(card, r"not asked \(outside the universe\)\s+2")
+        # The two review flags stay (they inform and block nothing).
+        self.assertIn("2 people outside the universe have a value", card)
+        self.assertIn("confirmed work, but the status is not employed", card)
+        self.assertEqual("approve", getattr(decision, "decision", decision))
+
 
 def stata_text() -> tuple[list[str], list]:
     """The do-file of the proposal with routes 1 and 2, and its Python rows."""

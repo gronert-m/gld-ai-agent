@@ -816,6 +816,8 @@ def _build_display(
     answered_anyway_rows: Optional[int] = None,
     template_cleared: Optional[Sequence[Mapping[str, Any]]] = None,
     residual_rows: int = 0,
+    residual_outside_rows: int = 0,
+    residual_unknown_rows: int = 0,
 ) -> dict[str, Any]:
     total = len(values)
 
@@ -881,6 +883,14 @@ def _build_display(
         # CHANGED (2026-11-14, lstatus residual): the people that the
         # residual gave 3, when there are some.
         **({"residual_rows": residual_rows} if residual_rows else {}),
+        # CHANGED (2026-11-14, residual outside the universe): of these
+        # people, the people outside the universe and the people with an
+        # unknown scope. The counts above still hold them, but they are
+        # not blank.
+        **({"residual_outside_rows": residual_outside_rows}
+           if residual_outside_rows else {}),
+        **({"residual_unknown_rows": residual_unknown_rows}
+           if residual_unknown_rows else {}),
         "result_revision": revision,
     }
 
@@ -1021,6 +1031,11 @@ def execute_lstatus(
     # rows off these counts.
     no_route_rows: set[int] = set()
     undecided_rows: set[int] = set()
+    # CHANGED (2026-11-14, residual outside the universe): the rows outside
+    # the universe and the rows with an unknown scope. The residual can
+    # also fill these rows.
+    outside_rows: set[int] = set()
+    unknown_rows: set[int] = set()
     route_walk = checker_layer.RouteDiagnostics(
         routes, proposal_copy.get("questions", [])
     )
@@ -1037,10 +1052,12 @@ def execute_lstatus(
         applicable = interpreter.condition(scope, row)
         if applicable is False or applicable is _NOT_APPLICABLE:
             out_of_scope_rows += 1
+            outside_rows.add(row)
             answered_anyway_rows += _answered(counted, base_columns, row)
             continue
         if applicable is None:
             scope_unknown_rows += 1
+            unknown_rows.add(row)
             continue
         in_scope[row] = True
         if construction is None:
@@ -1161,6 +1178,8 @@ def execute_lstatus(
         answered_anyway_rows=answered_anyway_rows,
         template_cleared=template_cleared,
         residual_rows=len(filled_rows),
+        residual_outside_rows=len(outside_rows.intersection(filled_rows)),
+        residual_unknown_rows=len(unknown_rows.intersection(filled_rows)),
     )
     display["route_counts_after_rule"] = True
     if operation is not None:
