@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 import re
 import sys
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 from uuid import uuid4
 
 HERE = Path(__file__).resolve().parent
@@ -55,6 +55,18 @@ OUTPUT_SETUP_END = "* GLD_EXPORT_OUTPUT_SETUP_END"
 # one of the reasons below. The saved approval never changes.
 FORM_PLAIN = "plain"
 FORM_SAVED = "saved"
+# Added (2026-11-14, plain do-file): the plain helper form. The block has
+# the compiled lines with plain helper names (template_adapter.
+# plain_helper_lines), after one comment with the reason.
+FORM_HELPER = "plain helper"
+HELPER_FLAG = ("{variable}: {reason}, so the do-file writes the block in the plain "
+               "helper form.")
+# Added (2026-11-14, plain do-file): one rename step after the assembly
+# gives each raw column with a GLD name the name __<name>_raw_<k>. So no
+# block copies, holds or restores a raw column. Owner, 2026-11-13: the
+# rename formula of the mockup.
+RENAME_COMMENT = "* Rename the raw columns that have a GLD name"
+RENAMED_LINE = "Renamed {count} with a GLD name: {names}."
 SAME_REASON = "the saved block is the new form already"
 COMPILED_REASON = "the new block keeps the tempvars"
 AUTOMATIC_REASON = "an automatic block of code"
@@ -68,8 +80,10 @@ NOTES_FLAG = ("{variable}: the new block lacks {count} of the saved block, so th
 # caller asked (export_run, after a Stata check that did not pass).
 KEPT_FLAG = "{variable}: {reason}, so the do-file keeps the saved block."
 FORM_HEAD = "Plain form"
-FORM_LINE = ("The do-file writes {plain} of the approved blocks in the plain form. "
-             "{saved} the saved block. export.json gives the reason for each one.")
+# CHANGED (2026-11-14, plain do-file): the line counts the three forms.
+FORM_LINE = ("The do-file writes {plain} of the approved blocks in the plain form and "
+             "{helper} in the plain helper form. {saved} the saved block. "
+             "export.json gives the reason for each one.")
 # A note line of a saved block that named the person. The owner removed it
 # on 2026-10-27: "Not say or log that it was done by me." The export drops
 # it with no flag.
@@ -77,7 +91,6 @@ REVIEWER_WORDS = "Coded by the reviewer"
 # Added (2026-10-28, readable export): comments of the export in the voice
 # of a GLD harmonizer. Owner, 2026-10-28: "Avoid ai sounding comments or
 # prose."
-RAW_LABELS_COMMENT = "* Move aside the raw value labels that have a GLD label name"
 AGE_PENDING = "* Education-age correction waits for the approved age and ed_mod_age"
 # Added (2026-11-12, no source copies): the do-file makes no copy of a source
 # column under a new name. An approved proposal can ask for one
@@ -125,6 +138,9 @@ class ExportRecord:
     # (name, source column) whose line the do-file leaves out of this block
     # (_without_copies).
     left_out: tuple[tuple[str, str], ...] = ()
+    # Added (2026-11-14, plain do-file): the renames of the raw columns that
+    # the proposal of this block reads (_used_renames).
+    renames: Mapping[str, str] = field(default_factory=dict)
 
     def do_file_block(self) -> str:
         """The block text that the do-file uses (Added 2026-10-28, readable
@@ -132,8 +148,12 @@ class ExportRecord:
 
         CHANGED (2026-11-12, no source copies): the text has no line of
         ``left_out``. ``block`` and ``plain_block`` keep their bytes."""
-        text = self.plain_block if self.form == FORM_PLAIN else self.block
+        new = self.form in (FORM_PLAIN, FORM_HELPER)
+        text = self.plain_block if new else self.block
         for name, source in self.left_out:
+            # CHANGED (2026-11-14, plain do-file): a new block reads the
+            # renamed source.
+            source = self.renames.get(source, source) if new else source
             text = _copy_line(name, source).sub("", text)
         return text
 
@@ -174,14 +194,18 @@ class ExportResult:
     # for the screen and report.md: a render that failed, and the notes of a
     # saved block that the new block lacked.
     form_flags: tuple[str, ...] = ()
-    # Added (2026-10-28, readable export): the helper columns of the export
-    # (_raw_<name> and _hold_<name>). A repair may not name them.
+    # Added (2026-10-28, readable export): the helper columns of the export.
+    # A repair may not name them. CHANGED (2026-11-14, plain do-file): the
+    # export has no helper of its own, so the tuple is empty.
     helpers: tuple[str, ...] = ()
     # Added (2026-11-12, no source copies): the copies of source columns
     # that the approved blocks asked for and the final file does not hold:
     # (variable, name, source column). ``aliases`` is empty from this date,
     # so the Stata check expects no such column.
     copies: tuple[tuple[str, str, str], ...] = ()
+    # Added (2026-11-14, plain do-file): the rename step (raw column, new
+    # name), for the screen.
+    renamed: tuple[tuple[str, str], ...] = ()
     # Added (2026-11-12, saved approved values): the variables whose result
     # came from the saved values, the variables that were computed again,
     # and the dim line of each values file that code could not write. They
@@ -779,8 +803,9 @@ def _placeholder(template: template_adapter.Template, variable: str, reason: str
     # with no final period (placeholder_comment). It read "* Export
     # placeholder: <reason>." Owner, 2026-10-28: "Avoid ai sounding comments
     # or prose."
+    # CHANGED (2026-11-14, plain do-file): no "capture drop" line, because
+    # no column has a GLD name after the rename step.
     return _with_notes("\n".join([f"*<_{variable}_>", "\t" + placeholder_comment(reason),
-                                  f"\tcapture drop {variable}",
                                   f"\tgen {kind} {variable} = {missing}", *labels,
                                   f"*</_{variable}_>"]),
                        list(notes or []), "\t", after=2)
@@ -840,6 +865,8 @@ def _without_copies(records: tuple[ExportRecord, ...], raw: tuple[str, ...],
     for record in records:
         text = record.do_file_block()
         for name, source in pairs[record.variable]:
+            if record.form in (FORM_PLAIN, FORM_HELPER):
+                source = record.renames.get(source, source)
             text = _copy_line(name, source).sub("", text)
         bare.append(text)
     fixed = {*raw, *template.blocks}
@@ -857,58 +884,6 @@ def _copies_line(copies: tuple[tuple[str, str, str], ...]) -> str:
     names = ", ".join(f"{name} ({variable})" for variable, name, _source in copies)
     count = "1 copy" if len(copies) == 1 else f"{len(copies)} copies"
     return COPIES_LINE.format(count=count, names=names)
-
-
-def dataset_label_names(dataset: Path) -> set[str] | None:
-    """The names of the value labels that a .dta holds, or None when code
-    cannot read its header. It reads the header only and no data value."""
-    import pyreadstat  # noqa: PLC0415 - loaded only at the export
-
-    for options in ({}, {"encoding": "WINDOWS-1252"}):
-        try:
-            meta = pyreadstat.read_dta(str(dataset), metadataonly=True, **options)[1]
-        except UnicodeDecodeError:
-            continue
-        except Exception:  # noqa: BLE001 - an unknown header keeps the label step
-            return None
-        return {str(name) for name in (meta.value_labels or {})} \
-            | {str(name) for name in (meta.variable_to_label or {}).values() if name}
-    return None
-
-
-def _raw_labels(template, present: set[str] | None = None):
-    """The lines that move a raw value label aside when it has the name of a
-    GLD value label, so that the label definition of the template does not
-    stop Stata.
-
-    CHANGED (2026-11-12): the step is written only for the label names that
-    assembled.dta holds (``present``). A survey with no such name gets no
-    step, which is the normal case. Before, every do-file had the loop over
-    all GLD label names. Owner, 2026-11-12: "Thats completely unnecessary in
-    my opinion". With ``present`` None, code could not read the header, and
-    the loop covers every GLD label name, as before."""
-    names = sorted(set(re.findall(r"(?m)^\s*(?:label|la)\s+(?:define|de)\s+(\w+)",
-                                   template.text)))
-    if present is not None:
-        names = [name for name in names if name in present]
-    if not names:
-        return []
-    # CHANGED (2026-10-28, readable export): the comment reads like a comment
-    # of a GLD harmonizer. It read "* Preserve raw value labels before the GLD
-    # label definitions."
-    # Owner, 2026-10-28: "Avoid ai sounding comments or prose."
-    return [RAW_LABELS_COMMENT,
-            "foreach gld_export_label in " + " ".join(names) + " {",
-            "    capture label list `gld_export_label'",
-            "    if _rc == 0 {",
-            "        tempname gld_export_saved_label",
-            "        label copy `gld_export_label' `gld_export_saved_label'",
-            "        foreach gld_export_var of varlist _all {",
-            "            local gld_export_attached : value label `gld_export_var'",
-            '            if "`gld_export_attached\'" == "`gld_export_label\'" {',
-            "                label values `gld_export_var' `gld_export_saved_label'",
-            "            }", "        }", "        label drop `gld_export_label'",
-            "    }", "}"]
 
 
 def output_setup(directories: tuple[Path, ...]) -> str:
@@ -961,13 +936,15 @@ def _render_dependencies(record: ExportRecord,
 
 
 def _render_again(record: ExportRecord,
-                  store: approved_columns.ApprovedColumns) -> str:
+                  store: approved_columns.ApprovedColumns, helper: bool = False) -> str:
     """The tagged block of the approved proposal of ``record``, rendered
     again with the inputs that the approval used: the bound deferred
     dependencies, the column types of the payload, no crosswalk rows (the
     run gives none) and the labor-age rule of lstatus. The labor-age rule
     holds when result.json pins the approved age and minlaborage, as in
-    section_run._execute_lstatus. It writes no file."""
+    section_run._execute_lstatus. It writes no file.
+    CHANGED (2026-11-14, plain do-file): the block has the do-file form.
+    ``helper`` gives the plain helper form."""
     inputs = dict(record.render or {})
     if not inputs:
         raise ExportError("The record has no inputs of its render.")
@@ -978,15 +955,36 @@ def _render_again(record: ExportRecord,
         expected_input_revision=inputs["expected_input_revision"])
     labor = record.variable == "lstatus" and {"age", "minlaborage"} <= set(
         proposal_review.approved_inputs(record.attempt))
+    # CHANGED (2026-11-14, plain do-file): the render reads each raw column
+    # by its new name (record.renames). An approved input of the block
+    # (record.inputs) keeps its GLD name, and the raw column of that name
+    # is there under its new name too. The do-file form has no tempvar.
+    renames = dict(inputs.get("renames") or {})
+    kept = set(record.inputs)
+    bound = _renamed_proposal(bound, dict(record.renames))
+    columns = []
+    for column in inputs["available_columns"]:
+        if column in renames:
+            columns.append(renames[column])
+        if column not in renames or column in kept:
+            columns.append(column)
+    types = {}
+    for key, value in (inputs["column_types"] or {}).items():
+        if key in renames:
+            types[renames[key]] = value
+        if key not in renames or key in kept:
+            types[key] = value
+    period = [(record.renames.get(column, column), width)
+              for column, width in _period_of(record)] or None
     return template_adapter.render_proposal(
-        bound, available_columns=inputs["available_columns"],
+        bound, available_columns=columns,
         proposal_schema=inputs["proposal_schema"],
         expected_survey_id=inputs["expected_survey_id"],
         expected_input_revision=inputs["expected_input_revision"],
         expected_shared_payload_sha256=inputs["expected_shared_payload_sha256"],
-        approved_dependencies=dependencies, column_types=inputs["column_types"],
-        crosswalks=None, labor_age_rule=labor,
-        household_period=inputs.get("household_period") or None)
+        approved_dependencies=dependencies, column_types=types or None,
+        crosswalks=None, labor_age_rule=labor, household_period=period,
+        do_file=template_adapter.HELPER_ONLY if helper else True)
 
 
 _SAFE_REASON = re.compile(r"[A-Za-z][A-Za-z0-9 ,.'()-]{0,79}")
@@ -1059,11 +1057,12 @@ def _plain_record(record: ExportRecord, store: approved_columns.ApprovedColumns,
     each note of the saved block that the new block lacks (with a flag)."""
     if record.proposal is None:
         return replace(record, form=FORM_SAVED, form_reason=AUTOMATIC_REASON), ""
-    if record.variable in keep:
-        return (replace(record, form=FORM_SAVED, form_reason=keep[record.variable]),
-                KEPT_FLAG.format(variable=record.variable, reason=keep[record.variable]))
+    reason = keep.get(record.variable)
     try:
-        new = _render_again(record, store)
+        # CHANGED (2026-11-14, plain do-file): a variable of ``keep`` gets the
+        # plain helper form. Before, it kept the saved block.
+        new = (_render_again(record, store) if reason is None
+               else _render_again(record, store, helper=True))
     # A render fault never stops the export. It gives the saved block and
     # one flag line.
     except Exception as error:  # noqa: BLE001
@@ -1071,6 +1070,9 @@ def _plain_record(record: ExportRecord, store: approved_columns.ApprovedColumns,
         return (replace(record, form=FORM_SAVED,
                         form_reason=RENDER_REASON.format(reason=reason)),
                 RENDER_FLAG.format(variable=record.variable, reason=reason))
+    if reason is not None:
+        return (replace(record, form=FORM_HELPER, form_reason=reason, plain_block=new),
+                HELPER_FLAG.format(variable=record.variable, reason=reason))
     if new == record.block:
         return replace(record, form=FORM_SAVED, form_reason=SAME_REASON), ""
     if template_adapter.keeps_compiled_form(new):
@@ -1079,6 +1081,11 @@ def _plain_record(record: ExportRecord, store: approved_columns.ApprovedColumns,
     flag = "" if not count else NOTES_FLAG.format(
         variable=record.variable, count="1 note" if count == 1 else f"{count} notes",
         them="it" if count == 1 else "them")
+    head = re.search(r"(?m)^\s*" + re.escape(template_adapter.PLAIN_HELPER_HEAD)
+                     + r"(.*)$", new)
+    if head:
+        return replace(record, form=FORM_HELPER, form_reason=head[1].strip(),
+                       plain_block=new), flag
     return replace(record, form=FORM_PLAIN, form_reason="", plain_block=new), flag
 
 
@@ -1095,58 +1102,75 @@ def _free_name(stem: str, taken: set[str]) -> str:
     return found
 
 
-def _restores(template, records, columns, aliases) -> tuple[dict[str, str],
-                                                           dict[str, dict[str, str]]]:
-    """The helper columns of the export: the name of the raw copy of each
-    column of the assembly with a GLD name (_raw_<name>), and for each
-    approved block the hold of each raw source that it restores
-    (_hold_<name>). A name that a column, a GLD name, an alias or another
-    helper holds gets a number. CHANGED (2026-11-12, no source copies):
-    ``aliases`` holds only the names of the copies whose line stays in a
-    block (_without_copies).
-
-    CHANGED (2026-10-28, readable export): the helpers were the tempvars
-    gld_export_raw_N and gld_export_hold_N. Owner, 2026-10-26: "that's
-    really annoying to have all the temp var in there"."""
-    collisions = set(columns).intersection(template.blocks)
-    taken = {*columns, *template.blocks, *aliases}
-    raw = {name: _free_name(f"_raw_{name}", taken) for name in sorted(collisions)}
-    holds: dict[str, dict[str, str]] = {}
-    for record in records:
-        if record.proposal is None:
-            continue
-        sources = _raw_sources(record) & collisions
-        names = sorted(sources - set(record.inputs) - {record.variable})
-        # A hold lives for one block only, so the next block can use the
-        # same name.
-        local = set(taken)
-        holds[record.variable] = {source: _free_name(f"_hold_{source}", local)
-                                  for source in names}
-    return raw, holds
+def raw_name(name: str, taken: set[str]) -> str:
+    """The new name of the raw column ``name``: __<name>_raw_<k>, with the
+    first free k from 0 (Added 2026-11-14, plain do-file). A long GLD part
+    loses its end, so the name keeps 32 characters, and k goes on past 9.
+    The name goes into ``taken``."""
+    number = 0
+    while True:
+        tail = f"_raw_{number}"
+        found = "__" + name[:32 - 2 - len(tail)] + tail
+        if found not in taken:
+            taken.add(found)
+            return found
+        number += 1
 
 
-def _raw_sources(record: ExportRecord) -> set[str]:
-    """The raw columns that the proposal of ``record`` reads: its sources
-    that are no derived source, and the sources of its preserved names
-    whose line stays in the block.
+def raw_renames(columns: Iterable[str], template, taken: Iterable[str] = ()
+                ) -> dict[str, str]:
+    """The new name of each column of the assembly with a GLD name."""
+    columns = list(columns)
+    found = {*columns, *template.blocks, *taken}
+    return {name: raw_name(name, found)
+            for name in sorted(set(columns).intersection(template.blocks))}
 
-    CHANGED (2026-11-04, check round 1 of the build): the time parts of a
-    rotation panel count too (render["household_period"]). The blocks of
-    pid, hsize and relationharm read them by their raw names, and Python
-    reads the raw assembled column. When an earlier block of the same GLD
-    name (wave, panel, visit_no, int_year, int_month or year, for example)
-    replaced the column, the export restores the raw column around the
-    block (_restores, _compose)."""
-    proposal = record.proposal or {}
-    found = {source["id"] for source in proposal.get("sources", [])
-             if source.get("kind") != "derived_source"}
-    # CHANGED (2026-11-12, no source copies): the source of a copy counts
-    # only when the line of the copy stays in the block. A line that the
-    # do-file leaves out reads nothing.
-    found.update(source for name, source in _preserved_pairs(record)
-                 if (name, source) not in record.left_out)
-    found.update(str(column) for column, _width in _period_of(record))
+
+# The keys of a proposal that name a raw column.
+_SOURCE_KEYS = ("source_id", "band_source_id", "exact_source_id", "period_id")
+
+
+def _walk(node: Any, names: Mapping[str, str]) -> Any:
+    if isinstance(node, list):
+        return [_walk(item, names) for item in node]
+    if isinstance(node, dict):
+        found = {}
+        for key, value in node.items():
+            if key in _SOURCE_KEYS and isinstance(value, str):
+                found[key] = names.get(value, value)
+            elif key.endswith("source_ids") and isinstance(value, list):
+                found[key] = [names.get(item, item) if isinstance(item, str) else item
+                              for item in value]
+            else:
+                found[key] = _walk(value, names)
+        return found
+    return node
+
+
+def _renamed_proposal(proposal: dict, names: Mapping[str, str]) -> dict:
+    """The proposal with each raw column of ``names`` under its new name. A
+    derived source names a GLD variable and keeps its name."""
+    if not names:
+        return proposal
+    found = _walk(proposal, names)
+    for source in found.get("sources", []):
+        if source.get("kind") != "derived_source" and source.get("id") in names:
+            source["id"] = names[source["id"]]
     return found
+
+
+def _used_renames(record: ExportRecord, renames: Mapping[str, str]) -> dict[str, str]:
+    """The renames of the raw columns that the proposal of ``record`` reads:
+    its sources that are no derived source, the sources of its preserved
+    names and the time parts of a rotation panel. An approved input of the
+    block (record.inputs) keeps its GLD name."""
+    proposal = record.proposal or {}
+    raw = {source.get("id") for source in proposal.get("sources", [])
+           if source.get("kind") != "derived_source"}
+    raw.update(source for _name, source in _preserved_pairs(record))
+    raw.update(str(column) for column, _width in _period_of(record))
+    return {old: new for old, new in renames.items()
+            if old in raw and old not in record.inputs}
 
 
 # The blocks that read the time parts of a rotation panel (Added 2026-11-04,
@@ -1199,8 +1223,54 @@ def _block_sha256(text: str, variable: str) -> str | None:
     return hashlib.sha256(text[start.start():found.end()].encode("utf-8")).hexdigest()
 
 
+# The words of RENDER_REASON before the reason (Added 2026-11-14, plain do-file).
+_RENDER_WORDS = RENDER_REASON.split("{", 1)[0]
+RESTORE_COMMENT = "* Give the raw columns their names for the saved block"
+
+
+def _helper_block(text: str, variable: str, taken: set[str]) -> str:
+    """The saved block ``text`` with plain helper names in place of its
+    tempvars (Added 2026-11-14, plain do-file)."""
+    rows = text.split("\n")
+    opens = [index for index, row in enumerate(rows)
+             if row.strip().startswith(f"*<_{variable}_>")]
+    closes = [index for index, row in enumerate(rows)
+              if row.strip().startswith(f"*</_{variable}_>")]
+    if not opens or not closes or closes[-1] <= opens[0]:
+        return text
+    inner = rows[opens[0] + 1:closes[-1]]
+    indent = re.match(r"[ \t]*", inner[0]).group(0) if inner else "\t"
+    bare = [row[len(indent):] if row.startswith(indent) else row for row in inner]
+    lines = template_adapter.plain_helper_lines(
+        bare, "the new render failed", set(taken))
+    return "\n".join([*rows[:opens[0] + 1], *[indent + line for line in lines],
+                      *rows[closes[-1]:]])
+
+
+def _restore_wrapper(record: ExportRecord, name: str, order: list[str],
+                     taken: set[str]) -> tuple[list[str], list[str]]:
+    """The lines before and after a saved block whose new render failed
+    (Added 2026-11-14, plain do-file). The saved block reads the raw
+    columns by their old names. A GLD column that an earlier block made
+    goes aside for the run of the block."""
+    before, after = [], []
+    for source, new in sorted(record.renames.items()):
+        if source == name:
+            before.append(f"clonevar {name} = {new}")
+            continue
+        made = source in order and name in order and order.index(source) < order.index(name)
+        if made:
+            aside = _free_name(f"_kept_{source}", taken)
+            before.append(f"rename {source} {aside}")
+        before.append(f"clonevar {source} = {new}")
+        after.append(f"drop {source}")
+        if made:
+            after.append(f"rename {aside} {source}")
+    return ([RESTORE_COMMENT, *before] if before else []), after
+
+
 def _compose(template, records, pending, columns, setup, assembly_body, aliases,
-             notes=None, label_names=None):
+             notes=None, renames=None):
     """CHANGED (2026-10-27, do-file notes): ``notes`` maps a variable to its
     do-file notes. Each block of the variable gets them: an approved block
     after its open tag, and a placeholder after its placeholder line.
@@ -1212,15 +1282,19 @@ def _compose(template, records, pending, columns, setup, assembly_body, aliases,
     final keep.
     Owner, 2026-10-26: "that's really annoying to have all the
     temp var in there".
+    CHANGED (2026-11-14, plain do-file): one rename step follows the
+    assembly end (``renames``), so no block copies, holds or restores a raw
+    column, and the raw value label step is gone. A saved block whose new
+    render failed gets the plain helper names and a restore wrapper: the
+    raw columns that it reads get their old names for its run only.
     """
     notes = notes or {}
     selected = {record.variable: record for record in records}
-    collisions = set(columns).intersection(template.blocks)
-    raw_names, holds = _restores(template, records, columns, aliases)
-    clone_lines = _raw_labels(template, label_names)
-    if raw_names:
-        clone_lines += ["* Keep a copy of each raw column with a GLD name",
-                        *[f"clonevar {raw} = {name}" for name, raw in raw_names.items()]]
+    renames = dict(renames or {})
+    order = list(template.blocks)
+    taken = {*columns, *template.blocks, *renames.values()}
+    clone_lines = ([RENAME_COMMENT, *[f"rename {name} {new}" for name, new in renames.items()]]
+                   if renames else [])
     replacements = []
     for name, block in template.blocks.items():
         record = selected.get(name)
@@ -1228,23 +1302,11 @@ def _compose(template, records, pending, columns, setup, assembly_body, aliases,
             text = _placeholder(template, name, pending[name], notes.get(name))
         else:
             before, after = [], []
-            if record.proposal is None:
-                if name in columns:
-                    before.append(f"drop {name}")
-            else:
-                # Every proposal originally ran on the assembly with its approved
-                # inputs overlaid. Restore raw inputs temporarily when an earlier
-                # template block has already replaced their names.
-                for source, hold in holds.get(name, {}).items():
-                    before += [f"* {name} uses the raw {source}",
-                               f"clonevar {hold} = {source}", f"drop {source}",
-                               f"clonevar {source} = {raw_names[source]}"]
-                    after += [f"drop {source}", f"rename {hold} {source}"]
-                if name in collisions:
-                    before += [f"* {name} starts from the raw {name}",
-                               f"capture drop {name}",
-                               f"clonevar {name} = {raw_names[name]}"]
-            text = "\n".join([*before, _tagged_notes(record.do_file_block().rstrip(), name,
+            block_text = record.do_file_block().rstrip()
+            if record.form == FORM_SAVED and record.form_reason.startswith(_RENDER_WORDS):
+                block_text = _helper_block(block_text, name, taken)
+                before, after = _restore_wrapper(record, name, order, taken)
+            text = "\n".join([*before, _tagged_notes(block_text, name,
                                                      list(notes.get(name) or []),
                                                      block.indent or "\t"), *after])
         replacements.append((block.start, block.end, text.rstrip() + "\n"))
@@ -1273,10 +1335,8 @@ def _compose(template, records, pending, columns, setup, assembly_body, aliases,
     # order line name only the GLD variables. Before, they also named each
     # copy of a source column that a proposal asked for. ``aliases`` now
     # only reserves names for the helpers (_restores).
-    drop = ("* Drop the raw copies\ndrop " + " ".join(raw_names.values()) + "\n"
-            if raw_names else "")
     text, count = re.subn(r"(?m)^([ \t]*keep countrycode [^\n]+)$",
-                         lambda m: drop + FINAL_KEEP_MARKER + "\n" + m[1], text)
+                         lambda m: FINAL_KEEP_MARKER + "\n" + m[1], text)
     if count != 1:
         raise ExportError("The pinned template has no unique final keep command.")
     save = 'save "`path_output\'/`out_file\'", replace'
@@ -1713,7 +1773,15 @@ def _export(survey: Path, *, run_dir: Path | None = None,
     # change: the render writes no file. Owner, 2026-10-28: "we would
     # convert those codes into like a readable format".
     form_flags = []
+    # CHANGED (2026-11-14, plain do-file): the rename step. Each render reads
+    # the new names, and each record holds the renames that it reads.
+    copy_names = {name for record in selected.values()
+                  for name, _source in _preserved_pairs(record)}
+    renames = raw_renames(tuple(columns), template, copy_names)
     for variable, record in list(selected.items()):
+        if record.render is not None:
+            record = replace(record, render={**record.render, "renames": renames},
+                             renames=_used_renames(record, renames))
         record, flag = _plain_record(record, store, dict(saved or {}))
         selected[variable] = record
         if flag:
@@ -1734,9 +1802,7 @@ def _export(survey: Path, *, run_dir: Path | None = None,
     read_copies = {name: source for record in records
                    for name, source in _preserved_pairs(record)
                    if (name, source) not in record.left_out}
-    raw_helpers, holds = _restores(template, records, raw_names, read_copies)
-    helpers = tuple(sorted({*raw_helpers.values(),
-                            *(hold for found in holds.values() for hold in found.values())}))
+    helpers: tuple[str, ...] = ()
     stata_dir = survey_paths.find_stata_dir(survey)
     if stata_dir is None:
         raise ExportError("The survey has no raw Data/Stata folder.")
@@ -1786,7 +1852,7 @@ def _export(survey: Path, *, run_dir: Path | None = None,
         if found:
             notes[variable] = found
     text = _compose(template, records, pending, raw_names, setup, body, read_copies, notes,
-                    label_names=dataset_label_names(inputs.dataset))
+                    renames=renames)
     output_dirs = ((output_home, output_home / "Data", Path(output))
                    if output_home is not None else ())
     if output_dirs:
@@ -1898,7 +1964,7 @@ def _export(survey: Path, *, run_dir: Path | None = None,
                         tuple(notes_changed),
                         {name: tuple(inputs) for name, inputs in stale.items()},
                         name_flag=name_flag, form_flags=tuple(form_flags),
-                        helpers=helpers, copies=copies,
+                        helpers=helpers, copies=copies, renamed=tuple(renames.items()),
                         values_used=tuple(values_used),
                         values_computed=tuple(values_computed),
                         values_notes=tuple(values_notes))
@@ -1922,7 +1988,7 @@ def _manifest_record(record: ExportRecord, harmonization: Path, text: str) -> di
             "block_sha256": run_common._sha256(record.attempt / "rendered-block.do"),
             "form": record.form,
             "dofile_block_sha256": _block_sha256(text, record.variable)}
-    if record.form == FORM_SAVED:
+    if record.form in (FORM_SAVED, FORM_HELPER):
         item["form_reason"] = record.form_reason
     # CHANGED (2026-11-12, no source copies): the copies of source columns
     # whose line the do-file leaves out of this block, with the reason. So
@@ -1940,9 +2006,11 @@ def _form_report(records: tuple[ExportRecord, ...], flags: list[str]) -> list[st
     """The report.md section of the plain form: the count of each form and
     each flag line (Added 2026-10-28, readable export)."""
     plain = sum(record.form == FORM_PLAIN for record in records)
-    saved = len(records) - plain
+    helper = sum(record.form == FORM_HELPER for record in records)
+    saved = len(records) - plain - helper
     kept = ("1 block keeps" if saved == 1 else f"{saved} blocks keep")
-    lines = [f"## {FORM_HEAD}", "", FORM_LINE.format(plain=plain, saved=kept), ""]
+    lines = [f"## {FORM_HEAD}", "",
+             FORM_LINE.format(plain=plain, helper=helper, saved=kept), ""]
     if flags:
         lines += [*[f"- {flag}" for flag in flags], ""]
     return lines

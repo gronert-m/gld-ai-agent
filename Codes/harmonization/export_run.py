@@ -26,8 +26,10 @@ LINE_LIMIT = 99
 # never starts a paid repair or a model call.
 # CHANGED (2026-10-28, readable export, check round 2): the words are true
 # also when every plain block goes back after the second check.
+# CHANGED (2026-11-14, plain do-file): the second try writes the block in
+# the plain helper form. Before, it used the saved block.
 SAVED_FLAG = ("Stata did not pass the draft with the plain blocks, so the do-file "
-              "uses {blocks} of {names}.")
+              "writes {blocks} of {names} in the plain helper form.")
 SAVED_FOLDER = "saved-blocks-{number}"
 # The most free Stata checks of the drafts with saved blocks, after the
 # first check.
@@ -59,6 +61,9 @@ def _names(names) -> str:
 def _saved_blocks(result, report, verify, event):
     """Build the draft again with the saved blocks when the first Stata check
     of a draft with plain blocks fails, and check it again, for free.
+    CHANGED (2026-11-14, plain do-file): a block that goes back gets the
+    plain helper form (export_do.FORM_HELPER), with no tempvar. Before, it
+    got its saved block.
 
     Added (2026-10-28, readable export). Owner, 2026-10-28: "we would convert
     those codes into like a readable format". The first try keeps the saved
@@ -197,6 +202,13 @@ def run(survey: Path, screen, *, stata_exe: str | None = None,
         event("draft_created", candidate=str(result.path))
         screen.line(f"Draft: {result.path}")
         screen.line(f"Run folder: {root}")
+        # Added (2026-11-14, plain do-file): one dim line names the raw
+        # columns that the rename step of the do-file renamed.
+        renamed = tuple(getattr(result, "renamed", ()) or ())
+        if renamed:
+            count = "1 raw column" if len(renamed) == 1 else f"{len(renamed)} raw columns"
+            _dim(screen, export_do.RENAMED_LINE.format(
+                count=count, names=", ".join(f"{old} to {new}" for old, new in renamed)))
         # Added (2026-11-12, saved approved values): one dim line with the
         # count of the variables that used their saved values and of the
         # variables that were computed again. A values file that code could
@@ -241,7 +253,7 @@ def run(survey: Path, screen, *, stata_exe: str | None = None,
         if reverted:
             _flag(screen, SAVED_FLAG.format(
                 names=_names(reverted),
-                blocks="the saved block" if len(reverted) == 1 else "the saved blocks"))
+                blocks="the block" if len(reverted) == 1 else "the blocks"))
             screen.line(f"Draft: {result.path}")
             name_flag = getattr(result, "name_flag", "")
             publishable = result.status == "ready_for_verification" and not name_flag

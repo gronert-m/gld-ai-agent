@@ -85,8 +85,11 @@ REVIEWER_LINE = ["\t* Coded by the reviewer (card talk of 2026-10-27, message 1)
 OLD_NOTE = "An invented note of an earlier render."
 FILL_NOTE = "Invented caveat of the fill."
 DECISION_NOTE = "Invented caveat of the owner."
-PLAIN = ("urban", "subnatid1", "weight", "age", "male")
-SAVED = ("marital",)
+# CHANGED (2026-11-14, plain do-file): marital has the plain form. Its 260
+# codes give one inrange() line in the do-file form. Before, it kept the
+# saved block, because the plain writer refused more than 250 numbers.
+PLAIN = ("urban", "subnatid1", "weight", "age", "male", "marital")
+SAVED = ()
 
 
 def source(column, kind="raw_answer", codes=()):
@@ -302,8 +305,10 @@ class TheReadableExportTests(unittest.TestCase):
                     (attempt / "rendered-block.do").read_bytes()).hexdigest(),
                     item["block_sha256"])
         self.assertIn("## " + export_do.FORM_HEAD, self.result.report_path.read_text())
-        self.assertIn("The do-file writes 5 of the approved blocks in the plain form. "
-                      "1 block keeps the saved block.",
+        # CHANGED (2026-11-14, plain do-file): the line counts the three
+        # forms, and marital has the plain form.
+        self.assertIn("The do-file writes 6 of the approved blocks in the plain form and "
+                      "0 in the plain helper form. 0 blocks keep the saved block.",
                       self.result.report_path.read_text())
 
     def test_the_saved_approvals_do_not_change(self):
@@ -330,26 +335,27 @@ class TheReadableExportTests(unittest.TestCase):
         for words in ("reviewer", "Reviewer", "your request"):
             self.assertNotIn(words, self.text)
 
-    def test_the_raw_columns_come_back_with_plain_helper_names(self):
+    def test_the_raw_columns_get_new_names_once(self):
+        # CHANGED (2026-11-14, plain do-file): one rename step after the
+        # assembly takes the place of the raw copies, the holds, the
+        # restores and the final drop. The blocks read the new names. The
+        # test was test_the_raw_columns_come_back_with_plain_helper_names.
         text = self.text
         # The raw hhid and pid share a GLD name too.
-        self.assertIn("* Keep a copy of each raw column with a GLD name\n"
-                      "clonevar _raw_age = age\nclonevar _raw_hhid = hhid\n"
-                      "clonevar _raw_pid = pid\nclonevar _raw_weight = weight\n", text)
-        self.assertIn("* male uses the raw age\nclonevar _hold_age = age\ndrop age\n"
-                      "clonevar age = _raw_age\n*<_male_>", text)
-        self.assertIn("*</_male_>\ndrop age\nrename _hold_age age\n", text)
-        self.assertIn("* age starts from the raw age\ncapture drop age\n"
-                      "clonevar age = _raw_age\n*<_age_>", text)
-        self.assertIn("* weight starts from the raw weight\ncapture drop weight\n"
-                      "clonevar weight = _raw_weight\n*<_weight_>", text)
-        self.assertIn("* Drop the raw copies\ndrop _raw_age _raw_hhid _raw_pid _raw_weight\n"
-                      + export_do.FINAL_KEEP_MARKER, text)
-        self.assertNotIn("gld_export_raw", text)
-        self.assertNotIn("gld_export_hold", text)
-        self.assertNotIn("tempvar", text.replace(block_of(text, "marital"), ""))
-        self.assertEqual(("_hold_age", "_raw_age", "_raw_hhid", "_raw_pid", "_raw_weight"),
-                         self.result.helpers)
+        self.assertIn(export_do.ASSEMBLY_END + "\n* Rename the raw columns that have a "
+                      "GLD name\nrename age __age_raw_0\nrename hhid __hhid_raw_0\n"
+                      "rename pid __pid_raw_0\nrename weight __weight_raw_0\n", text)
+        self.assertIn("replace male = . if missing(__age_raw_0) | __age_raw_0 < 30",
+                      block_of(text, "male"))
+        self.assertIn("gen double age = __age_raw_0 if", block_of(text, "age"))
+        self.assertIn("\n" + export_do.FINAL_KEEP_MARKER, text)
+        for mark in ("_raw_age", "_hold_", "clonevar", "capture drop", "tempvar",
+                     "gld_export", "Move aside the raw value labels"):
+            self.assertNotIn(mark, text)
+        self.assertEqual((), self.result.helpers)
+        self.assertEqual((("age", "__age_raw_0"), ("hhid", "__hhid_raw_0"),
+                          ("pid", "__pid_raw_0"), ("weight", "__weight_raw_0")),
+                         self.result.renamed)
 
     def test_the_scan_finds_a_tempvar_and_a_gld_name(self):
         self.assertEqual(["tempvar: tempvar gld_scope1", "gld_: tempvar gld_scope1"],
@@ -378,7 +384,13 @@ class TheReadableExportTests(unittest.TestCase):
         self.assertIn(flag, result.form_flags)
         self.assertIn("- " + flag, result.report_path.read_text())
         text = result.path.read_text(encoding="utf-8")
-        self.assertIn(records["urban"].block.rstrip("\n"), text)
+        # CHANGED (2026-11-14, plain do-file): the saved block gets plain
+        # helper names in place of its tempvars, after one comment. Before,
+        # the do-file held the bytes of the saved block.
+        urban = block_of(text, "urban")
+        self.assertIn(template_adapter.PLAIN_HELPER_HEAD + "the new render failed", urban)
+        self.assertNotRegex(urban, r"\btempvar\b|`")
+        self.assertIn("rename _result2 urban", urban)
         # The other blocks keep the plain form.
         for variable in ("subnatid1", "weight", "age", "male"):
             self.assertEqual(export_do.FORM_PLAIN, records[variable].form)
@@ -480,16 +492,22 @@ class TheReadableStataTests(unittest.TestCase):
         self.assertTrue(first[1]["repairable"])
         self.assertEqual("passed", second[1]["status"], second[1])
         self.assertEqual("saved-blocks-1", second[0].path.parent.name)
+        # CHANGED (2026-11-14, plain do-file): the block that goes back gets
+        # the plain helper form, with no tempvar. Before, it got its saved
+        # block, and the flag words said so.
         forms = {record.variable: record.form for record in second[0].records}
-        self.assertEqual(export_do.FORM_SAVED, forms["male"])
+        self.assertEqual(export_do.FORM_HELPER, forms["male"])
         self.assertEqual(export_do.FORM_PLAIN, forms["age"])
         manifest = json.loads(second[0].manifest_path.read_text())
         item = next(item for item in manifest["records"] if item["variable"] == "male")
         self.assertEqual(export_do.STATA_REASON, item["form_reason"])
-        self.assertIn("- male: Stata did not pass the plain form, so the do-file keeps "
-                      "the saved block.", second[0].report_path.read_text())
+        self.assertIn("- male: Stata did not pass the plain form, so the do-file writes "
+                      "the block in the plain helper form.", second[0].report_path.read_text())
         self.assertIn("flag " + export_run.SAVED_FLAG.format(
-            names="male", blocks="the saved block"), said)
+            names="male", blocks="the block"), said)
+        male = block_of(second[0].path.read_text(encoding="utf-8"), "male")
+        self.assertIn(template_adapter.PLAIN_HELPER_HEAD + export_do.STATA_REASON, male)
+        self.assertNotRegex(male, r"\btempvar\b|`")
         self.assertEqual(second[0].programs_path.read_bytes(),
                          second[0].path.read_bytes())
 
@@ -506,13 +524,15 @@ class TheReadableStataTests(unittest.TestCase):
         self.assertEqual("saved-blocks-1", reports[1][0].path.parent.name)
         self.assertEqual("male", reports[1][1]["repair"]["block"])
         self.assertEqual("saved-blocks-2", reports[2][0].path.parent.name)
-        self.assertEqual({export_do.FORM_SAVED}, {record.form for record in
-                                                   reports[2][0].records})
+        # CHANGED (2026-11-14, plain do-file): the plain helper form. It was
+        # FORM_SAVED.
+        self.assertEqual({export_do.FORM_HELPER}, {record.form for record in
+                                                    reports[2][0].records})
         plain = [record.variable for record in reports[0][0].records
                  if record.form == export_do.FORM_PLAIN]
         self.assertEqual(set(PLAIN), set(plain))
         self.assertIn("flag " + export_run.SAVED_FLAG.format(
-            names=export_run._names(plain), blocks="the saved blocks"), said)
+            names=export_run._names(plain), blocks="the blocks"), said)
 
 
 class TheWordsTests(unittest.TestCase):

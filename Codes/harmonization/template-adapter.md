@@ -182,6 +182,43 @@ line also keeps the four-state form. The limits were measured on Stata 19.0 MP
 513 distinct strings fail with "too many string literals", and about 1,200
 tokens fail with "expression too long".
 
+### The do-file form
+
+Added (2026-11-14, plain do-file). The export writes each approved block
+again for the do-file. Only the export asks for this form, with the keyword
+`do_file` of `render_proposal`. The card, its key "code" and the saved block
+(`rendered-block.do`) keep their bytes. The session code and the do-file are
+two separate processes. The value check is their one link: the export runs
+the do-file in Stata and compares each value with the Python replay.
+
+- The rename step follows `* GLD_EXPORT_ASSEMBLY_END`. Under the comment
+  `* Rename the raw columns that have a GLD name`, one `rename` line gives
+  each such raw column the name `__<name>_raw_<k>`. k is the first free
+  number from 0. A Stata name holds at most 32 characters, so a long GLD part
+  loses its end, and the count goes on past 9. A block reads the raw column
+  by its new name. A name in the inputs of the record keeps its name.
+- A block writes no `confirm new variable` line, because `gen` stops with an
+  error when the column exists. A placeholder block writes no `capture drop`
+  line, because no column has a GLD name after the rename.
+- The plain writer writes each form with no temporary column. An undecided
+  labor-status route gives no value, and no later route can give one. So the
+  block writes the routes before it and one comment for the rest.
+- A condition with more than 250 numbers gets one `inrange()` term for each
+  run of whole numbers, with a test for a whole number. Else a helper column
+  `_universe` takes the list, in commands of 200 numbers. A list of 250
+  numbers or fewer keeps its `inlist()` terms.
+- A block that the plain writer refuses gets the compiled lines with plain
+  helper names, such as `_scope1` and `_route3`, after the comment
+  `* Plain helper form: <reason>`. A condition on a question gets this form
+  too. So does the second try after a failed Stata check.
+- Each block drops its helper columns at its end.
+- If the new render fails, the do-file keeps the saved block. Its tempvars
+  get plain helper names, and lines around the block give the raw columns
+  their old names for that block only. The export shows a flag for the block.
+
+A raw value label with a GLD label name stops Stata with error r(110). A
+repair cannot edit a label. The release keeps this limit.
+
 ### The household fill block
 
 Added (2026-09-30, household fill). The owner ruled that `subnatid1` and
