@@ -145,18 +145,22 @@ def add(input_tokens: int, output_tokens: int, requests: int = 1, *,
         pass
     if not usage_reported:
         return
-    try:
-        blob = _load()
-        day = blob.setdefault(_today(), {"requests": 0, "input_tokens": 0,
-                                         "output_tokens": 0})
-        day["requests"] += int(requests)
-        day["input_tokens"] += int(input_tokens)
-        day["output_tokens"] += int(output_tokens)
-        path = _path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(blob, indent=2))
-    except Exception:
-        pass
+    # CHANGED (2026-11-14, sections in parallel): the read, the sum and the
+    # write of the meter hold the lock, so two threads lose no count.
+    # _append_token_line above takes the same lock, so it stays outside.
+    with _TOKEN_LOG_LOCK:
+        try:
+            blob = _load()
+            day = blob.setdefault(_today(), {"requests": 0, "input_tokens": 0,
+                                             "output_tokens": 0})
+            day["requests"] += int(requests)
+            day["input_tokens"] += int(input_tokens)
+            day["output_tokens"] += int(output_tokens)
+            path = _path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(blob, indent=2))
+        except Exception:
+            pass
 
 
 def today() -> dict:
