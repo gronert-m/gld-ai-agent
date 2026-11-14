@@ -96,6 +96,38 @@ class TheGateTests(repair_fixtures.Fixture):
         self.assertIn("All drafts and logs are kept in Work. Nothing was copied to Programs.",
                       self.lines)
 
+    def test_the_question_shows_the_table_and_the_agent_gets_no_value(self):
+        # Added (2026-11-14, table of differences). The value 999 is
+        # INVENTED. The question shows the pair, and the agent gets only the
+        # name, the row count and saved_file.
+        table = ["- age: 1 rows differ (replay value -> final value).", "  - 20 -> 999: 1 rows"]
+        failure = dict(self.failure, mismatches=[{
+            "variable": "age", "rows": 1, "saved_file": False,
+            "final_path": str(self.folder / "final.dta"),
+            "saved_path": str(self.survey / "approved-values" / "age.jsonl")}])
+
+        def verify(_result, **options):
+            options["show_table"](table)
+            return failure
+        openings = []
+        runner = mock.Mock()
+        runner.usage.return_value = {}
+        runner.run_turn.side_effect = lambda opening, **_options: openings.append(opening)
+        screen = plan_page.Screen(say=self.lines.append, plain=True, ask=lambda _: "yes")
+        with mock.patch.object(export_do, "export_survey", return_value=self.result), \
+                mock.patch.object(export_verify, "verify_export", side_effect=verify), \
+                mock.patch.object(export_verify, "publish_export",
+                                  side_effect=AssertionError("no publication")):
+            code = export_run.run(self.survey, screen, runner_factory=mock.Mock(return_value=runner))
+        self.assertEqual(2, code, "\n".join(self.lines))
+        start = self.lines.index(export_run.REPAIR_TABLE)
+        self.assertEqual(table, self.lines[start + 1:start + 3])
+        self.assertEqual(1, len(openings))
+        sent = json.loads(openings[0])["failure"]
+        self.assertEqual([{"variable": "age", "rows": 1, "saved_file": False}], sent["mismatches"])
+        self.assertNotIn("999", openings[0])
+        self.assertNotIn("final.dta", openings[0])
+
 
 class Gateway:
     """A fake client of the gateway. It gives scripted replies and sends

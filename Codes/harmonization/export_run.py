@@ -40,6 +40,7 @@ NO_REPAIR_LINE = ("The evaluation starts no repair, so the do-file stays as "
 # Added (2026-11-14, repair question): a failed Stata check asks one
 # question before the billable repair. Only a typed yes starts it.
 REPAIR_INTRO = "Stata found a problem that the agent can try to repair."
+REPAIR_TABLE = "These variables differ from the approved replay (replay value -> final value):"
 REPAIR_LIMITS = "The repair is billable: at most {requests} requests and {drafts} drafts."
 REPAIR_TOKENS = "Request 1 has about {first:,} tokens. A later request can have about {later:,}."
 REPAIR_NO_TOKENS = "Code could not count the tokens of the requests."
@@ -125,7 +126,7 @@ def _flag(screen, text: str, subs=()) -> None:
             screen.line(" " * (lead + len(dash) + 1) + part)
 
 
-def _repair_yes(screen, result, report, event) -> bool:
+def _repair_yes(screen, result, report, event, table=()) -> bool:
     """Ask the repair question. True only after a typed yes.
 
     Added (2026-11-14, repair question). The question names the limits and
@@ -134,6 +135,11 @@ def _repair_yes(screen, result, report, event) -> bool:
     as a no does."""
     import export_repair
     screen.line(REPAIR_INTRO)
+    # Added (2026-11-14, table of differences): the table of the last check.
+    if table:
+        screen.line(REPAIR_TABLE)
+        for line in table:
+            screen.line(line)
     screen.line(REPAIR_LIMITS.format(requests=export_repair.MAX_REQUESTS,
                                      drafts=export_repair.MAX_REPAIRS))
     try:
@@ -159,6 +165,9 @@ def run(survey: Path, screen, *, stata_exe: str | None = None,
     don't want it to have so much blockers."
     """
     root = None
+    # Added (2026-11-14, table of differences): the table lines of the last
+    # Stata check, for the repair question.
+    table: list[str] = []
 
     def event(message, **details):
         # Write the progress log before starting an operation that can fail.
@@ -173,8 +182,10 @@ def run(survey: Path, screen, *, stata_exe: str | None = None,
         def before_stata(info):
             event("stata_started", **info)
             screen.line(f"Stata log: {info['log_path']}")
+        table.clear()
         report = export_verify.verify_export(result, stata_exe=stata_exe,
-                                             before_stata=before_stata)
+                                             before_stata=before_stata,
+                                             show_table=table.extend)
         event("verification_finished", candidate=str(result.path),
               status=report.get("status"), phase=report.get("phase"))
         return report
@@ -249,7 +260,7 @@ def run(survey: Path, screen, *, stata_exe: str | None = None,
             event("repair_not_started")
             screen.line(NO_REPAIR_LINE)
         elif report.get("status") != "passed" and report.get("repairable") and publishable \
-                and not _repair_yes(screen, result, report, event):
+                and not _repair_yes(screen, result, report, event, table):
             # Added (2026-11-14, repair question): each answer other than
             # yes, and the end of input, ends here with exit 2 below.
             screen.line(NO_REPAIR_STARTED)

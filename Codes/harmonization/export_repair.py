@@ -196,8 +196,16 @@ def _progress_signature(report):
 
 
 def _feedback(report):
-    return {"status": report.get("status"), "repairable": report.get("repairable", False),
-            "diagnostic": report.get("repair", {})}
+    # CHANGED (2026-11-14, table of differences): the agent gets the name,
+    # the row count and saved_file of each variable that differs. It gets
+    # no value and no path, because a pair with one row can be the value of
+    # one person.
+    feedback = {"status": report.get("status"), "repairable": report.get("repairable", False),
+                "diagnostic": report.get("repair", {})}
+    if report.get("mismatches"):
+        feedback["mismatches"] = [{key: entry.get(key) for key in ("variable", "rows", "saved_file")}
+                                  for entry in report["mismatches"]]
+    return feedback
 
 
 def _opening(result, text, report):
