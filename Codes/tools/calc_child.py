@@ -568,13 +568,16 @@ def stub_fork_exec(state: dict) -> None:
 
 class CappedWriter:
     """Writes through to the real stdout until ``cap`` characters, then
-    counts the rest and drops it."""
+    counts the rest and drops it. It keeps the written text for the check
+    of the output."""
 
     def __init__(self, real, cap: int) -> None:
         self.real = real
         self.cap = cap
         self.written = 0
         self.total = 0
+        # CHANGED (2026-11-14, the output check reads the printed text).
+        self.kept: list[str] = []
 
     def write(self, text) -> int:
         text = str(text)
@@ -582,6 +585,7 @@ class CappedWriter:
         room = self.cap - self.written
         if room > 0:
             piece = text[:room]
+            self.kept.append(piece)
             self.real.write(piece)
             self.real.flush()
             self.written += len(piece)
@@ -592,6 +596,10 @@ class CappedWriter:
 
     def isatty(self) -> bool:
         return False
+
+    def text(self) -> str:
+        """The text that went to the real stdout."""
+        return "".join(self.kept)
 
 
 READERS = {".dta": "stata", ".sav": "spss", ".csv": "csv", ".txt": "csv",
@@ -679,8 +687,9 @@ def mask(df, labels: dict, names: list[str]) -> None:
         labels.pop(name, None)
 
 
-def run_code(code: str, namespace: dict) -> None:
-    """Run the code. A last bare expression prints, as in a notebook."""
+def run_code(code: str, namespace: dict, note=None) -> None:
+    """Run the code. A last bare expression prints, as in a notebook.
+    ``note`` gets that value before it prints."""
     import linecache
     linecache.cache["<calculation>"] = (len(code), None,
                                         code.splitlines(True), "<calculation>")
@@ -693,6 +702,9 @@ def run_code(code: str, namespace: dict) -> None:
         value = eval(compile(ast.Expression(last.value), "<calculation>",
                              "eval"), namespace)
         if value is not None:
+            # CHANGED (2026-11-14, the output check counts printed rows).
+            if note is not None:
+                note(value)
             print(value if hasattr(value, "to_string") else repr(value))
 
 
@@ -808,8 +820,42 @@ def main() -> None:
     status.update(rows=int(df.shape[0]), columns=int(df.shape[1]),
                   load_seconds=round(time.monotonic() - started, 3))
     _phase("loaded", began, rows=int(df.shape[0]), columns=int(df.shape[1]))
+    # CHANGED (2026-11-14, the output check and the code helpers). The
+    # snapshot and the helpers come before the guard is armed: the helpers
+    # read the code lists of resources/, and such a read after arming is a
+    # flagged read. A helper failure leaves the helpers out. The start of
+    # the script took the script folder out of sys.path, so it goes back in
+    # for these two imports only.
+    here = os.path.dirname(os.path.abspath(__file__))
+    sys.path.insert(0, here)
+    try:
+        import calc_output_guard
+        try:
+            import calc_helpers
+            helpers = calc_helpers.build()
+        except Exception:  # noqa: BLE001 - the code then gets a NameError
+            helpers = {}
+    finally:
+        sys.path.remove(here)
+    df.index.name = calc_output_guard.ROW
+    columns = calc_output_guard.snapshot(df, skip=masked_names)
+    printed_rows: list[int] = []
+    made_rows: dict = {}
+
+    def note(value) -> None:
+        try:
+            printed_rows.append(calc_output_guard.row_count(value, columns))
+        except Exception:  # noqa: BLE001 - the scan still runs
+            pass
+
+    def guarded_print(*values, **options) -> None:
+        for value in values:
+            note(value)
+        print(*values, **options)
+
     namespace = {"__name__": "__calculation__", "df": df, "pd": pd,
-                 "np": np, "labels": labels, "varlabels": varlabels}
+                 "np": np, "labels": labels, "varlabels": varlabels,
+                 **helpers, "print": guarded_print}
     hook, blocked, state = make_guard(job["scratch"],
                                       job.get("read_roots") or [],
                                       job["dataset"], household_guard,
@@ -819,6 +865,38 @@ def main() -> None:
                                       values=row_values_guard)
     stub_fork_exec(state)
     guard_native(state)
+
+    # Added (2026-11-14, rows printed as CSV, a dict or a text with no
+    # index). A text method notes the rows of df in the text that it makes.
+    # The rows count only if the output holds that text. A call inside
+    # another text method notes nothing: to_dict of a table calls to_dict
+    # of each column, and the rows count one time.
+    inside = [0]
+
+    def note_text(original):
+        def wrapped(self, *args, **kwargs):
+            inside[0] += 1
+            try:
+                made = original(self, *args, **kwargs)
+            finally:
+                inside[0] -= 1
+            if state.get("armed") and made is not None and not inside[0]:
+                try:
+                    rows = calc_output_guard.row_count(self, columns)
+                    if rows:
+                        start = calc_output_guard.probe(made)
+                        made_rows[start] = max(rows, made_rows.get(start, 0))
+                except Exception:  # noqa: BLE001 - the scan still runs
+                    pass
+            return made
+        wrapped.__name__ = getattr(original, "__name__", "wrapped")
+        wrapped.__doc__ = getattr(original, "__doc__", None)
+        return wrapped
+
+    for kind in (pd.DataFrame, pd.Series):
+        for method in calc_output_guard.TEXT_METHODS:
+            if callable(getattr(kind, method, None)):
+                setattr(kind, method, note_text(getattr(kind, method)))
     sys.addaudithook(hook)
     _phase("armed", began)
     writer = CappedWriter(real_out, int(job.get("output_cap", 64_000)))
@@ -827,7 +905,7 @@ def main() -> None:
     sys.stdout = writer
     sys.stderr = writer
     try:
-        run_code(job["code"], namespace)
+        run_code(job["code"], namespace, note=note)
     except BaseException as exc:  # noqa: BLE001 - SystemExit included
         # Disarm first: the traceback module reads source files, and those
         # reads belong to the runner, not to the calculation.
@@ -838,6 +916,21 @@ def main() -> None:
         state["armed"] = False
         sys.stdout = real_out
         sys.stderr = sys.__stderr__
+    # CHANGED (2026-11-14, the output check). The scan runs disarmed. With
+    # "scanned" False the parent holds the output.
+    try:
+        found = calc_output_guard.scan(writer.text(), columns)
+        # CHANGED (2026-11-14, rows printed as text): the text of the output
+        # also counts, for a table that reaches it by another way than print.
+        output = writer.text()
+        rows = max(int(sum(printed_rows)),
+                   calc_output_guard.text_rows(output),
+                   sum(count for start, count in made_rows.items()
+                       if calc_output_guard.printed(start, output)))
+        status.update(scanned=True, held_rows=rows,
+                      held_values=found)
+    except Exception:  # noqa: BLE001 - the parent holds the output
+        status["scanned"] = False
     if blocked:
         status["status"] = "blocked"
     status.update(blocked=blocked,

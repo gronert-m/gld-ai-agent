@@ -72,7 +72,9 @@ PYTHON = [
 PY_REQUIRED = [
     "df.groupby('sex')['age'].mean().round(2)",
     "pd.crosstab(df.region, df.lstatus, margins=True)",
-    "df[['age', 'wage']].describe()",
+    # CHANGED (2026-11-14, the output check): describe() prints the min and
+    # the max, and the max wage is one person's value, so it is held now.
+    "df[['age', 'wage']].describe().drop(['min', 'max'])",
 ]
 PY_HABIT = [
     "df.query('age < 15 and lstatus.notna()', engine='python').shape[0]",
@@ -80,7 +82,9 @@ PY_HABIT = [
     "from collections import Counter\nCounter(df.sex.dropna().astype(int))",
     "import numpy as np\nm = df.wage.notna()\nnp.average(df.wage[m], weights=df.weight[m])",
     "df.lstatus.map(labels['lstatus']).value_counts(dropna=False)",
-    "print(df.head(3).to_string())",
+    # CHANGED (2026-11-14, the output check): head() prints rows, which are
+    # held now. The case still prints with to_string().
+    "print(df[['age', 'wage']].mean().round(2).to_string())",
     "df.sex.value_counts().to_dict()",
 ]
 CORRECT_WORK = PYTHON + PY_REQUIRED + PY_HABIT
@@ -874,7 +878,10 @@ class TheImportRule(_Base):
         for code in ("import statistics\nstatistics.median(df.age)",
                      "import fractions\nfractions.Fraction(1, 3)",
                      "pd.to_datetime(['2024-01-02']).year.tolist()",
-                     "print(df.head(3).to_csv(index=False))",
+                     # CHANGED (2026-11-14, the output check): head()
+                     # prints rows, which are held now. The case still
+                     # loads the text method to_csv.
+                     "print(df[['age']].mean().to_frame().to_csv())",
                      "df.pivot_table(index='sex', values='age', "
                      "aggfunc='mean')"):
             with self.subTest(code=code):
@@ -1677,13 +1684,22 @@ class TheTimeLimitAndTheStop(_Base):
     def test_the_time_limit_stops_a_loop_and_the_group_is_gone(self):
         tool = self.tool(ask=lambda lines: True, time_limit=3)
         started = time.monotonic()
-        answer = tool.run(DATASET, "import os\nprint(os.getpid(), flush=True)"
+        # CHANGED (2026-11-14, the output check): a run that hits the time
+        # limit sends no output, so the child writes its pid to a file.
+        # CHANGED (2026-11-14, the assert read only the header line): the
+        # code prints a mark (INVENTED) before the loop. The answer must
+        # hold the note of an unchecked run and not the mark.
+        answer = tool.run(DATASET, "import os\nwith open('pid.txt', 'w') as f:"
+                                   "\n    f.write(str(os.getpid()))"
+                                   "\nprint('MARK-5521', flush=True)"
                                    "\nwhile True:\n    pass")
         took = time.monotonic() - started
         self.assertEqual("timed_out", answer.status, answer.text)
         self.assertIn("time limit of 3 seconds", answer.text)
         self.assertLess(took, 20)
-        pid = int(answer.text.splitlines()[1])
+        self.assertNotIn("MARK-5521", answer.text)
+        self.assertIn("[The output is not shown", answer.text)
+        pid = int((self.scratch / "pid.txt").read_text())
         self.assertTrue(_gone(pid))
         self.assertEqual([], self.job_files())
 
