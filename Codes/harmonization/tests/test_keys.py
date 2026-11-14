@@ -437,10 +437,13 @@ class TheKeysCardTests(KeysRunCase):
         self.assertIn("pid and quarter are unique", card)
         # CHANGED (2026-10-26, set to missing): [m] follows [k]. Owner,
         # 2026-10-26: "a s k c and m for missing".
-        self.assertIn("[a] approve all   [k] skip   [m] set to missing   "
-                      "[t] keep quarter in hhid and pid", text)
+        # CHANGED (2026-11-14, [s] on every card): the keys card of a run has
+        # [s] with "(billable)" after [a] (the approved mockup). The test
+        # asserted the row with no [s] and no "spawn" on the card.
+        self.assertIn("[a] approve all   [s] spawn agent (billable)   [k] skip   "
+                      "[m] set to missing", text)
+        self.assertIn("[t] keep quarter in hhid and pid", text)
         self.assertIn("[c] show the harmonization code", text)
-        self.assertNotIn("spawn", card)
         # Added (2026-10-02, card cuts): "computed by code" on a line of its
         # own, with no "proposal: proposed". Owner, 2026-10-02: "Yes to the
         # four options in screen report".

@@ -1554,7 +1554,11 @@ class TheStopOneMessageTests(GeoTalkCase):
 
         def start(*args, **kwargs):
             session = real(*args, **kwargs)
-            sessions.append(session)
+            # CHANGED (2026-11-14, [s] on every card): the session of the
+            # token figure of the first box makes no request, so the list
+            # leaves it out.
+            if not isinstance(session.runner, card_conversation._NoRequests):
+                sessions.append(session)
             return session
 
         return sessions, mock.patch.object(card_conversation, "_start", start)

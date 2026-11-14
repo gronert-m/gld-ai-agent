@@ -611,54 +611,57 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(1, origins.count(section_run.DERIVE_REFUSED))
         self.assertEqual(section_run.DERIVE_REFUSED, case.task("occup")["origin"])
 
-    def test_s_on_a_find_failed_card_whose_parent_waits_keeps_the_note(self):
+    def test_s_on_a_find_failed_card_whose_parent_waits_opens_the_talk(self):
         # Decision D3 with CHECKER K2: the icls_v card of a failed LS read
         # is a find_failed card, and its parent lstatus has no approval (it
-        # waits for minlaborage). [s] keeps the note, and the [s] path gives
-        # the "waits for lstatus" card with no request.
+        # waits for minlaborage).
+        # CHANGED (2026-11-14, [s] on every card): [s] opens the talk with
+        # the wait. The test asserted the note question, no talk and the
+        # "waits for lstatus" card from the [s] path. An empty line ends the
+        # talk before [k].
         case = survey_tests.LaborStatusAgentTests(
             methodName="test_a_failed_read_gives_find_failed_cards_and_no_fill")
         case.setUp()
         self.addCleanup(case.doCleanups)
         script = rf.RunScript()
         script.read_fail = True
+        script.talk_with = lambda opening, first: []
         # CHANGED (2026-10-27, check audit): Enter ("") skips the retry
         # question of the failed read first. Owner, 2026-10-26: "Stop being
         # so anal".
-        code, lines, held = case.run_ls(script, "", "k", "k", "s", NOTE, "k")
+        code, lines, held = case.run_ls(script, "", "k", "k", "s", NOTE, "", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
-        self.assertIn("What should the agent change? " + NOTE, lines)
-        self.assertNotIn(ASK, text)
-        self.assertEqual(["questionnaire_read_task"], script.kinds())
-        pointer = json.loads((case.work / "variables" / "icls_v"
-                              / "current.json").read_text())
-        task = json.loads((case.work / pointer["task"]["ref"]).read_text())
-        self.assertEqual(("waits_for", "lstatus"), (task["origin"], task["waits_for"]))
+        self.assertNotIn("What should the agent change? " + NOTE, lines)
+        self.assertEqual(["questionnaire_read_task", TALK], script.kinds())
+        opening = [item["opening"] for item in script.sessions
+                   if item.get("kind") == TALK][0]
+        self.assertEqual(("icls_v", ["lstatus"]),
+                         (opening["card"]["variable"], opening["waits_for"]["parents"]))
 
-    def test_s_on_a_keys_unclear_card_keeps_the_note(self):
-        # A card whose origin is not in section_run._TALK_FROM keeps the
-        # note: the keys_unclear card of hhid (no unique-id-findings.json in
-        # the fixture) runs one small fill with the note, as before.
+    def test_s_on_a_keys_unclear_card_opens_the_talk(self):
+        # CHANGED (2026-11-14, [s] on every card): the keys_unclear card of
+        # hhid (no unique-id-findings.json in the fixture) opens the talk.
+        # The test asserted the note question and one small fill with the
+        # note. The other direction: no fill runs with the message.
         case = self.case(
             "TheIndustryRunTests.test_a_skipped_detailed_code_gives_the_broad_fallback")
-        ask, lines, asked = named_answers({"hhid": ["s", "k"], "What": [NOTE]})
+        case.script.talk_with = lambda opening, first: []
+        ask, lines, asked = named_answers({"hhid": ["s", "k"], "Ask": [NOTE, ""]})
         code = section_run.run_agent(case.survey, "SUR",
                                      screen=plan_page.Screen(say=lines.append, ask=ask),
                                      state=case.state,
                                      runner_factory=case.script.factory)
         text = "\n".join(lines)
         self.assertEqual("done", code, text)
-        self.assertEqual(["hhid", "What", "hhid"],
+        self.assertEqual(["hhid", "Ask", "Ask", "hhid"],
                          [name for name in asked if name in ("hhid", "What", "Ask")])
-        self.assertNotIn(TALK, case.script.kinds())
+        self.assertIn(TALK, case.script.kinds())
         fills = [item["opening"] for item in case.script.sessions
                  if item.get("kind") == "section_fill_task"]
-        self.assertEqual([NOTE], [opening.get("human_review_feedback")
-                                  for opening in fills])
-        self.assertEqual(["hhid"], [task["variable"]
-                                    for task in fills[0]["tasks"]["variables"]])
+        self.assertNotIn(NOTE, [opening.get("human_review_feedback")
+                                for opening in fills])
 
     def test_s_on_the_broad_fallback_card_opens_a_conversation(self):
         case = self.case(
