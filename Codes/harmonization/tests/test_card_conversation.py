@@ -43,7 +43,9 @@ import test_card_agent as agent_tests  # noqa: E402
 import test_classification_run as tc  # noqa: E402
 import test_proposal_review as review_tests  # noqa: E402
 import test_section_run as run_tests  # noqa: E402
+import test_stored_compare as stc  # noqa: E402
 import test_survey_run as survey_tests  # noqa: E402
+import test_talk_compare as ttc  # noqa: E402
 import test_weight_card as twc  # noqa: E402
 import test_weight_rule as weight_tests  # noqa: E402
 from transport_control import BudgetExceeded  # noqa: E402
@@ -1015,6 +1017,144 @@ class TheFirstMessageTests(agent_tests.AgentCase):
         self.assertIn(card_conversation.LIMIT_LINE.format(limit=LIMIT), " ".join(lines))
         self.assertEqual(LIMIT, card_conversation.CardConversation._request_limit(
             object.__new__(card_conversation.CardConversation)))
+
+
+# Added (2026-11-14, change result): after the runtime accepts a change, the
+# talk sends one more request with the new result that code computed. The
+# card loop runs the new attempt and refreshes the stored COMPARE rows first.
+# Every value is INVENTED.
+CHANGE_RESULT = "change_result"
+
+
+def kinds_of(script):
+    return [opening.get("message_type") for item in script.sessions
+            if item.get("kind") == TALK for opening in item["openings"]]
+
+
+class TheChangeResultTests(unittest.TestCase):
+    # The setup and the run of test_stored_compare, with its INVENTED WDI
+    # series. The class does not inherit them, so the tests of that file do
+    # not run twice.
+    setUp = stc.TheConversationTests.setUp
+    run_geo = stc.TheConversationTests.run_geo
+
+    def test_26_after_an_accepted_change_the_agent_reads_the_new_rows(self):
+        # An attempt that code first reads after the change has the values
+        # of the revision, as in test_talk_compare.
+        before: set[str] = set()
+        changed: list[bool] = []
+
+        def values(_survey, _payload, root, **_kwargs):
+            if not changed:
+                before.add(str(root))
+            revised = str(root) not in before
+            return lambda: list(ttc.REVISED if revised else stc.URBAN)
+
+        patch = mock.patch.object(stc.bt, "card_values", values)
+        patch.start()
+        self.addCleanup(patch.stop)
+        offered: list[tuple[str, set[str]]] = []
+        script_of = {}
+        real = stc.run_tests.Script
+
+        def keep(*args, **kwargs):
+            script = real(*args, **kwargs)
+            factory = script.factory
+
+            def watch(provider, system, tools, dispatch, *, observer=None):
+                runner = factory(provider, system, tools, dispatch, observer=observer)
+                turn = runner.run_turn
+
+                def run_turn(text, *, retry_text=None):
+                    offered.append((json.loads(text)["message_type"],
+                                    {tool["name"] for tool in tools}))
+                    return turn(text, retry_text=retry_text)
+
+                runner.run_turn = run_turn
+                return runner
+
+            script.factory = watch
+            script_of["script"] = script
+            return script
+
+        def talk_with(opening, _first):
+            if opening.get("message_type") == TALK:
+                changed.append(True)
+                return [("submit_variable_proposal",
+                         {"variable": "urban", "proposal": geo.urban_recode()})]
+            return []
+
+        with mock.patch.object(stc.run_tests, "Script", keep):
+            code, lines, _kinds = self.run_geo(ttc.CHANGE, "s", ttc.QUESTION,
+                                               talk_with=talk_with)
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        script = script_of["script"]
+        talks = [item for item in script.sessions if item.get("kind") == TALK]
+        # One request after the change, in the session of the change. The
+        # next talk on the new card has no such request.
+        self.assertEqual([TALK, CHANGE_RESULT],
+                         [opening["message_type"] for opening in talks[0]["openings"]])
+        self.assertEqual([TALK], [opening["message_type"]
+                                  for opening in talks[1]["openings"]])
+        result = talks[0]["openings"][1]["result"]
+        old, new = stc.URBAN_SHARE, round(100 * 20 / 66, 1)
+        self.assertTrue(any(f"{new}" in line for line in result["compare"]), result)
+        self.assertFalse(any(f"{old}" in line for line in result["compare"]), result)
+        self.assertIn("result_summary", result)
+        # The request offers no tool that changes the proposal.
+        first_tools = dict(offered)[TALK]
+        check_tools = dict(offered)[CHANGE_RESULT]
+        self.assertIn(card_conversation.SUBMIT_TOOL, first_tools)
+        self.assertTrue(check_tools)
+        self.assertFalse(check_tools & card_conversation.CHECK_BLOCKED, check_tools)
+        # The reply shows after the talk and before the new card.
+        revised = text.index(card_conversation.REVISED)
+        reply = text.index(script.check_reply)
+        self.assertLess(revised, reply)
+        self.assertLess(reply, text.index(stc.run_tests.TITLES["urban"], revised))
+        # The card log records the reply, after the accepted revision.
+        events = [event["event"] for event in card_log.read_events(
+            card_log.log_path(self.case.survey)) if event.get("variable") == "urban"]
+        self.assertEqual(["revision_accepted", "agent_reply"],
+                         events[events.index("revision_accepted"):][:2])
+
+    def test_27_no_extra_request_when_the_change_is_refused_or_the_talk_ends(self):
+        script = run_tests.Script()
+
+        def turns(opening, _first):
+            if opening["message_type"] != TALK:
+                return []
+            proposal = geo.subnatid1_recode()
+            proposal["construction"]["strategy"] = "invented_strategy"
+            return [("submit_variable_proposal",
+                     {"variable": "subnatid1", "proposal": proposal})]
+
+        script.talk_with = turns
+        case = run_tests.SectionRunTests(
+            methodName="test_yes_runs_find_fill_and_two_cards")
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        code, lines = case.front_door(script, "yes", "s", NOTE, "", "a", "a")
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertEqual([TALK], kinds_of(script))
+        self.assertNotIn(card_conversation.REVISED, text)
+        self.assertNotIn(script.check_reply, text)
+
+    def test_28_with_no_request_left_one_line_and_no_request(self):
+        script = run_tests.Script()
+        case = run_tests.SectionRunTests(
+            methodName="test_yes_runs_find_fill_and_two_cards")
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        with mock.patch.object(card_conversation, "MAX_TALK_REQUESTS", 1):
+            code, lines = case.front_door(script, "yes", "s", NOTE, "a", "a")
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertIn(card_conversation.REVISED, text)
+        self.assertEqual([TALK], kinds_of(script))
+        self.assertEqual(1, text.count(card_conversation.CHECK_NO_REQUEST))
 
 
 if __name__ == "__main__":

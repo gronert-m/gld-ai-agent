@@ -152,6 +152,9 @@ class Script:
         # each reply.
         self.talk_with = None
         self.talk_reply = "I changed the proposal as you asked."
+        # Added (2026-11-14, change result): the reply to the request after
+        # an accepted change, which holds the new result.
+        self.check_reply = "The new numbers match the request."
 
     def talk(self, opening, first):
         """One turn of a card conversation. ``first`` is its opening. By
@@ -232,6 +235,10 @@ class ScriptedRunner:
             calls = self.script.find(opening)
         elif kind in {"card_conversation_task", "person_message"}:
             calls = self.script.talk(opening, first)
+        elif kind == "change_result":
+            # Added (2026-11-14, change result): the request after an
+            # accepted change calls no tool.
+            calls = []
         else:
             calls = self.script.fill(opening)
         self.record["requests"] += 1
@@ -245,6 +252,8 @@ class ScriptedRunner:
                        "tool_calls": [name for name, _ in calls],
                        "outcomes": outcomes, "empty_reply": False,
                        "elapsed_seconds": 0.1})
+        if kind == "change_result":
+            return self.script.check_reply
         if first["message_type"] == "card_conversation_task":
             return self.script.talk_reply
         return "done"
