@@ -63,7 +63,8 @@ FIGURES = (("ours", 6), ("ILO approach", 14), ("ILOSTAT", 10), ("gap now", 9),
 def field_schema(limit: int) -> dict[str, Any]:
     """The schema of the field ilo_approach of keep_proposal. The patch has
     the form of the patch of repair_variable_proposal."""
-    patch = proposal_transport.repair_tool_schema(["x"])["input_schema"]["properties"]["patch"]
+    patch = proposal_transport.repair_tool_schema(["lstatus"])["input_schema"]["properties"][
+        "patch"]
     text = {"type": "string", "minLength": 1, "maxLength": limit}
     return {
         "type": "object",

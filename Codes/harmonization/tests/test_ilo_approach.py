@@ -14,6 +14,7 @@ catches the fault, (W) an assertion that correct work gets through.
 
 from __future__ import annotations
 
+import collections
 import copy
 import hashlib
 import json
@@ -31,6 +32,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
 
 import draft_results as dr  # noqa: E402
 import ilo_approach  # noqa: E402
+import proposal_executor  # noqa: E402
 import proposal_review as review  # noqa: E402
 import second_look as sl  # noqa: E402
 import shortlist  # noqa: E402
@@ -151,10 +153,20 @@ class TheSetAsideTests(tsl.BigRunCase):
         attempt, fill, record, _lines = self.run_keep(lstatus_patch)
         proposal = review._accepted_proposal(attempt)
         before = review._accepted_proposal(fill)
-        # (W) The construction and the values of the result stay.
+        # (W) The construction and the values of the result stay. The fill's
+        # attempt has no result.json, so its values come from its proposal,
+        # run in memory on the invented columns.
         self.assertEqual(digest(before["construction"]), digest(proposal["construction"]))
-        self.assertEqual(review._read_result(fill)["result_revision"],
-                         review._read_result(attempt)["result_revision"])
+        data = tsl.columns()
+        run = proposal_executor.execute_variable(
+            before, data, column_types={name: "numeric" for name in data})
+        counts = collections.Counter(run.result.after["lstatus"])
+        held = sorted(([None if code != code else code, rows]
+                       for code, rows in counts.items()), key=str)
+        shown = sorted(([row["code"], row["rows"]]
+                        for row in review._read_result(attempt)["summary"]["distribution"]),
+                       key=str)
+        self.assertEqual(digest(held), digest(shown))
         # (W) The record holds the approach with the figures of code, and the
         # talk gets it.
         self.assertEqual("kept", record["outcome"])
@@ -174,7 +186,8 @@ class TheSetAsideTests(tsl.BigRunCase):
         note = added[0]["issue"]
         self.assertTrue(note.startswith("ILO approach not used. " + WORDS), note)
         self.assertIn("moves lstatus 3 to 2", note)
-        self.assertIn("closes the gap of 16.7 points in unemployment rate", note)
+        # The rates of the table have one decimal: 16.7 against 33.3.
+        self.assertIn("closes the gap of 16.6 points in unemployment rate", note)
         self.assertTrue(note.endswith(NOT_USED), note)
         # (C) The definition note does not come too.
         self.assertFalse(any("difference in definitions or assumptions" in str(item)
