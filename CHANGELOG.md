@@ -68,6 +68,8 @@ card log records it. This request is the **change result**.
 The request counts in the 10 requests of the message. When the message has
 no request left, one line says so and the card sends nothing. Each accepted
 change costs one more request, about the size of one talk request.
+An accepted change on an automatic card or a group card, or an accepted
+code map, gets no request that reads the new result.
 
 Why: before, the talk ended when the runtime accepted the change. So the
 agent never read the new numbers and could not tell you what changed
@@ -203,8 +205,8 @@ or a tail value in each of these outputs:
   values are blank. An example is the codes, the age and the sex of one person with
   no wage.
 - A median, a mode, a maximum or a mean of one group prints with no
-  question. The figure must show no code that fewer than 5 rows hold. This
-  is also true when the figure is blank for the whole group.
+  question. It prints only when it shows no code that fewer than 5 rows
+  hold. This is also true when the figure is blank for the whole group.
 - A row whose values the code changes prints when no shown value matches
   the row. Examples are round(-1) and a wage in thousands.
 - Rows printed through values, to_numpy(), tolist(), itertuples() or a
@@ -217,7 +219,7 @@ or a tail value in each of these outputs:
   df.loc[30, 'wage']. A mean by group with a group of one row prints the
   value of that person.
 - A to_html of rows that the code makes and does not print counts when the
-  code prints another to_html. The output is then held with no need.
+  code prints another to_html. The check then holds the output with no need.
 
 Why: no helper gave the valid ISIC or ISCO codes, so the card agent could
 not check them. Nothing checked the printed output, so rows and values of

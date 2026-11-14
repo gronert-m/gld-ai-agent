@@ -22,6 +22,7 @@ import os
 from pathlib import Path
 import sys
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
@@ -35,7 +36,9 @@ import checker_layer  # noqa: E402
 import override_rules  # noqa: E402
 import proposal_review  # noqa: E402
 import proposal_transport  # noqa: E402
+import section_run  # noqa: E402
 import template_adapter  # noqa: E402
+import test_automatic_run as automatic  # noqa: E402
 import test_card_agent as agent  # noqa: E402
 from test_card_override import (FIXED, FIXED_NOTE, FIXED_TEXT, Answers,  # noqa: E402
                                 draft_session, fixed_region, flat, mark,
@@ -258,6 +261,83 @@ class TheAnswerTests(unittest.TestCase):
         self.assertTrue(answer.endswith("Applied because the person asked. The card flags it."))
         for word in ("strategy", "schema"):
             self.assertNotIn(word, answer.lower())
+
+
+class TheGroupCardCase(automatic.AutomaticRunCase):
+    """One section run of the INVENTED survey of tests/test_automatic_run.py
+    with [s] on a card. A scripted runner plays the agent of the talk."""
+
+    def run_section(self, section, cards, talk):
+        """Run ``section``. A card in ``cards`` takes its answers in order,
+        then [k]. The box of a talk takes the next line of ``talk``."""
+        cards = {name: list(answers) for name, answers in cards.items()}
+        talk = list(talk)
+        lines: list[str] = []
+
+        def ask(prompt):
+            if prompt == card_conversation.TALK_QUESTION or prompt.startswith("Ask the agent"):
+                answer = talk.pop(0) if talk else ""
+            elif prompt.rstrip().endswith(">"):
+                held = cards.get(prompt.rstrip().rstrip(">").rstrip())
+                answer = held.pop(0) if held else "k"
+            else:
+                answer = ""
+            lines.append(prompt + answer)
+            if len(lines) > 400:
+                raise AssertionError("The run asked too many questions.")
+            return answer
+
+        with mock.patch.object(card_conversation, "KEYS", lambda: None):
+            code = section_run.run(self.survey, section=section, say=lines.append,
+                                   ask=ask, runner_factory=self.script.factory)
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        return text
+
+
+class TheDirectedChangeOnAGroupCardTests(TheGroupCardCase):
+    """[s] on the card of the survey constants of the INVENTED survey. The
+    person directs a recode of the INVENTED column Region for veralt. The
+    contract of veralt lists no recode, so the change applies with the flag.
+    veralt is not the first member of the card."""
+
+    def test_the_override_record_names_the_member_that_changed(self):
+        def talk_with(_opening, first):
+            members = first["card"].get("members") or {}
+            if "veralt" not in members:
+                return []
+            proposal = copy.deepcopy(members["veralt"]["proposal"])
+            proposal["sources"] = [{"id": "Region", "kind": "raw_answer",
+                                    "missing_codes": []}]
+            proposal["construction"] = {
+                "strategy": "recode_or_standardize", "source_id": "Region",
+                "mapping": [{"source_codes": [code], "target": f"V0{code}",
+                             "evidence_refs": ["e1"]} for code in (1, 2, 3)],
+                "unmapped": "missing_and_flag", "evidence_refs": ["e1"],
+                "explanation": "One value for each region (INVENTED)."}
+            mark(proposal)
+            return [("submit_variable_proposal",
+                     {"variable": "veralt", "proposal": proposal,
+                      "reason_for_change": "The person asks for it (INVENTED)."})]
+
+        self.script.talk_with = talk_with
+        lines = self.run_section("SUR", {"survey constants": ["s", "a"]},
+                                 ["Give veralt one value for each region.", ""])
+        replies = [reply for reply in self.script.sessions[-1]["replies"]
+                   if isinstance(reply, dict)]
+        self.assertEqual(["accepted"], [reply.get("status") for reply in replies], lines)
+        attempts = self.work / "variables" / "veralt" / "attempts"
+        records = sorted(attempts.glob("*/override.json"))
+        self.assertEqual(1, len(records), lines)
+        record = json.loads(records[0].read_text(encoding="utf-8"))
+        # The record and the card log name veralt and an attempt of veralt.
+        self.assertEqual("veralt", record["card"]["variable"])
+        self.assertTrue((attempts / record["card"]["attempt_id"]).is_dir(), record["card"])
+        history = {name: "\n".join(card_log.history_lines(self.survey, name)[0])
+                   for name in ("harmonization", "veralt")}
+        self.assertIn("You overrode 1 rule.", history["veralt"])
+        # The other direction: the first member of the card gets no override.
+        self.assertNotIn("overrode", history["harmonization"])
 
 
 if __name__ == "__main__":
