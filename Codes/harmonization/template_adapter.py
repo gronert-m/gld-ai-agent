@@ -2914,6 +2914,8 @@ class _Plain:
         writers = {"date_year": self.date_part, "date_month": self.date_part,
                    "pad_two_digit": self.pad, "pad_full": self.pad,
                    "concatenate_padded": self.join,
+                   # CHANGED (2026-11-14, flag and do not block): the text join.
+                   "join_text": self.join,
                    "isic_broad_group": self.isic_group,
                    "isco_major_group": self.isco_group,
                    "divide_by_periods": self.periods,
@@ -3025,13 +3027,18 @@ class _Plain:
     def join(self, name: str) -> list[str]:
         """Write concatenate_padded (constructions._join_lines). The zeros of a
         part are as many as its width, because the assert line stops a
-        longer part first."""
+        longer part first.
+
+        CHANGED (2026-11-14, flag and do not block): join_text
+        (constructions._join_text_lines) uses the same lines with no width
+        and no zeros."""
+        padded = name == "concatenate_padded"
         parts = self.construction["parts"]
-        separator = _literal(self.construction.get("separator", "-"))
+        separator = _literal(self.construction.get("separator", "-" if padded else ""))
         pieces, lines = [], []
         for number, part in enumerate(parts, start=1):
             source = _name(part["source_id"])
-            width = int(part["width"])
+            width = int(part["width"]) if padded else 0
             piece = self.helper(f"_part{number}")
             pieces.append(piece)
             known = self.atom(f"!missing({source})")
@@ -3049,6 +3056,8 @@ class _Plain:
                 lines += [line.strip() for line in number]
             else:
                 lines += self.either(f"confirm string variable {source}", text, number)
+            if not padded:
+                continue
             lines += [f"assert ustrlen({piece}) <= {width}",
                       *self.line(f'replace {piece} = substr("{"0" * width}", 1, '
                                     f'{width} - ustrlen({piece})) + {piece}',
@@ -3059,9 +3068,10 @@ class _Plain:
         # blank part. Owner, 2026-10-28: "Avoid ai sounding comments or
         # prose."
         described = self.listed(_name(part["source_id"]) for part in parts)
-        words = f"Join {described} with {separator}, each padded with zeros"
+        tail = ", each padded with zeros" if padded else ""
+        words = f"Join {described} with {separator}{tail}"
         if not _comment_safe(words):
-            words = "Join the parts, each padded with zeros"
+            words = f"Join the parts{tail}"
         present = _join([self.atom(f'{piece} != ""') for piece in pieces], "&")
         return [*self.comments(words), *self.start(), *lines,
                 *self.line(f"gen strL {self.target} = "
