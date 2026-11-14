@@ -60,10 +60,12 @@ fixed words. It never holds a value of one person.
 """
 from __future__ import annotations
 
+from collections.abc import MutableMapping
 from pathlib import Path
 import sys
+import threading
 from types import SimpleNamespace
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterator, Mapping, Sequence
 
 HERE = Path(__file__).resolve().parent
 for _folder in (HERE, HERE.parent / "readiness", HERE.parent / "benchmarks"):
@@ -168,6 +170,55 @@ class DraftError(RuntimeError):
 # ---------------------------------------------------------------------------
 
 
+class _LockedRecords(MutableMapping):
+    """The records of compute_agent, {variable: record}, behind the lock of
+    the store.
+
+    Added (2026-11-14, sections in parallel). Agents of a parallel run read
+    and write the records from more than one thread. An iteration reads a
+    copy of the names, so a write of another thread does not break it."""
+
+    def __init__(self, lock: threading.RLock) -> None:
+        self._lock = lock
+        self._data: dict[str, dict[str, Any]] = {}
+
+    def __getitem__(self, name: str) -> dict[str, Any]:
+        with self._lock:
+            return self._data[name]
+
+    def __setitem__(self, name: str, record: dict[str, Any]) -> None:
+        with self._lock:
+            self._data[name] = record
+
+    def __delitem__(self, name: str) -> None:
+        with self._lock:
+            del self._data[name]
+
+    def __iter__(self) -> Iterator[str]:
+        with self._lock:
+            return iter(list(self._data))
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._data)
+
+    def __contains__(self, name: object) -> bool:
+        with self._lock:
+            return name in self._data
+
+    def get(self, name: str, default: Any = None) -> Any:
+        with self._lock:
+            return self._data.get(name, default)
+
+    def pop(self, name: str, *default: Any) -> Any:
+        with self._lock:
+            return self._data.pop(name, *default)
+
+    def __repr__(self) -> str:
+        with self._lock:
+            return repr(self._data)
+
+
 class DraftStore:
     """The draft result columns of one run, in memory only.
 
@@ -175,14 +226,19 @@ class DraftStore:
     an approved column reads that column; another name reads its draft. The
     store keeps one column, one result revision and one attempt name for each
     draft, and the record of compute_agent for each variable (``results``).
-    Nothing here writes a file."""
+    Nothing here writes a file.
+
+    CHANGED (2026-11-14, sections in parallel): one lock guards each change
+    and each read that iterates, because agents of a parallel run share
+    the store. The records in ``results`` use the same lock."""
 
     def __init__(self, approved: approved_columns.ApprovedColumns) -> None:
         self.approved = approved
+        self._lock = threading.RLock()
         self._columns: dict[str, list[Any]] = {}
         self._revisions: dict[str, str] = {}
         self._attempts: dict[str, str] = {}
-        self.results: dict[str, dict[str, Any]] = {}
+        self.results: MutableMapping[str, dict[str, Any]] = _LockedRecords(self._lock)
         # In memory only, for guard_totals: the people of each exact count of
         # the record of a variable (row numbers as the bits of one int), and
         # the people and the full numbers of its total checks.
@@ -191,65 +247,75 @@ class DraftStore:
 
     def bind(self, approved: approved_columns.ApprovedColumns) -> None:
         """Read the approved columns from ``approved`` (the store of the run)."""
-        self.approved = approved
+        with self._lock:
+            self.approved = approved
 
     def __contains__(self, name: object) -> bool:
-        return name in self.approved or name in self._columns
+        with self._lock:
+            return name in self.approved or name in self._columns
 
     def column(self, name: str) -> list[Any] | None:
-        if name in self.approved:
-            return self.approved.column(name)
-        return self._columns.get(name)
+        with self._lock:
+            if name in self.approved:
+                return self.approved.column(name)
+            return self._columns.get(name)
 
     def source(self, name: str) -> str | None:
         """APPROVED, DRAFT or None."""
-        if name in self.approved:
-            return APPROVED
-        return DRAFT if name in self._columns else None
+        with self._lock:
+            if name in self.approved:
+                return APPROVED
+            return DRAFT if name in self._columns else None
 
     def revision(self, name: str) -> str | None:
-        if name in self.approved:
-            identity = self.approved.identity(name) or {}
-            return identity.get("result_revision")
-        return self._revisions.get(name)
+        with self._lock:
+            if name in self.approved:
+                identity = self.approved.identity(name) or {}
+                return identity.get("result_revision")
+            return self._revisions.get(name)
 
     def attempt_of(self, name: str) -> str | None:
-        return self._attempts.get(name)
+        with self._lock:
+            return self._attempts.get(name)
 
     def draft_names(self) -> tuple[str, ...]:
-        return tuple(name for name in self._columns if name not in self.approved)
+        with self._lock:
+            return tuple(name for name in self._columns if name not in self.approved)
 
     def add(self, variable: str, attempt: str, column: Sequence[Any],
             revision: str) -> None:
-        if isinstance(column, (str, bytes)):
-            raise DraftError(f"The draft {variable} is not a column.")
-        values = list(column)
-        other = next((self.column(name) for name in (*self.approved.names(), *self._columns)
-                      if name != variable), None)
-        if other is not None and len(other) != len(values):
-            raise DraftError(f"The draft {variable} has another row count.")
-        self._columns[variable] = values
-        self._revisions[variable] = str(revision)
-        self._attempts[variable] = str(attempt)
+        with self._lock:
+            if isinstance(column, (str, bytes)):
+                raise DraftError(f"The draft {variable} is not a column.")
+            values = list(column)
+            other = next((self.column(name) for name in (*self.approved.names(), *self._columns)
+                          if name != variable), None)
+            if other is not None and len(other) != len(values):
+                raise DraftError(f"The draft {variable} has another row count.")
+            self._columns[variable] = values
+            self._revisions[variable] = str(revision)
+            self._attempts[variable] = str(attempt)
 
     def discard(self, variable: str) -> None:
-        self._columns.pop(variable, None)
-        self._revisions.pop(variable, None)
-        self._attempts.pop(variable, None)
-        self.results.pop(variable, None)
-        self._people.pop(variable, None)
-        self._adults.pop(variable, None)
+        with self._lock:
+            self._columns.pop(variable, None)
+            self._revisions.pop(variable, None)
+            self._attempts.pop(variable, None)
+            self.results.pop(variable, None)
+            self._people.pop(variable, None)
+            self._adults.pop(variable, None)
 
     def hold_numbers(self, variable: str, people: Sequence[int], adults: int | None,
                      checks: Sequence[Mapping[str, Any]] | None) -> None:
         """Keep the people of each exact count of the record of ``variable``
         (add_numbers), and the people and the full numbers of its total
         checks, or no check (``checks`` None). Nothing leaves the memory."""
-        self._people[variable] = list(people)
-        if checks is None:
-            self._adults.pop(variable, None)
-        else:
-            self._adults[variable] = (adults, [dict(check) for check in checks])
+        with self._lock:
+            self._people[variable] = list(people)
+            if checks is None:
+                self._adults.pop(variable, None)
+            else:
+                self._adults[variable] = (adults, [dict(check) for check in checks])
 
     def guard_totals(self) -> None:
         """Give each record of the store its total checks.
@@ -263,27 +329,29 @@ class DraftStore:
         ("equal" or "different") and no count. The rule reads every record of
         the store, because the checks of lstatus and of empstat hold the same
         count. The ILOSTAT triggers of a record get the same checks."""
-        groups = [bits for items in self._people.values() for bits in items]
-        for variable, (adults, checks) in self._adults.items():
-            record = self.results.get(variable)
-            if record is None:
-                continue
-            others = groups + [bits for name, (bits, _checks) in self._adults.items()
-                               if name != variable and bits is not None]
-            hide = adults is not None and any(
-                0 < (adults ^ other).bit_count() < MIN_PEOPLE for other in others)
-            public = [_hidden_check(check, WORDS["total_hidden"]) if hide else dict(check)
-                      for check in checks]
-            record["totals"] = public
-            for item in record.get("triggers") or []:
-                if item.get("kind") == ILOSTAT_GAP:
-                    item["totals"] = list(public)
+        with self._lock:
+            groups = [bits for items in self._people.values() for bits in items]
+            for variable, (adults, checks) in self._adults.items():
+                record = self.results.get(variable)
+                if record is None:
+                    continue
+                others = groups + [bits for name, (bits, _checks) in self._adults.items()
+                                   if name != variable and bits is not None]
+                hide = adults is not None and any(
+                    0 < (adults ^ other).bit_count() < MIN_PEOPLE for other in others)
+                public = [_hidden_check(check, WORDS["total_hidden"]) if hide else dict(check)
+                          for check in checks]
+                record["totals"] = public
+                for item in record.get("triggers") or []:
+                    if item.get("kind") == ILOSTAT_GAP:
+                        item["totals"] = list(public)
 
     def drop(self, variables: Sequence[str]) -> None:
         """Forget the drafts and the records of ``variables`` (a fault of
         the draft step of one agent)."""
-        for name in variables:
-            self.discard(name)
+        with self._lock:
+            for name in variables:
+                self.discard(name)
 
     def complete(self) -> dict[str, dict[str, Any]]:
         return self.approved.complete()
@@ -293,36 +361,39 @@ class DraftStore:
 
     def draft_revisions(self, names: Sequence[str]) -> dict[str, str]:
         """{name: revision} of each name with a draft and no approval."""
-        return {name: self._revisions[name] for name in names
-                if name in self._columns and name not in self.approved}
+        with self._lock:
+            return {name: self._revisions[name] for name in names
+                    if name in self._columns and name not in self.approved}
 
     def inputs_for(self, variable: str,
                    proposal: Mapping[str, Any]) -> approved_columns.Inputs:
         """The columns that the executor of one draft takes: the rule of
         ApprovedColumns.inputs_for, with a draft in place of a missing
         approval."""
-        names = approved_columns.declared(proposal)
-        dependency_columns = {name: self.column(name) for name in names if name in self}
-        dependency_revisions = {name: str(self.revision(name))
-                                for name in dependency_columns}
-        wanted = [*schema_catalog.NEEDS.get(variable, ()),
-                  *approved_columns.code_inputs(variable, proposal)]
-        if template_adapter.education_age_rules(variable):
-            wanted += [name for name in schema_catalog.EDUCATION_AGE_INPUTS
-                       if name not in wanted]
-        chosen = {name: self.column(name) for name in wanted
-                  if name not in names and name != variable and name in self}
-        pins = {name: str(self.revision(name))
-                for name in sorted({*dependency_columns, *chosen})}
-        return approved_columns.Inputs(dependency_columns, dependency_revisions,
-                                       chosen, pins)
+        with self._lock:
+            names = approved_columns.declared(proposal)
+            dependency_columns = {name: self.column(name) for name in names if name in self}
+            dependency_revisions = {name: str(self.revision(name))
+                                    for name in dependency_columns}
+            wanted = [*schema_catalog.NEEDS.get(variable, ()),
+                      *approved_columns.code_inputs(variable, proposal)]
+            if template_adapter.education_age_rules(variable):
+                wanted += [name for name in schema_catalog.EDUCATION_AGE_INPUTS
+                           if name not in wanted]
+            chosen = {name: self.column(name) for name in wanted
+                      if name not in names and name != variable and name in self}
+            pins = {name: str(self.revision(name))
+                    for name in sorted({*dependency_columns, *chosen})}
+            return approved_columns.Inputs(dependency_columns, dependency_revisions,
+                                           chosen, pins)
 
     def before(self, variable: str) -> dict[str, Any] | None:
         """The stored ILOSTAT record of the draft of ``variable``, for the
         column "before" of the card (stored_compare.compute), or None."""
-        record = self.results.get(variable) or {}
-        found = record.get("ilostat")
-        return found if isinstance(found, dict) and found.get("held") else None
+        with self._lock:
+            record = self.results.get(variable) or {}
+            found = record.get("ilostat")
+            return found if isinstance(found, dict) and found.get("held") else None
 
 
 # ---------------------------------------------------------------------------
