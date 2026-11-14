@@ -679,6 +679,9 @@ REVIEW_EARLIER = "decided in an earlier run"
 REVIEW_SECTION = "Type a name or a number, or press Enter to end the run: "
 REVIEW_NAMES = "Type one of these names: "
 NO_CARD = "{variable} has no card in this run."
+# Added (2026-11-14, go back to a card): the outcome of the_card when the
+# talk on the card queued an earlier card (RunState.go_to).
+GO_BACK = "go_back"
 # Added (2026-11-02, the general agent): the dim line of a card that the
 # general agent opens for a change when the card has no card agent. The
 # card opens with its keys, and no request goes to a model.
@@ -1461,6 +1464,13 @@ class RunState:
         # on it. The chat sets it before the card opens and takes it away
         # after, so a later card never gets it.
         self.card_requests: dict[str, dict[str, Any]] = {}
+        # Added (2026-11-14, go back to a card): the earlier card that the
+        # talk on the current card queued (general_tools.TalkCards), or None.
+        # The card pass opens it after the talk (go_back).
+        self.go_to: str | None = None
+        # The card that the card pass shows now. Only its talk gets
+        # go_to_card, so a card that opens again offers no second go back.
+        self.go_back_from: str | None = None
 
     @property
     def paid_step(self) -> tuple[str, str] | None:
@@ -5378,7 +5388,11 @@ def run_agent(
             # imports this module, so the import is here.
             if _takes(talk, "cards"):
                 import general_tools  # noqa: PLC0415
-                options["cards"] = general_tools.TalkCards(state, survey)
+                # CHANGED (2026-11-14, go back to a card): the talk on the
+                # card of the card pass also gets go_to_card.
+                options["cards"] = general_tools.TalkCards(
+                    state, survey,
+                    current=variable if state.go_back_from == variable else None)
             # Added (2026-11-14, change result): the talk gives the check of
             # the new result after an accepted change.
             if _takes(talk, "after_change"):
@@ -5396,7 +5410,10 @@ def run_agent(
                         and not reuse_cards.copy_assessment(card, current):
                     live.close()
                     screen.dim(RECORD_NOT_SAVED.format(variable=variable))
-                return changed
+                # CHANGED (2026-11-14, go back to a card): True also when the
+                # talk queued an earlier card, so the card closes with no
+                # decision (the_card gives GO_BACK).
+                return changed or state.go_to is not None
             finally:
                 # B4a's gateway stop reads the paid step. A failed turn does
                 # not stop the run, so no paid step stays open.
@@ -5712,6 +5729,11 @@ def run_agent(
             # of a variable that an agent fills (conversation_for). The
             # branch that gave it the line of waits_converse is gone.
             decision = show_card(variable, attempt, state_record, converse)
+            # Added (2026-11-14, go back to a card): the talk queued an
+            # earlier card (converse gives True). This card keeps no
+            # decision, and the card pass shows it again after that card.
+            if decision.decision == "revised" and state.go_to is not None:
+                return GO_BACK
             # CHANGED (2026-10-26, set to missing): "missing" is a decision.
             if decision.decision in {"approve", "skip", "revised", "missing"}:
                 if decision.decision == "revised" and section == "TIER1":
@@ -7159,6 +7181,48 @@ def run_agent(
         state.attempt = None
         return "done"
 
+    def go_back(variable: str) -> str:
+        """Open the earlier card that the talk on ``variable`` queued
+        (state.go_to), as the review at the end of the run opens a card
+        (Added 2026-11-14, go back to a card). The new decision replaces
+        the old one, and the later cards that read it run again
+        (recalculate). ``variable`` has no decision. When it reads a card
+        that changed, it gets a copy (REOPENED_FROM), so its result runs
+        again. The card pass then shows it again. "end" at the end of
+        input, else "done". Owner, 2026-11-13: "Or it can even let me
+        return to previous cards if I asked it to do that"."""
+        name, state.go_to = state.go_to, None
+        item = state.reviews.get(name) if name else None
+        if item is None:
+            return "done"
+        live.close()
+        before = {key: review.identity() for key, review in state.reviews.items()}
+        if item.again() == "end":
+            return "end"
+        if recalculate(state, name, before[name]) == "end":
+            return "end"
+        changed = {key for key, review in state.reviews.items()
+                   if key in before and review.identity() != before[key]}
+        current = state.reviews.get(variable)
+        try:
+            stale = bool(changed) and current is not None and current.reads(changed)
+        except (run_common.RunError, proposal_review.ProposalReviewError,
+                OSError, ValueError):
+            stale = False
+        attempt = state_of(variable)[0]
+        if stale and attempt is not None:
+            try:
+                _carried_attempt(survey, payload_of(variable), attempt,
+                                 section=section_of(variable), variable=variable,
+                                 marker=REOPENED_FROM)
+            except (proposal_runtime.ProposalRuntimeError,
+                    proposal_transport.ProposalTransportError,
+                    run_common.RunError, section_session.SectionSessionError,
+                    payload_builder.PayloadBuildError, KeyError, TypeError,
+                    ValueError):
+                pass
+        return "done"
+
     def card_loop(variable: str) -> str:
         """The card loop of one variable and the automatic cards after it:
         "done" or "paused".
@@ -7548,7 +7612,21 @@ def run_agent(
             # CHANGED (2026-10-30, card issue): an error of the card gives the
             # issue card of the variable here, and the pass goes on with the
             # next variable (card_or_issue). Before, it stopped the agent.
-            outcome = card_or_issue(variable)
+            # CHANGED (2026-11-14, go back to a card): the talk on this card
+            # can queue an earlier card (go_to_card). This card then has no
+            # decision. The earlier card opens (go_back), and this card
+            # shows again.
+            state.go_back_from = variable
+            try:
+                outcome = card_or_issue(variable)
+            finally:
+                state.go_back_from = None
+            if outcome == GO_BACK:
+                if go_back(variable) == "end":
+                    return "paused"
+                reorder = section == "TIER1"
+                continue
+            state.go_to = None
             if outcome == "paused":
                 return "paused"
             if outcome == "reordered":

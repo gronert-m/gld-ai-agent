@@ -511,7 +511,9 @@ _STOPS = {"request_limit": "the message used its requests",
           "no_progress": "the requests made no progress"}
 _ENDS = {"end_of_input": "the end of input", "empty_message": "an empty message",
          "accepted": "the runtime accepted a revised proposal",
-         "error": "an error", "interrupted": "the run was interrupted"}
+         "error": "an error", "interrupted": "the run was interrupted",
+         # Added (2026-11-14, go back to a card).
+         "go_back": "the person went back to an earlier card"}
 
 
 def transcript_lines(steps: Sequence[Mapping[str, Any]], *,
