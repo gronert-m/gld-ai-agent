@@ -20,6 +20,134 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## Release 25 (unreleased)
+
+These entries are for the release after 0.1.0-rc24. The release has no
+number yet. Each entry names the merge commit of its work.
+
+### A failed export check asks before the billable repair (commit: 3c1dab7b)
+
+A failed Stata check of the export now asks one question before the
+billable code repair. The question shows the variables that differ, the
+request and draft limits, and the tokens of request 1 and of a later
+request. Only a typed yes starts the repair. Each other answer, and the end
+of input, keeps the draft and the logs in Work and ends with exit 2. A
+repair that passes still publishes the do-file, and one flag line says that
+the do-file now differs from the code of the cards. The repair tools have
+the form that the model runner reads. Before, the repair stopped before its
+first request. The final compare now applies the **labor clean-up** of the
+GLD template to minlaborage, so a person below the minimum working age no
+longer fails the export. If code cannot read that block of the template,
+the compare stays strict and shows one flag line. The final compare now
+lists every variable that differs. report.md shows the value pairs, and the
+verification record and the repair agent get only the names, the row counts
+and whether a saved file exists. The run page and export-do.md say that the
+run asks before a billable repair. tests/paid_repair_smoke.py runs one
+repair with at most 4 requests, and its --scripted mode costs nothing.
+
+### Agents can fill at the same time (commit: fbfd3289)
+
+What changed: the new setting `GLD_PARALLEL_SECTIONS` lets up to 4
+**agents** do their find and fill at the same time. The default is 0. The
+values 0 and 1 give the run of before, with one agent after the other. With
+2 or more, the fill of an agent starts only after its **fill parents** have
+ended. The draft results and the second looks still come in the order of
+the agents. A resumed run and the cards keep the order of before.
+
+Why: we estimate that a whole run waits for the model most of the time. No
+run has measured it yet. Agents that read nothing of each other can wait at
+the same time, so the fills can end sooner.
+
+What you will see differently: with the default, nothing changes. With 2 or
+more, the screen shows one plain line for each step, with the name of the
+agent. The first line gives the number of agents at the same time and says
+that Escape is off. An HTTP 429 of the gateway stops the run, and more
+agents at the same time make a 429 more likely. The benchmark answer of
+`weighted_shares` can differ from a run of one agent after the other,
+because it reads the drafts that exist at that time.
+
+### The card agent plans first and reads the stored compare (commit: 1aa5586d)
+
+The card agent works in a fixed order on each message, the **card
+procedure**. It names what the message asks and writes a short plan before
+its first tool call. The prompt asks for at most 4 tool calls for a
+question. For a goal such as "get closer to ILOSTAT", the agent explains
+each gap and asks a question before it changes the card. An exact
+instruction still applies at once. The agent now reads the stored COMPARE
+rows of the card, the **fact compare**. Each message carries a short
+**reminder**, and the agent gets a second reminder after every 3 requests of
+one message. The transcript report shows the tool calls of each message and
+if the agent wrote text before its first tool call.
+
+### The Fill agent starts from what exists (commit: 1aa5586d)
+
+The Fill agent now gets a short procedure for each batch at the top of its
+prompt, the **Fill procedure**. It starts from what exists: the primary-job
+card for a second-job variable, then last year's harmonization, then this
+year's sources only. It tests if that **start point** fits this year and
+plans the batch in a few lines. It runs its checks in a few groups of tool
+calls. After 2 refusals of one variable for the same reason, it sends that
+variable as unresolved with the reason, and goes on. Code counts no
+refusals. The card talk and the second look keep their own prompts, and
+those prompts do not hold this procedure.
+
+### lstatus 3 is the residual (commit: a53af02b)
+
+lstatus: code now gives 3 (outside the labor force) to each person with a
+known age of minlaborage or more who has no 1 or 2. The agent writes routes
+for 1 and 2 only. The do-file gets the line
+`replace lstatus = 3 if missing(lstatus) & age >= minlaborage & !missing(age)`
+before the line for a missing age. The rule also gives 3 to a person of
+labor age outside the printed universe, and to a person with no 1 or 2
+after a copy or a formula. The card shows these people in the row "outside
+the labor force (no route 1 or 2, age >= minlaborage)". That row has no
+flag, and "no route fits" counts only the rest. LOGIC shows the
+**residual** before "otherwise". A saved route for 3 stays valid. On a
+resume, each saved lstatus approval that the residual changes opens again,
+with its dependents.
+
+### icls_v follows the routing in the data (commit: a53af02b)
+
+The labor-status agent does not set icls_v to ICLS-19 only because the
+questionnaire has an own-use production question. Before it sets icls_v, it
+tests the routing in the data. It counts the **own-use-only people** with
+and without **follow-up answers** in the job questions. Nearly all with
+answers gives ICLS-13. Nearly none gives ICLS-19. Mixed counts keep ICLS-13
+and flag the card, and the person decides. The card and the do-file note
+show the counts. The find also lists the job questions for icls_v. The
+knowledge page of icls_v does not change in this release.
+
+### The industrycat10 card compares counts with ILOSTAT (commit: f6dc9c60)
+
+The industrycat10 card now compares our counts with ILOSTAT, code by code,
+in the **industrycat10 count table**. The benchmark fetch makes one more
+free request to ILOSTAT. This request gets the employment by economic
+activity (EMP_TEMP_SEX_ECO_NB_A). It uses the same fetch question and adds
+no new question. The table groups the ISIC sections into the 10 codes of
+industrycat10. It uses ISIC Rev. 4 or ISIC Rev. 3.1, and the approved
+isic_version of the run picks the version. If the run has no isic_version,
+or ILOSTAT has no sections of that version in the year, the card shows the
+shares of the **broad sectors**: agriculture, industry and services. A cache
+from an earlier release has no industry counts, so the next run asks the
+fetch question again. The blank row of industrycat10 counts the employed
+persons only and uses the same words as the empstat card. The "not
+classified" row of ILOSTAT stays in the ILO total, and no GLD code gets it.
+
+### A calculation of the card talk answers when it is ready (commit: 1aa5586d)
+
+A calculation of the card talk gives its answer as soon as the result is
+ready. If a calculation runs for more than 40 seconds, one line shows that
+it still runs and its **last step**, and the agent waits for it or stops it.
+A calculation ends after 120 seconds in all, and then no other calculation
+runs in that message. Each calculation line shows when the calculation
+ends. The line of a calculation that hit the time limit, was cancelled or
+was stopped also shows its last step. A refused calculation shows the
+reason on its line. The prompt asks for a short list of columns and one
+calculation at a time.
+
+---
+
+
 ## A tenth agent codes the secondary activity (hash: this commit)
 
 What changed: the command `harmonization "<survey folder>"` now runs 10

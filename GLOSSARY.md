@@ -1372,6 +1372,22 @@ file and the cards. When it changes anything, the loop prints one
 line, for example "benchmarks: 2 attached, 1 refreshed". A sweep
 error prints one warning line and never blocks the review.
 
+**Card procedure.** The ordered steps that the card agent follows on each
+message: read, decide and plan, run, adapt, answer, stop, change, and
+handle a refusal.
+
+**Reminder.** A short note that code adds to each message of the person, so
+that the card agent keeps to the message and plans first.
+
+**Fact compare.** The stored COMPARE rows of a card that the card talk gets
+at the start. It holds shares, counts, years, ids and words only.
+
+**tool_calls.** The number of tool calls of the card agent for each
+message, in the transcript report.
+
+**plan_written.** True when the card agent wrote text before its first tool
+call of a message, in the transcript report.
+
 ## The entry command
 
 > The entry command came back on harmonization-2 on 2026-09-26
@@ -4036,6 +4052,38 @@ with changes" and gives a flag (from 2026-11-12, section 10). For a
 `Codes/harmonization/schemas/match-record.schema.json`. Added on 2026-11-12
 (owner: "we need a schema that describes the extent of the match").
 
+**Fill parents.** The agents whose fills must end before the fill of an
+agent starts, when agents fill at the same time (`GLD_PARALLEL_SECTIONS` of
+2 or more). Code keeps them in `schema_catalog.FILL_PARENTS`. They come
+from the inputs that a variable reads from an earlier agent, for example
+`age` of Demography for Labor status. The run of one agent after the other
+does not use them.
+
+**Fill procedure.** The ordered steps of a batch at the top of the Fill
+prompt. They are in prompts/section-fill-procedure.md. Only the Fill agent
+gets them.
+
+**Start point.** The logic that a Fill variable starts from. It is the
+primary-job card for a second-job variable, last year's harmonization, or
+none.
+
+**Residual (lstatus).** The rule that gives lstatus 3 to each person with
+no 1 or 2 after the routes and a known age of minlaborage or more. Code
+applies it in Python, in the checker replay and in the do-file. It is
+pending when the age or minlaborage is not approved.
+
+**Own-use-only person.** A person who answers yes to the own-use production
+question, and no to paid work, to market-oriented production and to absence
+from a job.
+
+**Follow-up column.** A raw column of a job question in the reference
+period of the work question, which the questionnaire asks only of a person
+that it treats as working. Examples are employment status, industry,
+occupation and hours of work.
+
+**Follow-up answer.** A real value in a **follow-up column**. A blank or a
+"not applicable" code is not a follow-up answer.
+
 ## The review loop and the simulator
 
 > Removed on harmonization-2 (2026-09-25). The code that the terms of
@@ -4442,6 +4490,18 @@ source, and the person accepts the preamble or changes a field. The record
 is `Work/harmonization/preamble.json`. A later export uses the record, and
 it shows the screen again only when the data gives a new value. No data
 value and no count goes to the agent. Added (2026-11-12, preamble).
+
+**Repair question.** The one question after a failed Stata check of the
+export. Only a typed yes starts the billable repair.
+
+**Labor clean-up.** The block 'Correction min age' of section 8.13 of the
+GLD template. It blanks minlaborage and the other labor variables for a
+person whose known age is below minlaborage. The final compare of the
+export applies it.
+
+**Table of differences.** The list of each variable that differs in the
+final compare, with the row count. report.md and the **repair question**
+also show up to 10 value pairs.
 
 ## The fidelity run
 
@@ -4903,6 +4963,9 @@ in wba. One line per call, refusals included: the code, the dataset, the
 **calculation flags**, the answer, the status and a checksum of the reply.
 It never holds the output, and it holds no code that has the shape of a
 password, a token or a key.
+
+**Last step.** The last step of a calculation that ended, for example "data
+loaded". The line "still running" and the time-limit answer name it.
 
 ## Conversion
 
@@ -5391,6 +5454,18 @@ when the codes have mixed lengths and the call gives no width. It counts
 the codes whose division changes when the tool pads them to the width:
 "the pad direction decides the division for N codes (M cases): use the
 documented width". It shows at most 20 of those codes.
+
+**industrycat10 count table.** The table on the industrycat10 card that
+compares the count of each industrycat10 code (1 to 10) with the ILOSTAT
+count of the ISIC sections of that code.
+
+**ISIC version (isic_version).** The ISIC revision that the person approved
+for the survey. It picks the ILOSTAT sections: ECO_ISIC4 for Rev. 4, and
+ECO_ISIC3 for Rev. 3.1 and Rev. 3.
+
+**Broad sectors.** The ILOSTAT shares of agriculture, industry and
+services. The industrycat10 card shows them when ILOSTAT has no sections of
+the approved ISIC version.
 
 ## What a model may see
 
