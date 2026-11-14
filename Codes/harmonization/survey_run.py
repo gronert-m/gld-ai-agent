@@ -84,6 +84,7 @@ for _folder in (HERE, HERE.parent / "readiness"):
         sys.path.insert(0, str(_folder))
 
 import run_common  # noqa: E402
+import general_agent  # noqa: E402
 import plan_choices  # noqa: E402
 import payload_builder  # noqa: E402
 import plan_page  # noqa: E402
@@ -483,7 +484,14 @@ def run(
         # approved or set to missing? Understand?".
         # CHANGED (2026-10-29, evaluation): no end review with end_review
         # False.
-        if end_review and section_run.end_review(screen, state) == "paused":
+        # CHANGED (2026-11-02, the general agent): the chat of the general
+        # agent takes the place of the question of a review, when the run
+        # may call the agent (general_agent.chat_for). Owner, 2026-11-02:
+        # "lets add the general harmonizaton agent, with lots of
+        # capabilities". With no chat, end_review asks as before.
+        chat = general_agent.chat_for(survey, runner_factory) if end_review else None
+        if end_review and section_run.end_review(
+                screen, state, **({"chat": chat} if chat is not None else {})) == "paused":
             screen.dim(PAUSED_MESSAGE)
             summary_line(screen, survey, state)
             return REVIEW_PENDING

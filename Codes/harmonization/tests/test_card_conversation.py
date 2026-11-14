@@ -29,14 +29,17 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
         sys.path.insert(0, str(_folder))
 
 import card_conversation  # noqa: E402
+import card_log  # noqa: E402
 import code_built  # noqa: E402
 import geo_fixtures as geo  # noqa: E402
 import plan_page  # noqa: E402
 import proposal_review  # noqa: E402
 import run_fixtures as rf  # noqa: E402
 import section_run  # noqa: E402
+import run_common  # noqa: E402
 import section_session  # noqa: E402
 import session_limits  # noqa: E402
+import test_card_agent as agent_tests  # noqa: E402
 import test_classification_run as tc  # noqa: E402
 import test_proposal_review as review_tests  # noqa: E402
 import test_section_run as run_tests  # noqa: E402
@@ -868,6 +871,147 @@ class TheLimitTests(unittest.TestCase):
         self.assertTrue(all(len(line) <= proposal_review.LINE_LIMIT - 4
                             for line in long))
         self.assertGreater(len(long), 1)
+
+
+# ---------------------------------------------------------------------------
+# the first message of the chat of the general agent (2026-11-02)
+# ---------------------------------------------------------------------------
+
+FIRST = "Put Gamma in its own code."
+EARLIER = "Which codes does Region have?"
+EARLIER_REPLY = "Region has 3 codes, each with a value label."
+
+
+class TheFirstMessageTests(agent_tests.AgentCase):
+    """Added (2026-11-02, the general agent): talk() with the message that
+    the person typed in the chat of the general agent. Owner, 2026-11-02:
+    "lets add the general harmonizaton agent, with lots of capabilities, to
+    edit do fies and go back to previous cards". Every message, reply and
+    code is invented."""
+
+    def setUp(self):
+        super().setUp()
+        card_conversation._RECENT.clear()
+        self.addCleanup(card_conversation._RECENT.clear)
+
+    def card(self, *, unresolved=False):
+        """The current subnatid1 card after one GEO run with no talk."""
+        script = agent_tests.AgentScript()
+        if unresolved:
+            script.no_source = {"subnatid1"}
+        code, lines, text = self.run_geo(script, "yes", "k" if unresolved else "a", "a")
+        self.assertEqual(0, code, text)
+        return self.case.current("subnatid1")
+
+    def talk_on(self, card, script, *answers, **options):
+        lines: list[str] = []
+        asked: list[str] = []
+        held = list(answers)
+
+        def ask(prompt):
+            asked.append(prompt)
+            answer = held.pop(0) if held else None
+            lines.append(prompt + ("" if answer is None else answer))
+            return answer
+
+        screen = plan_page.Screen(say=lines.append, ask=ask)
+        payload = self.case.payload()
+        with mock.patch.object(card_conversation, "KEYS", lambda: None):
+            changed = card_conversation.talk(
+                self.case.survey, payload, variable="subnatid1", card_attempt=card,
+                section="GEO", find=None, column_loader=run_common._column_loader(payload),
+                runner_factory=script.factory, screen=screen, status=None, **options)
+        return changed, lines, asked
+
+    def person_messages(self):
+        events = [json.loads(line) for line in
+                  (self.work / card_log.LOG_NAME).read_text().splitlines()]
+        return [event["payload"]["text"] for event in events
+                if event["variable"] == "subnatid1" and event["event"] == "person_message"]
+
+    def test_22_the_first_message_goes_at_once_and_the_card_log_has_it(self):
+        card = self.card()
+        script = agent_tests.AgentScript()
+        changed, lines, asked = self.talk_on(
+            card, script, "", first_message=FIRST,
+            earlier_messages=[{"at": "2026-11-02", "text": EARLIER, "reply": EARLIER_REPLY}])
+        self.assertFalse(changed)
+        (talk,) = agent_tests.talks(script)
+        opening = talk["opening"]
+        self.assertEqual(FIRST, opening["person_message"])
+        # (W) No chat box before the first turn: the only question comes
+        # after the reply, and the dim line of the start comes first.
+        self.assertEqual([card_conversation.TALK_QUESTION], asked)
+        self.assertLess(lines.index(card_conversation.RESOLVE_LINE),
+                        lines.index(card_conversation.TALK_QUESTION))
+        self.assertEqual([EARLIER, FIRST], self.person_messages())
+        # (C) With no first message the talk asks first and sends nothing.
+        script = agent_tests.AgentScript()
+        changed, lines, asked = self.talk_on(card, script, "")
+        self.assertFalse(changed)
+        self.assertEqual([], agent_tests.talks(script))
+        self.assertEqual([card_conversation.TALK_QUESTION], asked)
+        self.assertNotIn(card_conversation.RESOLVE_LINE, lines)
+        self.assertEqual([EARLIER, FIRST], self.person_messages())
+
+    def test_23_the_earlier_messages_get_the_next_numbers_after_the_card(self):
+        card = self.card()
+        card_conversation._RECENT[card_conversation._recent_key(
+            self.case.survey, "subnatid1")] = [
+            {"number": 1, "at": "2026-11-01", "person_message": "An earlier question.",
+             "reply": "An earlier reply."},
+            {"number": 2, "at": "2026-11-01", "person_message": "Another question.",
+             "reply": "Another reply."}]
+        script = agent_tests.AgentScript()
+        self.talk_on(card, script, "", first_message=FIRST,
+                     earlier_messages=[{"at": "2026-11-02", "text": EARLIER,
+                                        "reply": EARLIER_REPLY}])
+        opening = agent_tests.talks(script)[0]["opening"]
+        self.assertEqual([1, 2, 3], [turn["number"] for turn in opening["earlier_messages"]])
+        self.assertEqual((EARLIER, EARLIER_REPLY),
+                         (opening["earlier_messages"][2]["person_message"],
+                          opening["earlier_messages"][2]["reply"]))
+        self.assertEqual(4, opening["person_message_number"])
+        # The turns of this talk go on for a later [s] on the card.
+        recent = card_conversation._RECENT[card_conversation._recent_key(
+            self.case.survey, "subnatid1")]
+        self.assertEqual([1, 2, 3, 4], [turn["number"] for turn in recent])
+
+    def test_24_on_an_unresolved_card_the_first_message_takes_the_resolve_turn(self):
+        card = self.card(unresolved=True)
+        script = agent_tests.AgentScript()
+        changed, lines, asked = self.talk_on(card, script, "", first_message=FIRST)
+        (talk,) = agent_tests.talks(script)
+        self.assertEqual(FIRST, talk["opening"]["person_message"])
+        self.assertNotIn("resolve", talk["opening"])
+        self.assertEqual(1, lines.count(card_conversation.RESOLVE_LINE))
+        self.assertNotIn(card_conversation.RESOLVE_KEPT, " ".join(lines))
+        # (W) With no first message the resolve turn comes as before.
+        script = agent_tests.AgentScript()
+        changed, lines, asked = self.talk_on(card, script, "")
+        (talk,) = agent_tests.talks(script)
+        self.assertIn("resolve", talk["opening"])
+        self.assertNotIn("person_message", talk["opening"])
+        self.assertIn(card_conversation.RESOLVE_KEPT, " ".join(lines))
+
+    def test_25_the_card_agent_keeps_its_limit_for_each_message(self):
+        card = self.card()
+
+        def reads(opening, first, runner):
+            names = list(first.get("column_names") or [])
+            sets = itertools.chain.from_iterable(
+                itertools.combinations(names, size) for size in range(1, len(names) + 1))
+            return [(None, [("read_column_profiles", {"columns": list(columns)})])
+                    for columns in itertools.islice(sets, LIMIT + 5)]
+
+        script = agent_tests.AgentScript({FIRST: reads})
+        changed, lines, asked = self.talk_on(card, script, "", first_message=FIRST)
+        (talk,) = agent_tests.talks(script)
+        self.assertEqual(LIMIT, talk["requests"])
+        self.assertEqual(10, LIMIT)
+        self.assertIn(card_conversation.LIMIT_LINE.format(limit=LIMIT), " ".join(lines))
+        self.assertEqual(LIMIT, card_conversation.CardConversation._request_limit(
+            object.__new__(card_conversation.CardConversation)))
 
 
 if __name__ == "__main__":

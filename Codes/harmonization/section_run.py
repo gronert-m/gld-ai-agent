@@ -575,7 +575,16 @@ class CardReview:
     decision, ``again`` shows the card again with its keys, ``reads`` tells
     whether the card reads one of the names, and ``recheck`` runs the card
     again after a parent changed. ``earlier`` is True for a card that an
-    earlier run decided (earlier_review lists it)."""
+    earlier run decided (earlier_review lists it).
+
+    CHANGED (2026-11-02, the general agent): ``talks`` tells whether the
+    card opens its card agent: a talk with a model call, and not the
+    failure card of a card that code built. An automatic card has False.
+    ``keep`` takes the attempt that held the decision before a reopen and
+    names it again (keep_before), after an error at the reopened card. A
+    card that already holds a new decision keeps it. It is True when it
+    gave the decision back. None for a card that has neither, for example
+    a card of a test."""
 
     variable: str
     outcome: Callable[[], str]
@@ -589,6 +598,8 @@ class CardReview:
     again_group: Callable[[], tuple[str, tuple[str, ...]]] | None = None
     attempt: Callable[[], Path | None] | None = None
     earlier: bool = False
+    talks: Callable[[], bool] | None = None
+    keep: Callable[[Path], bool] | None = None
 
 
 def earlier_review(screen: plan_page.Screen, state: "RunState") -> str:
@@ -661,6 +672,10 @@ REVIEW_EARLIER = "decided in an earlier run"
 REVIEW_SECTION = "Type a name or a number, or press Enter to end the run: "
 REVIEW_NAMES = "Type one of these names: "
 NO_CARD = "{variable} has no card in this run."
+# Added (2026-11-02, the general agent): the dim line of a card that the
+# general agent opens for a change when the card has no card agent. The
+# card opens with its keys, and no request goes to a model.
+NO_CARD_AGENT = "{variable} has no card agent, so its card opens with its keys."
 KEPT_SAME = "{variable} keeps its approval: its numbers did not change."
 # Added (2026-10-27, do-file notes): the dim line of keep_before when the
 # talk of the card changed the do-file notes and the person decided
@@ -727,19 +742,38 @@ def ask_folded(screen: plan_page.Screen, head: str, prompt: str) -> str | None:
     None at the end of input.
 
     Added (2026-10-28, the review question). The question of a review was one
-    prompt of 119 columns."""
+    prompt of 119 columns.
+
+    CHANGED (2026-11-02, the general agent): the fold and the print of the
+    lines before the prompt are print_folded, which the chat of the general
+    agent calls alone on a terminal. The lines do not change."""
     color = plan_page.theme.QUESTION_COLOR
-    width = survey_width()
-
-    def fold(text: str) -> list[str]:
-        return textwrap.wrap(text, width, break_long_words=False,
-                             break_on_hyphens=False) or [text]
-
-    lines = (fold(head) if head.strip() else []) + fold(prompt.rstrip())
+    lines = _folded(head) + (_folded(prompt.rstrip()) or [prompt.rstrip()])
     for piece in lines[:-1]:
         screen.emit(screen.c(color, piece))
     tail = prompt[len(prompt.rstrip()):]
     return screen.ask(lines[-1] + tail, color=color)
+
+
+def _folded(text: str) -> list[str]:
+    """``text`` folded at survey_width with no word cut, or [] for a text
+    with no character (Added 2026-11-02, the general agent, from
+    ask_folded)."""
+    if not text.strip():
+        return []
+    return textwrap.wrap(text, survey_width(), break_long_words=False,
+                         break_on_hyphens=False) or [text]
+
+
+def print_folded(screen: plan_page.Screen, head: str) -> None:
+    """Print ``head`` in the question color, folded at the line limit of the
+    card screen, with no word cut (Added 2026-11-02, the general agent).
+    ask_folded prints its head in the same way. On a terminal the chat of
+    the general agent prints the head of the review this way, and the chat
+    box asks under it."""
+    color = plan_page.theme.QUESTION_COLOR
+    for piece in _folded(head):
+        screen.emit(screen.c(color, piece))
 
 
 def _bullet_rows(screen: plan_page.Screen,
@@ -1024,7 +1058,9 @@ def code_line(screen: plan_page.Screen, state: RunState) -> int:
     return count
 
 
-def end_review(screen: plan_page.Screen, state: RunState) -> str:
+def end_review(screen: plan_page.Screen, state: RunState, *,
+               chat: Callable[[plan_page.Screen, RunState], str] | None = None
+               ) -> str:
     """The end of the whole run, after the last card (Added 2026-10-26,
     the end of the run): the skipped cards, the list of the cards of an
     earlier run (earlier_review), the BENCHMARKS table and the question of
@@ -1033,14 +1069,26 @@ def end_review(screen: plan_page.Screen, state: RunState) -> str:
     and the run goes on to the do-file step.
 
     CHANGED (2026-10-27, from the comparison to the run): one green count
-    line of the code approvals comes first (code_line)."""
+    line of the code approvals comes first (code_line).
+
+    CHANGED (2026-11-02, the general agent): ``chat`` is the chat of the
+    general agent (general_agent.chat_for), which takes the place of the
+    question of a review: a name still opens its card for free, other text
+    goes to the agent, and Enter goes on to the do-file step. None asks the
+    question of a review as before. Owner, 2026-11-02: "lets add the general
+    harmonizaton agent, with lots of capabilities, to edit do fies and go
+    back to previous cards, etc... and address GLD variables not covered in
+    the cards. Get it?"."""
     code_line(screen, state)
     ended = skipped_review(screen, state) == "end"
     if earlier_review(screen, state) == "paused":
         return "paused"
     benchmark_table(screen, state)
     if not ended:
-        review_question(screen, state)
+        if chat is not None:
+            chat(screen, state)
+        else:
+            review_question(screen, state)
     return "done"
 
 
@@ -1347,6 +1395,13 @@ class RunState:
         # wrote (run_agent, issue_card). The free retry of a later run
         # (retry_issue_cards) leaves them as they are.
         self.issue_cards: set[str] = set()
+        # CHANGED (2026-11-02, the general agent): the change that the person
+        # asked for in the chat of the general agent, for each card that the
+        # chat opens: {"first": <text>, "earlier": [{"at", "text", "reply"},
+        # ...]}. The talk of the card (conversation_for) takes it and starts
+        # on it. The chat sets it before the card opens and takes it away
+        # after, so a later card never gets it.
+        self.card_requests: dict[str, dict[str, Any]] = {}
 
     @property
     def paid_step(self) -> tuple[str, str] | None:
@@ -3534,6 +3589,11 @@ def run_agent(
     # CHANGED (2026-10-27, the card agent marks): the local-failure reviews
     # that take the talk (proposal_review does).
     failure_converse = _takes(review_failed_attempt, "converse")
+    # CHANGED (2026-11-02, the general agent): the reviews that open the talk
+    # first (proposal_review does). A review of a test that does not take
+    # it shows NO_CARD_AGENT for a card that the general agent opened.
+    review_talk_first = _takes(review_attempt, "talk_first")
+    failure_talk_first = _takes(review_failed_attempt, "talk_first")
 
     def check(survey: Path, payload: Any, root: Path,
               pins: Mapping[str, str] | None = None) -> Any:
@@ -5227,6 +5287,15 @@ def run_agent(
             # CHANGED (2026-10-20, the waiting cards): the wait of a card
             # whose parent has no approved result.
             options.update(wait)
+            # CHANGED (2026-11-02, the general agent): the change that the
+            # person asked for in the chat of the general agent. The talk
+            # starts on the exact words, once. A talk of a test that takes
+            # no first message gets none.
+            request = state.card_requests.pop(variable, None)
+            if request is not None and _takes(talk, "first_message"):
+                options["first_message"] = request.get("first")
+                if _takes(talk, "earlier_messages"):
+                    options["earlier_messages"] = list(request.get("earlier") or ())
             earlier = state.paid_step
             try:
                 changed = talk(survey, payload_of(variable), variable=variable,
@@ -5248,6 +5317,18 @@ def run_agent(
 
         return converse
 
+    def no_talk(variable: str, review: Callable) -> Callable:
+        """``review`` after one dim line NO_CARD_AGENT, when the chat of the
+        general agent asked for a change on this card and the request is
+        still there. The request goes, so the line shows once (Added
+        2026-11-02, the general agent)."""
+        def call(root: Path, *args: Any, **options: Any):
+            if state.card_requests.pop(variable, None) is not None:
+                live.close()
+                screen.dim(NO_CARD_AGENT.format(variable=variable))
+            return review(root, *args, **options)
+        return call
+
     def show_card(variable: str, attempt: Path, state_record: Any,
                   converse: Callable[[Path], bool] | None = None):
         """The free local stages and the card of one attempt.
@@ -5261,12 +5342,25 @@ def run_agent(
 
         CHANGED (2026-10-20, the waiting cards): the card gets ``billable``
         from spawn_billable, when the review takes it. The local-failure
-        card takes the note of [s], so its value comes with no talk."""
+        card takes the note of [s], so its value comes with no talk.
+
+        CHANGED (2026-11-02, the general agent): a card that the chat of the
+        general agent opened for a change (state.card_requests) gets
+        ``talk_first`` when its review takes it and gets a talk with a
+        model call, so its card agent starts on the words of the person.
+        When the card that shows gets no such talk (a callback with
+        ``no_call``, the failure card of a card that code built, a review
+        that takes no ``talk_first``), one dim line NO_CARD_AGENT says so,
+        the request goes, and the card shows with its keys."""
         options: dict[str, Any] = {}
         if converse is not None:
             options["converse"] = converse
         if review_billable:
             options["billable"] = spawn_billable(variable, attempt, converse)
+        asked = variable in state.card_requests
+        talking = converse is not None and not getattr(converse, "no_call", False)
+        if asked and talking and review_talk_first:
+            options["talk_first"] = True
         review = (functools.partial(review_card, **options)
                   if options else review_card)
         # CHANGED (2026-10-27, the card agent marks): the local-failure card
@@ -5282,10 +5376,17 @@ def run_agent(
         if failure_billable:
             failure_options["billable"] = spawn_billable(
                 variable, attempt, failure_options.get("converse"))
+        if asked and talking and "converse" in failure_options and failure_talk_first:
+            failure_options["talk_first"] = True
         failure = (functools.partial(review_failure, **failure_options)
                    if failure_options else review_failure)
         if variable in code_built.VERSION_OF and pair_review:
             review = with_pair(variable, review)
+        if asked:
+            if "talk_first" not in options:
+                review = no_talk(variable, review)
+            if "talk_first" not in failure_options:
+                failure = no_talk(variable, failure)
         action = state_record.next_action
         if action in {"acceptance", "execution", "result", "checker"}:
             return run_common._execute_then_review(
@@ -7138,13 +7239,77 @@ def run_agent(
             held = found()
             return None if held is None else (held.decision, held.attempt, outcome())
 
+        # CHANGED (2026-11-02, the general agent): an automatic card opens
+        # through code_cards.automatic_step and never through show_card, so
+        # it has no card agent (talks False).
         return CardReview(child, outcome, reason, lambda: found() is not None, again,
-                          lambda names: parent in names, recheck_child, identity)
+                          lambda names: parent in names, recheck_child, identity,
+                          talks=lambda: False)
+
+    def talks_of(variable: str) -> bool:
+        """True when the current card of ``variable`` opens its card agent:
+        conversation_for gives a talk with a model call, and the card is not
+        the failure card of a card that code built (Added 2026-11-02, the
+        general agent). A card that cannot be read gives False."""
+        try:
+            attempt, state_record = state_of(variable)
+            if attempt is None:
+                return False
+            converse = conversation_for(variable, attempt)
+        except (run_common.RunError, proposal_review.ProposalReviewError,
+                OSError, ValueError, KeyError, TypeError):
+            return False
+        if converse is None or getattr(converse, "no_call", False):
+            return False
+        failing = state_record is not None and (
+            state_record.next_action == "failure_review"
+            or (state_record.next_action == "complete"
+                and state_record.failure_stage is not None))
+        if failing:
+            return failure_converse and _origin(attempt) != code_built.CODE_BUILT
+        return True
+
+    def keep_of(variable: str, old: Path) -> bool:
+        """After an error at a card that the chat of the general agent
+        opened again: when ``old`` held a decision, and current.json names
+        another attempt with no decision now, keep_before names ``old``
+        again, so its decision, its column and its notes stay. True when it
+        did so (Added 2026-11-02, the general agent). reopen calls the card
+        with no catch, so an error inside the card left the copy with no
+        decision.
+
+        A current attempt with a decision keeps it. So an error after [a] on
+        the new card, for example in the later cards that read it, keeps
+        the decision that the person typed. The change log of the card
+        issue (2026-10-30) says: "An error after your decision on a card
+        (for example after [a]) keeps the decision"."""
+        try:
+            kind = decided(inspect_attempt(old))
+        except (run_common.RunError, proposal_review.ProposalReviewError,
+                OSError, ValueError):
+            return False
+        if kind is None:
+            return False
+        try:
+            current, record = state_of(variable)
+            now = decided(record)
+        except (run_common.RunError, proposal_review.ProposalReviewError,
+                OSError, ValueError):
+            current, now = None, None
+        if current is not None and current.name == Path(old).name:
+            return False
+        if now is not None:
+            return False
+        keep_before(variable, Path(old), kind)
+        return True
 
     def register_reviews() -> None:
         """One CardReview for each variable of the agent and each automatic
         variable after it, in card order (Added 2026-10-26, the end of the
-        run)."""
+        run).
+
+        CHANGED (2026-11-02, the general agent): each card review gets
+        ``talks`` (talks_of) and ``keep`` (keep_of)."""
         for name in variables:
             group = next((tuple(members) for members in (code_built.CONSTANTS,
                                                          code_built.KEYS)
@@ -7159,7 +7324,9 @@ def run_agent(
                 functools.partial(store.identity, name),
                 group=group,
                 again_group=functools.partial(group_again, group) if group else None,
-                attempt=functools.partial(lambda item: state_of(item)[0], name))
+                attempt=functools.partial(lambda item: state_of(item)[0], name),
+                talks=functools.partial(talks_of, name),
+                keep=functools.partial(keep_of, name))
             for child in schema_catalog.AUTOMATIC_AFTER.get(name, ()):
                 state.reviews[child] = automatic_review(child, name)
 

@@ -51,6 +51,13 @@ MAX_MODEL_REQUESTS_PER_ATTEMPT = MAX_SESSION_REQUESTS
 # allows this many requests (decision B4b-D22), and it is the same constant as
 # every other session (item 26).
 MAX_TALK_REQUESTS = MAX_SESSION_REQUESTS
+# Added (2026-11-02, the general agent): one message of the general agent in
+# the chat at the end of the whole run. Owner, 2026-11-02: "lets add the
+# general harmonizaton agent, with lots of capabilities". With 20, one
+# message can finish one template section. The session has no cap, because
+# each message is typed. A card change starts the card agent of that card,
+# which keeps MAX_TALK_REQUESTS for each message.
+GENERAL_REQUESTS = 20
 # CHANGED (2026-10-08, JOB fill of 20): the fill of the JOB agent gets 20
 # requests, because JOB has 11 model variables in one fill batch. Owner,
 # 2026-10-08: "how many variables do we have for JOB? I think we should also
