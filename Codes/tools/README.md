@@ -42,7 +42,9 @@ mounts the one conversion tool. `calc_pack` mounts `run_calculation`.
 process and sends what the code prints, at most 6,000 UTF-8 bytes per call.
 `df` holds the codes, `labels` the value labels and `varlabels` the
 variable labels. The child stops after 360 seconds, and at most 5
-calculations run in one turn. Code that only reads asks nothing and shows
+calculations run in one turn. In the card conversation of the harmonization
+run, one call waits at most 40 seconds, and a calculation stops after 120
+seconds in all. Code that only reads asks nothing and shows
 one dim line. Code with a **calculation flag** (a write, a read of another
 file, another program, the network or native code) shows the red box and
 asks for a typed yes; with no person it does not run. After a yes the code
