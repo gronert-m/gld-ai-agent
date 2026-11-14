@@ -4238,6 +4238,21 @@ class VariableAgentSession:
             # CHANGED (2026-10-01, B4b item 14): the recode label rule.
             semantic_check=self._label_problems,
         )
+        # CHANGED (2026-11-14, the check at submit): the draft gets the
+        # render of the card check, with the column types of the shared
+        # payload (_construction_check). A construction fault then comes
+        # back as repair_required in the same turn.
+        self._check_inputs = {
+            "expected_variable": variable,
+            "available_columns": list(self.profiles.names),
+            "expected_survey_id": survey_id, "expected_row_unit": row_unit,
+            "expected_input_revision": expected_revision,
+            "expected_shared_payload_sha256": shared_sha,
+            "proposal_schema": proposal_schema}
+        try:
+            self.draft.construction_check = self._construction_check
+        except AttributeError:
+            pass
         # CHANGED (2026-10-05, the subnatid1 rule "code - name"): code writes
         # the "<code> - <name>" targets of a subnatid1 recode, and refuses a
         # copy of a code column with names. Owner, 2026-10-05: "ok add it in
@@ -4441,6 +4456,35 @@ class VariableAgentSession:
         return "{" + ",".join(
             json.dumps(key) + ":" + _canonical_json(value)
             for key, value in parts) + "}"
+
+    def _construction_check(self, proposal: Mapping[str, Any]) -> str | None:
+        """The reason of a construction fault that the card check finds, or
+        None.
+
+        Added (2026-11-14, the check at submit). The render is the render
+        of the card check (proposal_runtime.prepare_submission), with the
+        column types of the shared payload and the same render_required
+        rule. Only a fault with a reason in fixed words
+        (proposal_runtime.construction_reason) refuses. Another error
+        passes, because this session has no crosswalk and no household
+        period, and the card check then decides as before."""
+        if proposal.get("status") == "unresolved":
+            return None
+        import proposal_runtime  # noqa: PLC0415
+        import run_common  # noqa: PLC0415
+
+        try:
+            proposal_runtime.prepare_submission(
+                {"variable": self._check_inputs["expected_variable"],
+                 "proposal": dict(proposal)},
+                approved_dependencies={},
+                column_types=run_common._column_types(self.shared_payload),
+                render_required=True, **self._check_inputs)
+        except proposal_runtime.ProposalConstructionError as error:
+            return getattr(error, "reason", None)
+        except Exception:  # noqa: BLE001 - the card check decides as before
+            return None
+        return None
 
     def _repair_required(self, error: BaseException) -> bool:
         kind = getattr(proposal_transport, "ProposalRepairRequired", ())

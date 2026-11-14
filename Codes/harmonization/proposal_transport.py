@@ -589,6 +589,11 @@ class ProposalDraftSession:
         self.override_granted: list[dict[str, Any]] = []
         self.override_kept: list[dict[str, Any]] = []
         self.override_record: dict[str, Any] | None = None
+        # Added (2026-11-14, the check at submit): ``construction_check``
+        # gets the valid draft and gives the reason of a construction fault
+        # that the card check finds, or None. The Fill session and the card
+        # talk set it (_construction_fault). None: no check.
+        self.construction_check: Callable[[Mapping[str, Any]], str | None] | None = None
 
     @property
     def revision(self) -> int:
@@ -763,8 +768,26 @@ def _submit_draft(
     validation = _apply_code_rule(session, validation)
     _record_label_override(session, validation)
     _record_fill_flags(session, validation)
+    _construction_fault(session)
     session._validation = validation
     return session.accepted()
+
+
+def _construction_fault(session: ProposalDraftSession) -> None:
+    """The check at submit: a construction fault that the card check finds
+    in a valid draft refuses the draft in the same turn, with its reason.
+    The draft stays, so the agent can repair it. With no check, or with no
+    fault, nothing changes.
+
+    Added (2026-11-14, the check at submit). Before, the Fill session
+    accepted a formula on a text column, and the card check refused it
+    later with no reason for the agent."""
+    check = getattr(session, "construction_check", None)
+    if check is None or session._draft is None:
+        return
+    reason = check(deepcopy(session._draft))
+    if reason:
+        raise _CandidateValidationError(reason, locations=("/construction",))
 
 
 def _repair_draft(
@@ -821,6 +844,7 @@ def _repair_draft(
     validation = _apply_code_rule(session, validation)
     _record_label_override(session, validation)
     _record_fill_flags(session, validation)
+    _construction_fault(session)
     session._validation = validation
     return session.accepted()
 
