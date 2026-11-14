@@ -2056,9 +2056,9 @@ its own current pointer (for example `payloads/current-GEO.json`), so the
 labor-status payload stays. Then the **find session** runs, the evidence is
 trimmed to the **shortlist**, and the **fill session** runs. After that the
 run shows one card per variable in card order. `a` or `k` moves to the next
-variable. `s` on a model card opens a **card conversation** with the agent
-of the variable; on the other cards `s` asks for a note and starts one
-small fill session for that variable alone (changed in build B4b). A rerun
+variable. `s` opens a **card conversation** with the agent
+of the variable on every card. Before release 25, `s` on the other cards
+asked for a note and started one small fill session for that variable alone. A rerun
 makes no request for a saved step and starts at the
 first variable with no decision. Before the agent runs, the section run
 reuses current **approved columns**, including approvals from a tier run.
@@ -2519,7 +2519,7 @@ fix) the lstatus card opens the talk too, with the saved questionnaire
 extract and the labor-status rules (since 2026-10-05, option B: the LS
 payload, the LS find and the **column index**; before, the LAB payload), and a revised lstatus
 proposal gets no automatic revision. On the lstatus card that waits for a
-parent, `s` says why no agent runs. The
+parent, `s` opens the talk with the wait. The
 code is `card_conversation.py`. Build B4b, item 13 (owner, 2026-10-01: "lets
 just do A... then that convesatoin agent can also revise the proposal").
 Since 2026-10-02 the question is cyan, and the reply comes under the dim
@@ -2583,7 +2583,9 @@ part. The term "Reviewer note" is gone with the line "Coded by the
 reviewer". Owner, 2026-10-27: "Not say or log that it was done by me."
 
 **Override.** The yes of the person to the **override question** for one
-change in a **card conversation** (2026-11-04). Code adds one limitation to
+change in a **card conversation** (2026-11-04). Since release 25, a
+**directed change** gets an override with no question, and its record has
+the answer "directed". Code adds one limitation to
 the proposal for each rule that the person overrode. Every later check
 reads it and allows the strategy of the change. These checks are the checks
 after the run, the template, the later fills and the export. The card shows
@@ -2598,9 +2600,11 @@ second look never keep an override with no question. Owner, 2026-11-03:
 "if you say yes, then it will continue giving the proposal based on what
 you said to the agent."
 
-**Override question.** The question that the card asks when a contract
-rule stops a change that the person directed in a **card conversation**
-(2026-11-04). The text is "Do you want to override this
+**Override question.** The question that the card asked when a contract
+rule stopped a change that the person directed in a **card conversation**
+(2026-11-04). Since release 25, the card asks no such question. It applies
+the **directed change** with the flag "override:", a "* Note:" line in the
+do-file and an override record. The text is "Do you want to override this
 rule? We do not recommend it. [y/N]". Code asks it, never the agent. The
 card first names each rule in plain words. One question covers all the
 rules of one change. Only two kinds of rule take an **override**. The first
@@ -2706,8 +2710,9 @@ variables go on. A request in flight ends, and its request-log row stays.
 A stop starts no request. The line "<variable> stopped. The other variables
 go on." follows, and the fill line counts "1 stopped by you". The variable
 gets an **unresolved card** with the origin `person_stopped`: its LOGIC
-line is "stopped by you during the fill", [s] asks for a note and runs one
-small fill (billable), and [k] skips. Its receipt has the status "failed"
+line is "stopped by you during the fill", [s] opens the **card
+conversation** (billable), and [k] skips. Before release 25, [s] asked for
+a note and ran one small fill. Its receipt has the status "failed"
 and "stopped_by": "person", also after a Ctrl-C, so a rerun never fills it
 again by itself. A rerun treats that card with no decision as a skipped
 card: no card shows, and the counts give it as unresolved. Ctrl-C
@@ -4953,7 +4958,8 @@ with a push.
 
 **Calculation.** A short Python program that an agent writes and
 `run_calculation` runs on one dataset, read only, in its own process, for at
-most 360 seconds. The agent gets what the program prints, at most 6,000
+most 360 seconds. In the **card conversation**, one call waits at most 40
+seconds, and a calculation stops after 120 seconds in all (release 25). The agent gets what the program prints, at most 6,000
 bytes. The readiness chat (its readiness, prep and plan stages), wba and the
 **card conversation** have the tool. The **find session** and the **fill
 session** of a **section run** do not (CHANGED 2026-10-08; owner: "ok yes
