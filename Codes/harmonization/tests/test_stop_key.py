@@ -1,0 +1,118 @@
+"""A stray stop key at a question does not end the run.
+
+Added (2026-11-14, stray stop key). Owner, 2026-11-13: "it asked me if i
+want to terminate session then i said no, then it ended the whole thing."
+A Ctrl+C (or a Ctrl+Break on Windows) at a question of plan_page.Screen.ask
+asks inside the tool if the person wants to stop the run. A typed yes, the
+end of input or a second stop key ends the run as before. Any other answer
+asks the first question again. While the agent works on a message, no
+question shows, and a stop key goes up as before.
+
+A fake ask raises the KeyboardInterrupt, so no terminal and no key is
+needed. Every answer is invented. No model call and no network call happen.
+"""
+from __future__ import annotations
+
+import os
+import signal
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness"):
+    if str(_folder) not in sys.path:
+        sys.path.insert(0, str(_folder))
+
+import plan_page  # noqa: E402
+
+KEY = "Type a, e, s or q: "
+STOP = "Stop the run? Your cards are saved. Type yes to stop, or press Enter to go on."
+
+
+def fake_ask(answers):
+    """An ask that gives the answers in turn. The value KeyboardInterrupt
+    raises it, as a stop key does. Each prompt goes into ``prompts``."""
+    prompts: list[str] = []
+    queue = list(answers)
+
+    def ask(prompt):
+        prompts.append(prompt)
+        answer = queue.pop(0)
+        if answer is KeyboardInterrupt:
+            raise KeyboardInterrupt
+        if answer is EOFError:
+            raise EOFError
+        return answer
+    return ask, prompts
+
+
+def screen_for(ask) -> plan_page.Screen:
+    return plan_page.Screen(say=lambda line: None, ask=ask)
+
+
+class StopKeyTests(unittest.TestCase):
+
+    def test_no_brings_the_same_prompt_back(self):
+        for answer in ("", "no", "n"):
+            ask, prompts = fake_ask([KeyboardInterrupt, answer, "a"])
+            with self.subTest(answer=answer):
+                self.assertEqual(screen_for(ask).ask(KEY), "a")
+                self.assertEqual(len(prompts), 3)
+                self.assertEqual(prompts[0], KEY)
+                self.assertIn(STOP, prompts[1])
+                self.assertEqual(prompts[2], KEY)
+
+    def test_yes_ends_the_run(self):
+        for answer in ("yes", " YES "):
+            ask, prompts = fake_ask([KeyboardInterrupt, answer])
+            screen = screen_for(ask)
+            with self.subTest(answer=answer), \
+                    self.assertRaises(KeyboardInterrupt):
+                screen.ask(KEY)
+            self.assertIn(STOP, prompts[1])
+            # As before a stop: the prompt is open, so the run ends its line.
+            self.assertTrue(screen.asking)
+
+    def test_end_of_input_or_a_second_key_ends_the_run(self):
+        for second in (EOFError, None, KeyboardInterrupt):
+            ask, prompts = fake_ask([KeyboardInterrupt, second])
+            with self.subTest(second=second), \
+                    self.assertRaises(KeyboardInterrupt):
+                screen_for(ask).ask(KEY)
+            self.assertEqual(len(prompts), 2)
+
+    def test_no_question_while_a_message_runs(self):
+        # The Ctrl+Break handler is active only during the read. During the
+        # read, Ctrl+Break gives the question. After the read, while the
+        # agent works on a message, Ctrl+Break works as before and no
+        # question shows. SIGUSR1 stands in for SIGBREAK, which only
+        # Windows has.
+        ask, prompts = fake_ask(["", "my message"])
+        screen = screen_for(ask)
+        sent = []
+
+        def read(prompt):
+            if not sent:
+                sent.append(True)
+                os.kill(os.getpid(), signal.SIGUSR1)
+            return ask(prompt)
+
+        screen._ask = read
+        # A handler that does nothing, so a missing handler fails the
+        # test and does not end the test process.
+        previous = signal.signal(signal.SIGUSR1, lambda *args: None)
+        self.addCleanup(signal.signal, signal.SIGUSR1, previous)
+        before = signal.getsignal(signal.SIGUSR1)
+        with mock.patch.object(signal, "SIGBREAK", signal.SIGUSR1,
+                               create=True):
+            self.assertEqual(screen.ask("Your message: "), "my message")
+            self.assertIs(signal.getsignal(signal.SIGUSR1), before)
+        self.assertIn(STOP, prompts[0])
+        self.assertEqual(prompts[1], "Your message: ")
+        self.assertFalse(screen.asking)
+
+
+if __name__ == "__main__":
+    unittest.main()
