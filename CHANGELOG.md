@@ -188,7 +188,10 @@ table with the row index of the data counts as rows. A text that to_csv,
 to_json, to_markdown, to_html, to_dict, to_records or to_string makes from
 such rows also counts. One row of the data counts when it holds a value
 that fewer than 5 rows have, a **small cell**. An example is a decimal
-wage. The check counts the values of each column one time per run, so a
+wage. The check reads text values, and numbers with a decimal part or with
+5 digits or more. It never checks a whole number of 4 digits or less, for
+example an age or a short code. In a column with a decimal part, it holds
+a value only in a tail of the column. The check counts the values of each column one time per run, so a
 loop over many rows ends in seconds.
 
 A held output asks "Type yes to send this output to the agent: ". Flagged
@@ -205,8 +208,8 @@ or a tail value in each of these outputs:
   values are blank. An example is the codes, the age and the sex of one person with
   no wage.
 - A median, a mode, a maximum or a mean of one group prints with no
-  question. It prints only when it shows no code that fewer than 5 rows
-  hold. This is also true when the figure is blank for the whole group.
+  question. It prints only when it shows no checked value that fewer than
+  5 rows hold. This is also true when the figure is blank for the whole group.
 - A row whose values the code changes prints when no shown value matches
   the row. Examples are round(-1) and a wage in thousands.
 - Rows printed through values, to_numpy(), tolist(), itertuples() or a
