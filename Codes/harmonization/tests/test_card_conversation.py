@@ -299,8 +299,12 @@ class GeoConversationTests(unittest.TestCase):
         # session. Owner, 2026-10-26: "Yes please" (one session).
         talk_rows = [row for row in self.log_rows()
                      if row["agent"] == "card-conversation"]
-        self.assertEqual(1, len(talk_rows))
+        # CHANGED (2026-11-14, change result): after the accepted change, the
+        # agent gets one more request with the new result. It was 1 row. Both rows
+        # name the new attempt.
+        self.assertEqual(2, len(talk_rows))
         self.assertEqual(revised.name, talk_rows[0]["attempt_id"])
+        self.assertEqual(revised.name, talk_rows[1]["attempt_id"])
         self.assertEqual(["subnatid1"], talk_rows[0]["variables"])
         self.assertNotIn("last_request_notice", talk_rows[0])
 
