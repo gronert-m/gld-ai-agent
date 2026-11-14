@@ -455,7 +455,7 @@ TALK_HELP = ("The agent reads the documents, other GLD years and published "
              "figures when it judges them useful. Esc stops this message.")
 # Added (2026-11-14, [s] on every card): the first box of each talk shows
 # the tokens of one request (conversation_tokens).
-TOKENS_LINE = "One request of this talk sends about {tokens:,} tokens."
+TOKENS_LINE = "This talk uses the agent: about {tokens:,} tokens a request."
 # Added (2026-11-14, [s] on every card): the talk on an automatic card and
 # on a group card (talk_host). The words for the model go into the card
 # facts, because the prompt files do not change.
