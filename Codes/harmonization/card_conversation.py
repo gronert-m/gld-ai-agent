@@ -697,6 +697,10 @@ class CardConversation(section_session.SectionFillSession):
     # Added (2026-11-12, session record): the talk writes its own
     # transcript (talk-transcripts), so it gets no session file.
     SESSION_RECORD = False
+    # Added (2026-11-14, earlier cards): the read tools of the other cards
+    # of the run (general_tools.TalkCards), or None. __init__ sets it. The
+    # class value serves a session that a test makes with no __init__.
+    _cards: Any = None
 
     def _request_limit(self) -> int:
         """Each message keeps MAX_TALK_REQUESTS, also on a JOB card. Added
@@ -720,11 +724,17 @@ class CardConversation(section_session.SectionFillSession):
                  | None = None,
                  override_receipt: Iterable[Mapping[str, Any]] | None = None,
                  transcript: Any = None,
+                 cards: Any = None,
                  **fill_options: Any) -> None:
         # Added (2026-11-12, talk transcript): the transcript of the talk
         # (talk_transcript.TalkTranscript) or None. It exists before the
         # fill __init__, because the request observer reads it.
         self._transcript = transcript
+        # Added (2026-11-14, earlier cards): ``cards`` gives the read tools of
+        # the other cards of the run (general_tools.TalkCards), or None: then
+        # the talk offers none. It exists before the fill __init__, because
+        # _person_tools() reads it there.
+        self._cards = cards
         # CHANGED (2026-10-27, do-file notes): ``do_file_notes`` is the list
         # of the do-file notes of the variable when the card has a variable
         # folder, else None: then the session offers no NOTES_TOOL. It
@@ -1015,6 +1025,10 @@ class CardConversation(section_session.SectionFillSession):
         # each change in one line.
         if self.do_file_notes is not None:
             tools.append(copy.deepcopy(NOTES_SCHEMA))
+        # Added (2026-11-14, earlier cards): the read tools of the other
+        # cards of the run.
+        if self._cards is not None:
+            tools.extend(self._cards.schemas())
         return tools
 
     def _calc_person(self) -> bool:
@@ -1201,6 +1215,9 @@ class CardConversation(section_session.SectionFillSession):
         fill keeps its bytes. A tool with no words of its own gets the words
         of the live line with a capital letter."""
         arguments = arguments if isinstance(arguments, Mapping) else {}
+        # Added (2026-11-14, earlier cards): the line of a read of a card.
+        if self._cards is not None and name in self._cards.names:
+            return self._cards.status_words(name, arguments) or name
 
         def shown(value: Any) -> str | None:
             return str(value) if self._shown_name(value) else None
@@ -1436,6 +1453,16 @@ class CardConversation(section_session.SectionFillSession):
                 if self.should_stop():
                     return self._stopped_reply()
                 return self._refused(COMPARE_DECLINED)
+            # Added (2026-11-14, earlier cards): a read of the other cards of
+            # the run. It changes nothing.
+            if self._cards is not None and name in self._cards.names:
+                if self.should_stop():
+                    return self._stopped_reply()
+                try:
+                    return self._cards.call(self, name, arguments)
+                except Exception as error:  # noqa: BLE001 - the agent reads the cause
+                    return self._refused(
+                        f"{name} failed ({section_session._safe_error_type(error)}).")
             # CHANGED (2026-10-06, earlier years): earlier_harmonization.
             if name == EARLIER_TOOL and self._earlier_provider is not None:
                 return self._earlier_call(arguments)
@@ -2659,6 +2686,9 @@ def talk(
     waits_for: Mapping[str, Any] | None = None,
     first_message: str | None = None,
     earlier_messages: Iterable[Mapping[str, Any]] = (),
+    # Added (2026-11-14, earlier cards): the read tools of the other cards
+    # of the run (general_tools.TalkCards), or None.
+    cards: Any = None,
 ) -> bool:
     """The conversation of one card. True when the runtime accepted a
     revised proposal: its attempt is then the current attempt. False when
@@ -2810,7 +2840,7 @@ def talk(
                       labor_universe=labor_universe, column_index=column_index,
                       batch_proposals=batch_proposals, earlier=earlier,
                       earlier_provider=earlier_provider, talk_log=talk_log,
-                      transcript=transcript,
+                      transcript=transcript, cards=cards,
                       **({"waits_for": waits_for} if waits_for is not None else {}),
                       **({"resolve": resolve} if text is None else {}),
                       **extra)
@@ -3178,6 +3208,7 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
            override_ask: Callable[[Mapping[str, Any]], tuple[str, list[str]]]
            | None = None,
            transcript: Any = None,
+           cards: Any = None,
            ) -> CardConversation:
     """Build the conversation at the first message: the payload checks of
     the fill (section_session.fill_inputs, CHECKER K7), the attempt folder
@@ -3270,7 +3301,7 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
         resolve=resolve, do_file_notes=_card_notes(card_root),
         override_ask=override_ask,
         override_receipt=override_rules.receipt_overrides(card_root),
-        transcript=transcript,
+        transcript=transcript, cards=cards,
         shared_payload=inputs.shared, task_payloads=inputs.tasks,
         questionnaire_paths=inputs.questionnaire_paths,
         categorical_profiles=inputs.categorical, find=find,
