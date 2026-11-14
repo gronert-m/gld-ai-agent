@@ -364,7 +364,10 @@ class TheAutomaticCardTests(AutomaticRunCase):
         code, lines = self.edu("k", "a", "m", "k", "k", "k", "k")
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
-        self.assertIn("[a] approve   [k] skip   [m] set to missing   "
+        # CHANGED (2026-11-14, [s] on every card): the automatic card of a
+        # run has [s] with "(billable)", and [c] goes to the next line (the
+        # approved mockup). The row had no [s].
+        self.assertIn("[a] approve   [s] spawn agent (billable)   [k] skip   [m] set to missing\n"
                       "[c] show the harmonization code", text)
         self.assertIn("educat5 set to missing", text)
         (folder,) = self.folders("educat5")

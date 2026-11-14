@@ -71,8 +71,11 @@ class TheWaitingTalkTests(JobRunCase):
         script = self.script()
         script.talk_with = lambda opening, first: []
         script.talk_reply = ANSWER
+        # CHANGED (2026-11-14, [s] on every card): [s] on the waits card of
+        # isic_version opens the talk too, so an empty line ends that talk
+        # before [k]. It was ["s", "k"].
         answers = run_answers(**self.ANSWERS, whours=["s", QUESTION, "", "k"],
-                              isic_version=["s", "k"])
+                              isic_version=["s", "", "k"])
         code, lines, held = self.run_all(script, *answers)
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
@@ -105,14 +108,18 @@ class TheWaitingTalkTests(JobRunCase):
         self.assertEqual(1, rf.shown_cards(lines).count("whours"))
         # The key of a talk is billable.
         self.assertIn(BILLABLE, card_text(lines, "whours"))
-        # The other direction: isic_version is a variable that code makes,
-        # so [s] on its waits card gives one line, no talk and no
-        # "(billable)".
+        # CHANGED (2026-11-14, [s] on every card): isic_version is a variable
+        # that code makes. [s] on its waits card now opens the talk with the
+        # wait, and its key is billable. The test asserted the free key, no
+        # talk and the line WAITS_NO_AGENT. The empty first line ends the
+        # talk with no request, so the only session stays the one of whours.
         isic = card_text(lines, "isic_version")
-        self.assertIn(FREE, isic)
-        self.assertNotIn("(billable)", isic)
-        self.assertIn(section_run.WAITS_NO_AGENT.format(
+        self.assertIn(BILLABLE, isic)
+        self.assertNotIn(FREE, isic)
+        self.assertNotIn(section_run.WAITS_NO_AGENT.format(
             variable="isic_version", names="industrycat_isic", them="it has"), text)
+        after = text[text.index("isic_version > s"):]
+        self.assertIn(card_conversation.TALK_QUESTION.strip(), after[:2000])
         self.assertEqual(["whours"], [item["opening"]["card"]["variable"]
                                       for item in talks(script)])
 

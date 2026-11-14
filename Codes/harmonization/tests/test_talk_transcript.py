@@ -1111,7 +1111,10 @@ class TheCardLogTests(unittest.TestCase):
         # Only agent_reply names the file, and only when the talk has one.
         named = [event["event"] for event in with_file
                  if "transcript" in event["payload"]]
-        self.assertEqual(["agent_reply", "agent_reply"], named)
+        # CHANGED (2026-11-14, change result): after the accepted change, the
+        # agent gets one more request with the new result. Its agent_reply names the
+        # file too. It was 2 events.
+        self.assertEqual(["agent_reply", "agent_reply", "agent_reply"], named)
         self.assertFalse(any("transcript" in event["payload"] for event in without))
         self.assertEqual(1, len(list((work / "talk-transcripts").rglob("*.jsonl"))))
         self.assertFalse((bare / "talk-transcripts").exists())
@@ -1126,9 +1129,14 @@ class TheCardLogTests(unittest.TestCase):
         self.assertEqual([], flags)
         kinds = [step["step"] for step in steps]
         self.assertNotIn("model_reply", kinds)
-        self.assertEqual(2, kinds.count("request"))
+        # CHANGED (2026-11-14, change result): after the accepted change, the
+        # agent gets one more request with the new result. It was 2 requests.
+        self.assertEqual(3, kinds.count("request"))
         self.assertIs(False, steps[kinds.index("session")]["model_steps"])
-        self.assertEqual("accepted", steps[-1]["reason"])
+        # CHANGED (2026-11-14, change result): the steps of the request after
+        # the accepted change come after talk_end. It read steps[-1].
+        self.assertEqual("accepted", steps[kinds.index("talk_end")]["reason"])
+        self.assertEqual("request", kinds[-2])
         self.assertIn("    This runner does not report the replies and the "
                       "tool results.", talk_transcript.transcript_lines(steps))
 

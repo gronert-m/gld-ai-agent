@@ -515,7 +515,9 @@ class CutRunner(run_tests.ScriptedRunner):
         self.chain.append(message)
         self.record["chains"].append(list(self.chain))
         self.record["offered"].append(sorted(tool["name"] for tool in self.tools))
-        if BLOCK not in message:
+        # CHANGED (2026-11-14, change result): the request after an accepted
+        # change has no text of the person (None).
+        if message is None or BLOCK not in message:
             return super().run_turn(text, retry_text=retry_text)
         self.record["openings"].append(opening)
         if self.record["opening"] is None:
@@ -770,8 +772,12 @@ class TheDirectInstructionTests(GeoTalkCase):
         self.assertEqual(0, code, text)
         (talk,) = self.talks(script)
         self.assertNotIn("mode", talk["opening"])
-        self.assertEqual(1, talk["requests"])
-        self.assertEqual(1, len(talk["offered"]))
+        # CHANGED (2026-11-14, change result): after the accepted change, the
+        # agent gets one more request with the new result. It was 1 request
+        # and 1 tool list. The second list has no submit tool.
+        self.assertEqual(2, talk["requests"])
+        self.assertEqual(2, len(talk["offered"]))
+        self.assertNotIn("submit_variable_proposal", talk["offered"][1])
         for name in DOCUMENTS:
             self.assertIn(name, talk["offered"][0])
         self.assertEqual(["accepted"], [reply.get("status") for reply in talk["replies"]])
@@ -1084,8 +1090,11 @@ class TheStopOneMessageTests(GeoTalkCase):
         # the runtime accepted it.
         self.assertEqual("accepted", talk["replies"][-1]["status"])
         self.assertIn(card_conversation.REVISED, text)
+        # CHANGED (2026-11-14, change result): after the accepted change, the
+        # agent gets one more request with the new result. That turn has no text of
+        # the person (None).
         self.assertEqual([[QUESTION], [QUESTION, f"{BLOCK} and submit."],
-                          [QUESTION, SET]], talk["chains"])
+                          [QUESTION, SET], [QUESTION, SET, None]], talk["chains"])
         # Added (2026-10-27, the card agent): the cut message gave back its
         # number, so SET is message 2.
         self.assertEqual(2, talk["openings"][-1]["number"])
@@ -1141,10 +1150,16 @@ class TheStopOneMessageTests(GeoTalkCase):
         self.assertIn(card_conversation.REVISED, text)
         self.assertEqual(2, len(self.attempts("subnatid1")))
         # The chain: the next turn has the new message only.
-        self.assertEqual([[f"{BLOCK} and stop."], [SET]], talk["chains"])
+        # CHANGED (2026-11-14, change result): after the accepted change, the
+        # agent gets one more request with the new result. That turn has no text of
+        # the person (None).
+        self.assertEqual([[f"{BLOCK} and stop."], [SET], [SET, None]], talk["chains"])
         # The audit: the cut request and the late request are interrupted,
         # and the next message passed the audit.
-        self.assertEqual(["interrupted", "interrupted", "completed"],
+        # CHANGED (2026-11-14, change result): the request after the accepted
+        # change adds one completed row. It was ["interrupted", "interrupted",
+        # "completed"].
+        self.assertEqual(["interrupted", "interrupted", "completed", "completed"],
                          [row["status"] for row in self.log_rows()])
 
     def test_without_the_fence_the_late_reply_changes_the_card(self):
@@ -1188,7 +1203,12 @@ class TheStopOneMessageTests(GeoTalkCase):
                                lambda runner, mark: True), change_mode():
             self.run_geo(script, "yes", "s", f"{BLOCK} and stop.",
                          release(script), SET, "a", "a", keys=script.keys)
+        # CHANGED (2026-11-14, change result): after the accepted change, the
+        # agent gets one more request with the new result. That turn has no text of
+        # the person (None), so the chain of the message is the one before.
         self.assertEqual([f"{BLOCK} and stop.", "late", SET],
+                         self.talks(script)[0]["chains"][-2])
+        self.assertEqual([f"{BLOCK} and stop.", "late", SET, None],
                          self.talks(script)[0]["chains"][-1])
 
     def test_the_next_message_waits_for_the_cut_request(self):
@@ -1274,7 +1294,10 @@ class TheStopOneMessageTests(GeoTalkCase):
         talk = self.talks(script)[0]
         self.assertEqual("repair_required", talk["replies"][0]["status"])
         self.assertEqual("accepted", talk["replies"][-1]["status"])
-        self.assertEqual(["interrupted", "interrupted", "completed"],
+        # CHANGED (2026-11-14, change result): the request after the accepted
+        # change adds one completed row. It was ["interrupted", "interrupted",
+        # "completed"].
+        self.assertEqual(["interrupted", "interrupted", "completed", "completed"],
                          [row["status"] for row in self.log_rows()])
 
     @presses_ctrl_c
@@ -1554,7 +1577,11 @@ class TheStopOneMessageTests(GeoTalkCase):
 
         def start(*args, **kwargs):
             session = real(*args, **kwargs)
-            sessions.append(session)
+            # CHANGED (2026-11-14, [s] on every card): the session of the
+            # token figure of the first box makes no request, so the list
+            # leaves it out.
+            if not isinstance(session.runner, card_conversation._NoRequests):
+                sessions.append(session)
             return session
 
         return sessions, mock.patch.object(card_conversation, "_start", start)
@@ -1601,7 +1628,9 @@ class TheStopOneMessageTests(GeoTalkCase):
         self.assertEqual("accepted", self.talks(script)[0]["late"]["status"])
         self.assertIn(card_conversation.REVISED, text)
         self.assertEqual(2, len(self.attempts("subnatid1")))
-        self.assertEqual(["completed"],
+        # CHANGED (2026-11-14, change result): the request after the accepted
+        # change adds one completed row. It was ["completed"].
+        self.assertEqual(["completed", "completed"],
                          [row["status"] for row in self.log_rows()])
 
     def test_a_late_worker_sends_no_new_request_after_the_cut(self):

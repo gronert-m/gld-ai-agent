@@ -101,7 +101,10 @@ class TheAutomaticReviewTests(AutomaticReviewCase):
         # to the parent.
         self.assertEqual(2, self.titles(lines, "educat5"))
         after = text[text.index(QUESTION + "educat5"):]
-        self.assertIn("[a] approve   [k] skip   [m] set to missing   "
+        # CHANGED (2026-11-14, [s] on every card): the automatic card of a
+        # run has [s] with "(billable)", and [c] goes to the next line (the
+        # approved mockup). The row had no [s].
+        self.assertIn("[a] approve   [s] spawn agent (billable)   [k] skip   [m] set to missing\n"
                       "[c] show the harmonization code", after)
         self.assertNotIn("decision is final", text)
         self.assertIn("educat5 set to missing", after)
