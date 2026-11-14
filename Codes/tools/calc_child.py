@@ -839,13 +839,12 @@ def main() -> None:
         sys.path.remove(here)
     df.index.name = calc_output_guard.ROW
     columns = calc_output_guard.snapshot(df, skip=masked_names)
-    column_names = [str(name) for name in df.columns]
     printed_rows: list[int] = []
+    made_rows: dict = {}
 
     def note(value) -> None:
         try:
-            printed_rows.append(calc_output_guard.row_count(value,
-                                                            column_names))
+            printed_rows.append(calc_output_guard.row_count(value, columns))
         except Exception:  # noqa: BLE001 - the scan still runs
             pass
 
@@ -866,6 +865,30 @@ def main() -> None:
                                       values=row_values_guard)
     stub_fork_exec(state)
     guard_native(state)
+
+    # Added (2026-11-14, rows printed as CSV, a dict or a text with no
+    # index). A text method notes the rows of df in the text that it makes.
+    # The rows count only if the output holds that text.
+    def note_text(original):
+        def wrapped(self, *args, **kwargs):
+            made = original(self, *args, **kwargs)
+            if state.get("armed") and made is not None:
+                try:
+                    rows = calc_output_guard.row_count(self, columns)
+                    if rows:
+                        start = calc_output_guard.probe(made)
+                        made_rows[start] = max(rows, made_rows.get(start, 0))
+                except Exception:  # noqa: BLE001 - the scan still runs
+                    pass
+            return made
+        wrapped.__name__ = getattr(original, "__name__", "wrapped")
+        wrapped.__doc__ = getattr(original, "__doc__", None)
+        return wrapped
+
+    for kind in (pd.DataFrame, pd.Series):
+        for method in calc_output_guard.TEXT_METHODS:
+            if callable(getattr(kind, method, None)):
+                setattr(kind, method, note_text(getattr(kind, method)))
     sys.addaudithook(hook)
     _phase("armed", began)
     writer = CappedWriter(real_out, int(job.get("output_cap", 64_000)))
@@ -891,8 +914,11 @@ def main() -> None:
         found = calc_output_guard.scan(writer.text(), columns)
         # CHANGED (2026-11-14, rows printed as text): the text of the output
         # also counts, for a table that reaches it by another way than print.
+        output = writer.text()
         rows = max(int(sum(printed_rows)),
-                   calc_output_guard.text_rows(writer.text()))
+                   calc_output_guard.text_rows(output),
+                   sum(count for start, count in made_rows.items()
+                       if calc_output_guard.printed(start, output)))
         status.update(scanned=True, held_rows=rows,
                       held_values=found)
     except Exception:  # noqa: BLE001 - the parent holds the output

@@ -10,8 +10,9 @@ until the person types yes.
 
 The child also counts each printed DataFrame or Series that keeps the row
 index of df, each printed row of df, and each printed text table under the
-row index header (row_count, text_rows). Such output shows rows of the
-data.
+row index header (row_count, text_rows). It also counts the text that a
+text method (to_csv, to_dict and others) makes from such an object, when
+the output holds that text. Such output shows rows of the data.
 
 The check reads the text of the columns, and the numbers with a decimal
 part or with 5 digits or more. A whole number of 4 digits or less is also a
@@ -48,28 +49,87 @@ def snapshot(frame, skip=()) -> dict:
     return {name: frame[name] for name in frame.columns if name not in skip}
 
 
-def row_count(value, columns=()) -> int:
+def row_count(value, columns=None) -> int:
     """The rows of the data in a value that the code prints: the length of
     a DataFrame or a Series whose index is the row index of df. 0 for any
     other value, for example a count by group.
 
     CHANGED (2026-11-14, rows printed as text or one row of df). A text
-    counts its rows under a row index header (text_rows). A Series whose
-    index holds only column names of df and whose name is no column name
-    is one row of df, for example df.loc[7]."""
+    counts its rows under a row index header (text_rows). A Series is one
+    row of df, for example df.loc[7], when its name is a label of the row
+    index of df and its values are the values of that row in the snapshot
+    ``columns``. An aggregate by column, for example a median or the means
+    of one region, has other values, so it is no row."""
     import pandas as pd
     if isinstance(value, str):
         return text_rows(value)
     if not isinstance(value, (pd.DataFrame, pd.Series)):
         return 0
-    if ROW in value.index.names:
+    if ROW in value.index.names or (isinstance(value, pd.DataFrame)
+                                    and ROW in value.columns):
         return len(value)
-    names = set(columns)
-    if (isinstance(value, pd.Series) and len(value) and names
-            and value.name is not None and value.name not in names
-            and all(label in names for label in value.index)):
-        return 1
+    if isinstance(value, pd.Series) and columns:
+        return int(_one_row(value, columns))
     return 0
+
+
+def _one_row(value, columns: dict) -> bool:
+    """True when the Series holds at least two values of one row of df."""
+    import pandas as pd
+    name = value.name
+    if name is None or not len(value):
+        return False
+    try:
+        if name not in next(iter(columns.values())).index:
+            return False
+    except TypeError:
+        return False
+    same = 0
+    for label, shown in value.items():
+        if label not in columns:
+            continue
+        try:
+            kept = columns[label].loc[name]
+        except (KeyError, TypeError):
+            return False
+        if isinstance(kept, pd.Series) or not _same(shown, kept):
+            return False
+        same += 1
+    return same >= 2
+
+
+def _same(shown, kept) -> bool:
+    """A printed value and a value of df are the same, also when the code
+    rounded the number to 2 decimals or more."""
+    import math
+    import pandas as pd
+    try:
+        if pd.isna(shown) and pd.isna(kept):
+            return True
+        return math.isclose(float(shown), float(kept), rel_tol=1e-6,
+                            abs_tol=0.005)
+    except (TypeError, ValueError):
+        return str(shown).strip() == str(kept).strip()
+
+
+# Added (2026-11-14, rows printed as CSV, a dict or a text with no index).
+# The text methods of DataFrame and Series. The child notes the rows of a
+# text that such a method makes from rows of df, and counts them when the
+# output holds the start of that text (PROBE characters).
+TEXT_METHODS = ("to_string", "to_csv", "to_json", "to_markdown", "to_html",
+                "to_dict", "to_records")
+PROBE = 80
+
+
+def probe(made) -> str:
+    """The start of the text that a text method made."""
+    return (made if isinstance(made, str) else str(made))[:PROBE]
+
+
+def printed(start: str, output: str) -> bool:
+    """True when the output holds the start of a made text, as it is or as
+    the repr that a last bare expression prints."""
+    return bool(start) and (start in output or repr(start)[1:-1] in output)
 
 
 _MARKDOWN_HEAD = re.compile(r"^\|\s*" + ROW + r"\s*\|")

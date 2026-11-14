@@ -837,7 +837,8 @@ def held_what(result: dict) -> str:
     parts = []
     rows = result.get("held_rows")
     if isinstance(rows, int) and not isinstance(rows, bool) and rows > 0:
-        parts.append(f"rows of the data ({rows:,} rows)")
+        parts.append(f"rows of the data ({rows:,} "
+                     + ("row)" if rows == 1 else "rows)"))
     found = result.get("held_values")
     if isinstance(found, list) and found:
         entries = [entry for entry in found if isinstance(entry, dict)]

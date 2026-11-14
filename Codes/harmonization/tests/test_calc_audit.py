@@ -179,6 +179,12 @@ class TheRealTool(_Tool):
             # CHANGED (2026-11-14): an aggregate as text is no row.
             ("print(df.groupby('region').wage.mean().round(2).to_string())",
              frame.groupby("region").wage.mean().round(2).to_string()),
+            # Added (2026-11-14): an aggregate by column is no row of df.
+            ("df[['age', 'wage']].quantile(0.5)",
+             frame[["age", "wage"]].quantile(0.5).to_string()),
+            ("df.groupby('region')[['age', 'wage']].mean().round(2).loc[2.0]",
+             frame.groupby("region")[["age", "wage"]].mean().round(2)
+             .loc[2.0].to_string()),
         ]
         for code, figure in cases:
             with self.subTest(code=code):
@@ -218,12 +224,30 @@ class TheRealTool(_Tool):
                 "print(df.iloc[10:13].to_string())",
                 "print(df.iloc[10:13].to_markdown())",
                 "df.loc[7]",
-                "df.ind_number.value_counts()"):
+                "df.ind_number.value_counts()",
+                # Added (2026-11-14): rows as CSV, a dict or a text with no
+                # index. The weight of these rows repeats.
+                "print(df[['age', 'q_work', 'region']].head(3)"
+                ".to_csv(index=False))",
+                "print(df[['age', 'wage']].iloc[20:23].to_csv(index=False))",
+                "print(df[['weight', 'age']].iloc[20:23].to_csv(index=False))",
+                "print(df[['age', 'q_work', 'region']].head(3)"
+                ".to_dict('records'))",
+                "print(df[['age', 'q_work', 'region']].head(3)"
+                ".to_string(index=False))",
+                "text = df[['age', 'wage']].iloc[20:23].to_csv(index=False)\n"
+                "print('rows:', text)"):
             with self.subTest(code=code):
                 answer = self.run_code(code)
                 self.assertEqual("held", answer.status, answer.text)
                 self.assertIn("held the output back", answer.text)
                 self.no_sentinel(answer.text)
+        self.assertIn("(1 row)", self.run_code("df.loc[7]").text)
+        # The other direction: a text method whose text is not printed.
+        answer = self.run_code(
+            "text = df[['age', 'wage']].iloc[20:23].to_csv(index=False)\n"
+            "print(len(text) > 0)")
+        self.assertEqual("ok", answer.status, answer.text)
 
     def test_a_typed_yes_sends_a_held_output(self):
         code = "print(df['respondent_name'].iloc[0])"
