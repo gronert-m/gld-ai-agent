@@ -2971,6 +2971,26 @@ def conversation_tokens(session: CardConversation) -> int:
                                          session._opening_text())
 
 
+def compare_fact(card_root: Path, variable: str) -> list[str] | None:
+    """The fact ``compare`` of the talk: the plain lines of the stored
+    COMPARE rows that the card shows, or None when the card has none.
+
+    Added (2026-11-14, fact compare). The lines hold the shares, counts,
+    years, source ids and words that code computed. They hold no row of
+    the data, and a figure that the card hides for a small group stays
+    hidden. The talk starts on the card of the last accepted revision, so
+    it gets the rows of that revision."""
+    record = section_session.benchmark_tools.read_record(card_root)
+    if (record is None or record.get("variable") != variable
+            or not isinstance(record.get("stored"), Mapping)):
+        return None
+    import plan_page  # noqa: PLC0415 - only the plain screen of the lines
+
+    screen = plan_page.Screen(say=lambda *_args, **_kwargs: None, plain=True)
+    return [line.rstrip() for line in
+            stored_compare.lines(screen, record["stored"])]
+
+
 def card_find(variable: str, proposal: Any,
               shared: Mapping[str, Any]) -> dict[str, Any]:
     """The find of a conversation with no saved find (Added 2026-10-03,
@@ -3098,6 +3118,11 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
             f"This {variable} attempt id already exists; "
             "no existing result was changed.")
     facts = proposal_review.conversation_facts(card_root)
+    # CHANGED (2026-11-14, fact compare): the talk reads the stored COMPARE
+    # rows of the card. Before, only the card showed them.
+    compare = compare_fact(card_root, variable)
+    if compare is not None:
+        facts = {**facts, "compare": compare}
     if find is None:
         find = card_find(variable, facts.get("proposal"), inputs.shared)
     held.update(attempt_root=attempt_root, root=root,
