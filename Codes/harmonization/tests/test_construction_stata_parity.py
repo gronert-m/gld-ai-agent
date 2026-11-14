@@ -148,6 +148,12 @@ CASES = [
      lambda: pad_proposal(width=3),
      {"raw_value": [11.0, 111.0, 1111.0, 9.0]},
      {"raw_value": "numeric"}, {}, {"lstatus": [1] * 4}),
+    # Added (2026-11-14, flag and do not block): the text join that the
+    # person directs on educat_orig, with the override of the contract.
+    ("educat_orig joins a number part and a text part",
+     lambda: __import__("test_flag_not_block").directed_join()[0],
+     {"EduA": [3.0, 12.0, NAN, 7.0, 4.0], "EduB": ["B1", "", "C", " x ", "2"]},
+     {"EduA": "numeric", "EduB": "string"}, {}, {}),
     ("hhid of a number and a text part",
      join_proposal,
      {"DiaryID": [12.0, 12.0, 345.0, NAN, 7.0], "QuarterNo": ["1", "Q2", "1", "1", ""]},

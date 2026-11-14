@@ -246,27 +246,49 @@ def pad_full(value: Any, width: int,
 PAD_OPERATIONS = {"pad_two_digit": pad_two_digit, "pad_full": pad_full}
 
 
+def join_text(texts: Sequence[str | None], separator: str) -> str | None:
+    """The texts joined by the separator, with no width and no padding.
+
+    Added (2026-11-14, flag and do not block). A blank part gives a blank
+    result, as concatenate_padded does and as the Stata form does."""
+    if any(text is None for text in texts):
+        return None
+    return separator.join(texts)
+
+
+def _join_separator(construction: Mapping[str, Any]) -> str:
+    """The separator of join_text. A separator outside the safe set raises
+    OperationError, because Stata writes it inside a string literal."""
+    separator = construction.get("separator", "")
+    if not isinstance(separator, str) \
+            or not re.fullmatch(schema_catalog.JOIN_SEPARATOR, separator):
+        raise OperationError("The separator of the text join holds a character "
+                             "that Stata cannot write")
+    return separator
+
+
 # ---------------------------------------------------------------------------
 # concatenate_padded
 # ---------------------------------------------------------------------------
 
-def key_part_text(value: Any, column: str) -> str | None:
+def key_part_text(value: Any, column: str, noun: str = "key column") -> str | None:
     """The text of one key part, or None for a blank part.
 
     A text stays as stored; only "" is blank, as Stata's missing() reads a
     text. A number must be whole and below 2**53. Another value raises
-    OperationError."""
+    OperationError. CHANGED (2026-11-14, flag and do not block): ``noun``
+    names the column in the error. The text join passes "source column"."""
     if isinstance(value, str):
         return value if value != "" else None
     if checker_layer.stata_missing(value):
         return None
     if isinstance(value, bool) or not isinstance(value, Real):
-        raise OperationError(f"A part of the key column {column} is not a code")
+        raise OperationError(f"A part of the {noun} {column} is not a code")
     number = float(value)
     if not math.isfinite(number) or not number.is_integer():
-        raise OperationError(f"The key column {column} holds a number with a fraction")
+        raise OperationError(f"The {noun} {column} holds a number with a fraction")
     if abs(number) >= EXACT_WHOLE:
-        raise OperationError(f"The key column {column} holds a number that is too large")
+        raise OperationError(f"The {noun} {column} holds a number that is too large")
     return str(int(number))
 
 
@@ -865,6 +887,13 @@ class Formula:
         return total
 
 
+# Added (2026-11-14, text weight): the reason of a refusal of a text column
+# in a formula or as a weight source. The words are fixed. The column name
+# before them is a trusted name only when the caller checks it
+# (proposal_runtime.construction_reason).
+TEXT_REASON = ". It is a text column."
+
+
 def formula_value(formula: Any, values: Mapping[str, Any],
                   codes: Mapping[str, Sequence[Any]]) -> tuple[Any, str]:
     """(value or None, outcome) of one row of a formula. ``values`` maps
@@ -927,12 +956,17 @@ def _formula_column_check(name: str, values: Sequence[Any],
     number."""
     if types:
         number = types.get(name) == "numeric"
+        text = types.get(name) == "string"
     else:
         number = all(checker_layer.missing(value)
                      or (isinstance(value, Real) and not isinstance(value, bool))
                      for value in values)
+        text = any(isinstance(value, str) for value in values)
     if not number:
-        raise OperationError(f"The formula column {name} is not a number column")
+        # CHANGED (2026-11-14, text weight): the error keeps its first
+        # sentence and adds the reason in fixed words (TEXT_REASON).
+        raise OperationError(f"The formula column {name} is not a number column"
+                             + (TEXT_REASON if text else ""))
 
 
 # ---------------------------------------------------------------------------
@@ -965,7 +999,8 @@ def row_function(
     name = operation_of(construction)
     variable = proposal.get("variable")
     operation = schema_catalog.OPERATIONS.get(name)
-    if operation is None or not schema_catalog.operation_supports(name, variable) \
+    if operation is None \
+            or not schema_catalog.operation_supports(name, variable, directed=True) \
             or construction.get("strategy") != operation.strategy:
         raise OperationError(f"The operation of the {variable} proposal is not "
                              "registered for it")
@@ -1017,6 +1052,20 @@ def row_function(
             return concatenate_padded(texts, widths, names, separator), False
 
         return joined
+    if name == "join_text":
+        # Added (2026-11-14, flag and do not block): the text join.
+        names = [part["source_id"] for part in construction["parts"]]
+        columns = [column(source) for source in names]
+        if any(codes(source) for source in names):
+            raise OperationError("A column of the text join has declared missing codes")
+        separator = _join_separator(construction)
+
+        def joined_text(row: int) -> tuple[Any, bool]:
+            texts = [key_part_text(values[row], source, "source column")
+                     for values, source in zip(columns, names)]
+            return join_text(texts, separator), False
+
+        return joined_text
     if name == "divide_by_periods":
         # CHANGED (2026-10-01, B4b item 16): the weight rule.
         source = construction["source_id"]
@@ -1025,11 +1074,15 @@ def row_function(
         periods = column(period)
         if types:
             numeric = types.get(source) == "numeric"
+            text = types.get(source) == "string"
         else:
             numeric = not any(isinstance(value, str) and not checker_layer.missing(value)
                               for value in values)
+            text = not numeric
         if not numeric:
-            raise OperationError(f"The weight source {source} is not numeric")
+            # CHANGED (2026-11-14, text weight): and the reason (TEXT_REASON).
+            raise OperationError(f"The weight source {source} is not numeric"
+                                 + (TEXT_REASON if text else ""))
         k = period_count(periods)
         if not k:
             raise OperationError(f"The period column {period} has no value")
@@ -1267,6 +1320,39 @@ def _join_lines(compiler: Any, parts: Sequence[Mapping[str, Any]], separator: st
     return lines
 
 
+def _join_text_lines(compiler: Any, parts: Sequence[Mapping[str, Any]], separator: str,
+                     target: str, guard: str) -> list[str]:
+    """The Stata form of join_text. Added (2026-11-14, flag and do not
+    block). Each part is the text of its column, as _join_lines reads it,
+    with no width and no padding. A blank part leaves the target blank."""
+    lines: list[str] = []
+    names: list[str] = []
+    for part in parts:
+        source = part["source_id"]
+        if (compiler.sources.get(source) or {}).get("missing_codes"):
+            raise OperationError("A column of the text join has declared missing codes")
+        local = _local(compiler, "part")
+        name = f"`{local}'"
+        names.append(name)
+        lines += [
+            f"tempvar {local}",
+            f"capture confirm string variable {source}",
+            "if _rc == 0 {",
+            f"    generate strL {name} = {source}",
+            "}",
+            "else {",
+            f"    assert {source} == floor({source}) & abs({source}) < 2^53 "
+            f"if !missing({source})",
+            f'    generate strL {name} = strtrim(strofreal({source}, "%24.17g")) '
+            f"if !missing({source})",
+            "}",
+        ]
+    glue = f' + "{separator}" + '
+    present = " & ".join(f'{name} != ""' for name in names)
+    lines.append(f"replace {target} = {glue.join(names)} if ({guard}) & {present}")
+    return lines
+
+
 def _isic_lines(detail: str, version: str, target: str, guard: str) -> list[str]:
     four = f'regexm({detail}, "^[0-9][0-9][0-9][0-9]$")'
     lines = [f"confirm string variable {detail}"]
@@ -1417,8 +1503,11 @@ def _arithmetic_lines(compiler: Any, formula: Any, target: str,
     for node in columns:
         rules.setdefault(node["source_id"], node["if_blank"])
     for name in names:
-        if compiler.source_kind(name) != "numeric":
-            raise OperationError(f"The formula column {name} is not a number column")
+        kind = compiler.source_kind(name)
+        if kind != "numeric":
+            # CHANGED (2026-11-14, text weight): and the reason (TEXT_REASON).
+            raise OperationError(f"The formula column {name} is not a number column"
+                                 + (TEXT_REASON if kind == "string" else ""))
     terms = [f"({guard})"]
     for name in names:
         for code in (compiler.sources.get(name) or {}).get("missing_codes") or []:
@@ -1607,11 +1696,18 @@ def stata_lines(compiler: Any, construction: Mapping[str, Any], target: str,
     if name == "concatenate_padded":
         return _join_lines(compiler, construction["parts"],
                            construction.get("separator", "-"), target, guard)
+    if name == "join_text":
+        # Added (2026-11-14, flag and do not block).
+        return _join_text_lines(compiler, construction["parts"],
+                                _join_separator(construction), target, guard)
     if name == "divide_by_periods":
         # CHANGED (2026-10-01, B4b item 16).
         source = construction["source_id"]
-        if compiler.source_kind(source) != "numeric":
-            raise OperationError(f"The weight source {source} is not numeric")
+        kind = compiler.source_kind(source)
+        if kind != "numeric":
+            # CHANGED (2026-11-14, text weight): and the reason (TEXT_REASON).
+            raise OperationError(f"The weight source {source} is not numeric"
+                                 + (TEXT_REASON if kind == "string" else ""))
         return _period_lines(compiler, source, construction["period_id"], target, guard)
     if name == "band_midpoint":
         # CHANGED (2026-10-01, B4b item 17).

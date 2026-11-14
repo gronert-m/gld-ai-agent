@@ -27,6 +27,7 @@ from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 import math
+import re
 from numbers import Real
 from typing import Any, Mapping, Optional, Sequence
 
@@ -456,6 +457,74 @@ def _lossless_numeric(value: Any, target: str = "lstatus") -> int | float:
             f"numeric {target}"
         )
     return int(number) if number == number.to_integral_value() else float(number)
+
+
+# Added (2026-11-14, text weight): the read rule of a text weight. A text
+# with one optional sign, ASCII digits with at most one dot and one optional
+# exponent is a number. Each other text is missing. The Stata line uses the
+# same pattern before real(), because real() also reads texts such as "1d3".
+# The checker replay has its own copy of the rule.
+TEXT_TO_NUMBER = "text_to_number"
+# The display keys of a weight card: the text sources that were read as a
+# number, with their count of texts that are not a number, and the count of
+# the weights of 0 or less that the rule set to missing.
+NUMBER_READS = "number_reads"
+NOT_POSITIVE_ROWS = "not_positive_rows"
+_NUMBER_TEXT = re.compile(r"[+-]?(?:[0-9]+[.]?[0-9]*|[.][0-9]+)(?:[eE][+-]?[0-9]+)?",
+                          re.ASCII)
+
+
+def _text_number(value: Any) -> tuple[Any, bool]:
+    """The number of one text weight value, and True when a text that is
+    not blank is not a number. A number stays. A blank gives None."""
+    if value is None or isinstance(value, bool):
+        return None, value is not None
+    if isinstance(value, Real):
+        return (None, False) if _missing(value) else (value, False)
+    text = str(value).strip(" ")
+    if not text:
+        return None, False
+    if not _NUMBER_TEXT.fullmatch(text):
+        return None, True
+    number = float(text)
+    if not math.isfinite(number):
+        return None, True
+    return (int(number) if number.is_integer() else number), False
+
+
+def _number_view(proposal: dict, columns: dict,
+                 column_types: Mapping[str, str] | None) -> tuple:
+    """The proposal, columns and types with each text source of a weight
+    proposal that has the key conversion read as a number, and the rows of
+    each such source whose text is not a number, by source name.
+
+    Added (2026-11-14, text weight). Only weight and weight_q read the key.
+    A missing code of such a source becomes a number, or goes when it is
+    not a number, so the code compares with the number as in the do-file.
+    A source with a number type keeps its values."""
+    types = dict(column_types or {})
+    bad_rows: dict[str, list[int]] = {}
+    if proposal.get("variable") not in WEIGHT_VARIABLES:
+        return proposal, columns, types, bad_rows
+    view = dict(columns)
+    for source in proposal.get("sources") or []:
+        name = source.get("id")
+        if source.get("conversion") != TEXT_TO_NUMBER or name not in view \
+                or types.get(name) != "string":
+            continue
+        values, bad = [], []
+        for row, value in enumerate(view[name]):
+            number, wrong = _text_number(value)
+            values.append(number)
+            if wrong:
+                bad.append(row)
+        view[name] = values
+        types[name] = "numeric"
+        codes = [_text_number(code)[0] for code in source.get("missing_codes") or []]
+        source["missing_codes"] = list(dict.fromkeys(
+            code for code in codes if code is not None))
+        bad_rows[name] = bad
+    return proposal, view, types, bad_rows
 
 
 class _Interpreter:
@@ -2274,6 +2343,12 @@ def execute_variable(
         if alias in after:
             raise ProposalExecutionError(f"Preservation alias already exists: {alias}")
         after[alias] = copy.deepcopy(list(base_columns[source_id]))
+    # CHANGED (2026-11-14, text weight): a text source of a weight proposal
+    # with the key conversion is read as a number (_number_view). The copy
+    # and the formula then read a number column. ``after`` keeps the text.
+    # proposal_copy is a deep copy, so its missing codes can change.
+    proposal_copy, base_columns, column_types, number_reads = _number_view(
+        proposal_copy, base_columns, column_types)
 
     construction = proposal_copy.get("construction")
     strategy = construction.get("strategy") if construction else None
@@ -2696,6 +2771,22 @@ def execute_variable(
         # CHANGED (2026-10-08, the education-age rule): the status of the
         # rule and the people that it took out of the universe.
         display[EDUCATION_AGE_GATE] = {"status": age_rule, "rows": age_rule_rows}
+    number_missing: set[int] = set()
+    if variable in WEIGHT_VARIABLES:
+        # CHANGED (2026-11-14, text weight): the count of each reason that
+        # set a weight to missing, in the scope. A row counts once: a text
+        # that is not a number and a weight that stays missing. Counts and
+        # trusted column names only.
+        reads = []
+        for name, rows in number_reads.items():
+            mine = [row for row in rows if in_scope[row] and row not in number_missing
+                    and checker_layer.stata_missing(values[row])]
+            number_missing.update(mine)
+            reads.append({"column": name, "not_a_number_rows": len(mine)})
+        if reads:
+            display[NUMBER_READS] = reads
+        display[NOT_POSITIVE_ROWS] = sum(
+            len(rows) for rule, rows in cleared_rows if rule[0] == "not_positive")
     if route_walk is not None:
         # CHANGED (2026-10-04, routes for every category variable): the
         # route counts of the card, as for lstatus. Counts, codes and names
@@ -2781,8 +2872,14 @@ def execute_variable(
         # formula: the people of each blank reason, the people that the
         # template lines cleared, and the people whose blank zero column
         # counted as 0. Counts and column names only.
+        # CHANGED (2026-11-14, text weight): the rows of a weight that the
+        # card counts as "not a number" or "0 or less" are not blank
+        # outcomes of the formula, so the counts leave them out.
         arithmetic = constructions.arithmetic_summary(
-            proposal_copy, base_columns, asked, values, asked_cleared)
+            proposal_copy, base_columns,
+            [inside and row not in number_missing for row, inside in enumerate(asked)],
+            values,
+            [(rule, rows) for rule, rows in asked_cleared if rule[0] != "not_positive"])
         if arithmetic is not None:
             display["arithmetic"] = arithmetic
     return VariableExecution(result=result, display=display)

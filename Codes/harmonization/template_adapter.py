@@ -7,6 +7,7 @@ Unsupported constructions raise rather than silently becoming missing values.
 """
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 import hashlib
 import json
@@ -358,10 +359,30 @@ def final_rules(variable: str, template: Template | None = None) -> tuple:
 
     CHANGED (2026-11-14, lstatus residual): the residual of lstatus
     (residual_rules) comes first, because its line is in the slot, before
-    the line for a blank age."""
+    the line for a blank age.
+
+    CHANGED (2026-11-14, text weight): the rule of 0 or less (not_positive_rules)
+    comes last."""
     fixed = fixed_rules(variable, template)
     return residual_rules(variable, fixed) + group_rules(variable, template) \
-        + fixed + education_age_rules(variable, template)
+        + fixed + education_age_rules(variable, template) \
+        + not_positive_rules(variable)
+
+
+def not_positive_rules(variable: str) -> tuple:
+    """(("not_positive", variable),) for weight and weight_q, else (). The
+    rule sets a weight of 0 or less to missing (NOT_POSITIVE_LINE).
+
+    Added (2026-11-14, text weight). The rule holds for every weight card,
+    with a text source or a number source."""
+    if variable in schema_catalog.WEIGHT_VARIABLES:
+        return (("not_positive", variable),)
+    return ()
+
+
+# Added (2026-11-14, text weight): the line of the slot of a weight. Stata
+# sorts a missing value above every number, so a blank stays blank.
+NOT_POSITIVE_LINE = "replace {variable} = . if {variable} <= 0"
 
 
 # Added (2026-11-14, lstatus residual): the line of the slot that gives 3
@@ -2893,6 +2914,8 @@ class _Plain:
         writers = {"date_year": self.date_part, "date_month": self.date_part,
                    "pad_two_digit": self.pad, "pad_full": self.pad,
                    "concatenate_padded": self.join,
+                   # CHANGED (2026-11-14, flag and do not block): the text join.
+                   "join_text": self.join,
                    "isic_broad_group": self.isic_group,
                    "isco_major_group": self.isco_group,
                    "divide_by_periods": self.periods,
@@ -3004,13 +3027,18 @@ class _Plain:
     def join(self, name: str) -> list[str]:
         """Write concatenate_padded (constructions._join_lines). The zeros of a
         part are as many as its width, because the assert line stops a
-        longer part first."""
+        longer part first.
+
+        CHANGED (2026-11-14, flag and do not block): join_text
+        (constructions._join_text_lines) uses the same lines with no width
+        and no zeros."""
+        padded = name == "concatenate_padded"
         parts = self.construction["parts"]
-        separator = _literal(self.construction.get("separator", "-"))
+        separator = _literal(self.construction.get("separator", "-" if padded else ""))
         pieces, lines = [], []
         for number, part in enumerate(parts, start=1):
             source = _name(part["source_id"])
-            width = int(part["width"])
+            width = int(part["width"]) if padded else 0
             piece = self.helper(f"_part{number}")
             pieces.append(piece)
             known = self.atom(f"!missing({source})")
@@ -3028,6 +3056,8 @@ class _Plain:
                 lines += [line.strip() for line in number]
             else:
                 lines += self.either(f"confirm string variable {source}", text, number)
+            if not padded:
+                continue
             lines += [f"assert ustrlen({piece}) <= {width}",
                       *self.line(f'replace {piece} = substr("{"0" * width}", 1, '
                                     f'{width} - ustrlen({piece})) + {piece}',
@@ -3038,9 +3068,10 @@ class _Plain:
         # blank part. Owner, 2026-10-28: "Avoid ai sounding comments or
         # prose."
         described = self.listed(_name(part["source_id"]) for part in parts)
-        words = f"Join {described} with {separator}, each padded with zeros"
+        tail = ", each padded with zeros" if padded else ""
+        words = f"Join {described} with {separator}{tail}"
         if not _comment_safe(words):
-            words = "Join the parts, each padded with zeros"
+            words = f"Join the parts{tail}"
         present = _join([self.atom(f'{piece} != ""') for piece in pieces], "&")
         return [*self.comments(words), *self.start(), *lines,
                 *self.line(f"gen strL {self.target} = "
@@ -3683,6 +3714,103 @@ def _note_lines(proposal: Mapping[str, Any]) -> list[str]:
                       for limitation in proposal.get("limitations") or [])
 
 
+# Added (2026-11-14, text weight): the number step of a text weight source.
+# Owner, 2026-11-13: a separate number step that the block drops at its end.
+STATA_NAME_LIMIT = 32
+# The read rule of a text weight. proposal_executor and checker_layer hold
+# the same rule in Python. real() alone also reads texts such as "1d3".
+NUMBER_TEXT_STATA = "^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$"
+_NUMBER_TEXT = re.compile(r"[+-]?(?:[0-9]+[.]?[0-9]*|[.][0-9]+)(?:[eE][+-]?[0-9]+)?",
+                          re.ASCII)
+
+
+def number_step_name(raw: str, taken: Iterable[str]) -> str:
+    """The name of the number step of the raw text column ``raw``:
+    <raw>_str_<k>, with k from 0. The raw part is cut so that the name has
+    at most 32 characters. A name in ``taken`` (case-sensitive, as in
+    Stata) moves k up by one. ``taken`` is finite, so the loop ends.
+    A raw name that Stata cannot use raises ValueError."""
+    if not isinstance(raw, str) or not _NAME.fullmatch(raw):
+        raise ValueError("The raw column name is not a Stata name")
+    taken = frozenset(taken)
+    k = 0
+    while True:
+        suffix = f"_str_{k}"
+        name = raw[:STATA_NAME_LIMIT - len(suffix)] + suffix
+        if name not in taken:
+            return name
+        k += 1
+
+
+def _number_code(code: Any) -> Any:
+    """A missing code of a text weight source as a number, or None when the
+    code is not a number. The code then compares with the number step."""
+    if isinstance(code, bool):
+        return None
+    if isinstance(code, (int, float)):
+        return code
+    text = str(code).strip(" ")
+    if not _NUMBER_TEXT.fullmatch(text):
+        return None
+    number = float(text)
+    if not math.isfinite(number):
+        return None
+    return int(number) if number.is_integer() else number
+
+
+def _rename_sources(node: Any, names: Mapping[str, str]) -> Any:
+    """A copy of one construction node, with each source_id in ``names``
+    replaced by its number step."""
+    if isinstance(node, list):
+        return [_rename_sources(item, names) for item in node]
+    if not isinstance(node, Mapping):
+        return node
+    return {key: (names.get(value, value) if key == "source_id"
+                  and isinstance(value, str) else _rename_sources(value, names))
+            for key, value in node.items()}
+
+
+def _number_steps(proposal: dict, available_columns: frozenset[str],
+                  column_types: Mapping[str, str] | None,
+                  taken: Iterable[str]) -> tuple:
+    """The number steps of a weight proposal: each text source with the key
+    conversion "text_to_number" gets a number column <raw>_str_<k>.
+
+    The return value is (proposal, available columns, column types, the
+    lines that make the steps, the step names). The proposal is a copy in
+    which the construction reads the steps. A missing code of a step is a
+    number (_number_code). A source with a number type gets no step, as in
+    the executor. Another proposal comes back unchanged."""
+    types = dict(column_types or {})
+    if proposal.get("variable") not in schema_catalog.WEIGHT_VARIABLES:
+        return proposal, available_columns, column_types, [], []
+    names: dict[str, str] = {}
+    records = []
+    used = set(taken)
+    for source in proposal.get("sources") or []:
+        raw = source.get("id")
+        if source.get("conversion") != "text_to_number" or types.get(raw) != "string":
+            continue
+        step = number_step_name(raw, used)
+        used.add(step)
+        names[raw] = step
+        codes = [_number_code(code) for code in source.get("missing_codes") or []]
+        records.append({"id": step, "kind": source["kind"],
+                        "missing_codes": list(dict.fromkeys(
+                            code for code in codes if code is not None))})
+    if not names:
+        return proposal, available_columns, column_types, [], []
+    result = copy.deepcopy(proposal)
+    result["sources"] = [*result["sources"], *records]
+    result["construction"] = _rename_sources(result["construction"], names)
+    lines = [f"gen double {step} = real(strtrim({raw})) if "
+             f'regexm(strtrim({raw}), "{NUMBER_TEXT_STATA}")'
+             for raw, step in names.items()]
+    types.update({step: "numeric" for step in names.values()})
+    return (result, frozenset(available_columns) | set(names.values()), types,
+            lines, list(names.values()))
+
+
 def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
                           proposal_schema: Mapping[str, Any],
                           official_template: Template,
@@ -3700,6 +3828,13 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
         output_schema=proposal_schema,
     )
     order = {name: index for index, name in enumerate(official_template.blocks)}
+    # CHANGED (2026-11-14, text weight): a text weight source with the key
+    # conversion gets a number step. The construction reads the step, and
+    # the block drops the step at its end (_number_steps).
+    proposal, available_columns, column_types, step_lines, steps = _number_steps(
+        proposal, available_columns, column_types,
+        {*available_columns, *(s["id"] for s in proposal["sources"]),
+         *official_template.blocks})
     compiler = _Compiler(proposal, available_columns=available_columns,
                          template_order=order,
                          approved_dependency_revisions=approved_dependency_revisions,
@@ -3735,6 +3870,8 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
             body.insert(0, compiler.plain_flag)
     if do_file:
         body = _do_file_body(compiler, body)
+    if steps:
+        body = [*step_lines, *body, *_wrap("drop " + " ".join(steps))]
     if labor_age_rule:
         # CHANGED (2026-09-30, B1 run loop): decision D1, "lstatus is missing
         # when age is below minlaborage or blank". The fixed line of the
@@ -3756,6 +3893,11 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
     group = group_line(compiler.variable, compiler.kind)
     if group is not None:
         body.append(group)
+    # CHANGED (2026-11-14, text weight): a weight of 0 or less becomes
+    # missing (not_positive_rules). The executor and the replay apply the
+    # same rule.
+    if not_positive_rules(compiler.variable):
+        body.append(NOT_POSITIVE_LINE.format(variable=compiler.variable))
     # CHANGED (2026-11-04, rotation panel): the pid block of a rotation panel
     # ends with the check of the record key. It prints the result and never
     # stops the do-file (the lead's decision 7). missok accepts a blank time

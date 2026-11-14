@@ -22,6 +22,9 @@ dry run before its checks:
    crosswalk rule of industrycat_isic and occup_isco). The question comes
    only when the person directed the whole construction and the draft
    passes every other check.
+   CHANGED (2026-11-14, flag and do not block): no question comes now.
+   When the person directed the whole construction, code applies the
+   change with the override limitation, as after a yes. The card flags it.
 
 The owner decided on 2026-10-26 that the person's marked parts pass the GLD
 meaning rules with no question ("Don't add a check on what I'm saying"), so
@@ -150,6 +153,10 @@ MARK_LINE = ("If this part follows the message of the person, mark the whole "
              "construction with that message. Else change it so that it "
              "keeps the rule.")
 KEPT_RULE = "The person kept this rule in this message."
+# Added (2026-11-14, flag and do not block): the words after the rule text in
+# the answer to the agent, when code applies a change that the person
+# directed although a rule of the GLD contract stops it.
+DIRECTED_LINE = "Applied because the person asked. The card flags it."
 KEPT_RULES = "The person kept these rules in this message."
 # The check names at the end of a refusal of the dry run.
 FORM_CHECK = "ChangeFormError"
@@ -382,6 +389,13 @@ def fault_text(fault: Mapping[str, Any], variable: str) -> str:
     return f"The GLD contract of {variable} asks for {required} in this case."
 
 
+def directed_answer(fault: Mapping[str, Any], variable: str) -> str:
+    """The answer to the agent for one rule that a directed change passes:
+    the plain text of the rule and DIRECTED_LINE. Added (2026-11-14, flag
+    and do not block)."""
+    return f"{fault_text(fault, variable)} {DIRECTED_LINE}"
+
+
 def fault_note(fault: Mapping[str, Any], variable: str) -> str:
     """The do-file note and the card flag of one overridden rule. It names
     what the code does and the rule that it departs from. It names no
@@ -471,6 +485,30 @@ def _shape(variable: str, strategy: str, schema: Mapping[str, Any]) -> dict[str,
     return copy.deepcopy(shape)
 
 
+def _add_operation_shape(one_of: list[Any], variable: str, strategy: str,
+                         operation: str, schema: Mapping[str, Any]) -> None:
+    """Add the shape of ``operation`` to construction.oneOf, when the
+    operation serves the variable, has ``strategy`` and has no shape there.
+    Added (2026-11-14, flag and do not block)."""
+    known = schema_catalog.OPERATIONS.get(operation)
+    if known is None or known.strategy != strategy \
+            or not schema_catalog.operation_supports(operation, variable,
+                                                     directed=True):
+        return
+    if any(isinstance(shape, Mapping)
+           and ((shape.get("properties") or {}).get("operation") or {}).get("const")
+           == operation for shape in one_of):
+        return
+    try:
+        shape = schema_catalog.operation_shape(operation, variable)
+    except (KeyError, ValueError):
+        return
+    defined = {f"#/$defs/{name}" for name in (schema.get("$defs") or {})}
+    defined |= {f"#/definitions/{name}" for name in (schema.get("definitions") or {})}
+    if _refs(shape) <= defined:
+        one_of.append(shape)
+
+
 def schema_with_override(schema: Any, proposal: Any) -> Any:
     """The schema with the strategy of an override allowed for each rule
     that an override of the proposal covers (covered_faults): the enum of
@@ -506,6 +544,14 @@ def schema_with_override(schema: Any, proposal: Any) -> Any:
         shape = _shape(str(proposal.get("variable")), strategy, widened)
         if shape is not None:
             one_of.append(shape)
+    # CHANGED (2026-11-14, flag and do not block): the shape of the operation
+    # of the draft, when the operation serves the variable and has the
+    # strategy of the override. The policy lists no operation for the
+    # variable, so its output schema has no shape for it.
+    operation = (_construction(proposal) or {}).get("operation")
+    if isinstance(one_of, list) and isinstance(operation, str):
+        _add_operation_shape(one_of, str(proposal.get("variable")), strategy,
+                             operation, widened)
     for path, node in condition_nodes(widened):
         if path not in paths:
             continue
@@ -640,7 +686,7 @@ def run_gate(proposal: Any, *, runtime_strategies: Iterable[str] | None,
                 and not schema_catalog.operation_supports(operation, variable):
             return {"rule_id": "number_operation", "operation": operation,
                     "pointer": "/construction/operation"}
-        if not schema_catalog.operation_supports(operation, variable):
+        if not schema_catalog.operation_supports(operation, variable, directed=True):
             return {"rule_id": "operation_list", "operation": operation,
                     "variables": list(known.variables),
                     "pointer": "/construction/operation"}
@@ -1004,6 +1050,14 @@ def validate_record(record: Any, definition: str | None = None) -> list[str]:
 # because this line repeats the rule as blocked.
 REVIEW_LINES = {("classification_crosswalk", "blocked"): CONTRACT_CONDITION}
 
+# Added (2026-11-14, flag and do not block): the checker lines that a change
+# which the person directed in whole turns into a review line with the
+# override flag, with the text of the flag. They repeat no contract rule.
+DIRECTED_LINES = {
+    ("deferred", "fail"): ("{variable} has values here, although a normal "
+                           "run leaves {variable} missing."),
+}
+
 
 def output_schema(variable: str) -> dict[str, Any] | None:
     """The output schema of a variable from the GLD Schema folder, or None."""
@@ -1035,11 +1089,19 @@ def honor_overrides(variable: str, proposal: Any, findings: list[dict[str, Any]]
     if not findings or not isinstance(proposal, Mapping):
         return 0
     rules = overridden_rules(proposal)
+    # CHANGED (2026-11-14, flag and do not block): a line of DIRECTED_LINES
+    # becomes a review line when the person directed the whole construction.
+    directed = whole_mark(proposal)
     changed = 0
     for finding in findings:
         if not isinstance(finding, dict):
             continue
-        rule = REVIEW_LINES.get((finding.get("check"), finding.get("status")))
+        key = (finding.get("check"), finding.get("status"))
+        if directed and key in DIRECTED_LINES:
+            rules = {**rules, key: DIRECTED_LINES[key].format(variable=variable)}
+            rule = key
+        else:
+            rule = REVIEW_LINES.get(key)
         if rule is None or rule not in rules:
             continue
         finding["status"] = "review"
@@ -1056,12 +1118,18 @@ def honor_overrides(variable: str, proposal: Any, findings: list[dict[str, Any]]
 #
 # The groups answer one question: what can a yes do with this stop?
 #
-# - contract_limit: a strategy rule of the contract. The card asks the
-#   question when the person directed the whole construction.
+# - contract_limit: a strategy rule of the contract. CHANGED (2026-11-14,
+#   flag and do not block): when the person directed the whole
+#   construction, code applies the change with no question, and the card
+#   flags it with "override:". A part that the person did not direct keeps
+#   the stop.
 # - rule: a GLD meaning rule. A mark of the person passes it with no
 #   question (owner, 2026-10-26: "Don't add a check on what I'm saying").
 # - not_applicable: a variable that a normal run leaves missing by an
-#   earlier decision. No question in this release.
+#   earlier decision. CHANGED (2026-11-14, flag and do not block): a change
+#   that the person directed in whole passes it with no question, and the
+#   checker line becomes a review line with the override flag
+#   (DIRECTED_LINES).
 # - form: a name, a reference, a shape, a JSON type, a value that Stata
 #   cannot write, or a change that the program cannot run. No question. The
 #   agent repairs the form or asks the person.
@@ -1206,7 +1274,9 @@ DRY_RUN_ROWS = {"literal": "form", "copy_kind": "form",
 # Run.columns in a file, which give blocked when a column of the check is
 # missing.
 CHECKER_LINES = {
-    ("checker_layer.py", "deferred", "fail"): ("not_applicable", (), None),
+    # CHANGED (2026-11-14, flag and do not block): "directed" means that
+    # honor_overrides makes the line a review line for a directed change.
+    ("checker_layer.py", "deferred", "fail"): ("not_applicable", (), "directed"),
     ("checker_layer.py", "dependencies", "<dependency_status>"): ("protection", (), None),
     ("checker_layer.py", "dependency_revision", "blocked"): ("protection", (), None),
     ("checker_layer.py", "dependency_revision", "fail"): ("protection", (), None),

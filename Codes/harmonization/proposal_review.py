@@ -330,8 +330,17 @@ _HEAD_RULE_ROWS = "head_rule_rows"
 # "Correction min age" (template_adapter.education_age_rules).
 # CHANGED (2026-11-14, lstatus residual): and the residual of lstatus
 # (template_adapter.residual_rules).
+# CHANGED (2026-11-14, text weight): and the rule of 0 or less of a weight
+# (template_adapter.not_positive_rules).
 _RULE_ARITY = {"ne": 3, "missing": 2, "labor_age": 1, "labor_age_known": 1,
-               "education_age": 1, "labor_residual": 1}
+               "education_age": 1, "labor_residual": 1, "not_positive": 2}
+# Added (2026-11-14, text weight): the counts of a weight result
+# (proposal_executor.NUMBER_READS and NOT_POSITIVE_ROWS). number_reads names
+# each text source that was read as a number, with its texts that are not a
+# number. not_positive_rows counts the weights of 0 or less that became
+# missing. Counts and trusted column names only.
+_NUMBER_READS = "number_reads"
+_NOT_POSITIVE_ROWS = "not_positive_rows"
 # Added (2026-11-14, lstatus residual): the people that the residual gave 3
 # (proposal_executor.execute_lstatus). A result has the key only when the
 # residual gave 3 to some people.
@@ -439,6 +448,22 @@ def _safe_error_type(error: BaseException) -> str:
     """Return an exception class name without retaining its message or arguments."""
     name = type(error).__name__
     return name if _ERROR_TYPE.fullmatch(name) else "RunFailure"
+
+
+# Added (2026-11-14, text weight): the optional key reason of
+# local-failure.json. It holds the fixed words of a refusal of a column that
+# is not a number, with a trusted column name
+# (proposal_runtime.construction_reason). The card and the agent show it.
+_FAILURE_REASON_KEY = "reason"
+_FAILURE_REASON = re.compile(
+    r"The (?:formula column|weight source) [A-Za-z_][A-Za-z0-9_]{0,31} is not "
+    r"(?:a number column|numeric)\.(?: It is a text column\.)?")
+
+
+def _failure_reason(failure: Mapping[str, Any] | None) -> str:
+    """The reason of a local failure, with a space before it, or ""."""
+    reason = failure.get(_FAILURE_REASON_KEY) if isinstance(failure, Mapping) else None
+    return " " + reason if isinstance(reason, str) else ""
 
 
 def _safe_failure_details(error: BaseException, stage: str,
@@ -1589,9 +1614,16 @@ def _check_arithmetic(diagnostics: Mapping[str, Any], summary: Any,
         raise problem
     # CHANGED (2026-11-14, lstatus residual): the residual gave 3 to some
     # people that the counts below hold as blank, so they count here too.
+    # CHANGED (2026-11-14, text weight): the weights of 0 or less and the
+    # texts that are not a number have their own rows, so they do not
+    # count here.
+    reads = diagnostics.get(_NUMBER_READS)
     blank = missing + _count(diagnostics.get(_RESIDUAL_ROWS)) \
         - _count(diagnostics.get("out_of_scope_rows")) \
-        - _count(diagnostics.get("scope_unknown_rows"))
+        - _count(diagnostics.get("scope_unknown_rows")) \
+        - _count(diagnostics.get(_NOT_POSITIVE_ROWS)) \
+        - sum(_count(item.get("not_a_number_rows")) for item in reads or []
+              if isinstance(item, Mapping))
     if sum(held[name] for name in _ARITHMETIC_BLANKS) != blank:
         raise problem
     counted = held.get(_COUNTED_AS_ZERO)
@@ -1661,7 +1693,8 @@ def _read_variable_result(root: Path, result: Mapping[str, Any],
                                    _CHAIN_STEPS, _CROSSWALK, _TEMPLATE_CLEARED,
                                    _HEAD_RULE_ROWS, _ROUTE_BLANK,
                                    _EDUCATION_AGE_GATE, _ARITHMETIC,
-                                   _TEMPLATE_UNIVERSE} \
+                                   _TEMPLATE_UNIVERSE, _NUMBER_READS,
+                                   _NOT_POSITIVE_ROWS} \
             != set(_VARIABLE_DIAGNOSTICS) \
             or not all(_summary_count(diagnostics[name]) for name in counted):
         raise ProposalReviewError(
@@ -1683,7 +1716,38 @@ def _read_variable_result(root: Path, result: Mapping[str, Any],
     _check_crosswalk(diagnostics, proposal)
     # CHANGED (2026-10-08, the arithmetic operation).
     _check_arithmetic(diagnostics, result["summary"], proposal)
+    # CHANGED (2026-11-14, text weight).
+    _check_weight_reasons(diagnostics, proposal, variable)
     return dict(result)
+
+
+def _check_weight_reasons(diagnostics: Mapping[str, Any],
+                          proposal: Mapping[str, Any], variable: str) -> None:
+    """The counts of a weight result: number_reads names sources of the
+    proposal with the key conversion, and each count is a whole number.
+    Only weight and weight_q have the keys. A result of before has none.
+
+    Added (2026-11-14, text weight)."""
+    problem = ProposalReviewError("result.json does not contain valid weight counts")
+    reads = diagnostics.get(_NUMBER_READS)
+    rows = diagnostics.get(_NOT_POSITIVE_ROWS)
+    if variable not in schema_catalog.WEIGHT_VARIABLES:
+        if reads is not None or rows is not None:
+            raise problem
+        return
+    if rows is not None and not _summary_count(rows):
+        raise problem
+    if reads is None:
+        return
+    keyed = {source.get("id") for source in proposal.get("sources") or []
+             if isinstance(source, Mapping)
+             and source.get("conversion") == "text_to_number"}
+    if not isinstance(reads, list) or not all(
+            isinstance(item, Mapping)
+            and set(item) == {"column", "not_a_number_rows"}
+            and item.get("column") in keyed
+            and _summary_count(item.get("not_a_number_rows")) for item in reads):
+        raise problem
 
 
 def _check_household_pointer(result: Mapping[str, Any],
@@ -1835,7 +1899,12 @@ def _read_local_failure(root: Path) -> dict[str, Any] | None:
         "error_code", "safe_explanation", "failed_at_utc", "proposal",
         "acceptance",
     }
-    if (set(failure) != expected
+    # CHANGED (2026-11-14, text weight): the key reason is optional. A
+    # receipt of before has no reason and still reads.
+    reason = failure.get(_FAILURE_REASON_KEY)
+    if (set(failure) - {_FAILURE_REASON_KEY} != expected
+            or (reason is not None and not (isinstance(reason, str)
+                                            and _FAILURE_REASON.fullmatch(reason)))
             or failure.get("schema_version") != "1.0"
             or failure.get("variable") != _attempt_variable(root)
             or failure.get("status") != "failed"
@@ -2035,6 +2104,11 @@ def persist_failed_attempt(
         "proposal": _pointer(_artifact_path(root, "proposal.json")),
         "acceptance": _pointer(acceptance_path),
     }
+    # CHANGED (2026-11-14, text weight): the reason of a refusal of a column
+    # that is not a number, in fixed words with a trusted column name.
+    reason = getattr(error, "reason", None)
+    if isinstance(reason, str) and _FAILURE_REASON.fullmatch(reason):
+        receipt[_FAILURE_REASON_KEY] = reason
     _write_json_immutable(failure_path, receipt)
     return inspect_attempt(root)
 
@@ -2252,6 +2326,12 @@ def _variable_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
     arithmetic = display.get(_ARITHMETIC)
     if isinstance(arithmetic, Mapping):
         counts[_ARITHMETIC] = copy.deepcopy(dict(arithmetic))
+    # CHANGED (2026-11-14, text weight): the counts of each reason that set
+    # a weight to missing. _check_weight_reasons checks them.
+    if isinstance(display.get(_NUMBER_READS), list):
+        counts[_NUMBER_READS] = copy.deepcopy(list(display[_NUMBER_READS]))
+    if _summary_count(display.get(_NOT_POSITIVE_ROWS)):
+        counts[_NOT_POSITIVE_ROWS] = display[_NOT_POSITIVE_ROWS]
     fill = display.get(_HOUSEHOLD_FILL)
     if isinstance(fill, Mapping):
         counts[_HOUSEHOLD_FILL] = {key: copy.deepcopy(fill[key])
@@ -6187,6 +6267,18 @@ def _classification_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     return lines
 
 
+def number_read_lines(result: Mapping[str, Any] | None) -> list[str]:
+    """One LOGIC line for each text source of a weight that the run read as
+    a number, for example "raw_weight is text, read as a number".
+
+    Added (2026-11-14, text weight). The names come from the counts of the
+    result, which _check_weight_reasons checked."""
+    diagnostics = result.get("diagnostics") if isinstance(result, Mapping) else None
+    reads = diagnostics.get(_NUMBER_READS) if isinstance(diagnostics, Mapping) else None
+    return [f"{_terminal_text(item.get('column')).strip()} is text, read as a number"
+            for item in reads or [] if isinstance(item, Mapping)]
+
+
 def _variable_logic_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                           root: Path, *, result: Mapping[str, Any] | None = None,
                           checker: Mapping[str, Any] | None = None) -> list[str]:
@@ -7030,13 +7122,33 @@ def _weight_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     and the sums. A blank weight is not an error by itself (CARD-RULES.md
     section 4)."""
     below = _count(summary["below_zero_rows"])
+    # CHANGED (2026-11-14, text weight): a weight of 0 or less becomes
+    # missing, so the rows "zero" and "below 0 (impossible)" give way to
+    # the row "0 or less, set to missing". A text source adds the row "not a
+    # number, set to missing" and its flag. Blank holds the other missing
+    # weights. A result of before keeps its rows "zero" and "below 0".
+    reads = diagnostics.get(_NUMBER_READS) if isinstance(diagnostics, Mapping) else None
+    reads = reads if isinstance(reads, list) else []
+    not_number = sum(_count(item.get("not_a_number_rows")) for item in reads
+                     if isinstance(item, Mapping))
+    not_positive = _count(diagnostics.get(_NOT_POSITIVE_ROWS)) \
+        if isinstance(diagnostics, Mapping) else 0
+    categories = [("positive", summary["positive_rows"])]
+    if reads:
+        categories.append(("not a number, set to missing", not_number))
+    categories.append(("0 or less, set to missing", not_positive))
+    if _count(summary["zero_rows"]) or below:
+        categories += [("zero", summary["zero_rows"]),
+                       ("below 0 (impossible)", summary["below_zero_rows"])]
     lines = _universe_numbers(
         screen, proposal, total=summary["total_rows"], diagnostics=diagnostics,
-        categories=[("positive", summary["positive_rows"]),
-                    ("zero", summary["zero_rows"]),
-                    ("below 0 (impossible)", summary["below_zero_rows"])],
-        other=0, missing=summary["missing_rows"], blank_label="Blank",
+        categories=categories, other=0,
+        missing=_count(summary["missing_rows"]) - not_number - not_positive,
+        blank_label="Blank",
         between=_arithmetic_number_lines(screen, proposal, diagnostics))
+    if not_number:
+        lines.append(_flagged(screen, "flag",
+                              f"not a number, set to missing: {_rows(not_number)}"))
     if below:
         # CHANGED (2026-10-02, lighter checks): weight_positive is a review,
         # so the line is a flag (plausibility_mark).
@@ -9044,6 +9156,7 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     else:
         _block(screen, "LOGIC", _variable_logic_lines(screen, proposal, root,
                                                       result=result, checker=checker)
+               + number_read_lines(result)
                + data_minimum_lines(screen, proposal, result))
     mapped = _map_lines(screen, proposal, root)
     if mapped and not (routed and mapped == [_MAP_AGREES]):
@@ -9854,8 +9967,9 @@ def conversation_facts(attempt_root: Path | str) -> dict[str, Any]:
         failure = _read_local_failure(root)
     except (ProposalReviewError, OSError, ValueError):
         failure = None
+    # CHANGED (2026-11-14, text weight): and its reason (_failure_reason).
     if isinstance(failure, Mapping) and isinstance(failure.get("safe_explanation"), str):
-        facts["local_failure"] = failure["safe_explanation"]
+        facts["local_failure"] = failure["safe_explanation"] + _failure_reason(failure)
     # CHANGED (2026-10-27, do-file notes): the do-file notes of the variable,
     # when it has notes, so the agent keeps them when it sets the notes. A
     # file that cannot be read gives none here; the card flags it.
@@ -10140,8 +10254,10 @@ def _failure_retry_feedback(
     CHANGED (2026-10-27, the card agent marks): no length cap. Owner,
     2026-10-26: "Don't add a check on what I'm saying." It refused a
     feedback of more than 4,000 characters."""
+    # CHANGED (2026-11-14, text weight): and the reason of the failure.
     feedback = (
-        f"Local validation feedback: {failure['safe_explanation']} "
+        f"Local validation feedback: {failure['safe_explanation']}"
+        f"{_failure_reason(failure)} "
         f"Human review: {instructions}"
     )
     return feedback
@@ -10802,6 +10918,9 @@ def render_failed_review(screen: plan_page.Screen, attempt_root: Path | str) -> 
     screen.line(f"Exception type: {_terminal_text(failure['error_type'])}")
     screen.line(f"Reason code: {_terminal_text(failure['error_code'])}")
     _wrapped(screen, failure["safe_explanation"])
+    # CHANGED (2026-11-14, text weight): the reason, when the receipt has one.
+    if _failure_reason(failure):
+        _wrapped(screen, failure[_FAILURE_REASON_KEY])
     screen.dim("Approval is unavailable because there is no complete checked result.")
 
 

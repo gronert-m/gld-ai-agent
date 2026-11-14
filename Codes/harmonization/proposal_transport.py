@@ -589,6 +589,11 @@ class ProposalDraftSession:
         self.override_granted: list[dict[str, Any]] = []
         self.override_kept: list[dict[str, Any]] = []
         self.override_record: dict[str, Any] | None = None
+        # Added (2026-11-14, the check at submit): ``construction_check``
+        # gets the valid draft and gives the reason of a construction fault
+        # that the card check finds, or None. The Fill session and the card
+        # talk set it (_construction_fault). None: no check.
+        self.construction_check: Callable[[Mapping[str, Any]], str | None] | None = None
 
     @property
     def revision(self) -> int:
@@ -763,8 +768,26 @@ def _submit_draft(
     validation = _apply_code_rule(session, validation)
     _record_label_override(session, validation)
     _record_fill_flags(session, validation)
+    _construction_fault(session)
     session._validation = validation
     return session.accepted()
+
+
+def _construction_fault(session: ProposalDraftSession) -> None:
+    """The check at submit: a construction fault that the card check finds
+    in a valid draft refuses the draft in the same turn, with its reason.
+    The draft stays, so the agent can repair it. With no check, or with no
+    fault, nothing changes.
+
+    Added (2026-11-14, the check at submit). Before, the Fill session
+    accepted a formula on a text column, and the card check refused it
+    later with no reason for the agent."""
+    check = getattr(session, "construction_check", None)
+    if check is None or session._draft is None:
+        return
+    reason = check(deepcopy(session._draft))
+    if reason:
+        raise _CandidateValidationError(reason, locations=("/construction",))
 
 
 def _repair_draft(
@@ -821,6 +844,7 @@ def _repair_draft(
     validation = _apply_code_rule(session, validation)
     _record_label_override(session, validation)
     _record_fill_flags(session, validation)
+    _construction_fault(session)
     session._validation = validation
     return session.accepted()
 
@@ -1238,6 +1262,14 @@ def _override_dry_run(session: ProposalDraftSession, candidate: dict[str, Any]) 
        it adds one override limitation for each rule. On no it raises
        _OverrideDeclined, and the draft stays for a repair.
 
+    CHANGED (2026-11-14, flag and do not block). Owner, 2026-11-13: "it
+    should not block me, just flag that it is an issue". Step 3 asks no
+    question now. A draft whose whole construction the person directed
+    takes the path of a yes: code adds the override limitations, so the
+    card flags the change and the do-file gets a note. The answer to the
+    agent names each rule in plain words (override_rules.directed_answer).
+    The refusal of step 2 for a part that the person did not direct stays.
+
     An override that code added back from the receipt covers only its own
     rule. The question names only the rules that no override of the draft
     covers (override_rules.uncovered_faults), so a new rule of the same
@@ -1294,33 +1326,17 @@ def _override_dry_run(session: ProposalDraftSession, candidate: dict[str, Any]) 
     if not override_rules.whole_mark(candidate):
         raise _dry_run_refusal([*rules, override_rules.MARK_LINE], where,
                                override_rules.RULE_CHECK)
-    declined = getattr(session, "override_declined", set())
-    keys = {(fault["rule_id"], fault["strategy"]) for fault in faults}
-    # A draft that breaks a rule that the person kept in this message gets
-    # no second question, also when it breaks a new rule too. The refusal
-    # names the new rules first, then the kept rules and the kept line.
-    kept = [text for fault, text in zip(faults, rules)
-            if (fault["rule_id"], fault["strategy"]) in declined]
-    if kept:
-        others = [text for text in rules if text not in kept]
-        raise _dry_run_refusal(
-            [*others, *kept,
-             override_rules.KEPT_RULE if len(kept) == 1 else override_rules.KEPT_RULES],
-            where, override_rules.RULE_CHECK)
-    request = {"request_id": str(uuid.uuid4()),
-               "faults": [dict(fault) for fault in faults], "texts": rules,
-               "notes": notes,
-               "held_draft_sha256": override_rules.canonical_sha256(candidate)}
-    answer = session.override_ask(request)
-    if answer == "yes":
-        candidate["limitations"] = [
-            *(candidate.get("limitations") or []),
-            *(override_rules.override_limitation(note) for note in notes)]
-        session.override_granted = override_rules.receipt_entries(
-            faults, notes, proposal=candidate, request_id=request["request_id"])
-        return True
-    session.override_declined = set(declined) | keys
-    raise _OverrideDeclined(rules)
+    # CHANGED (2026-11-14, flag and do not block): the person directed the
+    # whole construction, so code applies it with no question. The entries
+    # of override_granted carry the answer to the agent. No override record
+    # follows, because no question ran, so the receipt keeps no entry.
+    candidate["limitations"] = [
+        *(candidate.get("limitations") or []),
+        *(override_rules.override_limitation(note) for note in notes)]
+    answers = [override_rules.directed_answer(fault, variable) for fault in faults]
+    session.override_granted = override_rules.receipt_entries(
+        faults, answers, proposal=candidate, request_id=str(uuid.uuid4()))
+    return True
 
 
 def _drop_operation_inputs(proposal: dict[str, Any]) -> None:

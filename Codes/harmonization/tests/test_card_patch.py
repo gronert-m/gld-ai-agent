@@ -321,11 +321,12 @@ class ThePatchTests(PatchCase):
         self.assertEqual(with_target(cards[1], 1, NEW_TWO), proposal)
         self.assertEqual(3, len(self.attempts()))
 
-    def test_a_patch_that_needs_the_override_question_asks_it_as_a_whole_proposal(self):
+    def test_a_patch_that_breaks_a_contract_rule_applies_with_the_flag(self):
         # (W) The person asks for one region on every row. The patch turns
         # the recode into a fixed value with the mark of the message. The
-        # contract does not list a fixed value, so code asks the question,
-        # and the yes applies the change with its override record.
+        # contract does not list a fixed value. CHANGED (2026-11-14, flag and
+        # do not block): code applies the change with the flag and asks no
+        # question, so no override record and no override event follow.
         def plan(opening, first, runner):
             fixed = override_tests.fixed_region()
             return [(None, [patch([
@@ -334,43 +335,24 @@ class ThePatchTests(PatchCase):
                 {"op": "add", "path": "/evidence/-", "value": fixed["evidence"][-1]}])])]
 
         script = agent.AgentScript({override_tests.FIXED: plan})
-        code, lines, text = self.run_geo(script, "yes", "s", override_tests.FIXED, "y",
+        code, lines, text = self.run_geo(script, "yes", "s", override_tests.FIXED,
                                          "a", "a")
         self.assertEqual(0, code, text)
         (talk,) = agent.talks(script)
         (accepted,) = talk["replies"]
         self.assertEqual("accepted", accepted["status"])
-        self.assertEqual([override_tests.FIXED_NOTE], accepted["overridden"])
-        self.assertTrue(override_tests.shown(lines, override_tests.QUESTION_HEAD), text)
+        self.assertEqual([f"{override_tests.FIXED_TEXT} {override_rules.DIRECTED_LINE}"],
+                         accepted["overridden"])
+        self.assertFalse(override_tests.shown(lines, override_tests.QUESTION_HEAD), text)
         revised = self.case.current("subnatid1")
         proposal = json.loads((revised / "proposal.json").read_text())
         self.assertEqual([override_tests.FIXED_NOTE],
                          [item["issue"] for item in
                           override_rules.override_limitations(proposal)])
-        self.assertEqual("yes", json.loads((revised / "override.json").read_text())["answer"])
+        self.assertFalse((revised / "override.json").exists())
         names = [event["event"] for event in self.events()]
-        self.assertIn("override_asked", names)
-        self.assertIn("override_answered", names)
-
-    def test_a_no_to_the_override_question_keeps_the_card(self):
-        # (C) The same patch with Enter at the question: the agent gets
-        # override_declined, and the card stays.
-        def plan(opening, first, runner):
-            fixed = override_tests.fixed_region()
-            return [(None, [patch([
-                {"op": "replace", "path": "/sources", "value": []},
-                {"op": "replace", "path": "/construction", "value": fixed["construction"]},
-                {"op": "add", "path": "/evidence/-", "value": fixed["evidence"][-1]}])])]
-
-        script = agent.AgentScript({override_tests.FIXED: plan})
-        code, lines, text = self.run_geo(script, "yes", "s", override_tests.FIXED, "",
-                                         "", "a", "a")
-        self.assertEqual(0, code, text)
-        (talk,) = agent.talks(script)
-        (declined,) = talk["replies"]
-        self.assertEqual(override_rules.DECLINED_STATUS, declined["status"])
-        self.assertEqual(1, len(self.attempts()))
-
+        self.assertNotIn("override_asked", names)
+        self.assertNotIn("override_answered", names)
 
 class TheTransportTests(unittest.TestCase):
     def session(self, base=True):
