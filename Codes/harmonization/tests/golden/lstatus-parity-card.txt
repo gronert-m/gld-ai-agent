@@ -30,6 +30,9 @@ LOGIC      questionnaire
            3   outside the labor force (3)
                  * Q1 = No, then Q2 = No
            
+           residual   outside the labor force (3)
+                 * no 1 or 2, and the age is minlaborage or more
+           
            otherwise   no labor status
            
            data
@@ -46,8 +49,13 @@ LOGIC      questionnaire
                No work and no job search is outside the labor force.
                  * q_work == 2 & q_search == 2
            
+           residual   lstatus = 3
+               Code gives 3 to each person with no 1 or 2 and a known age of
+               minlaborage or more.
+                 * missing(lstatus) & age >= minlaborage & !missing(age)
+           
            otherwise   lstatus = .
-               No route fits
+               The age is blank or below minlaborage.
            
            codes used
            q_work (Worked for pay or profit last week)
