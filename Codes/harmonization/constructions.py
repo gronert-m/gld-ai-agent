@@ -865,6 +865,13 @@ class Formula:
         return total
 
 
+# Added (2026-11-14, text weight): the reason of a refusal of a text column
+# in a formula or as a weight source. The words are fixed. The column name
+# before them is a trusted name only when the caller checks it
+# (proposal_runtime.construction_reason).
+TEXT_REASON = ". It is a text column."
+
+
 def formula_value(formula: Any, values: Mapping[str, Any],
                   codes: Mapping[str, Sequence[Any]]) -> tuple[Any, str]:
     """(value or None, outcome) of one row of a formula. ``values`` maps
@@ -927,12 +934,17 @@ def _formula_column_check(name: str, values: Sequence[Any],
     number."""
     if types:
         number = types.get(name) == "numeric"
+        text = types.get(name) == "string"
     else:
         number = all(checker_layer.missing(value)
                      or (isinstance(value, Real) and not isinstance(value, bool))
                      for value in values)
+        text = any(isinstance(value, str) for value in values)
     if not number:
-        raise OperationError(f"The formula column {name} is not a number column")
+        # CHANGED (2026-11-14, text weight): the error keeps its first
+        # sentence and adds the reason in fixed words (TEXT_REASON).
+        raise OperationError(f"The formula column {name} is not a number column"
+                             + (TEXT_REASON if text else ""))
 
 
 # ---------------------------------------------------------------------------
@@ -1025,11 +1037,15 @@ def row_function(
         periods = column(period)
         if types:
             numeric = types.get(source) == "numeric"
+            text = types.get(source) == "string"
         else:
             numeric = not any(isinstance(value, str) and not checker_layer.missing(value)
                               for value in values)
+            text = not numeric
         if not numeric:
-            raise OperationError(f"The weight source {source} is not numeric")
+            # CHANGED (2026-11-14, text weight): and the reason (TEXT_REASON).
+            raise OperationError(f"The weight source {source} is not numeric"
+                                 + (TEXT_REASON if text else ""))
         k = period_count(periods)
         if not k:
             raise OperationError(f"The period column {period} has no value")
@@ -1417,8 +1433,11 @@ def _arithmetic_lines(compiler: Any, formula: Any, target: str,
     for node in columns:
         rules.setdefault(node["source_id"], node["if_blank"])
     for name in names:
-        if compiler.source_kind(name) != "numeric":
-            raise OperationError(f"The formula column {name} is not a number column")
+        kind = compiler.source_kind(name)
+        if kind != "numeric":
+            # CHANGED (2026-11-14, text weight): and the reason (TEXT_REASON).
+            raise OperationError(f"The formula column {name} is not a number column"
+                                 + (TEXT_REASON if kind == "string" else ""))
     terms = [f"({guard})"]
     for name in names:
         for code in (compiler.sources.get(name) or {}).get("missing_codes") or []:
@@ -1610,8 +1629,11 @@ def stata_lines(compiler: Any, construction: Mapping[str, Any], target: str,
     if name == "divide_by_periods":
         # CHANGED (2026-10-01, B4b item 16).
         source = construction["source_id"]
-        if compiler.source_kind(source) != "numeric":
-            raise OperationError(f"The weight source {source} is not numeric")
+        kind = compiler.source_kind(source)
+        if kind != "numeric":
+            # CHANGED (2026-11-14, text weight): and the reason (TEXT_REASON).
+            raise OperationError(f"The weight source {source} is not numeric"
+                                 + (TEXT_REASON if kind == "string" else ""))
         return _period_lines(compiler, source, construction["period_id"], target, guard)
     if name == "band_midpoint":
         # CHANGED (2026-10-01, B4b item 17).

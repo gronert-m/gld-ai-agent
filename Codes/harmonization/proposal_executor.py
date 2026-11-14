@@ -495,35 +495,36 @@ def _text_number(value: Any) -> tuple[Any, bool]:
 def _number_view(proposal: dict, columns: dict,
                  column_types: Mapping[str, str] | None) -> tuple:
     """The proposal, columns and types with each text source of a weight
-    proposal that has the key conversion read as a number, and one count
-    for each such source: its texts that are not a number.
+    proposal that has the key conversion read as a number, and the rows of
+    each such source whose text is not a number, by source name.
 
     Added (2026-11-14, text weight). Only weight and weight_q read the key.
     A missing code of such a source becomes a number, or goes when it is
     not a number, so the code compares with the number as in the do-file.
     A source with a number type keeps its values."""
     types = dict(column_types or {})
-    counts = []
+    bad_rows: dict[str, list[int]] = {}
     if proposal.get("variable") not in WEIGHT_VARIABLES:
-        return proposal, columns, types, counts
+        return proposal, columns, types, bad_rows
     view = dict(columns)
     for source in proposal.get("sources") or []:
         name = source.get("id")
         if source.get("conversion") != TEXT_TO_NUMBER or name not in view \
                 or types.get(name) != "string":
             continue
-        values, bad = [], 0
-        for value in view[name]:
+        values, bad = [], []
+        for row, value in enumerate(view[name]):
             number, wrong = _text_number(value)
             values.append(number)
-            bad += wrong
+            if wrong:
+                bad.append(row)
         view[name] = values
         types[name] = "numeric"
         codes = [_text_number(code)[0] for code in source.get("missing_codes") or []]
         source["missing_codes"] = list(dict.fromkeys(
             code for code in codes if code is not None))
-        counts.append({"column": name, "not_a_number_rows": bad})
-    return proposal, view, types, counts
+        bad_rows[name] = bad
+    return proposal, view, types, bad_rows
 
 
 class _Interpreter:
@@ -2770,11 +2771,20 @@ def execute_variable(
         # CHANGED (2026-10-08, the education-age rule): the status of the
         # rule and the people that it took out of the universe.
         display[EDUCATION_AGE_GATE] = {"status": age_rule, "rows": age_rule_rows}
+    number_missing: set[int] = set()
     if variable in WEIGHT_VARIABLES:
         # CHANGED (2026-11-14, text weight): the count of each reason that
-        # set a weight to missing. Counts and trusted column names only.
-        if number_reads:
-            display[NUMBER_READS] = number_reads
+        # set a weight to missing, in the scope. A row counts once: a text
+        # that is not a number and a weight that stays missing. Counts and
+        # trusted column names only.
+        reads = []
+        for name, rows in number_reads.items():
+            mine = [row for row in rows if in_scope[row] and row not in number_missing
+                    and checker_layer.stata_missing(values[row])]
+            number_missing.update(mine)
+            reads.append({"column": name, "not_a_number_rows": len(mine)})
+        if reads:
+            display[NUMBER_READS] = reads
         display[NOT_POSITIVE_ROWS] = sum(
             len(rows) for rule, rows in cleared_rows if rule[0] == "not_positive")
     if route_walk is not None:
@@ -2862,8 +2872,14 @@ def execute_variable(
         # formula: the people of each blank reason, the people that the
         # template lines cleared, and the people whose blank zero column
         # counted as 0. Counts and column names only.
+        # CHANGED (2026-11-14, text weight): the rows of a weight that the
+        # card counts as "not a number" or "0 or less" are not blank
+        # outcomes of the formula, so the counts leave them out.
         arithmetic = constructions.arithmetic_summary(
-            proposal_copy, base_columns, asked, values, asked_cleared)
+            proposal_copy, base_columns,
+            [inside and row not in number_missing for row, inside in enumerate(asked)],
+            values,
+            [(rule, rows) for rule, rows in asked_cleared if rule[0] != "not_positive"])
         if arithmetic is not None:
             display["arithmetic"] = arithmetic
     return VariableExecution(result=result, display=display)
