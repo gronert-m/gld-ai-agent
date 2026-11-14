@@ -1108,7 +1108,7 @@ unless the rule names a card.
      and only the lstatus card got a line (2026-10-04, lstatus fix A1).
      CHANGED (2026-11-14, [s] on every card): [s] on a "waits for" card
      of a variable that code makes also opens the conversation with the
-     wait, so no card shows that line now. A "waits for" card of
+     wait. No card shows that line now. A "waits for" card of
      industrycat10 or occup whose parents have an approval now gets its
      result from code before it shows.
    - CHANGED (2026-10-20, the earlier decisions; owner, issue 3, design
