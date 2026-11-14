@@ -337,7 +337,8 @@ _NEEDED = {
     # CHANGED (2026-10-06, Escape stops one variable): a variable that the
     # person stopped with Escape during the fill. Owner, 2026-10-06: "Yes,
     # create a key to stop one variable".
-    "person_stopped": "A new fill with your note ([s] on the card).",
+    # CHANGED (2026-11-14, [s] on every card): [s] opens the talk now.
+    "person_stopped": "A proposal from the talk with the agent ([s] on the card).",
     # CHANGED (2026-10-20, the derivation fallback): the card of a derived
     # variable that code cannot build and the agent gave no proposal for.
     # It said "A later version of the app that runs this construction." (the
@@ -411,10 +412,13 @@ CHANGED_RESULT = "changed_result"
 RESULT_CHANGED_FLAG = ("A new run of the approved {variable} proposal gave "
                        "another result, for example after a parent changed. "
                        "This card shows the new result for your decision.")
+# CHANGED (2026-11-14, [s] on every card): and the card of a stop of the
+# person and the card of an unclear key. Before, [s] asked for a note there.
 _TALK_FROM = (None, "no_source", "find_failed", "fill_failed", "fill_stopped",
               "cannot_run", "result_changed", "labor_age_rule",
               reuse_cards.REUSED, EDUCATION_AGE_COPY, GROUP_RULE_COPY,
-              DERIVE_REFUSED, RESULT_CHANGED_COPY)
+              DERIVE_REFUSED, RESULT_CHANGED_COPY,
+              proposal_review.PERSON_STOPPED, "keys_unclear")
 # CHANGED (2026-10-07, harmonize-compare, part B): the origins whose
 # proposal meets the parent check (decision D3) like a model proposal.
 _PARENT_CHECKED = (None, "labor_age_rule", reuse_cards.REUSED, EDUCATION_AGE_COPY,
@@ -441,6 +445,9 @@ _MINIMUM_FROM = (None, "no_source")
 # approved detailed variable), for every such variable. Owner, 2026-10-20,
 # issue 4 options A and B: "Yes do this". It said "No agent runs until
 # {them} an approved result." for lstatus only.
+# CHANGED (2026-11-14, [s] on every card): no card shows this line now,
+# because [s] on a waiting card of code opens the talk with the wait. The
+# constant stays for the tests that read it.
 WAITS_NO_AGENT = ("{variable} waits for {names}. Code makes {variable} after "
                   "{them} an approved result, so no agent runs.")
 # The words of the origin of a "waits for" card (Added 2026-10-20).
@@ -5182,13 +5189,16 @@ def run_agent(
         "(billable)". One rule for every card (Added 2026-10-20, the
         waiting cards; owner, issue 4 option B: "Yes do this").
 
-        A talk can make a call; the line of waits_converse cannot. With no
+        A talk can make a call. With no
         talk, [s] asks for a note, and the card loop then makes a call only
         for a fill: a card that code rules decide runs code again, and a
         card whose parent has no approval gets the "waits for" card again,
-        both with no call."""
+        both with no call.
+
+        CHANGED (2026-11-14, [s] on every card): waits_converse and its
+        callback with no call are gone, so every talk is billable."""
         if converse is not None:
-            return not getattr(converse, "no_call", False)
+            return True
         if code_rule(variable):
             return False
         return not store.missing(variable, proposal_of(model_attempt_of(attempt)))
@@ -5254,10 +5264,15 @@ def run_agent(
         # these two variables keeps its behavior: the line while it waits,
         # and the note when the parent is approved now, so code derives the
         # variable with no model call.
+        # CHANGED (2026-11-14, [s] on every card): a card of code that waits
+        # opens the talk with the wait, as a waiting card of an agent
+        # variable does. Only a "waits for" card of industrycat10 or occup
+        # whose parents have an approval now keeps the note. The card loop
+        # derives such a card before it shows (card_loop).
         if code_rule(variable) and not fallback_card(attempt) \
-                and (waiting or (origin == WAITS_FOR
-                                 and variable in schema_catalog.CODE_INPUTS)):
-            return waits_converse(variable, waiting) if waiting else None
+                and not waiting and origin == WAITS_FOR \
+                and variable in schema_catalog.CODE_INPUTS:
+            return None
         # CHANGED (2026-10-05, the minimum ages from the data): the card of a
         # minimum age that code took from the data opens the conversation,
         # so the person can give a documented age. A documented age wins.
@@ -5273,14 +5288,13 @@ def run_agent(
         # wait (card_conversation.waits_facts). A change that removes the
         # parent runs, and the dependency check decides. Before, [s] kept
         # the note on such a card.
-        # A card with no model proposal (for example a failed find) whose
-        # variable needs a parent with no approval keeps the note, as
-        # before: no proposal of the agent can run while the parent waits.
+        # CHANGED (2026-11-14, [s] on every card): a card with no model
+        # proposal (for example a failed find) whose variable needs a parent
+        # with no approval opens the talk with the wait too. Before, it kept
+        # the note.
         if origin != WAITS_FOR:
-            model = proposal_of(model_attempt_of(attempt))
-            waiting = list(store.missing(variable, model))
-            if waiting and model is None:
-                return None
+            waiting = list(store.missing(variable,
+                                         proposal_of(model_attempt_of(attempt))))
         wait: dict[str, Any] = {}
         if waiting:
             wait["waits_for"] = card_conversation.waits_facts(
@@ -5407,9 +5421,8 @@ def run_agent(
         general agent opened for a change (state.card_requests) gets
         ``talk_first`` when its review takes it and gets a talk with a
         model call, so its card agent starts on the words of the person.
-        When the card that shows gets no such talk (a callback with
-        ``no_call``, the failure card of a card that code built, a review
-        that takes no ``talk_first``), one dim line NO_CARD_AGENT says so,
+        When the card that shows gets no such talk (a card with no talk, a
+        review that takes no ``talk_first``), one dim line NO_CARD_AGENT says so,
         the request goes, and the card shows with its keys."""
         options: dict[str, Any] = {}
         if converse is not None:
@@ -5417,7 +5430,7 @@ def run_agent(
         if review_billable:
             options["billable"] = spawn_billable(variable, attempt, converse)
         asked = variable in state.card_requests
-        talking = converse is not None and not getattr(converse, "no_call", False)
+        talking = converse is not None
         if asked and talking and review_talk_first:
             options["talk_first"] = True
         review = (functools.partial(review_card, **options)
@@ -5425,12 +5438,11 @@ def run_agent(
         # CHANGED (2026-10-27, the card agent marks): the local-failure card
         # gets the talk too, when the review takes it (design section 5.3).
         # [s] then starts the resolve turn with the safe failure text
-        # (since 2026-11-12, after an empty Enter in the first chat box). A
-        # failed attempt of code keeps the note: its [s] fill gets the source
-        # columns of the code proposal (the find check of 2026-10-04).
+        # (since 2026-11-12, after an empty Enter in the first chat box).
+        # CHANGED (2026-11-14, [s] on every card): a failed attempt of code
+        # gets the talk too. Before, it kept the note.
         failure_options: dict[str, Any] = {}
-        if converse is not None and failure_converse \
-                and _origin(attempt) != code_built.CODE_BUILT:
+        if converse is not None and failure_converse:
             failure_options["converse"] = converse
         if failure_billable:
             failure_options["billable"] = spawn_billable(
@@ -5567,6 +5579,15 @@ def run_agent(
             # the variable again here.
             if variable in schema_catalog.CODE_INPUTS and derive_source(attempt) \
                     and not talk_stays(variable, attempt) \
+                    and derive_step(variable, attempt):
+                continue
+            # CHANGED (2026-11-14, [s] on every card): a "waits for" card of
+            # industrycat10 or occup whose parents have an approval now gets
+            # its result from code before it shows. Before, [s] asked for a
+            # note, and the note ran the same code.
+            if variable in schema_catalog.CODE_INPUTS \
+                    and _origin(attempt) == WAITS_FOR \
+                    and not waited_names(variable, attempt) \
                     and derive_step(variable, attempt):
                 continue
             # CHANGED (2026-10-26, cards at the end): in the whole run, a
@@ -6512,27 +6533,9 @@ def run_agent(
     # card shows through show_card, with the stored comparison
     # (review_card) and the card conversation (conversation_for).
 
-    def waits_converse(variable: str,
-                       names: Sequence[str]) -> Callable[[Path], bool]:
-        """[s] on a "waits for" card that code rules decide: one flag line,
-        no request and no note (Added 2026-10-04, lstatus fix A1, F8). The
-        key row of the same card comes back.
-
-        CHANGED (2026-10-20, the waiting cards): for every variable that
-        code makes (code_rule); it was for lstatus only, which now opens the
-        talk. The callback has ``no_call``, so its key says no
-        "(billable)"."""
-        text = approved_columns.names_text(names)
-
-        def converse(_card: Path) -> bool:
-            live.close()
-            screen.mark("flag", WAITS_NO_AGENT.format(
-                variable=variable, names=text,
-                them="it has" if len(names) == 1 else "they have"), whole=True)
-            return False
-
-        converse.no_call = True  # type: ignore[attr-defined]
-        return converse
+    # CHANGED (2026-11-14, [s] on every card): waits_converse is gone. [s]
+    # on a "waits for" card of code opens the talk with the wait
+    # (conversation_for).
 
     # CHANGED (2026-10-16, resume change): the carry of the saved work of a
     # stale agent after a yes to the resume question.
@@ -7318,14 +7321,16 @@ def run_agent(
         except (run_common.RunError, proposal_review.ProposalReviewError,
                 OSError, ValueError, KeyError, TypeError):
             return False
-        if converse is None or getattr(converse, "no_call", False):
+        if converse is None:
             return False
         failing = state_record is not None and (
             state_record.next_action == "failure_review"
             or (state_record.next_action == "complete"
                 and state_record.failure_stage is not None))
+        # CHANGED (2026-11-14, [s] on every card): a failed attempt of code
+        # gets the talk too (show_card).
         if failing:
-            return failure_converse and _origin(attempt) != code_built.CODE_BUILT
+            return failure_converse
         return True
 
     def keep_of(variable: str, old: Path) -> bool:
