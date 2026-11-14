@@ -1401,6 +1401,17 @@ def definitions(variable, value):
                      'produced. List it in dependencies.')},
         'missing_codes': arr(SCALAR, uniqueItems=True),
     })
+    # CHANGED (2026-11-14, text weight): a weight or weight_q source can
+    # carry the optional key conversion. The value text_to_number tells the
+    # runtime to read a text column as a number. Only these two schemas get
+    # the key, so the other output schemas keep their bytes and a saved
+    # card of the other variables keeps its schema sha256.
+    if variable in ('weight', 'weight_q'):
+        source['properties']['conversion'] = {
+            'enum': ['text_to_number'],
+            'description': (
+                'Optional. Use text_to_number when the column stores the '
+                'weight as text. A text that is not a number becomes missing.')}
     question = obj({'id': TEXT, 'document_id': TEXT,
                     'printed_id': {'oneOf':[TEXT, {'type':'null'}]},
                     'page': {'type':'integer','minimum':1},
