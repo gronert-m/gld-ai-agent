@@ -453,6 +453,48 @@ EARLIER_TOOL = earlier_years.TOOL
 # stops this message."
 TALK_HELP = ("The agent reads the documents, other GLD years and published "
              "figures when it judges them useful. Esc stops this message.")
+# Added (2026-11-14, [s] on every card): the first box of each talk shows
+# the tokens of one request (conversation_tokens).
+TOKENS_LINE = "One request of this talk sends about {tokens:,} tokens."
+# Added (2026-11-14, [s] on every card): the talk on an automatic card and
+# on a group card (talk_host). The words for the model go into the card
+# facts, because the prompt files do not change.
+MAP_TOOL = "set_code_map"
+AUTOMATIC_WORDS = (
+    "Code computes this variable from its parent with a template. The parent "
+    "has its own card. To change this card, call set_code_map with a code of "
+    "the template, or null for missing, for each parent code that you change. "
+    "A parent code that you do not name keeps the code of the template.")
+GROUP_WORDS = (
+    "This card shows several variables. Find the variable that the message is "
+    "about. If the message names none, say so in your reply and ask one short "
+    "question.")
+
+
+
+class _NoRequests:
+    """The runner of the token figure: every call does nothing, so no
+    request goes out (Added 2026-11-14)."""
+
+    def __getattr__(self, _name: str) -> Callable[..., int]:
+        return lambda *_args, **_kwargs: 0
+
+
+def map_schema() -> dict[str, Any]:
+    """The schema of the map tool of an automatic card (Added 2026-11-14)."""
+    row = {"type": "object", "additionalProperties": False,
+           "required": ["parent_code", "code"],
+           "properties": {"parent_code": {"type": "string"},
+                          "code": {"type": ["string", "null"]}}}
+    return {"name": MAP_TOOL,
+            "description": ("Set the code of this card for parent codes. Code "
+                            "checks each code against the template labels."),
+            "input_schema": {
+                "type": "object", "additionalProperties": False,
+                "required": ["map", "reason"],
+                "properties": {"map": {"type": "array", "items": row},
+                               "reason": {"type": "string"},
+                               "reply": {"type": "string"}}}}
 # CHANGED (2026-10-08, no word triggers): the refusals NOT_ASKED,
 # NOT_ASKED_COMPARE, NOT_ASKED_EARLIER and COMPARE_ONLY are gone, because
 # no word of the message takes a tool away. A no to the token question of a
@@ -733,7 +775,13 @@ class CardConversation(section_session.SectionFillSession):
                  override_receipt: Iterable[Mapping[str, Any]] | None = None,
                  transcript: Any = None,
                  cards: Any = None,
+                 host: Mapping[str, Any] | None = None,
                  **fill_options: Any) -> None:
+        # Added (2026-11-14, [s] on every card): the card that the talk
+        # hosts in place of one card of an agent variable (talk_host), or
+        # None. An automatic card gets the map tool and no submit tool.
+        self.host = dict(host) if host is not None else None
+        self.code_map: dict[str, Any] | None = None
         # Added (2026-11-12, talk transcript): the transcript of the talk
         # (talk_transcript.TalkTranscript) or None. It exists before the
         # fill __init__, because the request observer reads it.
@@ -862,11 +910,16 @@ class CardConversation(section_session.SectionFillSession):
         # CHANGED (2026-10-03, compare): the card of the comparison tools.
         self._card_binding = benchmark_card
         super().__init__(review_feedback=None, **fill_options)
-        if len(self.variables) != 1:
+        # CHANGED (2026-11-14, [s] on every card): a group card has one
+        # slot for each member. The attempt id names the automatic variable
+        # on an automatic card. Before, a talk had exactly one variable.
+        if not self.variables or (len(self.variables) != 1
+                                  and self._kind() != "group"):
             raise section_session.SectionSessionError(
                 "A card conversation has exactly one variable")
-        # The request log names the attempt of the conversation.
-        self.request_logger.attempt_id = f"{self.batch_id}-{self.variables[0]}"
+        named = (self.host["variable"] if self._kind() == "automatic"
+                 else self.variables[0])
+        self.request_logger.attempt_id = f"{self.batch_id}-{named}"
         # CHANGED (2026-10-02, direct instruction): every tool of the
         # session. The runner holds self.tools.
         self._all_tools = list(self.tools)
@@ -879,8 +932,11 @@ class CardConversation(section_session.SectionFillSession):
         # Added (2026-11-12, patch of the card proposal): the proposal of
         # the card is the base of a patch (repair_variable_proposal with
         # base_revision 0). A card with no proposal gives no base.
-        for slot in self.slots.values():
-            slot.draft.set_base(self.card_facts.get("proposal"))
+        members = self.card_facts.get("members")
+        for name, slot in self.slots.items():
+            slot.draft.set_base(members[name].get("proposal")
+                                if isinstance(members, Mapping) and name in members
+                                else self.card_facts.get("proposal"))
         # CHANGED (2026-10-02, stop one message): True after a cut that the
         # runner cannot rewind; talk() then starts a new conversation.
         self.chain_lost = False
@@ -1147,6 +1203,12 @@ class CardConversation(section_session.SectionFillSession):
             self.calc.wait_seconds = CALC_WAIT_SECONDS
             self.calc.time_limit = CALC_HARD_LIMIT_SECONDS
             calc_schema = self.calc.schema()
+        # CHANGED (2026-11-14, [s] on every card): an automatic card has no
+        # submit tool and no repair tool. It has the map tool.
+        if self._kind() == "automatic":
+            tools = [tool for tool in tools
+                     if tool.get("name") not in (SUBMIT_TOOL, REPAIR_TOOL)]
+            tools.append(map_schema())
         return [with_talk_fields(tool) if tool.get("name") == SUBMIT_TOOL
                 else with_card_patch(tool) if tool.get("name") == REPAIR_TOOL
                 else calc_schema if calc_schema is not None
@@ -1399,6 +1461,11 @@ class CardConversation(section_session.SectionFillSession):
             if not (self._fenced or self.should_stop()) \
                     and not (offered and self._compare_allowed is not True):
                 self._status(name, arguments)
+        if name == MAP_TOOL and self._kind() == "automatic":
+            with self._lock:
+                if self._fenced or self.should_stop():
+                    return self._stopped_reply()
+                return self._map_call(arguments)
         if name == README_TOOL and self._readme is not None:
             with self._lock:
                 if self.should_stop():
@@ -1737,8 +1804,46 @@ class CardConversation(section_session.SectionFillSession):
 
     @property
     def accepted(self) -> bool:
-        """True when the runtime accepted the revised proposal."""
-        return any(slot.accepted_persisted for slot in self.slots.values())
+        """True when the runtime accepted the revised proposal, or when
+        code accepted the map of an automatic card (CHANGED 2026-11-14)."""
+        return self.code_map is not None \
+            or any(slot.accepted_persisted for slot in self.slots.values())
+
+    def _kind(self) -> str | None:
+        return self.host.get("kind") if self.host is not None else None
+
+    def _map_call(self, arguments: Any) -> str:
+        """The map tool of an automatic card (Added 2026-11-14, [s] on
+        every card). Code refuses a parent code that the card does not
+        count and a code outside the labels of the template. A map that
+        passes is the result of the talk (code_map)."""
+        labels = {str(code) for code in self.host.get("labels") or {}}
+        parents = {str(code) for code in self.host.get("parent_codes") or []}
+        rows = arguments.get("map") if isinstance(arguments, Mapping) else None
+        errors = []
+        if not isinstance(rows, list) or not rows:
+            errors.append("The map needs at least one row.")
+        for row in rows if isinstance(rows, list) else []:
+            row = row if isinstance(row, Mapping) else {}
+            parent, code = str(row.get("parent_code")), row.get("code")
+            if parent not in parents:
+                errors.append(f"The parent has no code {parent}.")
+            if code is not None and str(code) not in labels:
+                errors.append(f"The code {code} is not a code of the template.")
+        if errors:
+            self.consecutive_no_progress += 1
+            return section_session._canonical_json(
+                {"status": "repair_required", "errors": errors})
+        reason = arguments.get("reason")
+        self.reason_for_change = reason.strip() if isinstance(reason, str) else None
+        reply = arguments.get("reply")
+        self.change_reply = reply.strip() if isinstance(reply, str) else None
+        self.code_map = {
+            "parent": self.host["parent"],
+            "map": {str(row["parent_code"]): (None if row["code"] is None
+                                              else str(row["code"]))
+                    for row in rows}}
+        return section_session._canonical_json({"status": "accepted"})
 
     @property
     def accepted_proposal(self) -> dict[str, Any] | None:
@@ -2697,6 +2802,9 @@ def talk(
     # Added (2026-11-14, earlier cards): the read tools of the other cards
     # of the run (general_tools.TalkCards), or None.
     cards: Any = None,
+    # Added (2026-11-14, [s] on every card): the automatic card or the group
+    # card that the talk hosts (talk_host), or None.
+    host: Mapping[str, Any] | None = None,
 ) -> bool:
     """The conversation of one card. True when the runtime accepted a
     revised proposal: its attempt is then the current attempt. False when
@@ -2842,13 +2950,18 @@ def talk(
         # and its message numbers go on. Before, every start passed the copy
         # of the turns that the talk had at its first message.
         earlier = [dict(turn) for turn in turns]
+        # CHANGED (2026-11-14, [s] on every card): a quiet start (the token
+        # figure) gets no card log and no transcript.
+        quiet = extra.pop("quiet", False)
         return _start(survey, payload, variable=variable, card_root=card_root,
                       section=section, find=find, message=text,
                       column_loader=column_loader, runner_factory=factory,
                       labor_universe=labor_universe, column_index=column_index,
                       batch_proposals=batch_proposals, earlier=earlier,
-                      earlier_provider=earlier_provider, talk_log=talk_log,
-                      transcript=transcript, cards=cards,
+                      earlier_provider=earlier_provider,
+                      talk_log=None if quiet else talk_log,
+                      transcript=None if quiet else transcript,
+                      cards=cards, host=host,
                       **({"waits_for": waits_for} if waits_for is not None else {}),
                       **({"resolve": resolve} if text is None else {}),
                       **extra)
@@ -2889,6 +3002,23 @@ def talk(
         _RECENT[key] = [dict(turn) for turn in turns]
 
     screen.dim(TALK_HELP)
+    # CHANGED (2026-11-14, [s] on every card): the tokens of one request,
+    # from a session with no runner. It makes no request and no folder. A
+    # session that cannot start shows no figure here.
+    # The first start of a message takes the result of these payload
+    # checks (or their error), so the checks run once, as before.
+    prepared: dict[str, Any] = {}
+    tokens = None
+    try:
+        tokens = conversation_tokens(start(
+            "-", lambda *_args, **_kwargs: _NoRequests(), status=None,
+            held=prepared, quiet=True))
+    except Exception:  # noqa: BLE001 - the start error shows at the message
+        pass
+    if "inputs_checked" in prepared:
+        held["inputs"] = prepared["inputs_checked"]
+    if tokens:
+        screen.dim(TOKENS_LINE.format(tokens=tokens))
     # CHANGED (2026-10-16, multi-line messages): on the terminal screen of a
     # run, a message can hold several lines (_talk_message).
     # CHANGED (2026-10-22, chat box): the hint line of the keys sits under
@@ -3038,7 +3168,20 @@ def talk(
             talk_log.warn(screen)
         _record(transcript, screen)
         remember(message, getattr(session, "change_reply", None) or shown)
+        # CHANGED (2026-11-14, [s] on every card): code writes the record
+        # of an accepted map (the accept callback of the host).
+        if session.accepted and session.code_map is not None:
+            host["accept"](session.code_map)
+            _record(transcript, screen, "talk_end", reason="accepted")
+            screen.mark("done", REVISED, whole=True)
+            return True
         if session.accepted:
+            # CHANGED (2026-11-14, [s] on every card): on a group card the
+            # member of the accepted slot gets the new attempt.
+            name = next((slot_name for slot_name, slot in session.slots.items()
+                         if slot.accepted_persisted), variable)
+            held["attempt_root"] = held.get("attempt_roots", {}).get(
+                name, held["attempt_root"])
             fields: dict[str, Any] = {"conversation_of": card_root.name}
             if message is not None:
                 fields["human_review_feedback"] = message
@@ -3057,7 +3200,7 @@ def talk(
                 if kept_rules(session):
                     fields[override_rules.DECLINED_FIELD] = True
             section_session.write_fill_task(
-                held["attempt_root"], held["root"], payload, variable=variable,
+                held["attempt_root"], held["root"], payload, variable=name,
                 section=section, batch=session.batch_id,
                 started_at=held["started_at"], agent=TALK_AGENT_NAME,
                 fields=fields)
@@ -3217,6 +3360,7 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
            | None = None,
            transcript: Any = None,
            cards: Any = None,
+           host: Mapping[str, Any] | None = None,
            ) -> CardConversation:
     """Build the conversation at the first message: the payload checks of
     the fill (section_session.fill_inputs, CHECKER K7), the attempt folder
@@ -3259,7 +3403,15 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
 
     CHANGED (2026-11-12, talk transcript): ``transcript`` goes to the
     session: the transcript of the talk, or None."""
-    if find is not None:
+    # CHANGED (2026-11-14, [s] on every card): the host route. The talk of
+    # an automatic card builds its session on the payload task of the
+    # parent. Its one slot keeps the attempt root of the automatic variable,
+    # and it has no submit tool, so the parent gets no new attempt. The
+    # talk of a group card has one slot for each member.
+    kind = host.get("kind") if host is not None else None
+    names = (list(host["members"]) if kind == "group"
+             else [str(host["parent"])] if kind == "automatic" else [variable])
+    if find is not None and kind is None:
         shortlist = find.get("shortlist") if isinstance(find, Mapping) else None
         if (not isinstance(shortlist, Mapping)
                 or not isinstance(find.get("questions"), list)
@@ -3272,32 +3424,55 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
     if not section_session._SAFE_SEGMENT.fullmatch(f"{batch}-{variable}"):
         raise section_session.SectionSessionError(
             "The conversation attempt id must be one safe path segment")
-    inputs = section_session.fill_inputs(survey, payload, section=section,
-                                         names=[variable])
+    inputs = held.pop("inputs", None)
+    if isinstance(inputs, BaseException):
+        raise inputs
+    if inputs is None:
+        try:
+            inputs = section_session.fill_inputs(survey, payload, section=section,
+                                                 names=names)
+        except section_session.SectionSessionError as error:
+            held["inputs_checked"] = error
+            raise
+    held["inputs_checked"] = inputs
     root = inputs.harmonization_root
-    attempt_root = root / "variables" / variable / "attempts" / f"{batch}-{variable}"
-    section_session._assert_confined_output(attempt_root, root)
-    if attempt_root.exists():
-        raise section_session.SectionSessionError(
-            f"This {variable} attempt id already exists; "
-            "no existing result was changed.")
-    facts = proposal_review.conversation_facts(card_root)
-    # CHANGED (2026-11-14, fact compare): the talk reads the stored COMPARE
-    # rows of the card. Before, only the card showed them.
-    compare = compare_fact(card_root, variable)
-    if compare is not None:
-        facts = {**facts, "compare": compare}
+    roots = {name: root / "variables" / (variable if kind == "automatic" else name)
+             / "attempts" / f"{batch}-{variable if kind == 'automatic' else name}"
+             for name in names}
+    for name, attempt_root in roots.items():
+        section_session._assert_confined_output(attempt_root, root)
+        if attempt_root.exists():
+            raise section_session.SectionSessionError(
+                f"This {name} attempt id already exists; "
+                "no existing result was changed.")
+    attempt_root = roots[names[0]]
+    card = None
+    if kind == "automatic":
+        facts = {**dict(host["facts"]), "words": AUTOMATIC_WORDS}
+    elif kind == "group":
+        facts = {"members": {name: proposal_review.conversation_facts(path)
+                             for name, path in host["members"].items()},
+                 "words": GROUP_WORDS}
+    else:
+        facts = proposal_review.conversation_facts(card_root)
+        compare = compare_fact(card_root, variable)
+        if compare is not None:
+            facts = {**facts, "compare": compare}
     if find is None:
-        find = card_find(variable, facts.get("proposal"), inputs.shared)
-    held.update(attempt_root=attempt_root, root=root,
+        find = {"questions": [], "shortlist": {}}
+        for name in names:
+            proposal = (facts["members"][name].get("proposal") if kind == "group"
+                        else facts.get("proposal"))
+            find["shortlist"].update(
+                card_find(name, proposal, inputs.shared)["shortlist"])
+    held.update(attempt_root=attempt_root, attempt_roots=roots, root=root,
                 started_at=datetime.now(timezone.utc).isoformat())
-    # CHANGED (2026-10-03, compare): the card of the comparison tools. Its
-    # result column is computed only when a share needs it.
     bench = section_session.benchmark_tools
-    card = bench.CardBinding(
-        root=card_root, variable=variable,
-        values=bench.card_values(survey, payload, card_root, section=section,
-                                 column_loader=column_loader))
+    if kind is None:
+        card = bench.CardBinding(
+            root=card_root, variable=variable,
+            values=bench.card_values(survey, payload, card_root, section=section,
+                                     column_loader=column_loader))
     # CHANGED (2026-10-27, do-file notes): the do-file notes of the variable
     # (None for a card with no variable folder, which then offers no
     # set_do_file_notes).
@@ -3313,21 +3488,20 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
         shared_payload=inputs.shared, task_payloads=inputs.tasks,
         questionnaire_paths=inputs.questionnaire_paths,
         categorical_profiles=inputs.categorical, find=find,
-        variables=[variable], attempt_roots={variable: attempt_root},
+        variables=names, attempt_roots=roots, host=host,
         request_log_path=inputs.log_path, batch_id=batch, output_root=root,
         runner_factory=runner_factory, column_loader=column_loader,
         status=status, labor_universe=labor_universe,
         # CHECKER K7: a weight or weight_q conversation gets the weight rule
         # facts of the fill.
         weight_rule=section_session.weight_rule_facts(
-            inputs.survey, inputs.shared, find, [variable], column_loader),
+            inputs.survey, inputs.shared, find, names, column_loader),
         # CHANGED (2026-10-02, document access): the document list of the
         # fill, so the conversation reaches the files of Doc/Technical.
         documents=inputs.documents,
         # CHANGED (2026-10-04, routes build, addition D): the decision order
         # of the chain, as in the fill.
-        chain_check=section_session.chain_check_of(inputs.survey, find,
-                                                   [variable]),
+        chain_check=section_session.chain_check_of(inputs.survey, find, names),
         # CHANGED (2026-10-05, option B): the column index of an LS card.
         column_index=column_index,
         batch_proposals=batch_proposals,
