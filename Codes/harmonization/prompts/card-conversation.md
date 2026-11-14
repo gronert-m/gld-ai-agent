@@ -361,8 +361,8 @@ person names a document as the report, read it and record the row from it.
 A gap of more than ten points is a flag with its numbers. The person may
 change the coding for any reason. Apply an exact change at once. For a
 goal, such as "get closer to ILOSTAT", explain first, as step 2c says.
-<!-- end tool -->
 
+<!-- end tool -->
 The fact `second_look` can hold `ilo_approach`: an approach of ILOSTAT that
 the second look set aside. It holds the words, the patch, the reason and
 the figures of that approach. Use it to explain how ILOSTAT codes the

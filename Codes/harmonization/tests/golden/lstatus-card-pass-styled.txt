@@ -29,6 +29,9 @@
   [36m           [0m      [36m•[0m Q1 "Did you work on your farm for at least one hour?" = Yes,
   [36m           [0m        then Q2 "Was production mainly for sale?" = Yes
   [36m           [0m
+  [36m           [0mresidual   [1moutside the labor force (3)[0m
+  [36m           [0m      [36m•[0m no 1 or 2, and the age is minlaborage or more
+  [36m           [0m
   [36m           [0motherwise   [1mno labor status[0m
   [36m           [0m
   [36m           [0mdata
@@ -37,8 +40,13 @@
   [36m           [0m    One synthetic employment path requiring work and market orientation.
   [36m           [0m      [36m•[0m q1 == 1 & q2 == 1
   [36m           [0m
+  [36m           [0mresidual   [1mlstatus = 3[0m
+  [36m           [0m    Code gives 3 to each person with no 1 or 2 and a known age of
+  [36m           [0m    minlaborage or more.
+  [36m           [0m      [36m•[0m missing(lstatus) & age >= minlaborage & !missing(age)
+  [36m           [0m
   [36m           [0motherwise   [1mlstatus = .[0m
-  [36m           [0m    No route fits
+  [36m           [0m    The age is blank or below minlaborage.
   [36m           [0m
   [36m           [0mcodes used
   [36m           [0m[36mq1[0m
