@@ -57,6 +57,7 @@ import household_guard  # noqa: E402
 import row_values_guard  # noqa: E402
 import pipeline_source  # noqa: E402
 import runlog  # noqa: E402
+import calc_output_guard  # noqa: E402
 
 TOOL_NAME = "run_calculation"
 LANGUAGE = "python"
@@ -298,12 +299,19 @@ TEXTS = {
                 "the person to check these files."),
     "off": ("Not run. The calculation tool is off for this session, because "
             "an earlier calculation changed files of the {place}."),
+    # CHANGED (2026-11-14, the output check): the texts of a held output.
+    "held": ("The tool held the output back. It holds {what}. Such a value "
+             "can point to one person, and nobody typed yes to send it. "
+             "Print counts, shares or means instead, and put each group of "
+             "fewer than {limit} rows into an other line with fold_small."),
+    "unchecked": ("[The output is not shown. The run ended before the check "
+                  "of the output.]"),
 }
 # The run log outcome of each status.
 OUTCOMES = {"ok": "done", "declined": "declined", "blocked": "blocked",
             "refused": "skipped", "refused_no_person": "skipped",
             "syntax_error": "skipped", "capped": "skipped",
-            "off": "skipped"}
+            "off": "skipped", "held": "held"}
 
 
 # The change check reads at most this many entries of the root folder. A
@@ -819,22 +827,62 @@ def run_python(dataset: Path, code: str, scratch: Path, *,
     return status
 
 
+def held_what(result: dict) -> str:
+    """What the output check of the child found, in words. It names columns
+    and counts, never a value. A blank text means nothing was found."""
+    parts = []
+    rows = result.get("held_rows")
+    if isinstance(rows, int) and not isinstance(rows, bool) and rows > 0:
+        parts.append(f"rows of the data ({rows:,} rows)")
+    found = result.get("held_values")
+    if isinstance(found, list) and found:
+        entries = [entry for entry in found if isinstance(entry, dict)]
+        count = sum(int(entry.get("values") or 0) for entry in entries
+                    if isinstance(entry.get("values"), int))
+        names = ", ".join(str(entry.get("column"))[:60] for entry in entries)
+        parts.append(f"{count or len(found)} value(s) that fewer than "
+                     f"{calc_output_guard.SMALL_CELL} rows have"
+                     + (f" (columns {names})" if names else ""))
+    elif found:
+        parts.append(f"values that fewer than {calc_output_guard.SMALL_CELL} "
+                     "rows have")
+    return " and ".join(parts)
+
+
 # --------------------------------------------------------------------------
 # the tool
 # --------------------------------------------------------------------------
 
+# CHANGED (2026-11-14, any aggregate calculation): the helpers of the code
+# and the output check. The text holds no brace, so format() keeps it.
+HELPER_DESCRIPTION = (
+    "Any aggregate calculation works: counts, weighted counts and shares, "
+    "cross-tabs, means, medians, percentiles, recodes, household "
+    "aggregates, joins, correlations and regressions with numpy. Helpers "
+    "in the code: valid_codes(classification, version, digits) gives the "
+    "valid ISIC or ISCO codes of a version; cut_code(values, digits, width) "
+    "cuts codes to a level and puts back lost leading zeros; "
+    "section_of(codes, version) gives the ISIC section letter; "
+    "version_fit(codes) gives the share of rows with a valid code for each "
+    "version; crosswalk(table) gives the table isic31_isic4, nace2_isic4 or "
+    "isco88_isco08; fold_small(counts) puts each group of fewer than "
+    f"{calc_output_guard.SMALL_CELL} rows into one other line. Output that "
+    "shows rows of the data, or a value that fewer than "
+    f"{calc_output_guard.SMALL_CELL} rows have, is held back until the "
+    "person types yes.")
 CHAT_DESCRIPTION = (
     "Run a short read-only Python calculation on one dataset and get what it "
-    "prints. The code gets df (the codes), labels and varlabels. Code that "
-    "writes, deletes, reads another file or starts a program is flagged and "
-    "needs a typed yes. It sends what the code prints to the World Bank "
-    "gateway.")
+    "prints. The code gets df (the codes), labels and varlabels. "
+    + HELPER_DESCRIPTION + " Code that writes, deletes, reads another file "
+    "or starts a program is flagged and needs a typed yes. It sends what the "
+    "code prints to the World Bank gateway.")
 FIXED_DESCRIPTION = (
     "Run a short read-only Python calculation on the confirmed assembled "
     "dataset and get what it prints. The code gets df (the codes), labels "
-    "and varlabels. Row keys and identifiers hold the numbers 1 to N. Print "
-    "counts and summaries, never a row. Code that writes, deletes, reads "
-    "another file or starts a program is flagged and {gate}.")
+    "and varlabels. Row keys and identifiers hold the numbers 1 to N. "
+    + HELPER_DESCRIPTION + " Print counts and summaries, never a row or an identifier. "
+    "Code that writes, deletes, reads another file or starts a program is "
+    "flagged and {gate}.")
 GATES = {True: "needs a typed yes", False: "does not run"}
 CODE_PROPERTY = {"type": "string",
                  "description": "Python; the last expression prints"}
@@ -1032,11 +1080,11 @@ class Calculator:
                                  f"The agent waits."))
             except Exception:  # noqa: BLE001 - the line is a courtesy
                 pass
-        body = bytes(pending["live"].get("out") or b"").decode("utf-8",
-                                                               "replace")
+        # CHANGED (2026-11-14, the output check): the output so far has no
+        # check yet, so the answer "running" holds none of it.
         text, _ = fit(TEXTS["running"].format(
             seconds=seconds, limit=round(self.time_limit), step=step,
-            wait=float(self.wait_seconds or 0)), body)
+            wait=float(self.wait_seconds or 0)), "")
         return Answer(text, "running")
 
     def _finish(self, pending: dict) -> Answer | None:
@@ -1096,6 +1144,8 @@ class Calculator:
                               answer="refused",
                               why="time limit earlier in this message")
         self.calls += 1
+        # CHANGED (2026-11-14, the output check asks the person of the call).
+        call["asker"] = asker
         if self.off:
             return self._done(call, "off",
                               TEXTS["off"].format(place=self.place))
@@ -1331,6 +1381,25 @@ class Calculator:
             body = body.rstrip("\n") + "\n" + CHILD_CUT_LINE.format(
                 printed=int(result.get("printed_chars") or 0),
                 cap=CHILD_OUTPUT_CAP)
+        # CHANGED (2026-11-14, the output check). A run with no check of its
+        # output (time limit, stop, crash) sends no output. A flagged output
+        # goes to the agent only after a typed yes.
+        if result.get("scanned") is not True:
+            if body.strip():
+                body = TEXTS["unchecked"]
+                # The main program wrote the first part of an error with no
+                # status. The part after the colon is output of the child.
+                error = result.get("error")
+                if isinstance(error, str) and error.strip():
+                    body += "\n" + error.split(":", 1)[0][:200]
+        else:
+            what = held_what(result)
+            if what and not self._send_held(call, what):
+                text, _ = fit(header, "", TEXTS["held"].format(
+                    what=what, limit=calc_output_guard.SMALL_CELL))
+                return self._done(call, "held", text, result=result,
+                                  answer=call.get("answer", "not asked")
+                                  + "; output held", why="output held")
         text, cut = fit(header, body, footer)
         key = None
         if status == "ok":
@@ -1338,6 +1407,26 @@ class Calculator:
                    tuple(call["columns"] or ()))
         return self._done(call, status, text, result=result, cut=cut,
                           key=key)
+
+    def _send_held(self, call: dict, what: str) -> bool:
+        """True when the person types yes to send a held output."""
+        asker = call.get("asker")
+        if asker is None:
+            return False
+        lines = [f"SEND the output of a calculation on {call['rel']} to the "
+                 "agent?"]
+        lines += ["  " + line for line in call["code"].splitlines()]
+        lines += [f"The check of the output found {what}.",
+                  "Such a value can point to one person. A yes sends the "
+                  "output to the agent through the gateway. Any other answer "
+                  "keeps it back."]
+        try:
+            yes = bool(asker(lines))
+        except Exception:  # noqa: BLE001 - no keyboard is no person
+            return False
+        if yes:
+            call["answer"] = call.get("answer", "not asked") + "; output sent"
+        return yes
 
     def _changed(self, call: dict, result: dict, changes: list[str]) -> Answer:
         """The reply of a run that changed files of the root. Code that got
