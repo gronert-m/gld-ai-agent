@@ -837,7 +837,7 @@ says where its label came from.
 **Question color.** The one color of a line where the person types an
 answer: cyan, `theme.QUESTION_COLOR` in `Codes/readiness/theme.py`. The chat
 prompts, the typed yes of a tool, the plan page, the run start, the card
-keys, the stop question, the readiness and prep screens, the doc check and
+keys, the stop question of one variable, the readiness and prep screens, the doc check and
 [s] use it. Billable boxes, flags and warnings keep yellow. Added on
 2026-10-15 (owner: "they should be all consistent").
 
@@ -1373,8 +1373,8 @@ line, for example "benchmarks: 2 attached, 1 refreshed". A sweep
 error prints one warning line and never blocks the review.
 
 **Card procedure.** The ordered steps that the card agent follows on each
-message: read, decide and plan, run, adapt, ask one question, stop,
-change, handle a refusal, and answer first.
+message. The steps are read, decide and plan, run, adapt, ask one
+question, stop, change, handle a refusal and answer first.
 
 **Reminder.** A short note that code adds to each message of the person, so
 that the card agent keeps to the message and plans first.
@@ -1388,9 +1388,45 @@ message, in the transcript report.
 **plan_written.** True when the card agent wrote text before its first tool
 call of a message, in the transcript report.
 
-**Stop question.** The question that a Ctrl+C or a Ctrl+Break at a card
-prompt shows. A typed yes stops the run. Any other answer goes on with the
-card.
+**Stop question.** The question that a stop key shows after the first card,
+at a card prompt or in the chat box of the talk. The stop key is Ctrl+C at
+a prompt, or Ctrl+Break on Windows. A typed yes stops the run. Any other
+answer goes on.
+
+**Code map.** The change of a talk on an automatic card. It maps parent
+codes to codes of the template labels, or to missing. The run saves it in
+automatic/talk-map.json. It holds while the parent keeps the same approved
+result.
+
+**Host route.** The way a talk opens on a card that has no payload task of
+its own, such as an automatic card or a group card. The session uses the
+payload task of the parent or of the members.
+
+**Token figure.** The line in the first box of a talk that shows the tokens
+of one request. Code computes it from the size of the opening.
+
+**Directed change.** A change that the person asks for in the card talk.
+The agent marks the whole construction with that message. The card
+applies it with the flag "override:".
+
+**join_text.** An operation that joins the text of two or more source
+columns in order, with a separator. It has no width and no padding. A
+blank part gives a blank result. Only a directed change uses it, because
+no policy lists it.
+
+**Change result.** The one request that the card agent gets after the
+runtime accepts its change. It holds the new numbers of the new attempt.
+It offers no tool that changes the card.
+
+**Earlier cards in the talk.** The read tools of the general agent that the
+talk on a card also gets: list_variables, read_card, read_gld_definition
+and read_dofile_block. They read the other cards of the run and change
+nothing.
+
+**Go back to a card.** The tool go_to_card of the talk on a card in the
+card pass. It queues an earlier card of the run and changes no decision.
+After the talk, the earlier card opens with its keys. Then the current
+card shows again.
 
 ## The entry command
 
@@ -3365,8 +3401,9 @@ drafts differs from our count by 1 to 29 people, the check shows only
 of those people.
 
 **Limit flag.** A line on a card that names each count row more than 1% from
-ILOSTAT, or each share above its limit. The line shows only when the total
-is the same and only for the survey year. The lstatus, empstat and educat7
+ILOSTAT, or each share above its limit. A count row shows only when the
+total is the same and only for the survey year. A share of another year
+uses the **year limit**. The lstatus, empstat, educat7 and industrycat10
 cards show it.
 
 **ILOSTAT trigger.** The rule that starts the second look on a variable
@@ -3375,6 +3412,16 @@ empstat and educat7.
 
 **ILO approach.** The way ILOSTAT codes a variable. The second look tries
 it. The card shows it in the block ILO when the second look sets it aside.
+
+**Tested coding.** One way to code lstatus that the second look runs in
+memory with `test_coding`. Code computes its counts and gaps with the
+weight.
+
+**Distance (to ILOSTAT).** The sum of the gaps of the three lstatus counts,
+in percent of the ILOSTAT count, and of the three rates, in points.
+
+**Close codings.** Two defensible codings whose distances differ by less
+than 1.0. The card flags them, and the person decides.
 
 **Share of rows.** A share that counts each row of the data once, with no
 weight (2026-11-04). It describes the file, not the population. A share of
@@ -4546,6 +4593,13 @@ A local with a value becomes a helper column. The last line drops the
 helpers. A block that the plain writer refuses gets this form. A condition
 on a question and the second try after a failed Stata check get it too.
 
+**text_to_number.** The value of the optional conversion key of a source
+record. It tells the runtime to read a text weight or weight_q column as a
+number.
+
+**Number step.** The do-file column <raw name>_str_<k> that holds the
+number value of a text weight column. The block drops it at its end.
+
 ## The fidelity run
 
 > Removed on harmonization-2 (2026-09-25). The code that the terms of
@@ -5009,6 +5063,15 @@ password, a token or a key.
 
 **Last step.** The last step that a calculation finished, for example "data
 loaded". The line "still running" and the time-limit answer name it.
+
+**Output check.** The check of the text that a calculation prints. It
+looks for rows of the data and for values that fewer than 5 rows have.
+
+**Held output.** The output of a calculation that the output check keeps
+from the agent until the person types yes.
+
+**Small cell.** A group or a value that fewer than 5 rows have. It can
+point to one person.
 
 ## Conversion
 
