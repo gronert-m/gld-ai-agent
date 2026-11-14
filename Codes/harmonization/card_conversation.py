@@ -660,6 +660,14 @@ def resolve_facts(facts: Mapping[str, Any] | None) -> dict[str, Any] | None:
     return {"issues": issues}
 
 
+def _card_tool(cards: Any, name: str) -> bool:
+    """True when ``name`` is a read tool of the other cards of the run.
+    CHANGED (2026-11-14, earlier cards): the names must be a set. A test
+    that gives a mock as the session then gets no card tool."""
+    names = getattr(cards, "names", None)
+    return isinstance(names, (set, frozenset)) and name in names
+
+
 class CardConversation(section_session.SectionFillSession):
     """The conversation with the agent of one card (B4b item 13).
 
@@ -1216,7 +1224,7 @@ class CardConversation(section_session.SectionFillSession):
         of the live line with a capital letter."""
         arguments = arguments if isinstance(arguments, Mapping) else {}
         # Added (2026-11-14, earlier cards): the line of a read of a card.
-        if self._cards is not None and name in self._cards.names:
+        if _card_tool(self._cards, name):
             return self._cards.status_words(name, arguments) or name
 
         def shown(value: Any) -> str | None:
@@ -1455,7 +1463,7 @@ class CardConversation(section_session.SectionFillSession):
                 return self._refused(COMPARE_DECLINED)
             # Added (2026-11-14, earlier cards): a read of the other cards of
             # the run. It changes nothing.
-            if self._cards is not None and name in self._cards.names:
+            if _card_tool(self._cards, name):
                 if self.should_stop():
                     return self._stopped_reply()
                 try:
