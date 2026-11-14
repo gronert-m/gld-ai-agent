@@ -1238,38 +1238,38 @@ def _replay_text_number(value):
 
 
 def replay_number_view(variable, proposal, before):
-    """``before`` with each source of a weight proposal that has the key
-    conversion "text_to_number" read as a number. The replay of the copy
-    and of the formula then reads the same numbers as the executor. A
-    declared text missing code gives missing. Another proposal gets
-    ``before`` back.
+    """(proposal, before) with each source of a weight proposal that has
+    the key conversion "text_to_number" read as a number. A missing code of
+    such a source becomes a number, or goes when it is not a number. The
+    replay of the copy and of the formula then reads the same numbers as
+    the executor and the do-file. Another proposal comes back unchanged.
 
     Added (2026-11-14, text weight)."""
     if variable not in schema_catalog.WEIGHT_VARIABLES \
-            or not isinstance(proposal, Mapping) or not isinstance(before, Mapping):
-        return before
-    view = None
-    for source in proposal.get('sources') or []:
+            or not isinstance(proposal, Mapping) or not isinstance(before, Mapping) \
+            or not isinstance(proposal.get('sources'), list):
+        return proposal, before
+    view, sources = None, []
+    for source in proposal['sources']:
         if not isinstance(source, Mapping) \
-                or source.get('conversion') != 'text_to_number':
+                or source.get('conversion') != 'text_to_number' \
+                or source.get('id') not in before:
+            sources.append(source)
             continue
-        name = source.get('id')
-        if name not in before:
-            continue
-        codes = [code for code in source.get('missing_codes') or []
-                 if isinstance(code, str)]
+        name = source['id']
         view = dict(before) if view is None else view
-        view[name] = [None if isinstance(value, str) and value in codes
-                      else _replay_text_number(value) for value in before[name]]
-    return before if view is None else view
+        view[name] = [_replay_text_number(value) for value in before[name]]
+        codes = [_replay_text_number(code) for code in source.get('missing_codes') or []]
+        sources.append({**source, 'missing_codes': list(dict.fromkeys(
+            code for code in codes if code is not None))})
+    if view is None:
+        return proposal, before
+    return {**proposal, 'sources': sources}, view
 
 
 class Run:
     def __init__(self, variable, before, after, proposal, context):
         self.variable = variable
-        # CHANGED (2026-11-14, text weight): a text weight source with the
-        # key conversion is read as a number (replay_number_view).
-        before = replay_number_view(variable, proposal, before)
         self.before = before
         self.after = after
         self.raw_proposal = proposal
@@ -1308,7 +1308,13 @@ class Run:
         self.findings = []
         self.n = len(next(iter(after.values()))) if after else 0
         self.values = after.get(variable, [])
-        raw_sources = self.proposal.get('sources', [])
+        # CHANGED (2026-11-14, text weight): a text weight source with the
+        # key conversion is read as a number (replay_number_view). The
+        # values of the replay come from number_before. ``before`` keeps
+        # the text, so the input check compares the text.
+        self.number_proposal, self.number_before = replay_number_view(
+            variable, self.proposal, before)
+        raw_sources = self.number_proposal.get('sources', [])
         self.sources = ({s['id']: s for s in raw_sources
                          if isinstance(s, Mapping) and isinstance(s.get('id'), str)}
                         if isinstance(raw_sources, list) else {})
@@ -1429,7 +1435,7 @@ class Run:
         return [self.after[name] for name in names]
 
     def source_value(self, name, row):
-        column = self.before.get(name)
+        column = self.number_before.get(name)
         if column is None and name in self.approved_dependencies:
             column = self.after.get(name)
         if column is None:
@@ -2404,7 +2410,7 @@ def _operation_mapping(run, states):
         # CHANGED (2026-11-04, rotation panel): household_count counts the
         # household of one period in a rotation panel (household_period).
         row_value = constructions.row_function(
-            run.proposal, run.before,
+            run.number_proposal, run.number_before,
             column_formats=formats if isinstance(formats, Mapping) else {},
             approved_columns=approved,
             household_period=household_period_parts(run))

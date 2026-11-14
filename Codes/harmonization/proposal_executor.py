@@ -492,38 +492,38 @@ def _text_number(value: Any) -> tuple[Any, bool]:
     return (int(number) if number.is_integer() else number), False
 
 
-def _number_view(proposal: Mapping[str, Any], columns: dict,
+def _number_view(proposal: dict, columns: dict,
                  column_types: Mapping[str, str] | None) -> tuple:
-    """The columns and types with each text source of a weight proposal
-    that has the key conversion read as a number, and one count for each
-    such source: its texts that are not a number.
+    """The proposal, columns and types with each text source of a weight
+    proposal that has the key conversion read as a number, and one count
+    for each such source: its texts that are not a number.
 
     Added (2026-11-14, text weight). Only weight and weight_q read the key.
-    A declared text missing code gives missing and is not counted."""
+    A missing code of such a source becomes a number, or goes when it is
+    not a number, so the code compares with the number as in the do-file.
+    A source with a number type keeps its values."""
     types = dict(column_types or {})
     counts = []
     if proposal.get("variable") not in WEIGHT_VARIABLES:
-        return columns, types, counts
+        return proposal, columns, types, counts
     view = dict(columns)
     for source in proposal.get("sources") or []:
-        name = source.get("id") if isinstance(source, Mapping) else None
-        if (source.get("conversion") if isinstance(source, Mapping) else None) \
-                != TEXT_TO_NUMBER or name not in view or types.get(name) != "string":
+        name = source.get("id")
+        if source.get("conversion") != TEXT_TO_NUMBER or name not in view \
+                or types.get(name) != "string":
             continue
-        codes = {code for code in source.get("missing_codes") or []
-                 if isinstance(code, str)}
         values, bad = [], 0
         for value in view[name]:
-            if isinstance(value, str) and value in codes:
-                values.append(None)
-                continue
             number, wrong = _text_number(value)
             values.append(number)
             bad += wrong
         view[name] = values
         types[name] = "numeric"
+        codes = [_text_number(code)[0] for code in source.get("missing_codes") or []]
+        source["missing_codes"] = list(dict.fromkeys(
+            code for code in codes if code is not None))
         counts.append({"column": name, "not_a_number_rows": bad})
-    return view, types, counts
+    return proposal, view, types, counts
 
 
 class _Interpreter:
@@ -2345,7 +2345,8 @@ def execute_variable(
     # CHANGED (2026-11-14, text weight): a text source of a weight proposal
     # with the key conversion is read as a number (_number_view). The copy
     # and the formula then read a number column. ``after`` keeps the text.
-    base_columns, column_types, number_reads = _number_view(
+    # proposal_copy is a deep copy, so its missing codes can change.
+    proposal_copy, base_columns, column_types, number_reads = _number_view(
         proposal_copy, base_columns, column_types)
 
     construction = proposal_copy.get("construction")
