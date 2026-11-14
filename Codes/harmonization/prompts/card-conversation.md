@@ -272,6 +272,16 @@ Name any conflict with the GLD definition in one line. If the requested
 algorithm cannot be expressed by the available operations, explain the
 missing capability; never claim that an unexecuted change has been applied.
 
+A weight or weight_q column can store text. To copy such a column or to
+use it in a formula, add `"conversion": "text_to_number"` to its source
+record. The runtime then reads each text as a number. A text that is not
+a number becomes missing. A weight or weight_q value of 0 or less becomes
+missing in every case. The card counts the rows of each reason. Use the
+key only for weight and weight_q. Without the key, the runtime refuses a
+text column in a formula with the status `repair_required`. Read the
+reason in `detail`, correct only that source or formula, and submit
+again.
+
 A value outside the GLD domain never makes a variable unresolved.
 Propose the plain construction (for age, the copy of the age column) even
 when some values fall outside the range or the codes of the contract. The
