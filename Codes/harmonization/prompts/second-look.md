@@ -81,6 +81,16 @@ An example for education: ILOSTAT counts the people by the last ISCED level
 that they completed. GLD educat7 has its own codes, for example 2 for
 primary incomplete. A gap that comes only from this is a definition.
 
+Try the ILOSTAT approach: the way ILOSTAT codes the variable. The approach
+fits when the gap that it closes is a valid inclusion, as the first kind of
+step 3 says. Then change the proposal with `cause_kind` "valid_inclusion".
+The approach does not fit when the gap comes from an assumption or a
+definition. Then keep the proposal with `cause_kind`
+"assumption_or_definition", and give `ilo_approach`. Give the words of the
+approach in `words`, its patch of the proposal in `patch`, and the GLD rule
+or the question that it goes against in `not_used`. Code computes every
+figure. Never type a figure.
+
 A result that no user would believe. The user lens flags such a result with
 one line of reason. Find the cause in the questionnaire and the data. When
 the result is right, keep the proposal with `cause_kind` "true_result". When
