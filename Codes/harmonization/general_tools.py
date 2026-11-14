@@ -42,6 +42,7 @@ import json
 from pathlib import Path
 import re
 import sys
+from types import SimpleNamespace
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 HERE = Path(__file__).resolve().parent
@@ -67,6 +68,13 @@ CHANGE_TOOL = "change_card"
 OPEN_TOOL = "open_card"
 TOOL_NAMES = frozenset({LIST_TOOL, CARD_TOOL, DEFINITION_TOOL, BLOCK_TOOL,
                         CHANGE_TOOL, OPEN_TOOL})
+# Added (2026-11-14, earlier cards in the card talk): the read tools that the
+# talk on one card gets (TalkCards). The talk gets no change_card and no
+# open_card. TALK_NOTE ends the description of each of them in the talk.
+TALK_TOOLS = frozenset({LIST_TOOL, CARD_TOOL, DEFINITION_TOOL, BLOCK_TOOL})
+TALK_NOTE = (" In the talk on a card, use this tool for a question about another "
+             "card or another variable of this run, for example how it was coded. "
+             "Answer from the reply of this tool. Do not answer from memory.")
 # The most GLD pages of one read_gld_definition call. A page has 2 to 11
 # thousand characters.
 MAX_DEFINITIONS = 10
@@ -741,3 +749,38 @@ def message_request(turns: Sequence[Any], numbers: Sequence[int]) -> dict[str, A
     return {"first": last.text,
             "earlier": [{"number": turn.number, "at": turn.date, "text": turn.text,
                          "reply": turn.reply or ""} for turn in chosen[:-1]]}
+
+
+class TalkCards:
+    """The read tools of the general agent in the talk on one card (Added
+    2026-11-14, earlier cards in the card talk).
+
+    Owner, 2026-11-13: "the variable card agent should be able to check
+    those information in the previous cards". The talk reads the other
+    cards of the run with list_variables, read_card, read_gld_definition
+    and read_dofile_block. They are the tools of the general agent, with
+    the same replies, so one card gives one answer. They change nothing.
+    ``state`` is the run state (section_run.RunState) and ``survey`` the
+    survey folder. No card changes in the talk, so ``changed`` is empty."""
+
+    names = TALK_TOOLS
+
+    def __init__(self, state: Any, survey: Path | str) -> None:
+        chat = SimpleNamespace(state=state, survey=Path(survey), changed=frozenset(),
+                               template=template_adapter.Template.from_path())
+        self.general = GeneralTools(chat)
+
+    def schemas(self) -> list[dict[str, Any]]:
+        """The schemas of the read tools, each with TALK_NOTE."""
+        return [{**schema, "description": schema["description"] + TALK_NOTE}
+                for schema in self.general.schemas() if schema["name"] in TALK_TOOLS]
+
+    def status_words(self, name: str, arguments: Any) -> str | None:
+        return self.general.status_words(name, arguments) if name in TALK_TOOLS else None
+
+    def call(self, session: Any, name: str, arguments: Any) -> str:
+        """One call of a read tool. ``session`` is the card talk: it gives
+        the refusals and records the progress."""
+        if name not in TALK_TOOLS:
+            raise ValueError(name)
+        return self.general.call(session, name, arguments)
