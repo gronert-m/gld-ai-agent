@@ -282,9 +282,15 @@ class Session(Fixture):
 
 
 class AutomaticRun(Fixture):
-    def run_export(self, reports, *, factory=None):
-        screen = plan_page.Screen(say=self.lines.append,
-            ask=lambda _: self.fail('No second confirmation should be asked.'), plain=True)
+    def run_export(self, reports, *, factory=None, answer=None):
+        # CHANGED (2026-11-14, repair question): a failed check now asks one
+        # question before the repair. A test that must repair passes
+        # answer='yes'. Each other test keeps the ask that fails.
+        def ask(_prompt):
+            if answer is None:
+                self.fail('No second confirmation should be asked.')
+            return answer
+        screen = plan_page.Screen(say=self.lines.append, ask=ask, plain=True)
         patches = [mock.patch.object(export_do, 'export_survey', return_value=self.result),
                    mock.patch.object(export_verify, 'verify_export', side_effect=reports),
                    mock.patch.object(export_verify, 'publish_export', return_value=self.result.programs_path)]
@@ -341,7 +347,8 @@ class AutomaticRun(Fixture):
                 dispatch('submit_export_repair', self.patch)
                 return ''  # No request row.
             return readiness_chat.ChatRunner('company', system, [], turn, control=control)
-        status, published = self.run_export([self.failure, {'status': 'passed'}], factory=factory)
+        status, published = self.run_export([self.failure, {'status': 'passed'}], factory=factory,
+                                             answer='yes')
         self.assertEqual((0, 1), (status, published))
         said = self.said()
         self.assertIn('flag ' + repair.LOG_GAP.format(logged=0, requests=1), said)
@@ -363,7 +370,7 @@ class AutomaticRun(Fixture):
             built.append(provider)
             return readiness_chat.ChatRunner('company', system, [], lambda text: '',
                                              control=RequestControl())
-        status, published = self.run_export([self.failure], factory=factory)
+        status, published = self.run_export([self.failure], factory=factory, answer='yes')
         self.assertEqual((2, 0), (status, published))
         self.assertEqual(['company'], built)
         self.assertIn('Stata found a problem. The agent is checking where it stopped…', self.lines)
