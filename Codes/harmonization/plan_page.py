@@ -692,15 +692,16 @@ class Screen:
 
     def read_or_stop(self, read: Callable[[], str | None],
                      color: str = theme.QUESTION_COLOR) -> str | None:
-        """The answer of ``read``. A stop key during the read can ask
-        STOP_QUESTION.
+        """This gives the answer of ``read``. A stop key during the read can
+        ask STOP_QUESTION.
 
         Added (2026-11-14, stop key in the chat box). The rules are those of
         ask. After the first card of this screen, a stop key during the
         read asks STOP_QUESTION. A typed yes, the end of input or a second
         stop key ends the run with the KeyboardInterrupt. Any other answer
         calls ``read`` again. On Windows, Ctrl+Break raises a
-        KeyboardInterrupt only during this call, so the question can ask.
+        KeyboardInterrupt only during this call, so the screen can ask the
+        question.
         At other times, for example while the agent works on a message,
         Ctrl+Break stops the run as before."""
         caught, previous = _catch_break()

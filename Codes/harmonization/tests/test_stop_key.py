@@ -80,6 +80,12 @@ def no_escape(test):
     return run
 
 
+# Windows has no SIGUSR1. The tests that use it as the stand-in for
+# SIGBREAK skip there.
+needs_sigusr1 = unittest.skipUnless(hasattr(signal, "SIGUSR1"),
+                                    "this system has no SIGUSR1")
+
+
 class StopKeyTests(unittest.TestCase):
 
     @no_escape
@@ -114,6 +120,7 @@ class StopKeyTests(unittest.TestCase):
                 screen_for(ask).ask(KEY)
             self.assertEqual(len(prompts), 2)
 
+    @needs_sigusr1
     @no_escape
     def test_no_question_while_a_message_runs(self):
         # The Ctrl+Break handler is active only during the read. During the
@@ -181,6 +188,7 @@ class StopKeyTests(unittest.TestCase):
             finally:
                 self.assertIs(signal.getsignal(signal.SIGUSR1), before)
 
+    @needs_sigusr1
     @no_escape
     def test_no_in_the_chat_box_reads_the_box_again(self):
         self.assertEqual(self.talk_box("no"), "my text")
@@ -189,6 +197,7 @@ class StopKeyTests(unittest.TestCase):
         self.assertEqual(self.handler_set, [True, True])
         self.assertFalse(self.screen.asking)
 
+    @needs_sigusr1
     @no_escape
     def test_yes_in_the_chat_box_ends_the_run(self):
         with self.assertRaises(KeyboardInterrupt):

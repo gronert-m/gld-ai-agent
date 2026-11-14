@@ -41,9 +41,11 @@ KEPT = "kept"
 # The words of a fault. Each names no value of a respondent.
 NO_TABLE = ("No ILOSTAT table of {variable} for the year of the survey, so code "
             "computes no figure of the ILO approach.")
-REFUSED = ("The check refused the patch of the ILO approach ({error}), so code "
-           "computes no figure.")
-FAILED = "The draft of the ILO approach did not run ({error}), so code computes no figure."
+# CHANGED (2026-11-14, final join): the fault names no Python class. A person
+# reads the line on the card.
+REFUSED = "The check refused the patch of the ILO approach, so code computes no figure."
+FAILED = ("The draft of the ILO approach stopped on an error of code, so code "
+          "computes no figure.")
 WAITS = "The draft of the ILO approach waits for {names}, so code computes no figure."
 # The words of the block ILO and the note (the approved mockup).
 HEAD = "approach set aside, not used. "
@@ -293,16 +295,16 @@ def compute(drafter: Any, slot: Any, variable: str, proposal: Mapping[str, Any] 
         return value
     try:
         candidate = checked_proposal(slot, proposal, spec["patch"])
-    except Exception as error:  # noqa: BLE001 - the keep stays, with a fault line
-        value["fault"] = REFUSED.format(error=type(error).__name__)
+    except Exception:  # noqa: BLE001 - the keep stays, with a fault line
+        value["fault"] = REFUSED
         return value
     try:
         column = draft_column(drafter, variable, candidate)
     except _Waits as waits:
         value["fault"] = WAITS.format(names=approved_columns.names_text(waits.names))
         return value
-    except Exception as error:  # noqa: BLE001 - the keep stays, with a fault line
-        value["fault"] = FAILED.format(error=type(error).__name__)
+    except Exception:  # noqa: BLE001 - the keep stays, with a fault line
+        value["fault"] = FAILED
         return value
     value.update(figures(variable, list(drafts.column(variable)), column, drafts,
                          year=drafter.year, cache=drafter.cache))

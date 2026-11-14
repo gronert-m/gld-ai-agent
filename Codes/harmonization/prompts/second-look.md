@@ -92,9 +92,10 @@ or the question that it goes against in `not_used`. Code computes every
 figure. Never type a figure.
 
 <!-- tool: test_coding -->
-The codings of lstatus. A questionnaire can support more than one
-defensible coding of lstatus. When lstatus has an ILOSTAT gap and the
-totals are equal, test the codings before you change or keep lstatus:
+This passage is about the codings of lstatus. A questionnaire can
+support more than one defensible coding of lstatus. When lstatus has
+an ILOSTAT gap and the totals are equal, test the codings before you
+change or keep lstatus:
 
 1. Do the routing test of icls_v of the Fill rules first. It shows which
    codings the questionnaire supports. ILOSTAT never adds a coding that the

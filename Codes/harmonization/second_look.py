@@ -1612,15 +1612,15 @@ class SecondLookSession(section_session.SectionFillSession):
             return self._refused(ilo_approach.NO_TABLE.format(variable=variable))
         try:
             proposal = ilo_approach.checked_proposal(slot, base, spec["patch"])
-        except Exception as error:  # noqa: BLE001 - a refusal, the proposal stays
-            return self._refused(ilo_approach.REFUSED.format(error=type(error).__name__))
+        except Exception:  # noqa: BLE001 - a refusal, the proposal stays
+            return self._refused(ilo_approach.REFUSED)
         try:
             column = ilo_approach.draft_column(self.drafter, variable, proposal)
         except ilo_approach._Waits as waits:
             return self._refused(ilo_approach.WAITS.format(
                 names=approved_columns.names_text(waits.names)))
-        except Exception as error:  # noqa: BLE001 - a refusal, the proposal stays
-            return self._refused(ilo_approach.FAILED.format(error=type(error).__name__))
+        except Exception:  # noqa: BLE001 - a refusal, the proposal stays
+            return self._refused(ilo_approach.FAILED)
         options = {"year": self.drafter.year, "cache": self.drafter.cache}
         figures = ilo_approach.candidate_figures(variable, column, drafts, **options)
         if figures.get("fault"):

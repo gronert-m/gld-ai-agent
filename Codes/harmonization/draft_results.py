@@ -51,7 +51,8 @@ The parts of this module:
   check keeps its status and no count.
 * ``triggers`` gives the three triggers of code: no proposal, no value for
   anyone in the universe, and an ILOSTAT gap above the year limit of
-  stored_compare.year_limit (lstatus and empstat only). The skips of the
+  stored_compare.year_limit (TRIGGER_VARIABLES only: lstatus, empstat and
+  educat7). The skips of the
   design start nothing. A gap row of a small group starts the trigger too,
   but it holds no figure of ours.
 

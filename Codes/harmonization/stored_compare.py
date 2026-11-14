@@ -55,7 +55,7 @@ everything" and "Ok so all defaults". The default of the design
 counts, with the limit 0.3 points at the survey year plus 1.0 point for
 each year of distance, and a count gap counts only at the survey year with
 the same total. ``year_limit`` gives that limit. The limit flag of the
-lstatus and empstat cards uses it, and the second look (draft_results.py)
+lstatus, empstat, educat7 and industrycat10 cards uses it, and the second look (draft_results.py)
 uses the same function, so the card and the trigger have one rule. The
 table of rates of these cards gets the column "limit", and the year line
 names the limit. ``compute`` takes ``before``, the stored record of the
@@ -965,7 +965,8 @@ def count_lines(flag: str, counts: Mapping[str, Any], variable: str) -> list[str
     bench = f"{counts.get('source')} {counts.get('year')}"
     # CHANGED (2026-10-28, second look): the column "before" when the record
     # holds the draft of the fill, and the column "limit" in the table of
-    # rates of a card with the limit flag (lstatus and empstat).
+    # rates of a card with the limit flag (lstatus, empstat, educat7 and
+    # industrycat10).
     before = bool(counts.get("before"))
     limits = bool(counts.get("limit_flag"))
     limit = _table_limit(counts)
@@ -1104,9 +1105,9 @@ def _at_survey_year(counts: Mapping[str, Any]) -> bool:
 
 def _limit_text(counts: Mapping[str, Any], rows: Sequence[Mapping[str, Any]],
                 shares: Sequence[Mapping[str, Any]], same: bool) -> str:
-    """The limit flag of lstatus and empstat: every count row above 1% of
-    its ILOSTAT value (with a same total only) and every share above 0.3
-    points, or "" when there is none.
+    """The limit flag of the lstatus, empstat, educat7 and industrycat10
+    cards: every count row above 1% of its ILOSTAT value (with a same
+    total only) and every share above 0.3 points, or "" when there is none.
 
     CHANGED (2026-10-25, benchmark counts, fix round 1): the check compares
     the gap before it is rounded. Before, it compared the gap to one

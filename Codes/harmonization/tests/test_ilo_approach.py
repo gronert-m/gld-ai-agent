@@ -209,6 +209,9 @@ class TheSetAsideTests(tsl.BigRunCase):
         # (C) The record holds a fault line, and the card has no block.
         self.assertEqual("kept", record["outcome"])
         self.assertTrue(record["ilo_approach"].get("fault"))
+        # (C) The fault line is in plain words and names no Python class.
+        self.assertEqual(ilo_approach.REFUSED, record["ilo_approach"]["fault"])
+        self.assertNotIn("Error", record["ilo_approach"]["fault"])
         self.assertNotIn("rows", record["ilo_approach"])
         self.assertEqual([], ilo_approach.card_lines(
             None, attempt, review._accepted_proposal(attempt)))
