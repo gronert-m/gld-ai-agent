@@ -495,6 +495,27 @@ AGENTS = (
 )
 AGENT_CODES = tuple(agent.code for agent in AGENTS)
 
+# Added (2026-11-14, parallel sections): the sections whose fills must end
+# before the fill of a section starts, when sections fill at the same time.
+# The graph comes from the static inputs (NEEDS, OPERATION_INPUTS,
+# EDUCATION_AGE_INPUTS and SECOND_JOB) and from the weight of SUR, which the
+# shares of each draft step read. A parent always comes earlier in
+# AGENT_CODES. The closure counts: JOB reads age of DEM through LS.
+# tests/test_fill_parents.py checks that each input from another section is
+# in the closure. The run of one section after the other does not read it.
+FILL_PARENTS = {
+    'SUR': (),
+    'DEM': ('SUR',),
+    'GEO': ('SUR',),
+    'EDU': ('DEM',),
+    'LS': ('DEM',),
+    'JOB': ('LS',),
+    'IND': ('LS',),
+    'OCC': ('LS',),
+    'WAGE': ('LS', 'JOB'),
+    'SEC': ('LS', 'JOB', 'IND', 'OCC', 'WAGE'),
+}
+
 # Tier 1 shares one find/fill across these variables. It is a virtual agent,
 # so the regular full run and each variable's canonical owner stay unchanged.
 # CHANGED (2026-10-21, tier 1 in one run): ocusec, whours and wage_no_compen
