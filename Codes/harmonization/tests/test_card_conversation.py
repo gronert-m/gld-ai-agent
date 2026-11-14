@@ -517,14 +517,19 @@ class GeoConversationTests(unittest.TestCase):
         self.assertIn("respondent_name", opening["column_names"])
         self.assertIn("respondent_name", [column["variable"] for column
                                           in opening["evidence"]["columns"]])
+        # CHANGED (2026-11-14, card procedure): each message of the person
+        # has the key "reminder", the short note of the card procedure. The
+        # key list and the later message had no "reminder".
         self.assertEqual(["message_type", "agent", "section", "shared_payload",
                           "tasks", "runtime", "column_names", "evidence", "card",
-                          "person_message", "person_message_number"],
+                          "person_message", "person_message_number",
+                          "reminder"],
                          list(opening))
         self.assertEqual(LIMIT, opening["runtime"]["request_limit"])
         later = talk["openings"][1]
         self.assertEqual({"message_type": "person_message", "number": 2,
-                          "text": NOTE}, later)
+                          "text": NOTE,
+                          "reminder": card_conversation.REMINDER_NOTE}, later)
         for sent in (json.dumps(opening), json.dumps(later)):
             for value in ("Alice", "Bob"):
                 self.assertNotIn(value, sent)

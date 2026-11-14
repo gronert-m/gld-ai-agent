@@ -1144,6 +1144,9 @@ class SecondLookSession(section_session.SectionFillSession):
     the person."""
 
     CALC_MOUNTED = True
+    # Added (2026-11-14, Fill procedure): the second look has no steps of a
+    # Fill batch in its prompt.
+    FILL_PROCEDURE = False
     AGENT_NAME = LOOK_AGENT
 
     def __init__(self, *, look_part: Mapping[str, Any],

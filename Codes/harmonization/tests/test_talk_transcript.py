@@ -384,8 +384,12 @@ class TheWholeMessageTests(TranscriptCase):
         self.assertEqual(2, second["number"])
         # The later message as the model got it.
         self.assertEqual(gateway.kwargs[1]["input"][0]["content"], second["text"])
+        # CHANGED (2026-11-14, card procedure): the later message has the
+        # key "reminder", the short note of the card procedure.
         self.assertEqual({"message_type": "person_message", "number": 2,
-                          "text": SECOND}, json.loads(second["text"]))
+                          "text": SECOND,
+                          "reminder": card_conversation.REMINDER_NOTE},
+                         json.loads(second["text"]))
         self.assertEqual([1, 2], [step["request_no"] for step in steps
                                   if step["step"] == "request"])
 

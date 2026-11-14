@@ -225,6 +225,9 @@ FILL_BUDGET_RULE = (
 ACCEPTANCE_RECEIPT = "acceptance.json"
 # The fill session of a section (2026-09-30, GEO section run).
 FILL_PROMPT = HERE / "prompts" / "section-fill.md"
+# Added (2026-11-14, Fill procedure): the ordered steps of a batch. Only
+# the Fill prompt holds them (SectionFillSession.FILL_PROCEDURE).
+FILL_PROCEDURE_PROMPT = HERE / "prompts" / "section-fill-procedure.md"
 FILL_AGENT_NAME = "section-fill"
 MAX_FILL_REQUESTS = session_limits.MAX_FILL_REQUESTS
 # CHANGED (2026-10-01, B4a item 5): the two stops of a fill, by their key.
@@ -3588,6 +3591,17 @@ def prompt_with_primary(text: str) -> str:
     return str(text)[:found.start()] + passage + str(text)[found.start():]
 
 
+def prompt_with_procedure(text: str) -> str:
+    """The fill prompt text with the procedure block after its first
+    paragraph (Added 2026-11-14, Fill procedure). A text with one
+    paragraph gets the block at its end."""
+    block = FILL_PROCEDURE_PROMPT.read_text(encoding="utf-8").strip("\n")
+    first, gap, rest = str(text).partition("\n\n")
+    if not gap:
+        return str(text).rstrip("\n") + "\n\n" + block + "\n"
+    return first + "\n\n" + block + "\n\n" + rest
+
+
 def prompt_with_reference(text: str) -> str:
     """The fill prompt text with the reference passage (Added 2026-11-12,
     reference payload). The passage goes after the paragraphs about the
@@ -5598,6 +5612,10 @@ class SectionFillSession(VariableAgentSession):
     # Added (2026-11-12, session record): True when the session writes a
     # session transcript (talk_transcript.record_session).
     SESSION_RECORD = True
+    # Added (2026-11-14, Fill procedure): True when the prompt holds the
+    # ordered steps of a batch. The card talk and the second look set it
+    # to False, because they have their own steps.
+    FILL_PROCEDURE = True
     """One model conversation that fills the variables of one section batch.
 
     Each variable has its own VariableAgentSession slot, with a runner that
@@ -5662,9 +5680,16 @@ class SectionFillSession(VariableAgentSession):
 
         CHANGED (2026-11-12, reference payload): a fill whose evidence holds
         the reference payload gets the reference passage
-        (prompt_with_reference). Another fill reads section-fill.md alone,
-        as before."""
+        (prompt_with_reference). Another fill does not get that passage.
+
+        CHANGED (2026-11-14, Fill procedure): a fill gets the ordered
+        steps of a batch (prompt_with_procedure). A card conversation
+        and a second look do not get them."""
         text = FILL_PROMPT.read_text(encoding="utf-8")
+        # CHANGED (2026-11-14, Fill procedure): the Fill prompt gets the
+        # ordered steps of a batch after its first paragraph.
+        if self.FILL_PROCEDURE:
+            text = prompt_with_procedure(text)
         # CHANGED (2026-11-12, section 10): and a fill whose evidence holds
         # the primary card gets that passage first.
         if reference_payload.PRIMARY_EVIDENCE_KEY in getattr(self, "evidence", {}):

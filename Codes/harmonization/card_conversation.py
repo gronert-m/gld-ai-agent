@@ -337,6 +337,11 @@ LSTATUS_STRATEGIES = ("verified_gld_variable_retained", "direct_copy",
                       "recode_or_standardize", "multi_question_construction")
 TALK_AGENT_NAME = proposal_review.CONVERSATION_AGENT
 MAX_TALK_REQUESTS = session_limits.MAX_TALK_REQUESTS
+# CHANGED (2026-11-14, a run that waits): one call of run_calculation waits
+# at most CALC_WAIT_SECONDS. A calculation stops after
+# CALC_HARD_LIMIT_SECONDS in all.
+CALC_WAIT_SECONDS = 40
+CALC_HARD_LIMIT_SECONDS = 120
 # CHANGED (2026-10-27, the card agent): the talk has no length cap.
 # CHANGED (2026-10-27, check audit): MAX_MESSAGE_CHARS (4,000) is gone. It
 # stayed only for benchmark_compare.CompareSession, which is gone with
@@ -355,6 +360,21 @@ STALL_LINE = "The agent stopped after {stalls} requests with no progress."
 # was "Revised {variable} proposal received. Recalculating and updating the
 # card...".
 REVISED = "Applying the change..."
+# Added (2026-11-14, card procedure): the short note that goes with each
+# message of the person under the key "reminder", and the note that the
+# runner adds after every PROCEDURE_NOTE_EVERY requests of one message.
+REMINDER_NOTE = (
+    "Reminder. Do only what this message asks. Plan first, in 2 to 4 lines. "
+    "Use the card before any tool. For a small change, send a patch. Give "
+    "the answer first.")
+PROCEDURE_NOTE = (
+    "Reminder. The person asked: \"{message}\".\n"
+    "{plan}\n"
+    "You used {used} of {limit} requests. If the plan is done, answer now.\n"
+    "If it is not, say in one line what is left.")
+PROCEDURE_PLAN = "Your plan was: \"{plan}\"."
+PROCEDURE_NO_PLAN = "You wrote no plan before your first tool call."
+PROCEDURE_NOTE_EVERY = 3
 STOPPED = "The conversation stopped: {reason}."
 # CHANGED (2026-10-27, the card agent): the dim line of the resolve turn of
 # an unresolved card, the flag line when that turn ends with no accepted
@@ -666,7 +686,14 @@ class CardConversation(section_session.SectionFillSession):
 
     REQUEST_LIMIT = MAX_TALK_REQUESTS
     LAST_REQUEST_NOTICE = False
+    # Added (2026-11-14, Fill procedure): the talk has its own steps, so its
+    # prompt does not hold the steps of a Fill batch.
+    FILL_PROCEDURE = False
     AGENT_NAME = TALK_AGENT_NAME
+    # Added (2026-11-14, card procedure): the prompt holds the card
+    # procedure, so each message gets REMINDER_NOTE and the runner gets
+    # PROCEDURE_NOTE. A session with no card procedure sets it to False.
+    CARD_PROCEDURE = True
     # Added (2026-11-12, session record): the talk writes its own
     # transcript (talk-transcripts), so it gets no session file.
     SESSION_RECORD = False
@@ -795,6 +822,9 @@ class CardConversation(section_session.SectionFillSession):
         # message (the label "agent" is then on the screen).
         self.change_reply: str | None = None
         self._interim_request: int | None = None
+        # Added (2026-11-14, card procedure): the first own text of the
+        # agent in this message, for PROCEDURE_NOTE.
+        self._plan_text: str | None = None
         self.status_shown = False
         self._message_cost = _new_cost()
         self._session_cost = _new_cost()
@@ -835,7 +865,9 @@ class CardConversation(section_session.SectionFillSession):
         # runner cannot rewind; talk() then starts a new conversation.
         self.chain_lost = False
         if self.calc is not None:
-            self.calc.show = self._calc_lines.append
+            # CHANGED (2026-11-14, the line at once): the screen line of a
+            # calculation shows when the calculation ends, before the reply.
+            self.calc.show = self._calc_show
         # CHANGED (2026-10-27, the card agent): the own line of the agent
         # before its tool calls, when the runner has the hook.
         set_interim = getattr(self.runner, "set_interim", None)
@@ -1083,9 +1115,37 @@ class CardConversation(section_session.SectionFillSession):
         tool goes and request_change does not come."""
         # CHANGED (2026-11-12, patch of the card proposal): the repair tool
         # takes a patch of the proposal of the card too (with_card_patch).
+        # CHANGED (2026-11-14, a run that waits): a calculation of the talk
+        # waits at most 40 seconds for each answer and stops after 120
+        # seconds in all. Its schema then takes the property action.
+        calc_schema = None
+        if self.calc is not None:
+            self.calc.wait_seconds = CALC_WAIT_SECONDS
+            self.calc.time_limit = CALC_HARD_LIMIT_SECONDS
+            calc_schema = self.calc.schema()
         return [with_talk_fields(tool) if tool.get("name") == SUBMIT_TOOL
                 else with_card_patch(tool) if tool.get("name") == REPAIR_TOOL
+                else calc_schema if calc_schema is not None
+                and tool.get("name") == section_session.CALC_TOOL
                 else tool for tool in tools]
+
+    def _stop_calc(self) -> None:
+        """End a calculation that still runs (Escape, Ctrl-C, the end of
+        the message). Added (2026-11-14, a run that waits)."""
+        stop = getattr(self.calc, "stop", None)
+        if stop is not None:
+            try:
+                stop()
+            except Exception:  # noqa: BLE001 - new_turn and the exit end it
+                pass
+
+    def _calc_show(self, line: str) -> None:
+        """Print the screen line of a calculation at once through the live
+        line. A session with no live line, or a cut message, keeps the line
+        for the end of the message. Added (2026-11-14, the line at once)."""
+        with self._lock:
+            if self._fenced or self.status is None or not self._notice(line):
+                self._calc_lines.append(line)
 
     def _opening_parts(self) -> list[tuple[str, Any]]:
         """The fill opening with its own message type, then the card facts
@@ -1121,6 +1181,10 @@ class CardConversation(section_session.SectionFillSession):
         else:
             asked = [("person_message", self.message),
                      ("person_message_number", self.message_number)]
+            # CHANGED (2026-11-14, card procedure): the message gets the
+            # short reminder of the procedure.
+            if self.CARD_PROCEDURE:
+                asked.append(("reminder", REMINDER_NOTE))
         return [*parts, ("card", self.card_facts), *waits, *earlier, *asked]
 
     # -- the tools of the talk ---------------------------------------------
@@ -1231,6 +1295,10 @@ class CardConversation(section_session.SectionFillSession):
             if self._fenced:
                 return
             self._interim_request = self.observed_requests + 1
+            # CHANGED (2026-11-14, card procedure): the first text of the
+            # message is the plan that PROCEDURE_NOTE repeats.
+            if self._plan_text is None:
+                self._plan_text = "\n".join(lines)
         for line in lines:
             self._status_lines(line)
 
@@ -1327,12 +1395,20 @@ class CardConversation(section_session.SectionFillSession):
                 if self._fenced or self.should_stop():
                     return self._stopped_reply()
             self._tell(action="running a calculation")
-            answer = self.calc.call(arguments, ask=self._person_calc_ask,
-                                    cancelled=lambda: self._fenced)
+            # CHANGED (2026-11-14, a run that waits): the live line shows
+            # the seconds and the last step. An answer "running" is no
+            # progress and no stall, so wait calls do not stop the message.
+            answer = self.calc.call(
+                arguments, ask=self._person_calc_ask,
+                cancelled=lambda: self._fenced,
+                progress=lambda seconds, limit, step: self._tell(
+                    action=f"running a calculation, {seconds:.0f} s of "
+                           f"{limit:.0f} s, {step}"))
             with self._lock:
                 if self._fenced:
                     return self._stopped_reply()
-                self._calc_progress(answer)
+                if answer.status != "running":
+                    self._calc_progress(answer)
             return section_session._canonical_json({
                 "tool": section_session.CALC_TOOL, "status": answer.status,
                 "result": answer.text})
@@ -1547,6 +1623,36 @@ class CardConversation(section_session.SectionFillSession):
             # CHANGED (2026-10-16, card log step 2): the cost and the tools
             # of the request, for agent_reply and revision_accepted.
             self._count_request(record)
+            # CHANGED (2026-11-14, card procedure): the procedure note.
+            self._queue_procedure_note(record)
+
+    def _queue_procedure_note(self, record: Mapping[str, Any]) -> None:
+        """Queue PROCEDURE_NOTE for the next request after requests 3, 6 and
+        9 of one message. The note goes only after a reply with tool calls,
+        and only when the runner queues it (queue_note). A runner with no
+        queue_note gets no note. Added (2026-11-14, card procedure)."""
+        if not self.CARD_PROCEDURE or self.message is None:
+            return
+        if record.get("status") == "error" or not record.get("tool_calls"):
+            return
+        used = self.observed_requests - (
+            getattr(self, "_message_limit", MAX_TALK_REQUESTS)
+            - MAX_TALK_REQUESTS)
+        if used <= 0 or used % PROCEDURE_NOTE_EVERY \
+                or used >= MAX_TALK_REQUESTS:
+            return
+        queue = getattr(self.runner, "queue_note", None)
+        if not callable(queue):
+            return
+        plan = (PROCEDURE_PLAN.format(plan=self._plan_text)
+                if self._plan_text else PROCEDURE_NO_PLAN)
+        note = PROCEDURE_NOTE.format(
+            message=self.message, plan=plan, used=used,
+            limit=MAX_TALK_REQUESTS)
+        try:
+            queue(note)
+        except Exception:  # noqa: BLE001 - a runner that refuses gets none
+            return
 
     def _count_request(self, record: Mapping[str, Any]) -> None:
         for spent in (self._message_cost, self._session_cost):
@@ -1680,6 +1786,7 @@ class CardConversation(section_session.SectionFillSession):
         # change and went into its revision_accepted.
         self.reason_for_change = None
         self._interim_request = None
+        self._plan_text = None
         self.status_shown = False
 
     def ask(self, message: str | None, *, keys: Any = None,
@@ -1743,9 +1850,13 @@ class CardConversation(section_session.SectionFillSession):
         before = self._requests()
         self._earlier_lines = []
         if self._asked:
-            text = section_session._canonical_json(
-                {"message_type": "person_message",
-                 "number": self.message_number, "text": self.message})
+            # CHANGED (2026-11-14, card procedure): the message gets the
+            # short reminder of the procedure.
+            later = {"message_type": "person_message",
+                     "number": self.message_number, "text": self.message}
+            if self.CARD_PROCEDURE:
+                later["reminder"] = REMINDER_NOTE
+            text = section_session._canonical_json(later)
         else:
             text = self._opening_text()
         asked = self._asked
@@ -1771,6 +1882,9 @@ class CardConversation(section_session.SectionFillSession):
             # up as before.
             self._stop_run()
             raise
+        # CHANGED (2026-11-14, a run that waits): a calculation ends with
+        # its message.
+        self._stop_calc()
         # CHANGED (2026-11-12, talk transcript): the reply of the runner.
         self._transcribe("turn_end", reply="" if reply is None else str(reply))
         requests = self._requests()
@@ -1827,6 +1941,7 @@ class CardConversation(section_session.SectionFillSession):
         for the tool stops the run (ask calls _stop_run), and the fence
         stays."""
         self._fenced = True
+        self._stop_calc()
         with self._held():
             self._log_cut_requests()
             accepted = self.accepted
@@ -1853,6 +1968,7 @@ class CardConversation(section_session.SectionFillSession):
         stops the worker here. Before, a failed key read left the worker
         free, and its late reply saved a second attempt."""
         self._fenced = True
+        self._stop_calc()
         with self._held():
             self._log_cut_requests()
 
@@ -2906,6 +3022,26 @@ def conversation_tokens(session: CardConversation) -> int:
                                          session._opening_text())
 
 
+def compare_fact(card_root: Path, variable: str) -> list[str] | None:
+    """The fact ``compare`` of the talk: the plain lines of the stored
+    COMPARE rows that the card shows, or None when the card has none.
+
+    Added (2026-11-14, fact compare). The lines hold the shares, counts,
+    years, source ids and words that code computed. They hold no row of
+    the data, and a figure that the card hides for a small group stays
+    hidden. The talk starts on the card of the last accepted revision, so
+    it gets the rows of that revision."""
+    record = section_session.benchmark_tools.read_record(card_root)
+    if (record is None or record.get("variable") != variable
+            or not isinstance(record.get("stored"), Mapping)):
+        return None
+    import plan_page  # noqa: PLC0415 - only the plain screen of the lines
+
+    screen = plan_page.Screen(say=lambda *_args, **_kwargs: None, plain=True)
+    return [line.rstrip() for line in
+            stored_compare.lines(screen, record["stored"])]
+
+
 def card_find(variable: str, proposal: Any,
               shared: Mapping[str, Any]) -> dict[str, Any]:
     """The find of a conversation with no saved find (Added 2026-10-03,
@@ -3033,6 +3169,11 @@ def _start(survey: Path | str, payload: Any, *, variable: str, card_root: Path,
             f"This {variable} attempt id already exists; "
             "no existing result was changed.")
     facts = proposal_review.conversation_facts(card_root)
+    # CHANGED (2026-11-14, fact compare): the talk reads the stored COMPARE
+    # rows of the card. Before, only the card showed them.
+    compare = compare_fact(card_root, variable)
+    if compare is not None:
+        facts = {**facts, "compare": compare}
     if find is None:
         find = card_find(variable, facts.get("proposal"), inputs.shared)
     held.update(attempt_root=attempt_root, root=root,

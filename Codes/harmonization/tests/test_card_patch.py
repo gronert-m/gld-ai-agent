@@ -455,8 +455,14 @@ class TheToolTests(unittest.TestCase):
 
     def test_the_prompt_names_the_patch_in_one_passage(self):
         text = card_conversation.TALK_PROMPT.read_text(encoding="utf-8")
-        self.assertIn("For a small change, send a patch of `card.proposal` with\n"
-                      "`repair_variable_proposal` and `base_revision` 0.", text)
+        # CHANGED (2026-11-14, card procedure): the patch passage moved
+        # into step 7 of the card procedure. Step 7 does not name the tool
+        # repair_variable_proposal or base_revision 0. The text of the tool
+        # keeps both, and the test of the tool above still checks them. The
+        # test asserted "For a small change, send a patch of `card.proposal`
+        # with `repair_variable_proposal` and `base_revision` 0.".
+        self.assertIn("   Send a patch for a small change, and a whole proposal only for a\n"
+                      "   new construction.", text)
         self.assertNotIn("—", text)
 
     def test_the_status_line_of_a_patch_names_the_card(self):

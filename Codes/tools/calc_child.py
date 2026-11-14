@@ -711,6 +711,16 @@ def _status(status: dict) -> None:
     sys.__stderr__.flush()
 
 
+# CHANGED (2026-11-14, phase lines): the child writes one line at each step,
+# so the parent can show where a slow calculation is. A line holds names,
+# counts and seconds only, never a value of the data.
+def _phase(name: str, began: float, **counts: int) -> None:
+    line = {"phase": name, "seconds": round(time.monotonic() - began, 3),
+            **counts}
+    sys.__stderr__.write("CALC_PHASE " + json.dumps(line) + "\n")
+    sys.__stderr__.flush()
+
+
 # The exit code of a child that ended itself (watch_parent).
 OWN_END_EXIT = 3
 
@@ -757,6 +767,8 @@ def watch_parent(job: dict) -> None:
 
 
 def main() -> None:
+    began = time.monotonic()
+    _phase("started", began)
     native = block_native_libraries()
     with open(sys.argv[1], encoding="utf-8") as handle:
         job = json.load(handle)
@@ -773,6 +785,7 @@ def main() -> None:
     try:
         import numpy as np
         import pandas as pd
+        _phase("imports", began)
         pd.set_option("display.max_rows", 60)
         pd.set_option("display.max_columns", 30)
         pd.set_option("display.width", 200)
@@ -794,6 +807,7 @@ def main() -> None:
         return
     status.update(rows=int(df.shape[0]), columns=int(df.shape[1]),
                   load_seconds=round(time.monotonic() - started, 3))
+    _phase("loaded", began, rows=int(df.shape[0]), columns=int(df.shape[1]))
     namespace = {"__name__": "__calculation__", "df": df, "pd": pd,
                  "np": np, "labels": labels, "varlabels": varlabels}
     hook, blocked, state = make_guard(job["scratch"],
@@ -806,6 +820,7 @@ def main() -> None:
     stub_fork_exec(state)
     guard_native(state)
     sys.addaudithook(hook)
+    _phase("armed", began)
     writer = CappedWriter(real_out, int(job.get("output_cap", 64_000)))
     ran = time.monotonic()
     state["armed"] = True
@@ -830,6 +845,7 @@ def main() -> None:
                   printed_chars=writer.total,
                   cut=writer.total > writer.written)
     real_out.flush()
+    _phase("finished", began)
     _status(status)
 
 

@@ -1202,8 +1202,12 @@ class ConversationGateTests(unittest.TestCase):
         self.assertFalse(hasattr(card_conversation, "CHANGE_TOOL"))
         self.assertIn("submit_variable_proposal", script.offered[0])
         # (C) No look-up by code.
-        self.assertEqual(["person_message", "person_message_number"],
-                         list(talks[0]["opening"])[-2:])
+        # CHANGED (2026-11-14, card procedure): the key "reminder" follows
+        # the message. The test asserted ["person_message",
+        # "person_message_number"] as the last two keys.
+        self.assertEqual(["person_message", "person_message_number",
+                          "reminder"],
+                         list(talks[0]["opening"])[-3:])
         self.assertNotIn(OLD_PART, talks[0]["opening"])
         self.assertEqual([], talks[0]["replies"])
         self.assertNotIn("Earlier year:", text)
@@ -1261,8 +1265,11 @@ class ConversationGateTests(unittest.TestCase):
         second = talks[0]["openings"][1]
         # CHANGED (2026-10-27, the card agent): a later message holds its
         # number. Owner, 2026-10-26: "Yes please".
+        # CHANGED (2026-11-14, card procedure): the later message has the
+        # key "reminder", the short note of the card procedure.
         self.assertEqual({"message_type": "person_message", "number": 2,
-                          "text": ASKED}, second)
+                          "text": ASKED,
+                          "reminder": card_conversation.REMINDER_NOTE}, second)
         self.assertEqual(0, text.count(LINE))
 
     def test_compare_with_a_year_offers_every_tool_and_asks_nothing(self):
