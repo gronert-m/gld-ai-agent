@@ -702,6 +702,14 @@ class _Compiler:
         # Added (2026-10-28, readable code): the flag line of a block that
         # keeps the compiled form (_plain_lines sets it), or None.
         self.plain_flag: str | None = None
+        # CHANGED (2026-11-14, plain do-file): the export sets do_file, and
+        # then the writers give the do-file form. The card keeps its bytes.
+        # do_file_pre holds the lines of the helpers that a condition reads
+        # (the plain helper _universe). They come first in the block.
+        self.do_file = False
+        self.do_file_pre: list[str] = []
+        self.do_file_helpers: list[str] = []
+        self.do_file_lists: dict[tuple, str] = {}
 
     def source_kind(self, source: str) -> str:
         source = _name(source)
@@ -3426,7 +3434,8 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
                           column_types: Mapping[str, str] | None,
                           crosswalks: Mapping[str, list[dict]] | None,
                           labor_age_rule: bool = False,
-                          household_period: Iterable[Any] | None = None) -> str:
+                          household_period: Iterable[Any] | None = None,
+                          do_file: bool = False) -> str:
     if not isinstance(proposal_schema, Mapping):
         raise ValueError("proposal_schema must be the trusted task output schema")
     schema_catalog.validate_proposal(
@@ -3441,6 +3450,7 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
                          column_types=column_types,
                          crosswalks=crosswalks,
                          household_period=household_period)
+    compiler.do_file = do_file
     # CHANGED (2026-09-29, card): the compiler runs first, so every
     # validation and every UnsupportedConstruction stays as before. Then a
     # decidable labor-status proposal gets the readable form.
@@ -3455,10 +3465,17 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
     plain = _plain_lines(compiler)
     if plain is not None:
         body = list(plain)
+    elif do_file and any(re.match(r"tempvar\b", line) for line in lines):
+        # CHANGED (2026-11-14, plain do-file): the do-file gets the plain
+        # helper form in place of the tempvars.
+        body = plain_helper_lines(lines, _flag_reason(compiler.plain_flag),
+                                  _taken_names(compiler))
     else:
         body = list(lines)
         if compiler.plain_flag:
             body.insert(0, compiler.plain_flag)
+    if do_file:
+        body = _do_file_body(compiler, body)
     if labor_age_rule:
         # CHANGED (2026-09-30, B1 run loop): decision D1, "lstatus is missing
         # when age is below minlaborage or blank". The fixed line of the
@@ -3495,6 +3512,88 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
     return "\n".join(body) + "\n"
 
 
+# Added (2026-11-14, plain do-file). The do-file form of a block has no
+# tempvar and no confirm new variable line. A block that the plain writer
+# refuses gets the plain helper form: the compiled lines, with a plain
+# helper name for each tempvar and one drop line at the end. Owner,
+# 2026-11-13: the session code and the do-file are "two separate
+# processes", so the card and its saved block keep their bytes.
+PLAIN_HELPER_HEAD = "* Plain helper form: "
+
+
+def _flag_reason(flag: str | None) -> str:
+    """The words of the reason of a flag line, or the words of a failed
+    readable form when the block has no flag."""
+    if flag and flag.startswith(_FLAG_HEAD):
+        return flag[len(_FLAG_HEAD):]
+    return _FLAG_OTHER
+
+
+def _taken_names(compiler: "_Compiler") -> set[str]:
+    return {*compiler.available_columns, *compiler.sources,
+            *compiler.template_order, *compiler.do_file_helpers}
+
+
+def _free_helper(stem: str, taken: set[str]) -> str:
+    """A free helper name: ``stem``, or ``stem`` with a number. The name
+    goes into ``taken``."""
+    stem = stem[:_STATA_NAME_SIZE]
+    found, number = stem, 1
+    while found in taken:
+        number += 1
+        found = stem[:_STATA_NAME_SIZE - len(str(number))] + str(number)
+    taken.add(found)
+    return found
+
+
+def plain_helper_lines(lines: Iterable[str], reason: str,
+                       taken: set[str]) -> list[str]:
+    """The plain helper form of compiled lines. Each tempvar gets a free
+    plain name: gld_scope1 becomes _scope1. The last line drops each helper
+    that the lines did not rename or drop. ``reason`` gives the words of
+    the comment line."""
+    taken = set(taken)
+    names: dict[str, str] = {}
+    body: list[str] = []
+    for line in lines:
+        declared = re.match(r"\s*tempvar\s+(.+)$", line)
+        if declared:
+            for local in declared.group(1).split():
+                stem = "_" + (local[4:] if local.startswith("gld_") else local)
+                names[local] = _free_helper(stem, taken)
+            continue
+        body.append(line)
+    if names:
+        pattern = re.compile("`(" + "|".join(map(re.escape, names)) + ")'")
+        body = [pattern.sub(lambda match: names[match.group(1)], line)
+                for line in body]
+    gone: set[str] = set()
+    for line in body:
+        words = line.split()
+        if len(words) >= 2 and words[0] == "rename":
+            gone.add(words[1])
+        if words and words[0] == "drop":
+            gone.update(words[1:])
+    left = [name for name in names.values() if name not in gone]
+    head = PLAIN_HELPER_HEAD + reason
+    if len(head) > _READABLE_WIDTH or not _comment_safe(head):
+        head = PLAIN_HELPER_HEAD + _FLAG_OTHER
+    return [head, *body, *(_wrap("drop " + " ".join(left)) if left else [])]
+
+
+def _do_file_body(compiler: "_Compiler", body: list[str]) -> list[str]:
+    """The do-file form of the lines of a block. The line "confirm new
+    variable" goes, because no column has a GLD name after the rename of
+    the export. The lines of the helpers of a condition come first, and
+    the last line drops them."""
+    guard = f"confirm new variable {compiler.variable}"
+    body = [line for line in body if line.strip() != guard]
+    if compiler.do_file_helpers:
+        body = [*compiler.do_file_pre, *body,
+                *_wrap("drop " + " ".join(compiler.do_file_helpers))]
+    return body
+
+
 def render_construction(proposal: dict, *, available_columns: Iterable[str],
                         proposal_schema: Mapping[str, Any],
                         expected_survey_id: str,
@@ -3503,7 +3602,8 @@ def render_construction(proposal: dict, *, available_columns: Iterable[str],
                         approved_dependencies: Mapping[str, Mapping[str, Any]],
                         template: Template | None = None,
                         column_types: Mapping[str, str] | None = None,
-                        crosswalks: Mapping[str, list[dict]] | None = None) -> str:
+                        crosswalks: Mapping[str, list[dict]] | None = None,
+                        do_file: bool = False) -> str:
     """Validate and emit construction commands, without template labels.
 
     Trusted survey identity, input revision and approved assembly columns are
@@ -3529,7 +3629,7 @@ def render_construction(proposal: dict, *, available_columns: Iterable[str],
         proposal, available_columns=columns, proposal_schema=proposal_schema,
         official_template=official_template,
         approved_dependency_revisions=approved,
-        column_types=column_types, crosswalks=crosswalks)
+        column_types=column_types, crosswalks=crosswalks, do_file=do_file)
 
 
 def render_template(proposals: Iterable[dict], *, available_columns: Iterable[str],
@@ -3542,7 +3642,8 @@ def render_template(proposals: Iterable[dict], *, available_columns: Iterable[st
                     column_types: Mapping[str, str] | None = None,
                     crosswalks: Mapping[str, list[dict]] | None = None,
                     labor_age_rule: bool = False,
-                    household_period: Iterable[Any] | None = None) -> str:
+                    household_period: Iterable[Any] | None = None,
+                    do_file: bool = False) -> str:
     """Render proposals into a fresh template; omitted/deferred blocks stay exact.
 
     This returns a template draft, not a runnable completed survey do-file:
@@ -3553,6 +3654,8 @@ def render_template(proposals: Iterable[dict], *, available_columns: Iterable[st
     ``replace lstatus = . if missing(age)`` at the end of the lstatus slot.
     The run sets it when it applies the labor-age rule (decision D1). The
     default keeps every block of before.
+    CHANGED (2026-11-14, plain do-file): ``do_file`` gives the do-file form
+    of each block. Only the export sets it, so the card keeps its bytes.
     """
     official_template = Template.from_path()
     template = template or official_template
@@ -3595,7 +3698,7 @@ def render_template(proposals: Iterable[dict], *, available_columns: Iterable[st
             column_types=column_types,
             crosswalks=crosswalks,
             labor_age_rule=labor_age_rule and variable == "lstatus",
-            household_period=household_period)
+            household_period=household_period, do_file=do_file)
         block = template.blocks[variable]
         newline = "\r\n" if "\r\n" in template.text else "\n"
         rendered = "".join(block.indent + line + newline for line in construction.splitlines())
@@ -3616,7 +3719,8 @@ def render_proposal(proposal: dict, *, available_columns: Iterable[str],
                     column_types: Mapping[str, str] | None = None,
                     crosswalks: Mapping[str, list[dict]] | None = None,
                     labor_age_rule: bool = False,
-                    household_period: Iterable[Any] | None = None) -> str:
+                    household_period: Iterable[Any] | None = None,
+                    do_file: bool = False) -> str:
     """Return only the target's tagged template block for a validated proposal.
 
     CHANGED (2026-09-30, B1 run loop): ``labor_age_rule`` as in
@@ -3635,7 +3739,8 @@ def render_proposal(proposal: dict, *, available_columns: Iterable[str],
         expected_shared_payload_sha256=expected_shared_payload_sha256,
         approved_dependencies=approved_dependencies,
         column_types=column_types, crosswalks=crosswalks,
-        labor_age_rule=labor_age_rule, household_period=household_period)
+        labor_age_rule=labor_age_rule, household_period=household_period,
+        do_file=do_file)
     block = template.blocks[variable]
     delta = len(rendered) - len(template.text)
     return rendered[block.start:block.end + delta]
