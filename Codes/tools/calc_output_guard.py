@@ -9,15 +9,18 @@ their rows, never a value. The main program then holds the output back
 until the person types yes.
 
 The child also counts each printed DataFrame or Series that keeps the row
-index of df (row_count). Such a table shows rows of the data.
+index of df, each printed row of df, and each printed text table under the
+row index header (row_count, text_rows). Such output shows rows of the
+data.
 
 The check reads the text of the columns, and the numbers with a decimal
 part or with 5 digits or more. A whole number of 4 digits or less is also a
-count, an age or a year, so the check leaves it alone. A number counts only
-when it is also in a tail of its column: fewer than SMALL_CELL rows have
-that value or a value further out (the largest income, the smallest
-weight). A median or a quartile of a column with many rows is in no tail,
-so it prints with no question. The check helps
+count, an age or a year, so the check leaves it alone. In a column with a
+decimal part, a number counts only when it is also in a tail of its
+column: fewer than SMALL_CELL rows have that value or a value further out
+(the largest income, the smallest weight). A median or a quartile of such a
+column is in no tail, so it prints with no question. A column of whole
+numbers (a code, an identifier) keeps the plain small-cell rule. The check helps
 against a normal mistake. Code that sets out to hide a value can get past
 it, so the prompt still says to print counts and summaries only.
 """
@@ -45,14 +48,59 @@ def snapshot(frame, skip=()) -> dict:
     return {name: frame[name] for name in frame.columns if name not in skip}
 
 
-def row_count(value) -> int:
+def row_count(value, columns=()) -> int:
     """The rows of the data in a value that the code prints: the length of
     a DataFrame or a Series whose index is the row index of df. 0 for any
-    other value, for example a count by group."""
+    other value, for example a count by group.
+
+    CHANGED (2026-11-14, rows printed as text or one row of df). A text
+    counts its rows under a row index header (text_rows). A Series whose
+    index holds only column names of df and whose name is no column name
+    is one row of df, for example df.loc[7]."""
     import pandas as pd
+    if isinstance(value, str):
+        return text_rows(value)
     if not isinstance(value, (pd.DataFrame, pd.Series)):
         return 0
-    return len(value) if ROW in value.index.names else 0
+    if ROW in value.index.names:
+        return len(value)
+    names = set(columns)
+    if (isinstance(value, pd.Series) and len(value) and names
+            and value.name is not None and value.name not in names
+            and all(label in names for label in value.index)):
+        return 1
+    return 0
+
+
+_MARKDOWN_HEAD = re.compile(r"^\|\s*" + ROW + r"\s*\|")
+_MARKDOWN_RULE = re.compile(r"^\|[\s:|-]+\|$")
+
+
+def text_rows(text: str) -> int:
+    """The rows of the data in a printed text. Added (2026-11-14). The text
+    form of a table (to_string, to_markdown) keeps the row index name of df
+    in its header. Each line after that header, up to a blank line, is a
+    row. An aggregate has no such header."""
+    count = 0
+    under = None
+    for line in text.splitlines():
+        bare = line.strip()
+        if under == "text":
+            if bare:
+                count += 1
+                continue
+            under = None
+        elif under == "markdown":
+            if bare.startswith("|"):
+                if not _MARKDOWN_RULE.match(bare):
+                    count += 1
+                continue
+            under = None
+        if bare.split(None, 1)[:1] == [ROW]:
+            under = "text"
+        elif _MARKDOWN_HEAD.match(bare):
+            under = "markdown"
+    return count
 
 
 def _numbers(text: str) -> dict:
@@ -97,11 +145,16 @@ def scan(text: str, columns: dict, limit: int = SMALL_CELL) -> list[dict]:
             counts = values[values.isin(seen)].value_counts()
             # CHANGED (2026-11-14, a median by group printed with no yes):
             # a number counts only in a tail of its column.
-            ordered = values.sort_values().to_numpy()
-            below = ordered.searchsorted(counts.index.to_numpy(), "right")
-            above = len(ordered) - ordered.searchsorted(
-                counts.index.to_numpy(), "left")
-            counts = counts[(below < limit) | (above < limit)]
+            # CHANGED (2026-11-14, a rare code stored as a number printed):
+            # the tail rule is only for a column with a decimal part. A
+            # column of whole numbers (a code, an identifier) keeps the
+            # plain small-cell rule.
+            if not bool((values % 1 == 0).all()):
+                ordered = values.sort_values().to_numpy()
+                below = ordered.searchsorted(counts.index.to_numpy(), "right")
+                above = len(ordered) - ordered.searchsorted(
+                    counts.index.to_numpy(), "left")
+                counts = counts[(below < limit) | (above < limit)]
         else:
             texts = column.dropna().astype(str).str.strip()
             seen = [value for value in texts.unique()

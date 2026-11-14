@@ -839,11 +839,13 @@ def main() -> None:
         sys.path.remove(here)
     df.index.name = calc_output_guard.ROW
     columns = calc_output_guard.snapshot(df, skip=masked_names)
+    column_names = [str(name) for name in df.columns]
     printed_rows: list[int] = []
 
     def note(value) -> None:
         try:
-            printed_rows.append(calc_output_guard.row_count(value))
+            printed_rows.append(calc_output_guard.row_count(value,
+                                                            column_names))
         except Exception:  # noqa: BLE001 - the scan still runs
             pass
 
@@ -887,7 +889,11 @@ def main() -> None:
     # "scanned" False the parent holds the output.
     try:
         found = calc_output_guard.scan(writer.text(), columns)
-        status.update(scanned=True, held_rows=int(sum(printed_rows)),
+        # CHANGED (2026-11-14, rows printed as text): the text of the output
+        # also counts, for a table that reaches it by another way than print.
+        rows = max(int(sum(printed_rows)),
+                   calc_output_guard.text_rows(writer.text()))
+        status.update(scanned=True, held_rows=rows,
                       held_values=found)
     except Exception:  # noqa: BLE001 - the parent holds the output
         status["scanned"] = False

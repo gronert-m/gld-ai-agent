@@ -1686,14 +1686,19 @@ class TheTimeLimitAndTheStop(_Base):
         started = time.monotonic()
         # CHANGED (2026-11-14, the output check): a run that hits the time
         # limit sends no output, so the child writes its pid to a file.
+        # CHANGED (2026-11-14, the assert read only the header line): the
+        # code prints a mark (INVENTED) before the loop. The answer must
+        # hold the note of an unchecked run and not the mark.
         answer = tool.run(DATASET, "import os\nwith open('pid.txt', 'w') as f:"
                                    "\n    f.write(str(os.getpid()))"
+                                   "\nprint('MARK-5521', flush=True)"
                                    "\nwhile True:\n    pass")
         took = time.monotonic() - started
         self.assertEqual("timed_out", answer.status, answer.text)
         self.assertIn("time limit of 3 seconds", answer.text)
         self.assertLess(took, 20)
-        self.assertNotIn("[The output", answer.text.splitlines()[0])
+        self.assertNotIn("MARK-5521", answer.text)
+        self.assertIn("[The output is not shown", answer.text)
         pid = int((self.scratch / "pid.txt").read_text())
         self.assertTrue(_gone(pid))
         self.assertEqual([], self.job_files())

@@ -144,7 +144,9 @@ class TheOutputCheck(unittest.TestCase):
                      f"{frame.weight.max()} {frame.respondent_name.iloc[0]}",
                      frame.respondent_name.value_counts().to_string(),
                      str(frame.wage.max()),
-                     "ValueError: ZQX-4471"):
+                     "ValueError: ZQX-4471",
+                     # CHANGED (2026-11-14): a rare code stored as a number.
+                     frame.ind_number.value_counts().to_string()):
             self.assertTrue(scan(leak, columns), leak)
         for fine in (frame.q_work.value_counts().to_string(),
                      frame.groupby("q_work").age.mean().round(2).to_string(),
@@ -174,6 +176,9 @@ class TheRealTool(_Tool):
              str(frame.groupby("hhid").size().value_counts().to_dict())),
             ("print(round(float(df.age.corr(df.q_work)), 3))",
              str(round(float(frame.age.corr(frame.q_work)), 3))),
+            # CHANGED (2026-11-14): an aggregate as text is no row.
+            ("print(df.groupby('region').wage.mean().round(2).to_string())",
+             frame.groupby("region").wage.mean().round(2).to_string()),
         ]
         for code, figure in cases:
             with self.subTest(code=code):
@@ -208,7 +213,12 @@ class TheRealTool(_Tool):
                 "df.loc[df.weight.idxmax()]",
                 "raise ValueError(df.respondent_name.iloc[0])",
                 "df.sample(5, random_state=1)",
-                "df.wage.max()"):
+                "df.wage.max()",
+                # CHANGED (2026-11-14): rows as text, one row, a rare code.
+                "print(df.iloc[10:13].to_string())",
+                "print(df.iloc[10:13].to_markdown())",
+                "df.loc[7]",
+                "df.ind_number.value_counts()"):
             with self.subTest(code=code):
                 answer = self.run_code(code)
                 self.assertEqual("held", answer.status, answer.text)
