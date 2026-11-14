@@ -392,6 +392,10 @@ RESOLVE_PLACEHOLDER = ("Ask the agent about this card, or press Enter and "
                        "the agent tries to resolve it")
 RESOLVE_KEPT = ("The card stays unresolved. Type an instruction, or press "
                 "Enter to end the talk.")
+# Added (2026-11-14, go back to a card): the line after a message in which
+# the agent queued an earlier card (go_to_card). The talk ends.
+GO_LINE = ("The talk ends. The card of {variable} opens now. This card has no "
+           "decision, and it shows again after that card.")
 PERSON_LINE = ("A meaning, a mapping, a rule or a value that the person "
                "states is a source. Apply it.")
 TALK_RULE = ("Each message of the person allows the requests in "
@@ -3383,6 +3387,14 @@ def talk(
                     limit=MAX_TALK_REQUESTS)
         if resolving:
             screen.mark("flag", RESOLVE_KEPT, whole=True)
+        # Added (2026-11-14, go back to a card): the agent queued an earlier
+        # card in this message (go_to_card). The talk ends with no change,
+        # and the card loop opens that card.
+        queued = getattr(cards, "queued", None)
+        if isinstance(queued, str) and queued:
+            screen.dim(GO_LINE.format(variable=queued))
+            _record(transcript, screen, "talk_end", reason="go_back")
+            return False
 
 
 def kept_rules(session: Any) -> bool:
