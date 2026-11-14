@@ -58,6 +58,41 @@ MOVES = "That coding moves {moves}."
 LABEL_WIDTH = 34
 FIGURES = (("ours", 6), ("ILO approach", 14), ("ILOSTAT", 10), ("gap now", 9),
            ("gap after", 11))
+# Added (2026-11-14, lstatus candidates): the codings of lstatus that the
+# second look tests. Owner, 2026-11-13: "whichever one of those can
+# replicate the closest should be used". Code computes the figures of each
+# coding with the weight and ranks the codings. A coding that goes against
+# the GLD definitions never wins. The record keeps them as "candidates".
+CANDIDATES = "candidates"
+CANDIDATE_VARIABLES = ("lstatus",)
+MAX_CANDIDATES = 6
+# Two defensible codings are close when their distances differ by less than
+# CLOSE. The card flags them, and the person decides. The limit is an
+# ESTIMATE.
+CLOSE = 1.0
+FILL_CODING = "the coding of the fill"
+# Added (2026-11-14, lstatus candidates): the table of the tested codings in
+# the block ILO, with the counts and the gaps of code. No line holds a
+# respondent value.
+TESTED_HEAD = "codings of {variable} tested on the second look, closest first:"
+TESTED_LABEL = 14
+TESTED_FIGURES = (("employed", 12), ("unemployed", 12), ("outside", 12), ("distance", 10))
+TESTED_SET_ASIDE = " Set aside: {against}."
+TESTED_USED = " Used."
+TESTED_DISTANCE = ("distance: the sum of the gaps of the three counts, in percent, and of "
+                   "the three rates, in points. Code uses the defensible coding with the "
+                   "smallest distance.")
+TESTED_OURS = "ours: the counts of each coding with {weight}, {people}. Code computes each figure."
+TESTED_STOPPED = "The second look stopped before it chose a coding. The coding of the fill stays."
+TESTED_NOT_USED = ("Coding {number} is defensible and closer to ILOSTAT, but the second look "
+                   "did not use it.")
+# CHANGED (2026-11-14, a stopped look names no used coding, and the look chose it, not code).
+TESTED_CLOSE = ("Codings {numbers} are close to ILOSTAT. The second look used coding {used}. "
+                "You decide: tell the card agent which coding to use.")
+TESTED_CLOSE_STOPPED = ("Codings {numbers} are close to ILOSTAT. You decide: tell the card "
+                        "agent which coding to use.")
+TESTED_ICLS = ("Coding {number} counts own-use production as work, but icls_v is {icls}. "
+               "Check icls_v and lstatus together.")
 
 
 def field_schema(limit: int) -> dict[str, Any]:
@@ -272,6 +307,64 @@ def compute(drafter: Any, slot: Any, variable: str, proposal: Mapping[str, Any] 
     return value
 
 
+def _known(*values: Any) -> bool:
+    return all(isinstance(value, (int, float)) for value in values)
+
+
+def candidate_figures(variable: str, column: Sequence[Any], drafts: Any, *,
+                      year: int | None, cache: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The figures of one coding, with the weight of ``drafts``: ours,
+    ILOSTAT and the gap of each count (also in percent of the ILOSTAT
+    count), the same of each rate, and the distance to ILOSTAT.
+
+    Added (2026-11-14, lstatus candidates). The distance is the sum of the
+    gaps of the counts in percent and of the gaps of the rates in points,
+    so a match of one count is not enough. A hidden figure gives no
+    distance. With no ILOSTAT count table, the value has one fault line."""
+    part = draft_results.ilostat_part(variable, column, drafts, year=year, cache=cache)
+    counts = part.get("counts") if part and part.get("held") else None
+    if not isinstance(counts, Mapping):
+        return {"fault": NO_TABLE.format(variable=variable)}
+    rows, rates = [], []
+    for row in counts.get("rows") or []:
+        mine, published = row.get("ours"), row.get("ilo")
+        known = _known(mine, published) and published > 0
+        rows.append({"key": row.get("key"), "label": row.get("label"), "ours": mine,
+                     "ilostat": published, "gap": mine - published if known else None,
+                     "percent": (_round(100.0 * (mine - published) / published)
+                                 if known else None)})
+    for share in counts.get("shares") or []:
+        mine, published = share.get("ours"), share.get("ilo")
+        rates.append({"key": share.get("key"), "label": share.get("label"),
+                      "ours": _round(mine) if _known(mine) else None,
+                      "ilostat": _round(published) if _known(published) else None,
+                      "gap": _round(mine - published) if _known(mine, published) else None})
+    gaps = [row["percent"] for row in rows] + [rate["gap"] for rate in rates]
+    distance = (_round(sum(abs(gap) for gap in gaps))
+                if gaps and None not in gaps else None)
+    return {"counts": rows, "rates": rates, "distance": distance,
+            "people": str(counts.get("people") or "the people of the table"),
+            "weight": _weight_words(drafts)}
+
+
+def rank(candidates: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """The choice of code among the tested codings (Added 2026-11-14,
+    lstatus candidates). "winner" is the number of the defensible coding
+    with the smallest distance, or None. "close" lists each other
+    defensible coding whose distance is less than CLOSE above it. A coding
+    that is not defensible never wins. With equal distances, the coding
+    that came first wins."""
+    ranked = sorted((item for item in candidates
+                     if item.get("defensible") is True and item.get("distance") is not None),
+                    key=lambda item: item["distance"])
+    if not ranked:
+        return {"winner": None, "close": []}
+    best = ranked[0]["distance"]
+    return {"winner": ranked[0]["number"],
+            "close": [item["number"] for item in ranked[1:]
+                      if item["distance"] - best < CLOSE]}
+
+
 def _codes_text(value: Any) -> str:
     return "blank" if value is None else str(value)
 
@@ -330,6 +423,82 @@ def _figure(value: Any, gap: bool = False) -> str:
     return f"{value:+.1f}" if gap else f"{value:.1f}"
 
 
+def _count(value: Any) -> str:
+    return "hidden" if value is None else f"{round(value):,}"
+
+
+def _gap_percent(value: Any) -> str:
+    if value is None:
+        return "hidden"
+    return "0.0%" if round(value, 1) == 0 else f"{value:+.1f}%"
+
+
+def _numbers_text(numbers: Sequence[Any]) -> str:
+    names = [str(number) for number in numbers]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def candidate_lines(screen: Any, record: Mapping[str, Any] | None) -> list[str]:
+    """The table of the codings that the second look tested, or [] when the
+    record holds none (Added 2026-11-14, lstatus candidates). Each coding
+    has its words, its counts with the weight, the gaps to ILOSTAT and the
+    distance. A flag line marks two close codings, a closer coding that the
+    second look did not use, and a used coding that disagrees with icls_v."""
+    value = record.get(CANDIDATES) if isinstance(record, Mapping) else None
+    if not isinstance(value, Mapping) or not value.get("rows"):
+        return []
+    import proposal_review  # noqa: PLC0415 - it imports this module
+
+    room = proposal_review.TABLE_TEXT_WIDTH
+    flag = str((getattr(screen, "marks", None) or {}).get("flag") or "!") + " "
+    variable = str(record.get("variable") or "")
+    used, winner = value.get("used"), value.get("winner")
+    close = list(value.get("close") or [])
+    rows = sorted(value["rows"], key=lambda item: (item.get("distance") is None,
+                                                   item.get("distance") or 0.0))
+    first = value["rows"][0]
+    counts = first.get("counts") or []
+    lines = [*_fold(TESTED_HEAD.format(variable=variable), room), "",
+             " " * TESTED_LABEL + "".join(f"{name:>{size}}" for name, size in TESTED_FIGURES),
+             f"{'ILOSTAT':<{TESTED_LABEL}}" + "".join(
+                 f"{_count(row.get('ilostat')):>{size}}"
+                 for row, (_name, size) in zip(counts, TESTED_FIGURES))]
+    for item in rows:
+        words = str(item.get("words") or "").rstrip(".") + "."
+        if item.get("defensible") is not True:
+            words += TESTED_SET_ASIDE.format(against=str(item.get("against") or "").rstrip("."))
+        if item.get("number") == used:
+            words += TESTED_USED
+        distance = item.get("distance")
+        far = "hidden" if distance is None else f"{distance:.1f}"
+        found = item.get("counts") or []
+        lines += ["", *_fold(f"{item.get('number')}  {words}", room),
+                  f"{'  ours':<{TESTED_LABEL}}" + "".join(
+                      f"{_count(row.get('ours')):>{size}}"
+                      for row, (_name, size) in zip(found, TESTED_FIGURES)),
+                  f"{'  gap':<{TESTED_LABEL}}" + "".join(
+                      f"{_gap_percent(row.get('percent')):>{size}}"
+                      for row, (_name, size) in zip(found, TESTED_FIGURES))
+                  + f"{far:>{TESTED_FIGURES[-1][1]}}"]
+    lines += ["", *_fold(TESTED_DISTANCE, room),
+              *_fold(TESTED_OURS.format(weight=first.get("weight") or "the weight",
+                                        people=first.get("people") or "the people of the table"),
+                     room)]
+    if used is None:
+        lines += _fold(TESTED_STOPPED, room)
+    elif winner is not None and used != winner and used not in close:
+        lines += _fold(flag + TESTED_NOT_USED.format(number=winner), room)
+    if winner is not None and close:
+        # CHANGED (2026-11-14, a stopped look used no coding, so the line names none).
+        numbers = _numbers_text([winner, *close])
+        words = (TESTED_CLOSE_STOPPED.format(numbers=numbers) if used is None
+                 else TESTED_CLOSE.format(numbers=numbers, used=used))
+        lines += _fold(flag + words, room)
+    if value.get("icls_v"):
+        lines += _fold(flag + TESTED_ICLS.format(number=used, icls=value["icls_v"]), room)
+    return lines
+
+
 def card_lines(screen: Any, root: Path | str,
                proposal: Mapping[str, Any] | None = None) -> list[str]:
     """The lines of the block ILO of a card, or [] when the card has no
@@ -344,8 +513,11 @@ def card_lines(screen: Any, root: Path | str,
         except Exception:  # noqa: BLE001 - with no proposal, the block shows
             proposal = None
     value = shown(record, proposal)
+    # CHANGED (2026-11-14, lstatus candidates): the table of the tested
+    # codings comes after the set-aside approach, or alone.
+    tested = candidate_lines(screen, record)
     if value is None:
-        return []
+        return tested
     room = proposal_review.TABLE_TEXT_WIDTH
     numbers = sum(width for _name, width in FIGURES)
     variable = str(record.get("variable") or "")
@@ -376,4 +548,4 @@ def card_lines(screen: Any, root: Path | str,
                      room)]
     if hidden:
         lines += _fold(HIDDEN.format(count=draft_results.MIN_PEOPLE), room)
-    return lines
+    return lines + (["", *tested] if tested else [])
