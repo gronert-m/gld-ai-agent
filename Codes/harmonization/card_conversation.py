@@ -337,6 +337,11 @@ LSTATUS_STRATEGIES = ("verified_gld_variable_retained", "direct_copy",
                       "recode_or_standardize", "multi_question_construction")
 TALK_AGENT_NAME = proposal_review.CONVERSATION_AGENT
 MAX_TALK_REQUESTS = session_limits.MAX_TALK_REQUESTS
+# CHANGED (2026-11-14, a run that waits): one call of run_calculation waits
+# at most CALC_WAIT_SECONDS. A calculation stops after
+# CALC_HARD_LIMIT_SECONDS in all.
+CALC_WAIT_SECONDS = 40
+CALC_HARD_LIMIT_SECONDS = 120
 # CHANGED (2026-10-27, the card agent): the talk has no length cap.
 # CHANGED (2026-10-27, check audit): MAX_MESSAGE_CHARS (4,000) is gone. It
 # stayed only for benchmark_compare.CompareSession, which is gone with
@@ -860,7 +865,9 @@ class CardConversation(section_session.SectionFillSession):
         # runner cannot rewind; talk() then starts a new conversation.
         self.chain_lost = False
         if self.calc is not None:
-            self.calc.show = self._calc_lines.append
+            # CHANGED (2026-11-14, the line at once): the screen line of a
+            # calculation shows when the calculation ends, before the reply.
+            self.calc.show = self._calc_show
         # CHANGED (2026-10-27, the card agent): the own line of the agent
         # before its tool calls, when the runner has the hook.
         set_interim = getattr(self.runner, "set_interim", None)
@@ -1108,9 +1115,37 @@ class CardConversation(section_session.SectionFillSession):
         tool goes and request_change does not come."""
         # CHANGED (2026-11-12, patch of the card proposal): the repair tool
         # takes a patch of the proposal of the card too (with_card_patch).
+        # CHANGED (2026-11-14, a run that waits): a calculation of the talk
+        # waits at most 40 seconds for each answer and stops after 120
+        # seconds in all. Its schema then takes the property action.
+        calc_schema = None
+        if self.calc is not None:
+            self.calc.wait_seconds = CALC_WAIT_SECONDS
+            self.calc.time_limit = CALC_HARD_LIMIT_SECONDS
+            calc_schema = self.calc.schema()
         return [with_talk_fields(tool) if tool.get("name") == SUBMIT_TOOL
                 else with_card_patch(tool) if tool.get("name") == REPAIR_TOOL
+                else calc_schema if calc_schema is not None
+                and tool.get("name") == section_session.CALC_TOOL
                 else tool for tool in tools]
+
+    def _stop_calc(self) -> None:
+        """End a calculation that still runs (Escape, Ctrl-C, the end of
+        the message). Added (2026-11-14, a run that waits)."""
+        stop = getattr(self.calc, "stop", None)
+        if stop is not None:
+            try:
+                stop()
+            except Exception:  # noqa: BLE001 - new_turn and the exit end it
+                pass
+
+    def _calc_show(self, line: str) -> None:
+        """Print the screen line of a calculation at once through the live
+        line. A session with no live line, or a cut message, keeps the line
+        for the end of the message. Added (2026-11-14, the line at once)."""
+        with self._lock:
+            if self._fenced or self.status is None or not self._notice(line):
+                self._calc_lines.append(line)
 
     def _opening_parts(self) -> list[tuple[str, Any]]:
         """The fill opening with its own message type, then the card facts
@@ -1360,12 +1395,20 @@ class CardConversation(section_session.SectionFillSession):
                 if self._fenced or self.should_stop():
                     return self._stopped_reply()
             self._tell(action="running a calculation")
-            answer = self.calc.call(arguments, ask=self._person_calc_ask,
-                                    cancelled=lambda: self._fenced)
+            # CHANGED (2026-11-14, a run that waits): the live line shows
+            # the seconds and the last step. An answer "running" is no
+            # progress and no stall, so wait calls do not stop the message.
+            answer = self.calc.call(
+                arguments, ask=self._person_calc_ask,
+                cancelled=lambda: self._fenced,
+                progress=lambda seconds, limit, step: self._tell(
+                    action=f"running a calculation, {seconds:.0f} s of "
+                           f"{limit:.0f} s, {step}"))
             with self._lock:
                 if self._fenced:
                     return self._stopped_reply()
-                self._calc_progress(answer)
+                if answer.status != "running":
+                    self._calc_progress(answer)
             return section_session._canonical_json({
                 "tool": section_session.CALC_TOOL, "status": answer.status,
                 "result": answer.text})
@@ -1839,6 +1882,9 @@ class CardConversation(section_session.SectionFillSession):
             # up as before.
             self._stop_run()
             raise
+        # CHANGED (2026-11-14, a run that waits): a calculation ends with
+        # its message.
+        self._stop_calc()
         # CHANGED (2026-11-12, talk transcript): the reply of the runner.
         self._transcribe("turn_end", reply="" if reply is None else str(reply))
         requests = self._requests()
@@ -1895,6 +1941,7 @@ class CardConversation(section_session.SectionFillSession):
         for the tool stops the run (ask calls _stop_run), and the fence
         stays."""
         self._fenced = True
+        self._stop_calc()
         with self._held():
             self._log_cut_requests()
             accepted = self.accepted
@@ -1921,6 +1968,7 @@ class CardConversation(section_session.SectionFillSession):
         stops the worker here. Before, a failed key read left the worker
         free, and its late reply saved a second attempt."""
         self._fenced = True
+        self._stop_calc()
         with self._held():
             self._log_cut_requests()
 
