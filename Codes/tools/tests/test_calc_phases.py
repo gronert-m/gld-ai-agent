@@ -132,6 +132,12 @@ class TheRunThatWaits(_Base):
             self.assertEqual("refused", blocked.status)
             self.assertIn("stopped at the time limit (last step: data "
                           "loaded", blocked.text)
+            # CHANGED (2026-11-14, the line of the person names the step)
+            print("lines:", self.lines)
+            self.assertTrue(any("timed_out" in line and "last step: data "
+                                "loaded" in line for line in self.lines))
+            self.assertIn("refused (time limit earlier in this message)",
+                          self.lines[-1])
             tool.new_turn()
             again = self.follow(tool, tool.run(None, "before = 0"))
         print("after new_turn:", again.status)

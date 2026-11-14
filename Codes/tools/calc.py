@@ -569,12 +569,15 @@ def _shown(text: str) -> str:
     return "".join(out)
 
 
-def screen_line(rel: str, status: str, seconds: float, code: str) -> str:
+def screen_line(rel: str, status: str, seconds: float, code: str,
+                step: str = "") -> str:
     """The one dim line of a call. The model never gets it."""
     first = next((line.strip() for line in str(code or "").splitlines()
                   if line.strip()), "")
+    # CHANGED (2026-11-14, the line of a stopped run names its last step)
+    last = f", last step: {step}" if step else ""
     return _shown(f"calculation: {LANGUAGE} on {rel}, {status}, "
-                  f"{seconds:.1f} s: {first[:80]}")
+                  f"{seconds:.1f} s{last}: {first[:80]}")
 
 
 # --------------------------------------------------------------------------
@@ -929,9 +932,11 @@ class Calculator:
     def new_turn(self) -> None:
         """A new message of the person: the cap of the turn starts again,
         and a run of the last message ends."""
+        # CHANGED (2026-11-14, stop first, so that a late time limit of the
+        # last message does not block the new message)
+        self.stop()
         self.calls = 0
         self._stuck = None
-        self.stop()
 
     # -- the schema ------------------------------------------------------
 
@@ -1088,7 +1093,8 @@ class Calculator:
             # A run of this message hit the time limit. new_turn clears it.
             return self._done(call, "refused",
                               TEXTS["stuck"].format(step=self._stuck),
-                              answer="refused")
+                              answer="refused",
+                              why="time limit earlier in this message")
         self.calls += 1
         if self.off:
             return self._done(call, "off",
@@ -1356,7 +1362,8 @@ class Calculator:
 
     def _done(self, call: dict, status: str, text: str, *,
               answer: str | None = None, result: dict | None = None,
-              cut: bool = False, key: tuple | None = None) -> Answer:
+              cut: bool = False, key: tuple | None = None,
+              why: str = "") -> Answer:
         result = result or {}
         if answer is not None:
             call["answer"] = answer
@@ -1364,8 +1371,13 @@ class Calculator:
         self._record(call, status, text, result, cut, seconds)
         if self.show is not None:
             try:
-                self.show(screen_line(call["rel"] or "?", status, seconds,
-                                      call["code"]))
+                # CHANGED (2026-11-14, the person sees the last step of a
+                # run that did not end, and the reason of a refusal)
+                step = (str(result.get("phase") or "") if status in (
+                    "timed_out", "cancelled", "stopped") else "")
+                self.show(screen_line(call["rel"] or "?",
+                                      f"{status} ({why})" if why else status,
+                                      seconds, call["code"], step))
             except Exception:  # noqa: BLE001 - the line is a courtesy
                 pass
         if status == "changed":
