@@ -6583,6 +6583,13 @@ def run_agent(
                     waiting, {name: plan_page.front_door("<survey folder>",
                                                          "--section", code)
                               for name in waiting if (code := _agent_code_of(name))})
+            # CHANGED (2026-11-14, final fixes): the talk on an automatic
+            # card or a group card also reads the other cards. It gets no
+            # go_to_card. general_tools imports this module, so the import
+            # is here.
+            if _takes(talk, "cards"):
+                import general_tools  # noqa: PLC0415
+                options["cards"] = general_tools.TalkCards(state, survey)
 
             def before_turn() -> None:
                 live.label = f"{section} {variable}"

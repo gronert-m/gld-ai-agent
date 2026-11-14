@@ -36,6 +36,7 @@ import proposal_review  # noqa: E402
 import run_common  # noqa: E402
 import section_run  # noqa: E402
 import survey_run  # noqa: E402
+import test_flag_not_block as flag  # noqa: E402
 import test_secondary_activity as sa  # noqa: E402
 import test_whole_run_b2 as b2  # noqa: E402
 from unittest import mock  # noqa: E402
@@ -234,6 +235,45 @@ class MapBlockTest(unittest.TestCase):
         self.assertIn(line, block)
         self.assertLess(block.index(line), next(
             index for index, text in enumerate(block) if text.strip().startswith("la de")))
+
+
+class TheReadToolsOnEveryCardTests(flag.TheGroupCardCase):
+    """The talk on an automatic card and on a group card reads the other
+    cards of the run. The survey is the INVENTED survey of
+    tests/test_automatic_run.py."""
+
+    def test_the_talk_on_an_automatic_card_and_a_group_card_reads_other_cards(self):
+        offered: list[list[str]] = []
+        real = self.script.factory
+
+        def factory(provider, system, tools, dispatch, *, observer=None):
+            offered.append([tool.get("name") for tool in tools])
+            return real(provider, system, tools, dispatch, observer=observer)
+
+        def talk_with(_opening, first):
+            if first["card"].get("members"):
+                return [("list_variables", {})]
+            return [("read_card", {"variable": "educat7"})]
+
+        self.script.factory = factory
+        self.script.talk_with = talk_with
+        self.educat7()
+        self.run_section("EDU", {"educat7": ["a"], "educat5": ["s", "a"], "educat4": ["a"]},
+                         ["How did you code educat7?", ""])
+        self.run_section("SUR", {"survey constants": ["s", "a"]},
+                         ["Which cards does this run have?", ""])
+        talks = [item for item in self.script.sessions
+                 if item.get("kind") == "card_conversation_task"]
+        self.assertEqual(2, len(talks))
+        card, listed = talks[0]["replies"][0], talks[1]["replies"][0]
+        self.assertEqual("educat7", card.get("variable"), card)
+        self.assertTrue(card.get("facts"), card)
+        self.assertIn("veralt", [row.get("name") for row in listed.get("rows") or []], listed)
+        # The other direction: go_to_card stays on the card of the card pass.
+        talk_tools = [names for names in offered if "read_card" in names]
+        self.assertEqual(2, len(talk_tools), offered)
+        for names in talk_tools:
+            self.assertNotIn("go_to_card", names)
 
 
 if __name__ == "__main__":

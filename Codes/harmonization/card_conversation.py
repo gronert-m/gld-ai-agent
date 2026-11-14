@@ -1134,8 +1134,16 @@ class CardConversation(section_session.SectionFillSession):
         card attempt and the place."""
         survey = str(getattr(slot.draft, "_expected_survey_id", None)
                      or getattr(self, "survey_id", None) or "unknown")
-        return {"survey_id": survey[:200], "variable": str(self.variables[0]),
-                "attempt_id": self.card_attempt, "place": override_rules.PLACE}
+        # CHANGED (2026-11-14, final fixes): on a group card the card of the
+        # record is the member of the slot, with the card attempt of that
+        # member. Before, the record named the first member.
+        variable, attempt = str(self.variables[0]), self.card_attempt
+        members = (self.host.get("members") or {}) if self._kind() == "group" else {}
+        name = next((key for key, item in self.slots.items() if item is slot), None)
+        if name in members:
+            variable, attempt = str(name), Path(members[name]).name
+        return {"survey_id": survey[:200], "variable": variable,
+                "attempt_id": attempt, "place": override_rules.PLACE}
 
     def _override_question(self, slot: Any, request: Mapping[str, Any]) -> str:
         """The override question of one draft, asked in the main thread
@@ -1208,8 +1216,20 @@ class CardConversation(section_session.SectionFillSession):
         log = self._talk_log
         if log is None:
             return
+        parent = self.card_attempt
+        # CHANGED (2026-11-14, final fixes): on a group card the event goes
+        # to the card log of the member that the record names, as the
+        # revision event of a group talk does.
+        card = record.get("card") if isinstance(record.get("card"), Mapping) else {}
+        members = (self.host.get("members") or {}) if self._kind() == "group" else {}
+        name = card.get("variable")
+        if name in members and name != log.variable:
+            root = Path(members[name])
+            log = card_log.TalkLog(log.survey, variable=name, section=log.agent,
+                                   card_attempt=root)
+            parent = root.name
         envelope: dict[str, Any] = {"attempt_id": self.request_logger.attempt_id,
-                                    "parent": self.card_attempt}
+                                    "parent": parent}
         if event == "override_answered":
             envelope["event_id"] = card_log.override_event_id(record.get("request_id"))
         log.write(event, actor, dict(record), **envelope)
