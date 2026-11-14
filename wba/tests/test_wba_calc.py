@@ -75,5 +75,26 @@ class WbaCalculation(unittest.TestCase):
             "python, "))
 
 
+class TheQuestionOfAHeldOutput(unittest.TestCase):
+    """A held output asks to send the output. Flagged code asks to run the
+    code. The panels are INVENTED."""
+
+    def test_the_question_says_what_a_yes_does(self):
+        asked, heads = [], []
+        with mock.patch.object(wba.ui, "ask",
+                               lambda prompt, *a, **k: asked.append(prompt) or "no"), \
+                mock.patch.object(wba.ui, "confirm_panel",
+                                  lambda action, lines: heads.append(action)):
+            self.assertFalse(wba._calc_ask(
+                ["SEND the output of a calculation on x.dta to the agent?",
+                 "  print(1)"]))
+            self.assertFalse(wba._calc_ask(
+                ["RUN a Python calculation on x.dta", "  print(1)"]))
+        self.assertEqual(["  Type yes to send this output to the agent: ",
+                          "  Type yes to run this calculation: "], asked)
+        self.assertEqual(["send this output to the agent",
+                          "run this calculation"], heads)
+
+
 if __name__ == "__main__":
     unittest.main()

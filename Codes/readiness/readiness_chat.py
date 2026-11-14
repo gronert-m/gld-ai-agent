@@ -575,8 +575,13 @@ def _calc_ask(lines: list[str]) -> bool | None:
     shows the code and its flags. Added (2026-10-07, calculation tool).
     With no keyboard, input() raises EOFError, and None says that no person
     is here, so the code does not run."""
+    # CHANGED (2026-11-14, the output check): a held output asks to send
+    # the output, and flagged code asks to run the code.
+    action = ("send this output to the agent"
+              if lines and str(lines[0]).startswith("SEND ")
+              else "run this calculation")
     try:
-        return ui.gate_confirm("run this calculation", lines, ui.ask)
+        return ui.gate_confirm(action, lines, ui.ask)
     except EOFError:
         return None
 
