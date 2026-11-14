@@ -5348,6 +5348,13 @@ def run_agent(
                 options["first_message"] = request.get("first")
                 if _takes(talk, "earlier_messages"):
                     options["earlier_messages"] = list(request.get("earlier") or ())
+            # Added (2026-11-14, earlier cards): the talk reads the other
+            # cards of the run with the read tools of the general agent. A
+            # talk of a test that takes no cards gets none. general_tools
+            # imports this module, so the import is here.
+            if _takes(talk, "cards"):
+                import general_tools  # noqa: PLC0415
+                options["cards"] = general_tools.TalkCards(state, survey)
             earlier = state.paid_step
             try:
                 changed = talk(survey, payload_of(variable), variable=variable,
