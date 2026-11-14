@@ -837,7 +837,9 @@ class CardConversation(section_session.SectionFillSession):
         self.message: str | None = (_message_text(message)
                                     if message is not None else None)
         self.message_number: int | None = None
-        self._message_limit = MAX_TALK_REQUESTS
+        # CHANGED (2026-11-02, the general agent): the limit of the session
+        # (_request_limit). The card agent keeps MAX_TALK_REQUESTS.
+        self._message_limit = self._request_limit()
         self._asked = False
         # CHANGED (2026-10-03, compare): the card of the comparison tools.
         self._card_binding = benchmark_card
@@ -1816,7 +1818,13 @@ class CardConversation(section_session.SectionFillSession):
         CHANGED (2026-10-27, the card agent): ``message`` None is the
         resolve turn of an unresolved card. It is the first turn only, and
         its opening holds ``resolve``. A typed message gets its number. Each
-        message starts the slots and the budgets again (_new_message)."""
+        message starts the slots and the budgets again (_new_message).
+
+        CHANGED (2026-11-02, the general agent): the limit of each message is
+        _request_limit(), MAX_TALK_REQUESTS for the card agent, and a later
+        message is _later_message(). The general agent has its own limit
+        and adds the events of the chat to a later message."""
+        limit = self._request_limit()
         self.settle(waiting)
         if message is None and (self._asked or self.resolve is None):
             raise section_session.SectionSessionError(
@@ -1838,10 +1846,10 @@ class CardConversation(section_session.SectionFillSession):
             self._set_message(message)
         self._new_message()
         self.tools[:] = list(self._all_tools)
-        self._message_limit = self.observed_requests + MAX_TALK_REQUESTS
+        self._message_limit = self.observed_requests + limit
         self.consecutive_no_progress = 0
         try:
-            self.runner.configure_limits(max_requests=MAX_TALK_REQUESTS,
+            self.runner.configure_limits(max_requests=limit,
                                          should_stop=self.should_stop)
         except (TypeError, ValueError) as error:
             raise section_session.SectionSessionError(
@@ -1852,8 +1860,9 @@ class CardConversation(section_session.SectionFillSession):
         if self._asked:
             # CHANGED (2026-11-14, card procedure): the message gets the
             # short reminder of the procedure.
-            later = {"message_type": "person_message",
-                     "number": self.message_number, "text": self.message}
+            # CHANGED (2026-11-14, the general agent): _later_message gives
+            # the dict, so the general agent adds the events of its chat.
+            later = self._later_message()
             if self.CARD_PROCEDURE:
                 later["reminder"] = REMINDER_NOTE
             text = section_session._canonical_json(later)
@@ -1888,15 +1897,23 @@ class CardConversation(section_session.SectionFillSession):
         # CHANGED (2026-11-12, talk transcript): the reply of the runner.
         self._transcribe("turn_end", reply="" if reply is None else str(reply))
         requests = self._requests()
-        if requests - before > MAX_TALK_REQUESTS:
+        if requests - before > limit:
             raise section_session.SectionSessionError(
-                f"The model runner exceeded the {MAX_TALK_REQUESTS}-request "
+                f"The model runner exceeded the {limit}-request "
                 "message limit.")
         if (self.request_audit_failed or requests <= before
                 or self.request_logger.records != requests):
             raise section_session.SectionSessionError(
                 "The value-free request audit is incomplete.")
         return "" if reply is None else str(reply)
+
+    def _later_message(self) -> dict[str, Any]:
+        """The message of a later turn: {"message_type": "person_message",
+        "number": n, "text": ...}. Added (2026-11-02, the general agent): a
+        hook, so the general agent adds the events of its chat. The card
+        agent sends the same dict as before."""
+        return {"message_type": "person_message",
+                "number": self.message_number, "text": self.message}
 
     def _turn(self, text: str, keys: Any) -> Any:
         """The reply of one turn: in this thread with no key source, else
@@ -2483,9 +2500,15 @@ def terminal_screen(screen: Any) -> bool:
     return getattr(screen, "reads_terminal", False) is True
 
 
-def _talk_message(screen: Any, terminal: bool, *, first_unresolved: bool = False
-                  ) -> str | None:
+def _talk_message(screen: Any, terminal: bool, *, first_unresolved: bool = False,
+                  question: str = TALK_QUESTION,
+                  placeholder: str = TALK_PLACEHOLDER) -> str | None:
     """The typed message of the talk, or None at the end of input.
+
+    CHANGED (2026-11-02, the general agent): ``question`` and
+    ``placeholder`` are the words of the prompt and of the empty chat box.
+    The talk keeps TALK_QUESTION and TALK_PLACEHOLDER, and the chat of the
+    general agent gives its own.
 
     Added (2026-10-16, multi-line messages). On the terminal screen of a
     run (``terminal``), ui.ask_message reads it. Every other screen reads
@@ -2506,8 +2529,10 @@ def _talk_message(screen: Any, terminal: bool, *, first_unresolved: bool = False
     then RESOLVE_QUESTION and RESOLVE_PLACEHOLDER, on every screen."""
     import ui  # noqa: PLC0415 - Codes/readiness
 
-    question = RESOLVE_QUESTION if first_unresolved else TALK_QUESTION
-    placeholder = RESOLVE_PLACEHOLDER if first_unresolved else TALK_PLACEHOLDER
+    # CHANGED (2026-11-14, the general agent): the first box of an
+    # unresolved card has its own words. Other boxes use the given words.
+    if first_unresolved:
+        question, placeholder = RESOLVE_QUESTION, RESOLVE_PLACEHOLDER
     if not (terminal and ui.multiline_ready()):
         return screen.ask(question, color=QUESTION_COLOR)
     screen.asking = True
@@ -2632,6 +2657,8 @@ def talk(
     calc_ask: Callable[[list[str]], bool | None] | None = None,
     batch_proposals: Mapping[str, Mapping[str, Any]] | None = None,
     waits_for: Mapping[str, Any] | None = None,
+    first_message: str | None = None,
+    earlier_messages: Iterable[Mapping[str, Any]] = (),
 ) -> bool:
     """The conversation of one card. True when the runtime accepted a
     revised proposal: its attempt is then the current attempt. False when
@@ -2700,7 +2727,22 @@ def talk(
     CHANGED (2026-11-12, talk transcript): the talk writes every step to
     its transcript file (talk_transcript.for_talk), and agent_reply of the
     card log names the file. A talk with no message makes no file. A failed
-    write gives one dim line (talk_transcript.FAILED_LINE) in the talk."""
+    write gives one dim line (talk_transcript.FAILED_LINE) in the talk.
+
+    CHANGED (2026-11-02, the general agent): ``first_message`` is the exact
+    text of a message that the person typed in the chat of the general
+    agent, when that agent opened this card for a change. The first turn
+    sends it at once, with no chat box, after RESOLVE_LINE. On an
+    unresolved card it takes the place of the resolve turn.
+    ``earlier_messages`` holds the other messages of that chat that hold
+    the instruction, each {"at", "text", "reply"} with the reply of the
+    general agent. They join the turns of the card as numbered earlier
+    turns, with the next numbers after the turns of the card, so the
+    opening holds them in order and a mark can cite them. The card log gets
+    each of them, then ``first_message``, as person_message events. With
+    None the talk is as before. Owner, 2026-11-02: "lets add the general
+    harmonizaton agent, with lots of capabilities, to edit do fies and go
+    back to previous cards"."""
     section = str(section).upper()
     if not re.fullmatch(r"[A-Z][A-Z0-9_]*", section):
         raise section_session.SectionSessionError("The section code is invalid")
@@ -2718,11 +2760,34 @@ def talk(
     # this card, then each turn of this talk (_RECENT).
     key = _recent_key(survey, variable)
     turns: list[dict[str, Any]] = [dict(turn) for turn in _RECENT.get(key, [])]
+    # CHANGED (2026-11-02, the general agent): the message of the chat of
+    # the general agent that opened this card, and the other messages of
+    # that chat as numbered earlier turns after the turns of the card.
+    first = str(first_message).strip() if first_message is not None else ""
+    if not proposal_review._terminal_text(first).strip():
+        first = ""
+    if first:
+        number = max((turn["number"] for turn in turns
+                      if isinstance(turn.get("number"), int)
+                      and not isinstance(turn.get("number"), bool)), default=0)
+        for item in earlier_messages or ():
+            text = str(item.get("text") or "").strip() if isinstance(item, Mapping) else ""
+            if not text:
+                continue
+            number += 1
+            turns.append({"number": number, "at": str(item.get("at") or _utc_date()),
+                          "person_message": text, "reply": str(item.get("reply") or "")})
+            if talk_log is not None:
+                talk_log.message(LOG_MODE, text)
+        if talk_log is not None:
+            talk_log.warn(screen)
     resolve = _card_resolve(card_root, waits_for)
     # CHANGED (2026-11-12, chat box first): True for the first chat box of
     # an unresolved card only. An empty Enter in that box starts the resolve
     # turn. Before, the resolve turn started with no chat box.
-    resolve_due = resolve is not None
+    # CHANGED (2026-11-14, the general agent): a first message from the
+    # chat of the general agent takes the place of that box.
+    resolve_due = resolve is not None and not first
     # CHANGED (2026-10-27, do-file notes): the saved do-file notes of the
     # variable, or None for a card with no variable folder.
     saved_notes = _card_notes(card_root)
@@ -2793,36 +2858,45 @@ def talk(
     terminal = terminal_screen(screen)
     while True:
         message: str | None
-        first_unresolved, resolve_due = resolve_due, False
-        answer = _talk_message(screen, terminal,
-                               first_unresolved=first_unresolved)
-        if answer is None:
-            screen.end_prompt_line()
-            _record(transcript, screen, "talk_end", reason="end_of_input")
-            return False
-        message = answer.strip()
-        # CHANGED (2026-10-04, lstatus fix A1, F5): a message with no
-        # printable character (an Escape and Enter) ends the talk as an
-        # empty line does.
-        if not proposal_review._terminal_text(message).strip():
-            if not first_unresolved:
-                _record(transcript, screen, "talk_end", reason="empty_message")
-                return False
-            # CHANGED (2026-11-12, chat box first): the person sent the
-            # first box of an unresolved card empty, so the agent tries to
-            # resolve the card with no typed message. Before, this turn
-            # started at [s] with no chat box (2026-10-27, the card agent).
-            message = None
+        if first:
+            # CHANGED (2026-11-02, the general agent): the message of the
+            # chat goes at once, with no chat box, as a typed message.
+            message, first = first, ""
             screen.dim(RESOLVE_LINE)
-        else:
-            # CHANGED (2026-10-27, the card agent): no length cap. It
-            # printed TOO_LONG above 4,000 characters and sent nothing.
-            # CHANGED (2026-10-16, card log step 2): the typed message, in
-            # full. CHANGED (2026-10-27, the card agent): the mode is
-            # always LOG_MODE.
             if talk_log is not None:
                 talk_log.message(LOG_MODE, message)
                 talk_log.warn(screen)
+        else:
+            first_unresolved, resolve_due = resolve_due, False
+            answer = _talk_message(screen, terminal,
+                                   first_unresolved=first_unresolved)
+            if answer is None:
+                screen.end_prompt_line()
+                _record(transcript, screen, "talk_end", reason="end_of_input")
+                return False
+            message = answer.strip()
+            # CHANGED (2026-10-04, lstatus fix A1, F5): a message with no
+            # printable character (an Escape and Enter) ends the talk as an
+            # empty line does.
+            if not proposal_review._terminal_text(message).strip():
+                if not first_unresolved:
+                    _record(transcript, screen, "talk_end", reason="empty_message")
+                    return False
+                # CHANGED (2026-11-12, chat box first): the person sent the
+                # first box of an unresolved card empty, so the agent tries to
+                # resolve the card with no typed message. Before, this turn
+                # started at [s] with no chat box (2026-10-27, the card agent).
+                message = None
+                screen.dim(RESOLVE_LINE)
+            else:
+                # CHANGED (2026-10-27, the card agent): no length cap. It
+                # printed TOO_LONG above 4,000 characters and sent nothing.
+                # CHANGED (2026-10-16, card log step 2): the typed message, in
+                # full. CHANGED (2026-10-27, the card agent): the mode is
+                # always LOG_MODE.
+                if talk_log is not None:
+                    talk_log.message(LOG_MODE, message)
+                    talk_log.warn(screen)
         resolving = message is None
         # CHANGED (2026-11-12, talk transcript): the message as typed, or
         # the resolve turn.

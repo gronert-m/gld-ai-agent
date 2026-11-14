@@ -10777,6 +10777,7 @@ def review_failed_attempt(
     screen: plan_page.Screen,
     billable: bool = True,
     converse: Callable[[Path], bool] | None = None,
+    talk_first: bool = False,
 ) -> ReviewDecision:
     """Review a local failure and durably request a retry or skip it for now.
 
@@ -10790,7 +10791,12 @@ def review_failed_attempt(
     issue (design section 5.3). CHANGED (2026-11-12, chat box first): the
     chat box comes first, and an empty Enter in it starts the resolve turn
     (card_conversation.talk). A revised proposal returns "revised". With
-    None, [s] keeps the note and the retry of before."""
+    None, [s] keeps the note and the retry of before.
+
+    CHANGED (2026-11-02, the general agent): with ``talk_first`` and a
+    talk, the first pass of the keys acts as [s] with no question, because
+    the person asked for a change in the chat of the general agent. The key
+    row comes after the talk. False changes nothing."""
     root = _attempt_root(attempt_root)
     failure = _read_local_failure(root)
     if failure is None:
@@ -10816,12 +10822,18 @@ def review_failed_attempt(
 
     keys = _key_row(screen, approvable=False, code=False, billable=billable)
     prompt = _key_prompt(screen, _attempt_variable(root))
+    # CHANGED (2026-11-02, the general agent): the talk opens first.
+    pending = talk_first and converse is not None
     while True:
-        screen.blank()
-        screen.line(keys)
-        # CHANGED (2026-10-15, reply style): the key question and the
-        # note question have the question color of theme.py (cyan).
-        answer = screen.ask(prompt, color=QUESTION_COLOR)
+        if pending:
+            pending = False
+            answer = "s"
+        else:
+            screen.blank()
+            screen.line(keys)
+            # CHANGED (2026-10-15, reply style): the key question and the
+            # note question have the question color of theme.py (cyan).
+            answer = screen.ask(prompt, color=QUESTION_COLOR)
         if converse is not None and answer is not None \
                 and answer.strip().casefold() == "s":
             # CHANGED (2026-10-27, do-file notes): the card shows again after
@@ -10916,8 +10928,17 @@ def review_attempt(
     converse: Callable[[Path], bool] | None = None,
     pair: VersionPair | None = None,
     billable: bool = True,
+    talk_first: bool = False,
 ) -> ReviewDecision:
     """Show one checked lstatus routing result and save one typed decision.
+
+    CHANGED (2026-11-02, the general agent): with ``talk_first`` and a
+    ``converse`` callback, the first pass of the keys acts as [s] with no
+    question, because the person asked for a change in the chat of the
+    general agent. The card shows first, then the talk, then the key row.
+    False changes nothing. Owner, 2026-11-02: "lets add the general
+    harmonizaton agent, with lots of capabilities, to edit do fies and go
+    back to previous cards".
 
     CHANGED (2026-10-20, the waiting cards): ``billable`` False shows [s]
     with no "(billable)", because [s] on this card makes no model call. The
@@ -11014,11 +11035,17 @@ def review_attempt(
     keys = _key_row(screen, approvable=status in {"pass", "review"}
                     and not unresolved, code=not unresolved,
                     spawn=not by_code or talks, billable=billable)
+    # CHANGED (2026-11-02, the general agent): the talk opens first.
+    pending = talk_first and talks
     while True:
-        screen.blank()
-        screen.line(keys)
-        answer = screen.ask(_key_prompt(screen, variable),
-                            color=QUESTION_COLOR)
+        if pending:
+            pending = False
+            answer = "s"
+        else:
+            screen.blank()
+            screen.line(keys)
+            answer = screen.ask(_key_prompt(screen, variable),
+                                color=QUESTION_COLOR)
         if by_code and not talks and answer is not None \
                 and answer.strip().casefold() in {"s", "spawn"}:
             screen.mark("fail", CODE_BUILT_NO_SPAWN, whole=True)
