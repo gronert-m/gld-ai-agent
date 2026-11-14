@@ -470,13 +470,13 @@ def geo_cards() -> list[str]:
     def body(case):
         script = t.agent.AgentScript({t.FIXED: [(None, [t.submit(
             t.fixed_region(), reason_for_change="The person sets one region.")])]})
-        _code, lines, _text = case.run_geo(script, "yes", "s", t.FIXED, "y", "a", "a")
+        # CHANGED (2026-11-14, flag and do not block): no question comes, so
+        # the person types no "y".
+        _code, lines, _text = case.run_geo(script, "yes", "s", t.FIXED, "a", "a")
         start = next(index for index, line in enumerate(lines)
                      if "Geography (GEO) 1/2" in line)
         return lines[start:]
-    return _run_case(t.TheTalkTests,
-                     "test_a_blocked_change_with_yes_is_applied_with_a_flag_a_record_and_a_note",
-                     body)
+    return _run_case(t.TheTalkTests, "test_a_change_with_no_block_asks_no_question", body)
 
 
 def compare_block() -> list[str]:
@@ -569,9 +569,22 @@ class TheSameWordsTests(unittest.TestCase):
     line under the rows of NUMBERS of the urban card. The check is the
     same: the card spacing changes no word."""
 
+    # CHANGED (2026-11-14, flag and do not block): the GEO card shows no
+    # override question now, so its words are the words of rc23 without the
+    # question, the typed "y" and the answer lines.
+    QUESTION_WORDS = (
+        "Your change breaks this rule: 1. The GLD contract of subnatid1 does not "
+        "list a fixed value. It lists the GLD variable kept from the data, a copy, "
+        "a recode or a calculation. Do you want to override this rule? We do not "
+        "recommend it. [y/N] y You overrode 1 rule. The card shows it as an "
+        "override, and the do-file gets a note. ")
+
     def test_each_card_has_the_words_of_rc23(self):
         golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
         self.assertEqual(sorted(CARDS), sorted(golden))
+        geo = "GEO cards with the override question"
+        self.assertEqual(1, golden[geo].count(self.QUESTION_WORDS))
+        golden[geo] = golden[geo].replace(self.QUESTION_WORDS, "")
         for name, render in CARDS.items():
             with self.subTest(card=name):
                 lines = render()
