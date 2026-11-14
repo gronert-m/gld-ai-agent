@@ -5680,8 +5680,11 @@ class SectionFillSession(VariableAgentSession):
 
         CHANGED (2026-11-12, reference payload): a fill whose evidence holds
         the reference payload gets the reference passage
-        (prompt_with_reference). Another fill reads section-fill.md alone,
-        as before."""
+        (prompt_with_reference). Another fill does not get that passage.
+
+        CHANGED (2026-11-14, Fill procedure): a fill gets the ordered
+        steps of a batch (prompt_with_procedure). A card conversation
+        and a second look do not get them."""
         text = FILL_PROMPT.read_text(encoding="utf-8")
         # CHANGED (2026-11-14, Fill procedure): the Fill prompt gets the
         # ordered steps of a batch after its first paragraph.

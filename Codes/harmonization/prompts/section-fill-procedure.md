@@ -6,9 +6,8 @@ How you work on a batch, in order:
 2. Start from what exists. For each variable, look for a start point
    in this order:
    a. the card of the primary job, for a variable of the second job,
-      when the evidence holds `primary_card`;
-   b. the harmonization of the earlier year, when the evidence holds
-      `reference_harmonization`;
+      when the evidence holds that card;
+   b. the harmonization of the earlier year, when the evidence holds it;
    c. none: fill the variable from this year's sources.
    A passage below gives the rules of each start point. This prompt
    holds the passage only when the evidence holds its start point.
@@ -33,11 +32,11 @@ How you work on a batch, in order:
 
 6. Submit the proposals. Start with the variables that are `kept`.
 
-7. The runtime answers a call that it does not accept with
-   `repair_required` or `refused`. Correct only the part that the
-   answer names. After 2 such answers for one variable for the same
-   reason, send an unresolved proposal for that variable with the
-   reason, and go on. This rule comes before the runtime rule that
-   lets you submit or repair "as often as you need".
+7. The runtime answers a submit or repair call that it does not
+   accept with `repair_required` or `refused`. Correct only the part
+   that the answer names. After 2 such answers for one variable for the
+   same reason, send an unresolved proposal for that variable with the
+   reason, and go on. This rule comes before the runtime rule that lets
+   you submit or repair "as often as you need".
 
 8. End when each variable has an accepted proposal or a stated reason.
