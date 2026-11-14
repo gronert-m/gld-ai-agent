@@ -676,6 +676,21 @@ NO_CARD = "{variable} has no card in this run."
 # general agent opens for a change when the card has no card agent. The
 # card opens with its keys, and no request goes to a model.
 NO_CARD_AGENT = "{variable} has no card agent, so its card opens with its keys."
+# Added (2026-11-14, the general agent): the agent question after the
+# question of a review. Owner, 2026-11-13: a yes-or-no question first, and a
+# yes opens the chat box. The token figure is the mean size of one request
+# of this run (request_tokens).
+AGENT_HEAD = "Before we export the do-file, would you like to spawn an agent?"
+AGENT_CAN = ("The agent can change cards, read the documents and the GLD pages, "
+             "and answer questions.")
+AGENT_COST = ("Each message uses at most {requests} requests, "
+              "about {each:,} tokens a request.")
+AGENT_COST_UNKNOWN = ("Each message uses at most {requests} requests. "
+                      "The size of a request is not known yet.")
+AGENT_CARDS = ("Each card that the agent changes adds at most {requests} requests "
+               "of its card agent.")
+AGENT_ASK = "Type yes to spawn the agent (billable), or press Enter to export the do-file: "
+AGENT_SKIPPED = "No request was sent."
 KEPT_SAME = "{variable} keeps its approval: its numbers did not change."
 # Added (2026-10-27, do-file notes): the dim line of keep_before when the
 # talk of the card changed the do-file notes and the person decided
@@ -1058,6 +1073,40 @@ def code_line(screen: plan_page.Screen, state: RunState) -> int:
     return count
 
 
+def request_tokens(state: RunState) -> int | None:
+    """The mean tokens of one request of this run, rounded to the nearest
+    1,000 and at least 1,000. None when the run sent no request (Added
+    2026-11-14, the general agent)."""
+    usage = getattr(state, "usage", None) or {}
+    requests = int(usage.get("requests") or 0)
+    tokens = int(usage.get("tokens") or 0)
+    if requests <= 0 or tokens <= 0:
+        return None
+    return max(1000, int(round(tokens / requests / 1000.0)) * 1000)
+
+
+def agent_question(screen: plan_page.Screen, state: RunState) -> bool:
+    """The agent question at the end of the run. True only after a typed
+    yes (ui.is_yes). Enter, any other answer and the end of input send
+    nothing, and the line AGENT_SKIPPED says so. A yes sends nothing too:
+    the first message to the agent sends request 1 (Added 2026-11-14, the
+    general agent)."""
+    each = request_tokens(state)
+    requests = session_limits.GENERAL_REQUESTS
+    cost = (AGENT_COST.format(requests=requests, each=each) if each is not None
+            else AGENT_COST_UNKNOWN.format(requests=requests))
+    for line in (AGENT_HEAD, AGENT_CAN, cost,
+                 AGENT_CARDS.format(requests=session_limits.MAX_TALK_REQUESTS)):
+        print_folded(screen, line)
+    answer = ask_folded(screen, "", AGENT_ASK)
+    if answer is None:
+        screen.end_prompt_line()
+    elif ui.is_yes(answer):
+        return True
+    screen.dim(AGENT_SKIPPED)
+    return False
+
+
 def end_review(screen: plan_page.Screen, state: RunState, *,
                chat: Callable[[plan_page.Screen, RunState], str] | None = None
                ) -> str:
@@ -1072,10 +1121,12 @@ def end_review(screen: plan_page.Screen, state: RunState, *,
     line of the code approvals comes first (code_line).
 
     CHANGED (2026-11-02, the general agent): ``chat`` is the chat of the
-    general agent (general_agent.chat_for), which takes the place of the
-    question of a review: a name still opens its card for free, other text
-    goes to the agent, and Enter goes on to the do-file step. None asks the
-    question of a review as before. Owner, 2026-11-02: "lets add the general
+    general agent (general_agent.chat_for): a name still opens its card for
+    free, other text goes to the agent, and Enter goes on to the do-file
+    step. CHANGED (2026-11-14, the general agent): the question of a review
+    with the list of all cards stays. After it, the agent question comes
+    (agent_question), and only a yes opens the chat. With None, or after
+    the end of input at a card, no agent question comes. Owner, 2026-11-02: "lets add the general
     harmonizaton agent, with lots of capabilities, to edit do fies and go
     back to previous cards, etc... and address GLD variables not covered in
     the cards. Get it?"."""
@@ -1085,10 +1136,11 @@ def end_review(screen: plan_page.Screen, state: RunState, *,
         return "paused"
     benchmark_table(screen, state)
     if not ended:
-        if chat is not None:
+        # CHANGED (2026-11-14, the general agent): the question of a review
+        # first, then the agent question.
+        reviewed = review_question(screen, state)
+        if chat is not None and reviewed != "end" and agent_question(screen, state):
             chat(screen, state)
-        else:
-            review_question(screen, state)
     return "done"
 
 
