@@ -66,7 +66,7 @@ HELPER_FLAG = ("{variable}: {reason}, so the do-file writes the block in the pla
 # block copies, holds or restores a raw column. Owner, 2026-11-13: the
 # rename formula of the mockup.
 RENAME_COMMENT = "* Rename the raw columns that have a GLD name"
-RENAMED_LINE = "Renamed {count} raw columns with a GLD name: {names}."
+RENAMED_LINE = "Renamed {count} with a GLD name: {names}."
 SAME_REASON = "the saved block is the new form already"
 COMPILED_REASON = "the new block keeps the tempvars"
 AUTOMATIC_REASON = "an automatic block of code"
@@ -1061,7 +1061,8 @@ def _plain_record(record: ExportRecord, store: approved_columns.ApprovedColumns,
     try:
         # CHANGED (2026-11-14, plain do-file): a variable of ``keep`` gets the
         # plain helper form. Before, it kept the saved block.
-        new = _render_again(record, store, helper=reason is not None)
+        new = (_render_again(record, store) if reason is None
+               else _render_again(record, store, helper=True))
     # A render fault never stops the export. It gives the saved block and
     # one flag line.
     except Exception as error:  # noqa: BLE001
