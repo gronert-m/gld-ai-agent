@@ -3718,14 +3718,17 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
     # the other kinds. Owner, 2026-10-26: "why we cannot automatically
     # create readable version of the code". A block that keeps the compiled
     # form gets its flag line first, after the notes.
-    plain = _plain_lines(compiler)
+    # CHANGED (2026-11-14, plain do-file): HELPER_ONLY skips the plain
+    # writer, for the second try after a failed Stata check.
+    plain = None if do_file == HELPER_ONLY else _plain_lines(compiler)
     if plain is not None:
         body = list(plain)
     elif do_file and any(re.match(r"tempvar\b", line) for line in lines):
         # CHANGED (2026-11-14, plain do-file): the do-file gets the plain
         # helper form in place of the tempvars.
-        body = plain_helper_lines(lines, _flag_reason(compiler.plain_flag),
-                                  _taken_names(compiler))
+        reason = (HELPER_ONLY_WORDS if do_file == HELPER_ONLY
+                  else _flag_reason(compiler.plain_flag))
+        body = plain_helper_lines(lines, reason, _taken_names(compiler))
     else:
         body = list(lines)
         if compiler.plain_flag:
@@ -3775,6 +3778,9 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
 # 2026-11-13: the session code and the do-file are "two separate
 # processes", so the card and its saved block keep their bytes.
 PLAIN_HELPER_HEAD = "* Plain helper form: "
+# The value of do_file that gives the plain helper form of every block.
+HELPER_ONLY = "helper"
+HELPER_ONLY_WORDS = "Stata did not pass the plain form"
 
 
 def _flag_reason(flag: str | None) -> str:
