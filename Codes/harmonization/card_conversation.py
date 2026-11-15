@@ -2513,11 +2513,10 @@ def calc_asker(screen: Any, *,
                pause: Callable[[], None] | None = None,
                resume: Callable[[], None] | None = None
                ) -> Callable[[list[str]], bool | None]:
-    """The typed yes of a calculation with a calculation flag, or of a
-    held output.
+    """The typed yes of a calculation with a calculation flag.
 
     Added (2026-10-07, calculation tool). The panel shows the code and its
-    flags, or the reason of the hold, with the real characters (control characters as escapes, as
+    flags with the real characters (control characters as escapes, as
     ui.gate_confirm shows them). ``pause`` stops the live line before the
     panel and ``resume`` starts it again. The answer is True for a yes,
     False for another answer, and None at the end of input (no person)."""
@@ -2534,12 +2533,8 @@ def calc_asker(screen: Any, *,
             screen.blank()
             for line in lines:
                 screen.line(shown(line), 4)
-            # CHANGED (2026-11-14, the output check): a held output asks to send
-            # the output, and flagged code asks to run the code.
-            prompt = ("Type yes to send this output to the agent: "
-                      if lines and str(lines[0]).startswith("SEND ")
-                      else "Type yes to run this calculation: ")
-            answer = screen.ask(prompt, color=QUESTION_COLOR)
+            answer = screen.ask("Type yes to run this calculation: ",
+                                color=QUESTION_COLOR)
             if answer is None:
                 screen.end_prompt_line()
                 return None

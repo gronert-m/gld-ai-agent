@@ -75,9 +75,11 @@ class WbaCalculation(unittest.TestCase):
             "python, "))
 
 
-class TheQuestionOfAHeldOutput(unittest.TestCase):
-    """A held output asks to send the output. Flagged code asks to run the
-    code. The panels are INVENTED."""
+class TheQuestionOfFlaggedCode(unittest.TestCase):
+    """Flagged code asks to run the code. The panel is INVENTED.
+
+    CHANGED (2026-11-14, owner decision): the output check is gone, so the
+    question to send a held output is gone with its assert."""
 
     def test_the_question_says_what_a_yes_does(self):
         asked, heads = [], []
@@ -86,14 +88,9 @@ class TheQuestionOfAHeldOutput(unittest.TestCase):
                 mock.patch.object(wba.ui, "confirm_panel",
                                   lambda action, lines: heads.append(action)):
             self.assertFalse(wba._calc_ask(
-                ["SEND the output of a calculation on x.dta to the agent?",
-                 "  print(1)"]))
-            self.assertFalse(wba._calc_ask(
                 ["RUN a Python calculation on x.dta", "  print(1)"]))
-        self.assertEqual(["  Type yes to send this output to the agent: ",
-                          "  Type yes to run this calculation: "], asked)
-        self.assertEqual(["send this output to the agent",
-                          "run this calculation"], heads)
+        self.assertEqual(["  Type yes to run this calculation: "], asked)
+        self.assertEqual(["run this calculation"], heads)
 
 
 if __name__ == "__main__":
