@@ -200,6 +200,9 @@ class TheWatchedRun(_Base):
             self.assertIsNotNone(tool._pending)
             stopped = tool.call({"action": "stop"})
             self.assertEqual("stopped", stopped.status, stopped.text)
+            # CHANGED (2026-11-14): the assert on the text of the stop
+            # answer is restored. The rewrite for the watched run dropped it.
+            self.assertIn("The agent stopped", stopped.text)
             self.assertEqual(set(), calc._LIVE_PROCS)
             self.lines.clear()
 
@@ -217,6 +220,9 @@ class TheWatchedRun(_Base):
             self.assertIn('calc_child.py", line', answer.text)
             stopped = tool.call({"action": "stop"})
         self.assertEqual("stopped", stopped.status, stopped.text)
+        # CHANGED (2026-11-14): the assert on the text of the stop answer is
+        # restored. The rewrite for the watched run dropped it.
+        self.assertIn("The agent stopped", stopped.text)
         # The run log keeps the last dump too.
         logged = "".join(path.read_text(encoding="utf-8")
                          for path in (self.dir / "logs").rglob("*")
