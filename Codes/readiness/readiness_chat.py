@@ -43,6 +43,7 @@ import re
 import shutil
 import sys
 import textwrap
+import threading
 import time
 from pathlib import Path
 
@@ -79,6 +80,14 @@ ASSEMBLY_DIR = Path(__file__).resolve().parent.parent / "assembly"
 # each round), so the input total is the honest billable figure, not the
 # length of the final prompt.
 SESSION_USAGE = {"requests": 0, "input_tokens": 0, "output_tokens": 0}
+# Added (2026-11-14, sections in parallel). Sessions of a parallel run add
+# to SESSION_USAGE from more than one thread, so each sum holds this lock.
+_USAGE_LOCK = threading.Lock()
+# Added (2026-11-14, sections in parallel). The stop of the whole run. The
+# run sets it after a gateway fault, a Ctrl-C or a stop of the run. Then
+# each session stops at its next request, as a stop of its control does.
+# A run with one agent after the other never sets it.
+RUN_STOP = threading.Event()
 
 
 def _tally(usage) -> None:
@@ -92,7 +101,8 @@ def _tally(usage) -> None:
     if usage is None:
         usage_ledger.add(0, 0, usage_reported=False)
         return
-    SESSION_USAGE["requests"] += 1
+    with _USAGE_LOCK:
+        SESSION_USAGE["requests"] += 1
     # The chat-completions protocol says prompt/completion; Responses says
     # input/output. Read whichever is present.
     counted = {"input_tokens": 0, "output_tokens": 0}
@@ -105,7 +115,8 @@ def _tally(usage) -> None:
                     counted[ours] = int(value)
                 except (TypeError, ValueError):
                     counted[ours] = 0
-                SESSION_USAGE[ours] += counted[ours]
+                with _USAGE_LOCK:
+                    SESSION_USAGE[ours] += counted[ours]
                 break
     cached = _usage_numbers(usage).get("cached_tokens") or 0
     usage_ledger.add(counted["input_tokens"], counted["output_tokens"],
@@ -1967,7 +1978,7 @@ def turn_openai(client, model, messages, tools, dispatch, *, control=None,
     # limit of the session when that limit is higher (_turn_rounds).
     rounds = _turn_rounds(control)
     for _ in range(rounds):
-        if control is not None and not control.begin_request():
+        if RUN_STOP.is_set() or (control is not None and not control.begin_request()):
             return "(the session has finished)"
         kwargs = dict(model=model, messages=messages, tools=oa_tools)
         try:
@@ -2072,7 +2083,8 @@ def turn_openai(client, model, messages, tools, dispatch, *, control=None,
                                   "again.")
                         outcome = "malformed"
                     else:
-                        if control is not None and control.should_stop():
+                        if RUN_STOP.is_set() or (
+                                control is not None and control.should_stop()):
                             output = "the session has finished; this tool was not executed"
                             outcome = "skipped"
                         else:
@@ -2271,7 +2283,7 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None,
     # limit of the session when that limit is higher (_turn_rounds).
     rounds = _turn_rounds(control)
     for _ in range(rounds):
-        if control is not None and not control.begin_request():
+        if RUN_STOP.is_set() or (control is not None and not control.begin_request()):
             return "(the session has finished)"
         kwargs = dict(
             model=model,
@@ -2290,7 +2302,7 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None,
             if "extra_body" in kwargs and _cache_key_refused(exc):
                 _PROMPT_CACHE_KEY["refused"] = True
                 del kwargs["extra_body"]
-                if control is not None and not control.begin_request():
+                if RUN_STOP.is_set() or (control is not None and not control.begin_request()):
                     return "(the session has finished)"
                 resp, elapsed = _create_response(
                     client, kwargs, control, observer, names)
@@ -2382,7 +2394,8 @@ def turn_responses(client, model, state, tools, dispatch, *, control=None,
                                   "the call was not executed. Make it again.")
                         outcome = "malformed"
                     else:
-                        if control is not None and control.should_stop():
+                        if RUN_STOP.is_set() or (
+                                control is not None and control.should_stop()):
                             output = "the session has finished; this tool was not executed"
                             outcome = "skipped"
                         else:
@@ -2612,7 +2625,7 @@ def _take_server_retry(holder, exc, control, spent: int = 0) -> bool:
         return False
     if control is not None:
         try:
-            if not control.begin_request():
+            if RUN_STOP.is_set() or not control.begin_request():
                 return False
         except BudgetExceeded:
             return False

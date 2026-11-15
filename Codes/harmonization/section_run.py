@@ -227,6 +227,7 @@ to end_review.
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -238,6 +239,7 @@ from pathlib import Path
 import re
 import sys
 import textwrap
+import threading
 import types
 from typing import Any, Callable, Mapping, Sequence
 import uuid
@@ -335,7 +337,8 @@ _NEEDED = {
     # CHANGED (2026-10-06, Escape stops one variable): a variable that the
     # person stopped with Escape during the fill. Owner, 2026-10-06: "Yes,
     # create a key to stop one variable".
-    "person_stopped": "A new fill with your note ([s] on the card).",
+    # CHANGED (2026-11-14, [s] on every card): [s] opens the talk now.
+    "person_stopped": "A proposal from the talk with the agent ([s] on the card).",
     # CHANGED (2026-10-20, the derivation fallback): the card of a derived
     # variable that code cannot build and the agent gave no proposal for.
     # It said "A later version of the app that runs this construction." (the
@@ -409,10 +412,13 @@ CHANGED_RESULT = "changed_result"
 RESULT_CHANGED_FLAG = ("A new run of the approved {variable} proposal gave "
                        "another result, for example after a parent changed. "
                        "This card shows the new result for your decision.")
+# CHANGED (2026-11-14, [s] on every card): and the card of a stop of the
+# person and the card of an unclear key. Before, [s] asked for a note there.
 _TALK_FROM = (None, "no_source", "find_failed", "fill_failed", "fill_stopped",
               "cannot_run", "result_changed", "labor_age_rule",
               reuse_cards.REUSED, EDUCATION_AGE_COPY, GROUP_RULE_COPY,
-              DERIVE_REFUSED, RESULT_CHANGED_COPY)
+              DERIVE_REFUSED, RESULT_CHANGED_COPY,
+              proposal_review.PERSON_STOPPED, "keys_unclear")
 # CHANGED (2026-10-07, harmonize-compare, part B): the origins whose
 # proposal meets the parent check (decision D3) like a model proposal.
 _PARENT_CHECKED = (None, "labor_age_rule", reuse_cards.REUSED, EDUCATION_AGE_COPY,
@@ -439,6 +445,9 @@ _MINIMUM_FROM = (None, "no_source")
 # approved detailed variable), for every such variable. Owner, 2026-10-20,
 # issue 4 options A and B: "Yes do this". It said "No agent runs until
 # {them} an approved result." for lstatus only.
+# CHANGED (2026-11-14, [s] on every card): no card shows this line now,
+# because [s] on a waiting card of code opens the talk with the wait. The
+# constant stays for the tests that read it.
 WAITS_NO_AGENT = ("{variable} waits for {names}. Code makes {variable} after "
                   "{them} an approved result, so no agent runs.")
 # The words of the origin of a "waits for" card (Added 2026-10-20).
@@ -573,7 +582,16 @@ class CardReview:
     decision, ``again`` shows the card again with its keys, ``reads`` tells
     whether the card reads one of the names, and ``recheck`` runs the card
     again after a parent changed. ``earlier`` is True for a card that an
-    earlier run decided (earlier_review lists it)."""
+    earlier run decided (earlier_review lists it).
+
+    CHANGED (2026-11-02, the general agent): ``talks`` tells whether the
+    card opens its card agent: a talk with a model call, and not the
+    failure card of a card that code built. An automatic card has False.
+    ``keep`` takes the attempt that held the decision before a reopen and
+    names it again (keep_before), after an error at the reopened card. A
+    card that already holds a new decision keeps it. It is True when it
+    gave the decision back. None for a card that has neither, for example
+    a card of a test."""
 
     variable: str
     outcome: Callable[[], str]
@@ -587,6 +605,8 @@ class CardReview:
     again_group: Callable[[], tuple[str, tuple[str, ...]]] | None = None
     attempt: Callable[[], Path | None] | None = None
     earlier: bool = False
+    talks: Callable[[], bool] | None = None
+    keep: Callable[[Path], bool] | None = None
 
 
 def earlier_review(screen: plan_page.Screen, state: "RunState") -> str:
@@ -659,6 +679,28 @@ REVIEW_EARLIER = "decided in an earlier run"
 REVIEW_SECTION = "Type a name or a number, or press Enter to end the run: "
 REVIEW_NAMES = "Type one of these names: "
 NO_CARD = "{variable} has no card in this run."
+# Added (2026-11-14, go back to a card): the outcome of the_card when the
+# talk on the card queued an earlier card (RunState.go_to).
+GO_BACK = "go_back"
+# Added (2026-11-02, the general agent): the dim line of a card that the
+# general agent opens for a change when the card has no card agent. The
+# card opens with its keys, and no request goes to a model.
+NO_CARD_AGENT = "{variable} has no card agent, so its card opens with its keys."
+# Added (2026-11-14, the general agent): the agent question after the
+# question of a review. Owner, 2026-11-13: a yes-or-no question first, and a
+# yes opens the chat box. The token figure is the mean size of one request
+# of this run (request_tokens).
+AGENT_HEAD = "Before we export the do-file, would you like to spawn an agent?"
+AGENT_CAN = ("The agent can change cards, read the documents and the GLD pages, "
+             "and answer questions.")
+AGENT_COST = ("Each message uses at most {requests} requests, "
+              "about {each:,} tokens a request.")
+AGENT_COST_UNKNOWN = ("Each message uses at most {requests} requests. "
+                      "The size of a request is not known yet.")
+AGENT_CARDS = ("Each card that the agent changes adds at most {requests} requests "
+               "of its card agent.")
+AGENT_ASK = "Type yes to spawn the agent (billable), or press Enter to export the do-file: "
+AGENT_SKIPPED = "No request was sent."
 KEPT_SAME = "{variable} keeps its approval: its numbers did not change."
 # Added (2026-10-27, do-file notes): the dim line of keep_before when the
 # talk of the card changed the do-file notes and the person decided
@@ -725,19 +767,38 @@ def ask_folded(screen: plan_page.Screen, head: str, prompt: str) -> str | None:
     None at the end of input.
 
     Added (2026-10-28, the review question). The question of a review was one
-    prompt of 119 columns."""
+    prompt of 119 columns.
+
+    CHANGED (2026-11-02, the general agent): the fold and the print of the
+    lines before the prompt are print_folded, which the chat of the general
+    agent calls alone on a terminal. The lines do not change."""
     color = plan_page.theme.QUESTION_COLOR
-    width = survey_width()
-
-    def fold(text: str) -> list[str]:
-        return textwrap.wrap(text, width, break_long_words=False,
-                             break_on_hyphens=False) or [text]
-
-    lines = (fold(head) if head.strip() else []) + fold(prompt.rstrip())
+    lines = _folded(head) + (_folded(prompt.rstrip()) or [prompt.rstrip()])
     for piece in lines[:-1]:
         screen.emit(screen.c(color, piece))
     tail = prompt[len(prompt.rstrip()):]
     return screen.ask(lines[-1] + tail, color=color)
+
+
+def _folded(text: str) -> list[str]:
+    """``text`` folded at survey_width with no word cut, or [] for a text
+    with no character (Added 2026-11-02, the general agent, from
+    ask_folded)."""
+    if not text.strip():
+        return []
+    return textwrap.wrap(text, survey_width(), break_long_words=False,
+                         break_on_hyphens=False) or [text]
+
+
+def print_folded(screen: plan_page.Screen, head: str) -> None:
+    """Print ``head`` in the question color, folded at the line limit of the
+    card screen, with no word cut (Added 2026-11-02, the general agent).
+    ask_folded prints its head in the same way. On a terminal the chat of
+    the general agent prints the head of the review this way, and the chat
+    box asks under it."""
+    color = plan_page.theme.QUESTION_COLOR
+    for piece in _folded(head):
+        screen.emit(screen.c(color, piece))
 
 
 def _bullet_rows(screen: plan_page.Screen,
@@ -1022,7 +1083,43 @@ def code_line(screen: plan_page.Screen, state: RunState) -> int:
     return count
 
 
-def end_review(screen: plan_page.Screen, state: RunState) -> str:
+def request_tokens(state: RunState) -> int | None:
+    """The mean tokens of one request of this run, rounded to the nearest
+    1,000 and at least 1,000. None when the run sent no request (Added
+    2026-11-14, the general agent)."""
+    usage = getattr(state, "usage", None) or {}
+    requests = int(usage.get("requests") or 0)
+    tokens = int(usage.get("tokens") or 0)
+    if requests <= 0 or tokens <= 0:
+        return None
+    return max(1000, int(round(tokens / requests / 1000.0)) * 1000)
+
+
+def agent_question(screen: plan_page.Screen, state: RunState) -> bool:
+    """The agent question at the end of the run. True only after a typed
+    yes (ui.is_yes). Enter, any other answer and the end of input send
+    nothing, and the line AGENT_SKIPPED says so. A yes sends nothing too:
+    the first message to the agent sends request 1 (Added 2026-11-14, the
+    general agent)."""
+    each = request_tokens(state)
+    requests = session_limits.GENERAL_REQUESTS
+    cost = (AGENT_COST.format(requests=requests, each=each) if each is not None
+            else AGENT_COST_UNKNOWN.format(requests=requests))
+    for line in (AGENT_HEAD, AGENT_CAN, cost,
+                 AGENT_CARDS.format(requests=session_limits.MAX_TALK_REQUESTS)):
+        print_folded(screen, line)
+    answer = ask_folded(screen, "", AGENT_ASK)
+    if answer is None:
+        screen.end_prompt_line()
+    elif ui.is_yes(answer):
+        return True
+    screen.dim(AGENT_SKIPPED)
+    return False
+
+
+def end_review(screen: plan_page.Screen, state: RunState, *,
+               chat: Callable[[plan_page.Screen, RunState], str] | None = None
+               ) -> str:
     """The end of the whole run, after the last card (Added 2026-10-26,
     the end of the run): the skipped cards, the list of the cards of an
     earlier run (earlier_review), the BENCHMARKS table and the question of
@@ -1031,14 +1128,29 @@ def end_review(screen: plan_page.Screen, state: RunState) -> str:
     and the run goes on to the do-file step.
 
     CHANGED (2026-10-27, from the comparison to the run): one green count
-    line of the code approvals comes first (code_line)."""
+    line of the code approvals comes first (code_line).
+
+    CHANGED (2026-11-02, the general agent): ``chat`` is the chat of the
+    general agent (general_agent.chat_for): a name still opens its card for
+    free, other text goes to the agent, and Enter goes on to the do-file
+    step. CHANGED (2026-11-14, the general agent): the question of a review
+    with the list of all cards stays. After it, the agent question comes
+    (agent_question), and only a yes opens the chat. With None, or after
+    the end of input at a card, no agent question comes. Owner, 2026-11-02: "lets add the general
+    harmonizaton agent, with lots of capabilities, to edit do fies and go
+    back to previous cards, etc... and address GLD variables not covered in
+    the cards. Get it?"."""
     code_line(screen, state)
     ended = skipped_review(screen, state) == "end"
     if earlier_review(screen, state) == "paused":
         return "paused"
     benchmark_table(screen, state)
     if not ended:
-        review_question(screen, state)
+        # CHANGED (2026-11-14, the general agent): the question of a review
+        # first, then the agent question.
+        reviewed = review_question(screen, state)
+        if chat is not None and reviewed != "end" and agent_question(screen, state):
+            chat(screen, state)
     return "done"
 
 
@@ -1268,9 +1380,18 @@ class RunState:
     CHANGED (2026-10-03, retry question): ``retry`` holds the agents whose
     failed find the person agreed to run again at the start
     (run_start.StartCheck.retry). Empty: no find runs again.
+
+    CHANGED (2026-11-14, sections in parallel): ``lock`` guards the counter
+    and the open variables when agents run at the same time. Each thread
+    has its own ``paid_step``, so a gateway stop names the step of the
+    agent that failed. ``gates`` are the gates of a parallel run
+    (survey_run), or None in a run of one agent after the other.
     """
 
     def __init__(self) -> None:
+        self.lock = threading.RLock()
+        self._local = threading.local()
+        self.gates: Any = None
         self.usage: dict[str, int] = {"requests": 0, "tokens": 0}
         self.payloads: dict[str, payload_builder.PayloadBuild] = {}
         self.payload_sections: dict[str, str] = {}
@@ -1336,6 +1457,56 @@ class RunState:
         # wrote (run_agent, issue_card). The free retry of a later run
         # (retry_issue_cards) leaves them as they are.
         self.issue_cards: set[str] = set()
+        # CHANGED (2026-11-02, the general agent): the change that the person
+        # asked for in the chat of the general agent, for each card that the
+        # chat opens: {"first": <text>, "earlier": [{"at", "text", "reply"},
+        # ...]}. The talk of the card (conversation_for) takes it and starts
+        # on it. The chat sets it before the card opens and takes it away
+        # after, so a later card never gets it.
+        self.card_requests: dict[str, dict[str, Any]] = {}
+        # Added (2026-11-14, go back to a card): the earlier card that the
+        # talk on the current card queued (general_tools.TalkCards), or None.
+        # The card pass opens it after the talk (go_back).
+        self.go_to: str | None = None
+        # The card that the card pass shows now. Only its talk gets
+        # go_to_card, so a card that opens again offers no second go back.
+        self.go_back_from: str | None = None
+
+    @property
+    def paid_step(self) -> tuple[str, str] | None:
+        return getattr(self._local, "paid_step", None)
+
+    @paid_step.setter
+    def paid_step(self, value: tuple[str, str] | None) -> None:
+        self._local.paid_step = value
+
+
+class SharedScreen:
+    """The screen of one agent in a parallel run.
+
+    Added (2026-11-14, sections in parallel). The agents share one screen.
+    Each call holds one lock, so two agents never draw at the same time.
+    The live line shows one plain line for each step (``parallel``)."""
+
+    parallel = True
+
+    def __init__(self, screen: Any, lock: Any) -> None:
+        object.__setattr__(self, "_screen", screen)
+        object.__setattr__(self, "lock", lock)
+
+    def __getattr__(self, name: str) -> Any:
+        value = getattr(self._screen, name)
+        if not callable(value):
+            return value
+        lock = self.lock
+
+        def locked(*args: Any, **kwargs: Any) -> Any:
+            with lock:
+                return value(*args, **kwargs)
+        return locked
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        setattr(self._screen, name, value)
 
 
 def draft_step(survey: Path, payload: Any, section: str, *, state: RunState,
@@ -1555,15 +1726,15 @@ def _unresolved_attempt(
     model_attempt: str | None = None,
     sources: list[Mapping[str, Any]] | None = None,
     logic: str | None = None,
-    issue_limit: int | None = 300,
 ) -> Path:
     """Write an unresolved proposal from code in a new attempt, with its
     task.json and the moved current.json, as a model attempt has them.
 
-    CHANGED (2026-10-30, card issue): ``issue_limit`` is the most characters
-    of the reason, 300 as before. None keeps the whole reason: the issue
-    card (ISSUE_REASON) keeps the whole safe message, which holds at most
-    500 characters, so [s] gives the card agent all of it.
+    CHANGED (2026-11-14, card text has no limit): the proposal keeps the
+    whole reason, and the card wraps it at the card width. The reason was
+    cut at 300 characters, sometimes inside a word. Owner, 2026-11-14: "No
+    text cut please, no interruptions, none of these rules of this nature.
+    Card text should flow to no limit."
 
     The execute step writes acceptance.json through the recovery path. The
     checker gives ``blocked`` for the mapping of an unresolved proposal, so
@@ -1590,7 +1761,7 @@ def _unresolved_attempt(
     version = ((schema.get("properties") or {}).get("schema_version") or {}).get(
         "const", schema_catalog.PROPOSAL_SCHEMA_VERSION)
     issue = " ".join(str(reason or "").split())
-    issue = (issue[:issue_limit] if issue_limit is not None else issue) or _FAILED_FILL
+    issue = issue or _FAILED_FILL
     proposal = {
         "schema_version": version,
         "variable": variable,
@@ -3434,8 +3605,11 @@ def run_agent(
     def tell(**fields: Any) -> None:
         tokens = fields.get("tokens")
         if tokens is not None:
-            usage["requests"] += 1
-            usage["tokens"] += max(int(tokens), 0)
+            # CHANGED (2026-11-14, sections in parallel): agents that run at
+            # the same time add to the one counter of the run.
+            with getattr(state, "lock", None) or contextlib.nullcontext():
+                usage["requests"] += 1
+                usage["tokens"] += max(int(tokens), 0)
         live.tell(**fields)
 
     def refresh_stored(root: Path) -> None:
@@ -3484,6 +3658,11 @@ def run_agent(
     # CHANGED (2026-10-27, the card agent marks): the local-failure reviews
     # that take the talk (proposal_review does).
     failure_converse = _takes(review_failed_attempt, "converse")
+    # CHANGED (2026-11-02, the general agent): the reviews that open the talk
+    # first (proposal_review does). A review of a test that does not take
+    # it shows NO_CARD_AGENT for a card that the general agent opened.
+    review_talk_first = _takes(review_attempt, "talk_first")
+    failure_talk_first = _takes(review_failed_attempt, "talk_first")
 
     def check(survey: Path, payload: Any, root: Path,
               pins: Mapping[str, str] | None = None) -> Any:
@@ -3752,8 +3931,13 @@ def run_agent(
                 payload, section)
         except Exception:  # noqa: BLE001 - the find gives the real error
             return
-        document_access.confirm_exports(survey, shared, screen,
-                                        before_ask=live.close)
+        # CHANGED (2026-11-14, sections in parallel): in a parallel run the
+        # question holds the lock of the screen until the answer. The
+        # question marks the survey as asked before the answer, so another
+        # agent waits here and then reads the answer.
+        with getattr(screen, "lock", None) or contextlib.nullcontext():
+            document_access.confirm_exports(survey, shared, screen,
+                                            before_ask=live.close)
 
     def model_find() -> Mapping[str, Any]:
         """The find session of the agent, or its saved find (find_or_load).
@@ -4319,7 +4503,7 @@ def run_agent(
             try:
                 written = unresolved(variable, "fill_failed",
                                      ISSUE_REASON.format(message=message),
-                                     logic=ISSUE_LOGIC, issue_limit=None,
+                                     logic=ISSUE_LOGIC,
                                      model_attempt=linked.name if linked else None)
             except Exception:  # noqa: BLE001 - the agent then stops as before
                 return None
@@ -4531,6 +4715,13 @@ def run_agent(
         return folder
 
     def find_again(error: BaseException | None) -> bool:
+        # CHANGED (2026-11-14, sections in parallel): in a parallel run the
+        # question holds the lock of the screen until the answer, so no
+        # other agent draws into it.
+        with getattr(screen, "lock", None) or contextlib.nullcontext():
+            return _find_again(error)
+
+    def _find_again(error: BaseException | None) -> bool:
         """The retry question at once after a failed find or a saved find
         that went to the archive (Added 2026-10-27, check audit). True on a
         yes, so the find runs again in this run (paid). Enter, another
@@ -4769,7 +4960,10 @@ def run_agent(
         options: dict[str, Any] = {}
         if section == "TIER1" and fill is section_session.run_section_fill:
             options["batch_proposals"] = saved_batch_proposals()
-        keys = KEYS() if _takes_stop(fill) else None
+        # CHANGED (2026-11-14, sections in parallel): Escape is off when
+        # agents run at the same time (state.gates).
+        keys = (KEYS() if _takes_stop(fill) and getattr(state, "gates", None) is None
+                else None)
         if keys is not None:
             options.update(keys=keys, stop_question=stop_question)
             screen.dim(STOP_HELP)
@@ -5005,13 +5199,16 @@ def run_agent(
         "(billable)". One rule for every card (Added 2026-10-20, the
         waiting cards; owner, issue 4 option B: "Yes do this").
 
-        A talk can make a call; the line of waits_converse cannot. With no
+        A talk can make a call. With no
         talk, [s] asks for a note, and the card loop then makes a call only
         for a fill: a card that code rules decide runs code again, and a
         card whose parent has no approval gets the "waits for" card again,
-        both with no call."""
+        both with no call.
+
+        CHANGED (2026-11-14, [s] on every card): waits_converse and its
+        callback with no call are gone, so every talk is billable."""
         if converse is not None:
-            return not getattr(converse, "no_call", False)
+            return True
         if code_rule(variable):
             return False
         return not store.missing(variable, proposal_of(model_attempt_of(attempt)))
@@ -5077,10 +5274,15 @@ def run_agent(
         # these two variables keeps its behavior: the line while it waits,
         # and the note when the parent is approved now, so code derives the
         # variable with no model call.
+        # CHANGED (2026-11-14, [s] on every card): a card of code that waits
+        # opens the talk with the wait, as a waiting card of an agent
+        # variable does. Only a "waits for" card of industrycat10 or occup
+        # whose parents have an approval now keeps the note. The card loop
+        # derives such a card before it shows (card_loop).
         if code_rule(variable) and not fallback_card(attempt) \
-                and (waiting or (origin == WAITS_FOR
-                                 and variable in schema_catalog.CODE_INPUTS)):
-            return waits_converse(variable, waiting) if waiting else None
+                and not waiting and origin == WAITS_FOR \
+                and variable in schema_catalog.CODE_INPUTS:
+            return None
         # CHANGED (2026-10-05, the minimum ages from the data): the card of a
         # minimum age that code took from the data opens the conversation,
         # so the person can give a documented age. A documented age wins.
@@ -5096,14 +5298,13 @@ def run_agent(
         # wait (card_conversation.waits_facts). A change that removes the
         # parent runs, and the dependency check decides. Before, [s] kept
         # the note on such a card.
-        # A card with no model proposal (for example a failed find) whose
-        # variable needs a parent with no approval keeps the note, as
-        # before: no proposal of the agent can run while the parent waits.
+        # CHANGED (2026-11-14, [s] on every card): a card with no model
+        # proposal (for example a failed find) whose variable needs a parent
+        # with no approval opens the talk with the wait too. Before, it kept
+        # the note.
         if origin != WAITS_FOR:
-            model = proposal_of(model_attempt_of(attempt))
-            waiting = list(store.missing(variable, model))
-            if waiting and model is None:
-                return None
+            waiting = list(store.missing(variable,
+                                         proposal_of(model_attempt_of(attempt))))
         wait: dict[str, Any] = {}
         if waiting:
             wait["waits_for"] = card_conversation.waits_facts(
@@ -5162,6 +5363,26 @@ def run_agent(
             # CHANGED (2026-10-20, the waiting cards): the wait of a card
             # whose parent has no approved result.
             options.update(wait)
+            # CHANGED (2026-11-02, the general agent): the change that the
+            # person asked for in the chat of the general agent. The talk
+            # starts on the exact words, once. A talk of a test that takes
+            # no first message gets none.
+            request = state.card_requests.pop(variable, None)
+            if request is not None and _takes(talk, "first_message"):
+                options["first_message"] = request.get("first")
+                if _takes(talk, "earlier_messages"):
+                    options["earlier_messages"] = list(request.get("earlier") or ())
+            # Added (2026-11-14, earlier cards): the talk reads the other
+            # cards of the run with the read tools of the general agent. A
+            # talk of a test that takes no cards gets none. general_tools
+            # imports this module, so the import is here.
+            if _takes(talk, "cards"):
+                import general_tools  # noqa: PLC0415
+                # CHANGED (2026-11-14, go back to a card): the talk on the
+                # card of the card pass also gets go_to_card.
+                options["cards"] = general_tools.TalkCards(
+                    state, survey,
+                    current=variable if state.go_back_from == variable else None)
             earlier = state.paid_step
             try:
                 changed = talk(survey, payload_of(variable), variable=variable,
@@ -5175,13 +5396,28 @@ def run_agent(
                         and not reuse_cards.copy_assessment(card, current):
                     live.close()
                     screen.dim(RECORD_NOT_SAVED.format(variable=variable))
-                return changed
+                # CHANGED (2026-11-14, go back to a card): True also when the
+                # talk queued an earlier card, so the card closes with no
+                # decision (the_card gives GO_BACK).
+                return changed or state.go_to is not None
             finally:
                 # B4a's gateway stop reads the paid step. A failed turn does
                 # not stop the run, so no paid step stays open.
                 state.paid_step = earlier
 
         return converse
+
+    def no_talk(variable: str, review: Callable) -> Callable:
+        """``review`` after one dim line NO_CARD_AGENT, when the chat of the
+        general agent asked for a change on this card and the request is
+        still there. The request goes, so the line shows once (Added
+        2026-11-02, the general agent)."""
+        def call(root: Path, *args: Any, **options: Any):
+            if state.card_requests.pop(variable, None) is not None:
+                live.close()
+                screen.dim(NO_CARD_AGENT.format(variable=variable))
+            return review(root, *args, **options)
+        return call
 
     def show_card(variable: str, attempt: Path, state_record: Any,
                   converse: Callable[[Path], bool] | None = None):
@@ -5196,31 +5432,49 @@ def run_agent(
 
         CHANGED (2026-10-20, the waiting cards): the card gets ``billable``
         from spawn_billable, when the review takes it. The local-failure
-        card takes the note of [s], so its value comes with no talk."""
+        card takes the note of [s], so its value comes with no talk.
+
+        CHANGED (2026-11-02, the general agent): a card that the chat of the
+        general agent opened for a change (state.card_requests) gets
+        ``talk_first`` when its review takes it and gets a talk with a
+        model call, so its card agent starts on the words of the person.
+        When the card that shows gets no such talk (a card with no talk, a
+        review that takes no ``talk_first``), one dim line NO_CARD_AGENT says so,
+        the request goes, and the card shows with its keys."""
         options: dict[str, Any] = {}
         if converse is not None:
             options["converse"] = converse
         if review_billable:
             options["billable"] = spawn_billable(variable, attempt, converse)
+        asked = variable in state.card_requests
+        talking = converse is not None
+        if asked and talking and review_talk_first:
+            options["talk_first"] = True
         review = (functools.partial(review_card, **options)
                   if options else review_card)
         # CHANGED (2026-10-27, the card agent marks): the local-failure card
         # gets the talk too, when the review takes it (design section 5.3).
         # [s] then starts the resolve turn with the safe failure text
-        # (since 2026-11-12, after an empty Enter in the first chat box). A
-        # failed attempt of code keeps the note: its [s] fill gets the source
-        # columns of the code proposal (the find check of 2026-10-04).
+        # (since 2026-11-12, after an empty Enter in the first chat box).
+        # CHANGED (2026-11-14, [s] on every card): a failed attempt of code
+        # gets the talk too. Before, it kept the note.
         failure_options: dict[str, Any] = {}
-        if converse is not None and failure_converse \
-                and _origin(attempt) != code_built.CODE_BUILT:
+        if converse is not None and failure_converse:
             failure_options["converse"] = converse
         if failure_billable:
             failure_options["billable"] = spawn_billable(
                 variable, attempt, failure_options.get("converse"))
+        if asked and talking and "converse" in failure_options and failure_talk_first:
+            failure_options["talk_first"] = True
         failure = (functools.partial(review_failure, **failure_options)
                    if failure_options else review_failure)
         if variable in code_built.VERSION_OF and pair_review:
             review = with_pair(variable, review)
+        if asked:
+            if "talk_first" not in options:
+                review = no_talk(variable, review)
+            if "talk_first" not in failure_options:
+                failure = no_talk(variable, failure)
         action = state_record.next_action
         if action in {"acceptance", "execution", "result", "checker"}:
             return run_common._execute_then_review(
@@ -5344,6 +5598,15 @@ def run_agent(
                     and not talk_stays(variable, attempt) \
                     and derive_step(variable, attempt):
                 continue
+            # CHANGED (2026-11-14, [s] on every card): a "waits for" card of
+            # industrycat10 or occup whose parents have an approval now gets
+            # its result from code before it shows. Before, [s] asked for a
+            # note, and the note ran the same code.
+            if variable in schema_catalog.CODE_INPUTS \
+                    and _origin(attempt) == WAITS_FOR \
+                    and not waited_names(variable, attempt) \
+                    and derive_step(variable, attempt):
+                continue
             # CHANGED (2026-10-26, cards at the end): in the whole run, a
             # card of the fill pass with no proposal (no source, a failed
             # find or fill, a stop) waits for a parent of an earlier agent
@@ -5452,6 +5715,11 @@ def run_agent(
             # of a variable that an agent fills (conversation_for). The
             # branch that gave it the line of waits_converse is gone.
             decision = show_card(variable, attempt, state_record, converse)
+            # Added (2026-11-14, go back to a card): the talk queued an
+            # earlier card (converse gives True). This card keeps no
+            # decision, and the card pass shows it again after that card.
+            if decision.decision == "revised" and state.go_to is not None:
+                return GO_BACK
             # CHANGED (2026-10-26, set to missing): "missing" is a decision.
             if decision.decision in {"approve", "skip", "revised", "missing"}:
                 if decision.decision == "revised" and section == "TIER1":
@@ -6201,13 +6469,18 @@ def run_agent(
             return "done"
         live.done()
         state.attempt = roots[0]
-        found = code_cards.review_group(roots, screen=screen)
+        # CHANGED (2026-11-14, [s] on every card): the group card gets its
+        # talk. A member that the talk changed leaves the group, because its
+        # new attempt is no code attempt, so the group card shows again.
+        found = code_cards.review_group(roots, screen=screen,
+                                        converse=group_converse(members))
         # CHANGED (2026-11-04, rotation panel): [t] of the keys card keeps or
         # leaves out the time part of hhid and pid. Code saves the choice,
         # builds new attempts of both keys, and shows the card again. The
         # person's word is final.
-        if found == code_cards.TIME_PART:
-            toggle_time_part()
+        if found in (code_cards.TIME_PART, code_cards.TALKED):
+            if found == code_cards.TIME_PART:
+                toggle_time_part()
             return group_step(members)
         return found
 
@@ -6273,41 +6546,117 @@ def run_agent(
                 row_count=shared["scope"]["row_count"])
         return held["automatic"]
 
+    def host_converse(variable: str, owner: str,
+                      host: Callable[[Any], dict[str, Any]],
+                      waiting: Sequence[str] = ()) -> Callable[[Any], bool] | None:
+        """[s] on an automatic card or a group card: the talk that hosts the
+        card (card_conversation, the host route), or None when the talk of
+        the run takes no host (Added 2026-11-14, [s] on every card).
+
+        ``owner`` is the agent variable whose payload task the session
+        uses: the parent of an automatic variable, or the first member of
+        a group. ``host`` builds the host from the argument of [s]. A card
+        whose parent has no approval gets the wait."""
+        if not _takes(talk, "host"):
+            return None
+
+        def converse(card: Any) -> bool:
+            live.close()
+            built = host(card)
+            options: dict[str, Any] = {}
+            if waiting:
+                options["waits_for"] = card_conversation.waits_facts(
+                    waiting, {name: plan_page.front_door("<survey folder>",
+                                                         "--section", code)
+                              for name in waiting if (code := _agent_code_of(name))})
+            # CHANGED (2026-11-14, final fixes): the talk on an automatic
+            # card or a group card also reads the other cards. It gets no
+            # go_to_card. general_tools imports this module, so the import
+            # is here.
+            if _takes(talk, "cards"):
+                import general_tools  # noqa: PLC0415
+                options["cards"] = general_tools.TalkCards(state, survey)
+
+            def before_turn() -> None:
+                live.label = f"{section} {variable}"
+                live.step("talk", child_screen.WAITING)
+
+            first = Path(card[0] if isinstance(card, (list, tuple)) else card)
+            earlier = state.paid_step
+            try:
+                return talk(survey, payload_of(owner), variable=variable,
+                            card_attempt=first, section=section_of(owner),
+                            find=None, column_loader=loader_of(owner),
+                            runner_factory=runner_factory, screen=screen,
+                            status=tell, before_turn=before_turn,
+                            after_turn=live.close, host=built, **options)
+            finally:
+                state.paid_step = earlier
+
+        return converse
+
+    def automatic_converse(child: str, parent: str,
+                           found: code_cards.ParentState) -> Callable[[Any], bool] | None:
+        """The talk of the card of one automatic variable (Added 2026-11-14,
+        [s] on every card). The facts hold the parent, its approved result
+        revision, the template block, the template labels and the counts of
+        the card, and no data value. A map applies only after an approval
+        of the parent, so a waiting card offers no parent code."""
+        approved = found.decision == "approved"
+        labels = code_cards.template_labels(child)
+        codes = [code_cards.code_key(item.get("value"))
+                 for item in proposal_review._knowledge(parent).get("value_labels") or []
+                 if isinstance(item, Mapping)] if approved else []
+
+        def host(folder: Any) -> dict[str, Any]:
+            result = Path(folder) / code_cards.RESULT
+            summary = (json.loads(result.read_text(encoding="utf-8")).get("summary")
+                       if result.is_file() else None)
+            return {"kind": "automatic", "variable": child, "parent": parent,
+                    "labels": {str(code): label for code, label in labels.items()},
+                    "parent_codes": codes,
+                    "facts": {"variable": child, "parent": parent,
+                              "parent_result_revision": (found.identity or {}).get(
+                                  "result_revision"),
+                              "template_block": code_cards.template_block(child),
+                              "template_labels": {str(code): label
+                                                  for code, label in labels.items()},
+                              "counts": summary},
+                    "accept": lambda code_map: code_cards.save_map(
+                        survey, child, found, code_map)}
+
+        return host_converse(child, parent, host, () if approved else (parent,))
+
+    def group_converse(members: Sequence[str]) -> Callable[[Any], bool] | None:
+        """The talk of a group card, one session for every member on the
+        card (Added 2026-11-14, [s] on every card)."""
+        def host(roots: Any) -> dict[str, Any]:
+            return {"kind": "group",
+                    "members": {Path(root).parents[1].name: Path(root)
+                                for root in roots}}
+
+        return host_converse(members[0], members[0], host)
+
     def automatic(child: str, parent: str) -> str:
-        """Step 8: the card of one automatic variable after its parent."""
+        """Step 8: the card of one automatic variable after its parent.
+
+        CHANGED (2026-11-14, [s] on every card): the card gets its talk."""
         found = parent_state(survey, state, parent)
         if found is None:
             raise SectionRunError(f"The {parent} card has no decision.")
         live.done()
         state.attempt = None
         return code_cards.automatic_step(survey, child, found,
-                                         inputs=automatic_inputs(), screen=screen)
+                                         inputs=automatic_inputs(), screen=screen,
+                                         converse=automatic_converse(child, parent, found))
 
     # CHANGED (2026-10-05, option B): route_review is gone. Every lstatus
     # card shows through show_card, with the stored comparison
     # (review_card) and the card conversation (conversation_for).
 
-    def waits_converse(variable: str,
-                       names: Sequence[str]) -> Callable[[Path], bool]:
-        """[s] on a "waits for" card that code rules decide: one flag line,
-        no request and no note (Added 2026-10-04, lstatus fix A1, F8). The
-        key row of the same card comes back.
-
-        CHANGED (2026-10-20, the waiting cards): for every variable that
-        code makes (code_rule); it was for lstatus only, which now opens the
-        talk. The callback has ``no_call``, so its key says no
-        "(billable)"."""
-        text = approved_columns.names_text(names)
-
-        def converse(_card: Path) -> bool:
-            live.close()
-            screen.mark("flag", WAITS_NO_AGENT.format(
-                variable=variable, names=text,
-                them="it has" if len(names) == 1 else "they have"), whole=True)
-            return False
-
-        converse.no_call = True  # type: ignore[attr-defined]
-        return converse
+    # CHANGED (2026-11-14, [s] on every card): waits_converse is gone. [s]
+    # on a "waits for" card of code opens the talk with the wait
+    # (conversation_for).
 
     # CHANGED (2026-10-16, resume change): the carry of the saved work of a
     # stale agent after a yes to the resume question.
@@ -6825,6 +7174,48 @@ def run_agent(
         state.attempt = None
         return "done"
 
+    def go_back(variable: str) -> str:
+        """Open the earlier card that the talk on ``variable`` queued
+        (state.go_to), as the review at the end of the run opens a card
+        (Added 2026-11-14, go back to a card). The new decision replaces
+        the old one, and the later cards that read it run again
+        (recalculate). ``variable`` has no decision. When it reads a card
+        that changed, it gets a copy (REOPENED_FROM), so its result runs
+        again. The card pass then shows it again. "end" at the end of
+        input, else "done". Owner, 2026-11-13: "Or it can even let me
+        return to previous cards if I asked it to do that"."""
+        name, state.go_to = state.go_to, None
+        item = state.reviews.get(name) if name else None
+        if item is None:
+            return "done"
+        live.close()
+        before = {key: review.identity() for key, review in state.reviews.items()}
+        if item.again() == "end":
+            return "end"
+        if recalculate(state, name, before[name]) == "end":
+            return "end"
+        changed = {key for key, review in state.reviews.items()
+                   if key in before and review.identity() != before[key]}
+        current = state.reviews.get(variable)
+        try:
+            stale = bool(changed) and current is not None and current.reads(changed)
+        except (run_common.RunError, proposal_review.ProposalReviewError,
+                OSError, ValueError):
+            stale = False
+        attempt = state_of(variable)[0]
+        if stale and attempt is not None:
+            try:
+                _carried_attempt(survey, payload_of(variable), attempt,
+                                 section=section_of(variable), variable=variable,
+                                 marker=REOPENED_FROM)
+            except (proposal_runtime.ProposalRuntimeError,
+                    proposal_transport.ProposalTransportError,
+                    run_common.RunError, section_session.SectionSessionError,
+                    payload_builder.PayloadBuildError, KeyError, TypeError,
+                    ValueError):
+                pass
+        return "done"
+
     def card_loop(variable: str) -> str:
         """The card loop of one variable and the automatic cards after it:
         "done" or "paused".
@@ -6997,10 +7388,12 @@ def run_agent(
         if not roots:
             return "done", ()
         try:
-            found = code_cards.review_group(roots, screen=screen)
+            found = code_cards.review_group(roots, screen=screen,
+                                            converse=group_converse(members))
             # CHANGED (2026-11-04, rotation panel): [t] of the keys card.
-            if found == code_cards.TIME_PART:
-                toggle_time_part()
+            if found in (code_cards.TIME_PART, code_cards.TALKED):
+                if found == code_cards.TIME_PART:
+                    toggle_time_part()
                 return ("end" if group_step(members) == "paused" else "done"), tuple(names)
             if found == "paused":
                 return "end", tuple(names)
@@ -7048,7 +7441,8 @@ def run_agent(
             state.attempt = None
             return "end" if code_cards.automatic_step(
                 survey, child, held, inputs=automatic_inputs(), screen=screen,
-                again=True) == "paused" else "done"
+                again=True,
+                converse=automatic_converse(child, parent, held)) == "paused" else "done"
 
         def recheck_child() -> str:
             if found() is None:
@@ -7073,13 +7467,79 @@ def run_agent(
             held = found()
             return None if held is None else (held.decision, held.attempt, outcome())
 
+        # CHANGED (2026-11-02, the general agent): an automatic card opens
+        # through code_cards.automatic_step and never through show_card, so
+        # it has no card agent (talks False).
         return CardReview(child, outcome, reason, lambda: found() is not None, again,
-                          lambda names: parent in names, recheck_child, identity)
+                          lambda names: parent in names, recheck_child, identity,
+                          talks=lambda: False)
+
+    def talks_of(variable: str) -> bool:
+        """True when the current card of ``variable`` opens its card agent:
+        conversation_for gives a talk with a model call, and the card is not
+        the failure card of a card that code built (Added 2026-11-02, the
+        general agent). A card that cannot be read gives False."""
+        try:
+            attempt, state_record = state_of(variable)
+            if attempt is None:
+                return False
+            converse = conversation_for(variable, attempt)
+        except (run_common.RunError, proposal_review.ProposalReviewError,
+                OSError, ValueError, KeyError, TypeError):
+            return False
+        if converse is None:
+            return False
+        failing = state_record is not None and (
+            state_record.next_action == "failure_review"
+            or (state_record.next_action == "complete"
+                and state_record.failure_stage is not None))
+        # CHANGED (2026-11-14, [s] on every card): a failed attempt of code
+        # gets the talk too (show_card).
+        if failing:
+            return failure_converse
+        return True
+
+    def keep_of(variable: str, old: Path) -> bool:
+        """After an error at a card that the chat of the general agent
+        opened again: when ``old`` held a decision, and current.json names
+        another attempt with no decision now, keep_before names ``old``
+        again, so its decision, its column and its notes stay. True when it
+        did so (Added 2026-11-02, the general agent). reopen calls the card
+        with no catch, so an error inside the card left the copy with no
+        decision.
+
+        A current attempt with a decision keeps it. So an error after [a] on
+        the new card, for example in the later cards that read it, keeps
+        the decision that the person typed. The change log of the card
+        issue (2026-10-30) says: "An error after your decision on a card
+        (for example after [a]) keeps the decision"."""
+        try:
+            kind = decided(inspect_attempt(old))
+        except (run_common.RunError, proposal_review.ProposalReviewError,
+                OSError, ValueError):
+            return False
+        if kind is None:
+            return False
+        try:
+            current, record = state_of(variable)
+            now = decided(record)
+        except (run_common.RunError, proposal_review.ProposalReviewError,
+                OSError, ValueError):
+            current, now = None, None
+        if current is not None and current.name == Path(old).name:
+            return False
+        if now is not None:
+            return False
+        keep_before(variable, Path(old), kind)
+        return True
 
     def register_reviews() -> None:
         """One CardReview for each variable of the agent and each automatic
         variable after it, in card order (Added 2026-10-26, the end of the
-        run)."""
+        run).
+
+        CHANGED (2026-11-02, the general agent): each card review gets
+        ``talks`` (talks_of) and ``keep`` (keep_of)."""
         for name in variables:
             group = next((tuple(members) for members in (code_built.CONSTANTS,
                                                          code_built.KEYS)
@@ -7094,7 +7554,9 @@ def run_agent(
                 functools.partial(store.identity, name),
                 group=group,
                 again_group=functools.partial(group_again, group) if group else None,
-                attempt=functools.partial(lambda item: state_of(item)[0], name))
+                attempt=functools.partial(lambda item: state_of(item)[0], name),
+                talks=functools.partial(talks_of, name),
+                keep=functools.partial(keep_of, name))
             for child in schema_catalog.AUTOMATIC_AFTER.get(name, ()):
                 state.reviews[child] = automatic_review(child, name)
 
@@ -7143,7 +7605,21 @@ def run_agent(
             # CHANGED (2026-10-30, card issue): an error of the card gives the
             # issue card of the variable here, and the pass goes on with the
             # next variable (card_or_issue). Before, it stopped the agent.
-            outcome = card_or_issue(variable)
+            # CHANGED (2026-11-14, go back to a card): the talk on this card
+            # can queue an earlier card (go_to_card). This card then has no
+            # decision. The earlier card opens (go_back), and this card
+            # shows again.
+            state.go_back_from = variable
+            try:
+                outcome = card_or_issue(variable)
+            finally:
+                state.go_back_from = None
+            if outcome == GO_BACK:
+                if go_back(variable) == "end":
+                    return "paused"
+                reorder = section == "TIER1"
+                continue
+            state.go_to = None
             if outcome == "paused":
                 return "paused"
             if outcome == "reordered":
@@ -7366,6 +7842,19 @@ def run_agent(
                 small.append((variable, note))
             else:
                 batch.append(variable)
+        # CHANGED (2026-11-14, sections in parallel): in a parallel run the
+        # open variables of this agent are open for the later agents right
+        # after the pre-pass, and the next agent can start. A variable that
+        # waits for a parent stays open when it goes to a fill, because its
+        # fill comes. The update after the fills below then does not run.
+        gates = getattr(state, "gates", None) if phase == FILLS else None
+        if gates is not None:
+            filling = {*batch, *(name for name, _note in small)}
+            with state.lock:
+                state.open_earlier |= {
+                    name for name in variables if name in open_names
+                    and (name in filling or _origin(state_of(name)[0]) != WAITS_FOR)}
+            gates.prepared(section)
         if batch or small:
             needed = [*batch, *(name for name, _note in small)]
             # CHANGED (2026-10-04, find variables): the find variables are
@@ -7417,6 +7906,10 @@ def run_agent(
                 # Before, tier 1 had one fill for the whole batch. Owner,
                 # 2026-10-20: "i dont want to approv elstatus, i want it in
                 # one run.. all of them".
+                # CHANGED (2026-11-14, sections in parallel): the fills wait
+                # until the agents of schema_catalog.FILL_PARENTS end.
+                if gates is not None:
+                    gates.wait_for_parents(section)
                 groups = [names for group in schema_catalog.fill_groups(section)
                           for names in [[name for name in batch if name in group]]
                           if names]
@@ -7436,6 +7929,12 @@ def run_agent(
                                       if names[0] in items), names)
                         looked = [name for name in needed if name in group]
                         noted = [name for name, _note in small]
+                        # CHANGED (2026-11-14, sections in parallel): the
+                        # first draft step waits until each earlier agent
+                        # ends, so the drafts and the second looks keep the
+                        # agent order.
+                        if gates is not None and number == 1:
+                            gates.wait_for_drafts(section)
                         if draft_step(survey, payload, section, state=state,
                                       variables=variables, names=looked, noted=noted,
                                       column_loader=held["columns"], screen=screen):
@@ -7463,9 +7962,10 @@ def run_agent(
             # failed fill, a "no source" card or an unclear key waited, also
             # after [s] on that card gave an approval. Owner, 2026-10-26:
             # "The stale benchmarks need to be updated".
-            state.open_earlier |= {name for name in variables
-                                   if name in open_names
-                                   and _origin(state_of(name)[0]) != WAITS_FOR}
+            if gates is None:
+                state.open_earlier |= {name for name in variables
+                                       if name in open_names
+                                       and _origin(state_of(name)[0]) != WAITS_FOR}
             state.filled[section] = (
                 payload, {key: value for key, value in held.items()
                           if key != "columns"}, set(fresh))

@@ -350,6 +350,22 @@ class CardValuesError(RuntimeError):
     """The result column of a card cannot be computed again."""
 
 
+def _card_error(error: BaseException) -> str:
+    """The error text of CARD_RESULT_FAILED.
+
+    Added (2026-11-14, card text has no limit). Owner, 2026-11-14: "No text
+    cut please". A known error gives its whole message. Before, the card
+    and the model got the first 120 characters of any error. An error of
+    another type can hold a data value, so it gives its type name only."""
+    import run_common  # noqa: PLC0415 - it imports the card modules
+
+    if isinstance(error, CardValuesError):
+        message = " ".join(str(error).split())
+    else:
+        message = run_common.known_error_text(error)
+    return message or run_common.safe_error_name(error)
+
+
 def card_values(survey: Path | str, payload: Any, card_root: Path | str, *,
                 section: str,
                 column_loader: Callable[[], Mapping[str, Any]] | None = None
@@ -2230,8 +2246,7 @@ def _card_sums(store: Any, values: Callable[[], Sequence[Any]], variable: str,
     try:
         column = list(values())
     except Exception as error:  # noqa: BLE001 - one plain refusal
-        return None, CARD_RESULT_FAILED.format(error=" ".join(str(error).split())[:120]
-                                               or type(error).__name__)
+        return None, CARD_RESULT_FAILED.format(error=_card_error(error))
     weight = store.column("weight")
     age = store.column("age") if "age" in needed else None
     male = store.column("male") if "male" in needed else None
@@ -2330,13 +2345,19 @@ _TABLE = (34, 6, 10, 8, 8)
 CARD_WIDTH = 84
 
 
-def _row(source: str, year: Any, published: Any, ours: Any, gap: Any) -> str:
+def _row(source: str, year: Any, published: Any, ours: Any, gap: Any) -> list[str]:
+    """The lines of one row of the comparison table. The last line holds
+    the figures. CHANGED (2026-11-14): a long source goes whole on its own
+    line, and the figures follow on the next line. Before, the row cut the
+    source with "...". Owner, 2026-11-14: "No text cut please"."""
     def cell(value: Any) -> str:
         return "-" if value is None else (f"{value:.1f}" if isinstance(value, float)
                                           else str(value))
-    text = source if len(source) <= _TABLE[0] - 2 else source[:_TABLE[0] - 5] + "..."
-    return (f"{text:<{_TABLE[0]}}{cell(year):>{_TABLE[1]}}{cell(published):>{_TABLE[2]}}"
-            f"{cell(ours):>{_TABLE[3]}}{cell(gap):>{_TABLE[4]}}")
+    long = len(source) > _TABLE[0] - 2
+    figures = (f"{'' if long else source:<{_TABLE[0]}}{cell(year):>{_TABLE[1]}}"
+               f"{cell(published):>{_TABLE[2]}}{cell(ours):>{_TABLE[3]}}"
+               f"{cell(gap):>{_TABLE[4]}}")
+    return [source, figures] if long else [figures]
 
 
 def read_record(root: Path | str) -> dict[str, Any] | None:
@@ -2441,8 +2462,9 @@ def card_lines(screen: Any, root: Path | str, variable: str) -> list[str]:
         published = figure.get("published")
         gap = round(ours - published, 1) if isinstance(ours, (int, float)) \
             and isinstance(published, (int, float)) else None
-        rows.append((_row(f"report p.{figure.get('page')} {figure.get('table')}",
-                          record.get("survey_year"), published, ours, gap), False))
+        rows += [(line, False) for line in _row(
+            f"report p.{figure.get('page')} {figure.get('table')}",
+            record.get("survey_year"), published, ours, gap)]
         rows.append((f"  {figure.get('document')}, {figure.get('age_group')}, "
                      f"{grouping_words(variable, figure.get('grouping') or {})}", False))
         if gap is not None and abs(gap) > GAP_FLAG_POINTS:
@@ -2454,8 +2476,8 @@ def card_lines(screen: Any, root: Path | str, variable: str) -> list[str]:
             continue
         name = f"{found.get('source')} {found.get('indicator')}"
         if not found.get("comparable"):
-            rows.append((_row(name, found.get("year"), found.get("value"), None, None)
-                         + "  not comparable", False))
+            *head, last = _row(name, found.get("year"), found.get("value"), None, None)
+            rows += [*((line, False) for line in head), (last + "  not comparable", False)]
             continue
         key = grouping_key(found.get("grouping") or {})
         share = shares.get(key) or {}
@@ -2463,7 +2485,7 @@ def card_lines(screen: Any, root: Path | str, variable: str) -> list[str]:
         value = found.get("value")
         gap = round(ours - value, 1) if isinstance(ours, (int, float)) \
             and isinstance(value, (int, float)) else None
-        rows.append((_row(name, found.get("year"), value, ours, gap), False))
+        rows += [(line, False) for line in _row(name, found.get("year"), value, ours, gap)]
         detail = [str(found.get("words")), f"aged {found.get('age_min')}+"]
         if found.get("note"):
             detail.append(str(found["note"]))
@@ -2488,7 +2510,7 @@ def card_lines(screen: Any, root: Path | str, variable: str) -> list[str]:
         if source != "report" and len(name) > _TABLE[0] - 2:
             name, lead = source, f"{item.get('indicator')}: "
         ours, published, gap = item.get("ours"), item.get("published"), item.get("gap")
-        rows.append((_row(name, item.get("year"), published, ours, gap), False))
+        rows += [(line, False) for line in _row(name, item.get("year"), published, ours, gap)]
         detail = lead + str(item.get("pairing") or "")
         said = _filter_words(item)
         if said:
@@ -2505,7 +2527,7 @@ def card_lines(screen: Any, root: Path | str, variable: str) -> list[str]:
             flags.append(f"a gap of {abs(gap):.1f} points: ours {ours:.1f}%, "
                          f"{source} {published:.1f}% ({where})")
     if rows:
-        add(_row("source", "year", "published", "ours", "gap"))
+        add(_row("source", "year", "published", "ours", "gap")[0])
         for row, flagged in rows:
             add(row, flag=flagged)
     for line in lookups.get("none") or []:

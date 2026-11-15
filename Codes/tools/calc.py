@@ -1,9 +1,11 @@
 """run_calculation: a short read-only Python calculation on one dataset.
 
 The agent writes the code. The tool checks it, runs it in a child process
-(calc_child.py) for at most 360 seconds, and gives back what it prints, at
-most 6,000 UTF-8 bytes. The owner, 2026-10-07: "We need that for sure and
-maybe we should prioritize that before the others".
+(calc_child.py), and gives back what it prints, at most 6,000 UTF-8 bytes.
+A run that waits for the result (the wba, the readiness chat and the
+general agent) ends after 360 seconds. The card talk sets no time limit.
+The owner, 2026-10-07: "We need that for sure and maybe we should
+prioritize that before the others".
 
 The gate (the owner's answer "Reads free, writes ask"):
 
@@ -37,6 +39,7 @@ import atexit
 import hashlib
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -57,6 +60,7 @@ import household_guard  # noqa: E402
 import row_values_guard  # noqa: E402
 import pipeline_source  # noqa: E402
 import runlog  # noqa: E402
+import calc_helpers  # noqa: E402
 
 TOOL_NAME = "run_calculation"
 LANGUAGE = "python"
@@ -82,6 +86,27 @@ MAX_CODE_CHARS = 20_000
 MAX_COLUMNS = 500
 SCRATCH_NAME = "calc_scratch"
 POLL_SECONDS = 0.2
+# CHANGED (2026-11-14, answer when the result is ready): the child writes
+# its status line after it flushes the result. After that line the parent
+# waits at most this long for the exit, then ends the child.
+READY_GRACE_SECONDS = 3.0
+# CHANGED (2026-11-14, no hard limit in the card talk): the child of a
+# watched run writes its processor seconds this often (calc_child.
+# report_cpu). A check with less growth than STALL_CPU_SECONDS is idle, and
+# STALL_CHECKS idle checks in a row are a stall.
+CPU_REPORT_SECONDS = 5.0
+STALL_CPU_SECONDS = 0.1
+STALL_CHECKS = 2
+# Added (2026-11-14, a hang on a laptop): the child writes the Python stack
+# of every thread into a file this often (calc_child.arm_diagnosis). A
+# stalled answer and the run log carry the last dump, at most
+# STACK_CHARS characters, with short file names.
+STACK_DUMP_SECONDS = 60.0
+STACK_CHARS = 2_500
+# The steps of the child (calc_child._phase), in order. CHANGED
+# (2026-11-14): one step for each large import.
+PHASE_NAMES = ("started", "numpy", "pandas", "pyreadstat", "loaded",
+               "armed", "finished")
 STDERR_CAP_BYTES = 200_000
 STDOUT_CAP_BYTES = CHILD_OUTPUT_CAP * 4 + 4_096
 
@@ -263,6 +288,22 @@ TEXTS = {
     "timed_out": ("The run stopped at the time limit of {limit} seconds. "
                   "Load fewer columns or compute less."),
     "cancelled": "The person stopped the message. The run stopped there.",
+    # CHANGED (2026-11-14, no hard limit in the card talk): the texts of a
+    # watched run (Calculator check_seconds).
+    "step": " Last step: {step}.",
+    "stalled": ("Status: stalled. The calculation used no processor time in "
+                "{checks} checks in a row, {seconds:.0f} s after its start. "
+                "Last step: {step}. It waits for you. Call run_calculation "
+                "with action \"stop\" to end it, or send new code. New code "
+                "ends it first."),
+    "stopped": "The agent stopped the calculation. The run stopped there.",
+    "idle": "No calculation runs now. Nothing to stop.",
+    "stack": ("The last stack dump of the calculation process (code places "
+              "only):"),
+    "state_working": "The code is working.",
+    "state_idle": "The code used no processor time since the last check.",
+    "state_silent": ("The code gave no report since the last check. A "
+                     "library call can hold it."),
     "refused_no_person": ("Not run. The guard flagged line {line}: {reason}. "
                           "No person is here to type yes. Write code that "
                           "only reads the data and prints."),
@@ -551,12 +592,17 @@ def _shown(text: str) -> str:
     return "".join(out)
 
 
-def screen_line(rel: str, status: str, seconds: float, code: str) -> str:
+def screen_line(rel: str, status: str, seconds: float, code: str,
+                step: str = "") -> str:
     """The one dim line of a call. The model never gets it."""
     first = next((line.strip() for line in str(code or "").splitlines()
                   if line.strip()), "")
+    # CHANGED (2026-11-14, the line of a stopped run names its last step)
+    last = f", last step: {step}" if step else ""
+    # CHANGED (2026-11-14, card text is never cut): the line shows the
+    # first code line whole. It showed only its first 80 characters.
     return _shown(f"calculation: {LANGUAGE} on {rel}, {status}, "
-                  f"{seconds:.1f} s: {first[:80]}")
+                  f"{seconds:.1f} s{last}: {first}")
 
 
 # --------------------------------------------------------------------------
@@ -583,12 +629,128 @@ def _kill_tree(proc: subprocess.Popen) -> None:
 
 
 def _read_capped(stream, cap: int, sink: bytearray) -> None:
+    # CHANGED (2026-11-14, read as the output comes): read1 gives what the
+    # pipe holds now. read(65536) waited for 64 KiB or for the end.
+    read = getattr(stream, "read1", stream.read)
     while True:
-        chunk = stream.read(65536)
+        chunk = read(65536)
         if not chunk:
             break
         if len(sink) < cap:
             sink.extend(chunk[: cap - len(sink)])
+
+
+def _phase_info(line: bytes) -> dict | None:
+    """One CALC_PHASE line as {phase, seconds, rows, columns}, or None.
+    Code can write such a line too, so only names and numbers stay."""
+    try:
+        info = json.loads(line[len(b"CALC_PHASE "):].decode("utf-8",
+                                                             "replace"))
+    except ValueError:
+        return None
+    if not isinstance(info, dict) or info.get("phase") not in PHASE_NAMES:
+        return None
+    kept = {"phase": info["phase"]}
+    for name in ("seconds", "rows", "columns", "read"):
+        value = info.get(name)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            kept[name] = value
+    return kept
+
+
+def _read_status(stream, cap: int, sink: bytearray, live: dict,
+                 ready: threading.Event) -> None:
+    """The reader of the error stream, line by line. It keeps the last step
+    in ``live`` and sets ``ready`` at the status line of the child."""
+    while True:
+        line = stream.readline(65536)
+        if not line:
+            break
+        if line.startswith(b"CALC_CPU "):
+            # A report of the processor seconds. It stays out of the sink,
+            # so a long run cannot fill the sink before the status line.
+            try:
+                value = float(line[len(b"CALC_CPU "):])
+            except ValueError:
+                continue
+            count, _, first = live.get("cpu") or (0, value, value)
+            live["cpu"] = (count + 1, value, first)
+            continue
+        if len(sink) < cap:
+            sink.extend(line[: cap - len(sink)])
+        if line.startswith(b"CALC_PHASE "):
+            info = _phase_info(line)
+            if info is not None:
+                live["phase"] = info
+                live.setdefault("phases", []).append(info)
+                if info["phase"] == "loaded":
+                    live["loaded"] = info
+        elif line.startswith(b"CALC_STATUS "):
+            ready.set()
+
+
+def phase_words(live: Mapping[str, Any] | None) -> str:
+    """The last step of a child in words, for example "data loaded (5 rows,
+    0.4 s), calculation started"."""
+    last = (live or {}).get("phase") or {}
+    name = last.get("phase")
+    if name is None:
+        return "no step yet"
+    words = {"started": "Python started", "numpy": "numpy imported",
+             "pandas": "pandas imported", "pyreadstat": "pyreadstat imported",
+             "loaded": "", "armed": "calculation started",
+             "finished": "calculation done"}[name]
+    loaded = (live or {}).get("loaded")
+    if not loaded:
+        seconds = last.get("seconds")
+        words = words or "data loaded"
+        return (f"{words} ({float(seconds):.1f} s)"
+                if isinstance(seconds, (int, float)) else words)
+    parts = []
+    if "rows" in loaded:
+        parts.append(f"{int(loaded['rows']):,} rows")
+    if "seconds" in loaded:
+        parts.append(f"{float(loaded['seconds']):.1f} s")
+    data = "data loaded" + (f" ({', '.join(parts)})" if parts else "")
+    return ", ".join(part for part in (data, words) if part)
+
+
+_STACK_FILE = re.compile(r'File "([^"]*)"')
+
+
+def last_stack(path: Path | str | None) -> str:
+    """The last stack dump of a child (calc_child.arm_diagnosis), or "".
+    A dump names code places only. Each file keeps its last two parts, so
+    no folder of the person shows."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+    except (OSError, TypeError, ValueError):
+        return ""
+    start = text.rfind("Stack dump at ")
+    if start < 0:
+        return ""
+
+    def short(match: re.Match) -> str:
+        parts = re.split(r"[\\/]", match.group(1))
+        return f'File "{"/".join(parts[-2:])}"'
+
+    dump = _STACK_FILE.sub(short, text[start:]).strip()
+    return dump if len(dump) <= STACK_CHARS else (
+        dump[:STACK_CHARS] + "\n[the rest of the dump is cut]")
+
+
+def stack_place(dump: str) -> str:
+    """The newest frame of the main thread in a dump, for example
+    'pandas/frame.py, line 12 in sum'. faulthandler lists the main thread
+    last."""
+    blocks = dump.split("\nThread ") if dump else []
+    for line in (blocks[-1].splitlines() if blocks else []):
+        match = re.match(r'\s*File "([^"]*)", line (\d+) in (\S+)', line)
+        if match:
+            return f"{match.group(1)}, line {match.group(2)} in " \
+                   f"{match.group(3)}"
+    return ""
 
 
 def _job_path(scratch: Path) -> Path:
@@ -605,15 +767,24 @@ def run_python(dataset: Path, code: str, scratch: Path, *,
                mask: list[str] | None = None,
                masked: bool = False,
                root: Path | None = None,
-               time_limit: float = TIME_LIMIT_SECONDS,
-               cancelled: Callable[[], bool] | None = None) -> dict:
+               time_limit: float | None = TIME_LIMIT_SECONDS,
+               cancelled: Callable[[], bool] | None = None,
+               live: dict | None = None,
+               cpu_every: float | None = None) -> dict:
     """Run the code in a child process and return what happened.
 
     The keys: status (ok, error, blocked, timed_out, cancelled or
     load_error), output, rows, columns, blocked, printed_chars, cut_child,
-    error, seconds and exit. The job file is removed after the run. A
-    ``finally`` kills the process tree on any exception, a Ctrl-C included.
+    error, seconds, exit and phase (the last step in words). The job file
+    is removed after the run. A ``finally`` kills the process tree on any
+    exception, a Ctrl-C included. ``live`` gets the output so far ("out")
+    and the last step ("phase") while the child runs. The run ends at most
+    READY_GRACE_SECONDS after the status line of the child. With
+    ``time_limit`` None the run has no time limit. With ``cpu_every`` the
+    child reports its processor seconds, and ``live["cpu"]`` holds (the
+    number of reports, the last value, the first value).
     """
+    live = {} if live is None else live
     scratch = Path(scratch)
     scratch.mkdir(parents=True, exist_ok=True)
     job_path = _job_path(scratch)
@@ -622,8 +793,12 @@ def run_python(dataset: Path, code: str, scratch: Path, *,
            "mask": list(mask or []), "masked": bool(masked),
            "root": str(root or ""),
            "readiness": str(READINESS), "output_cap": CHILD_OUTPUT_CAP,
-           "child_limit": time_limit + CHILD_GRACE_SECONDS,
+           "child_limit": (None if time_limit is None
+                           else time_limit + CHILD_GRACE_SECONDS),
            "watch_parent": True}
+    # Added (2026-11-14, a hang on a laptop): the stack dumps of the child.
+    stack_path = job_path.with_name(job_path.stem + "_stack.txt")
+    live["stack_path"] = stack_path
     with open(job_path, "x", encoding="utf-8") as handle:
         json.dump(job, handle)
     env = _child_env()
@@ -634,6 +809,9 @@ def run_python(dataset: Path, code: str, scratch: Path, *,
     else:
         kwargs["start_new_session"] = True
     out, err = bytearray(), bytearray()
+    live["out"] = out
+    ready = threading.Event()
+    ready_at = None
     outcome = "done"
     proc = None
     readers: list[threading.Thread] = []
@@ -643,7 +821,8 @@ def run_python(dataset: Path, code: str, scratch: Path, *,
         # with no clean-up, the operating system closes the pipe, and the
         # child ends itself (calc_child.watch_parent).
         proc = subprocess.Popen(
-            [sys.executable, "-B", str(CHILD), str(job_path)],
+            [sys.executable, "-B", str(CHILD), str(job_path),
+             str(float(cpu_every or 0)), str(float(STACK_DUMP_SECONDS))],
             cwd=str(scratch), env=env, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs)
         with _LIVE_LOCK:
@@ -652,12 +831,13 @@ def run_python(dataset: Path, code: str, scratch: Path, *,
             threading.Thread(target=_read_capped,
                              args=(proc.stdout, STDOUT_CAP_BYTES, out),
                              daemon=True),
-            threading.Thread(target=_read_capped,
-                             args=(proc.stderr, STDERR_CAP_BYTES, err),
+            threading.Thread(target=_read_status,
+                             args=(proc.stderr, STDERR_CAP_BYTES, err,
+                                   live, ready),
                              daemon=True)]
         for reader in readers:
             reader.start()
-        deadline = started + time_limit
+        deadline = None if time_limit is None else started + time_limit
         while True:
             try:
                 proc.wait(timeout=POLL_SECONDS)
@@ -667,7 +847,14 @@ def run_python(dataset: Path, code: str, scratch: Path, *,
             if cancelled is not None and cancelled():
                 outcome = "cancelled"
                 break
-            if time.monotonic() >= deadline:
+            if ready.is_set():
+                # The result is ready. A child that does not exit soon
+                # after it ends in the finally below.
+                ready_at = ready_at or time.monotonic()
+                if time.monotonic() - ready_at >= READY_GRACE_SECONDS:
+                    break
+                continue
+            if deadline is not None and time.monotonic() >= deadline:
                 outcome = "timed_out"
                 break
     finally:
@@ -685,6 +872,11 @@ def run_python(dataset: Path, code: str, scratch: Path, *,
                 pass
         try:
             os.remove(job_path)
+        except OSError:
+            pass
+        stack = last_stack(stack_path)
+        try:
+            os.remove(stack_path)
         except OSError:
             pass
     for reader in readers:
@@ -714,7 +906,8 @@ def run_python(dataset: Path, code: str, scratch: Path, *,
         output = (output + "\n" + status["error"]).strip("\n")
     status.update(output=output, seconds=seconds,
                   exit=proc.returncode if proc is not None else None,
-                  cut_child=bool(status.get("cut")))
+                  cut_child=bool(status.get("cut")),
+                  phase=phase_words(live), stack=stack)
     return status
 
 
@@ -722,18 +915,33 @@ def run_python(dataset: Path, code: str, scratch: Path, *,
 # the tool
 # --------------------------------------------------------------------------
 
+# CHANGED (2026-11-14, any aggregate calculation): the helpers of the code.
+# The text holds no brace, so format() keeps it.
+HELPER_DESCRIPTION = (
+    "Any aggregate calculation works: counts, weighted counts and shares, "
+    "cross-tabs, means, medians, percentiles, recodes, household "
+    "aggregates, joins, correlations and regressions with numpy. Helpers "
+    "in the code: valid_codes(classification, version, digits) gives the "
+    "valid ISIC or ISCO codes of a version; cut_code(values, digits, width) "
+    "cuts codes to a level and puts back lost leading zeros; "
+    "section_of(codes, version) gives the ISIC section letter; "
+    "version_fit(codes) gives the share of rows with a valid code for each "
+    "version; crosswalk(table) gives the table isic31_isic4, nace2_isic4 or "
+    "isco88_isco08; fold_small(counts) puts each group of fewer than "
+    f"{calc_helpers.SMALL_CELL} rows into one other line.")
 CHAT_DESCRIPTION = (
     "Run a short read-only Python calculation on one dataset and get what it "
-    "prints. The code gets df (the codes), labels and varlabels. Code that "
-    "writes, deletes, reads another file or starts a program is flagged and "
-    "needs a typed yes. It sends what the code prints to the World Bank "
-    "gateway.")
+    "prints. The code gets df (the codes), labels and varlabels. "
+    + HELPER_DESCRIPTION + " Code that writes, deletes, reads another file "
+    "or starts a program is flagged and needs a typed yes. It sends what the "
+    "code prints to the World Bank gateway.")
 FIXED_DESCRIPTION = (
     "Run a short read-only Python calculation on the confirmed assembled "
     "dataset and get what it prints. The code gets df (the codes), labels "
-    "and varlabels. Row keys and identifiers hold the numbers 1 to N. Print "
-    "counts and summaries, never a row. Code that writes, deletes, reads "
-    "another file or starts a program is flagged and {gate}.")
+    "and varlabels. Row keys and identifiers hold the numbers 1 to N. "
+    + HELPER_DESCRIPTION + " Print counts and summaries, never a row or an identifier. "
+    "Code that writes, deletes, reads another file or starts a program is "
+    "flagged and {gate}.")
 GATES = {True: "needs a typed yes", False: "does not run"}
 CODE_PROPERTY = {"type": "string",
                  "description": "Python; the last expression prints"}
@@ -783,7 +991,8 @@ class Calculator:
                  place: str = "survey",
                  time_limit: float = TIME_LIMIT_SECONDS,
                  per_turn: int = MAX_PER_TURN,
-                 binding: RunBinding | None = None) -> None:
+                 binding: RunBinding | None = None,
+                 check_seconds: float | None = None) -> None:
         self.root = Path(root).resolve()
         self.scratch = Path(scratch)
         self.log_dir = Path(log_dir)
@@ -802,6 +1011,15 @@ class Calculator:
         self.binding = binding
         # True after a run changed files of the root: the tool is off then.
         self._off = False
+        # CHANGED (2026-11-14, no hard limit in the card talk): with
+        # check_seconds the run has no time limit. Every check_seconds the
+        # person gets an update line, and code checks the processor time of
+        # the child. The call returns at the result, an error, a stall or
+        # Escape. A stalled child waits for action "stop" or new code.
+        # None keeps one run per call with time_limit (the wba).
+        self.check_seconds = check_seconds
+        self._pending: dict | None = None
+        self._lock = threading.Lock()
 
     @property
     def off(self) -> bool:
@@ -819,7 +1037,9 @@ class Calculator:
     # -- the turn --------------------------------------------------------
 
     def new_turn(self) -> None:
-        """A new message of the person: the cap of the turn starts again."""
+        """A new message of the person: the cap of the turn starts again,
+        and a run of the last message ends."""
+        self.stop()
         self.calls = 0
 
     # -- the schema ------------------------------------------------------
@@ -835,15 +1055,22 @@ class Calculator:
                                        "columns": dict(COLUMNS_PROPERTY)},
                         "required": ["path", "code"],
                         "additionalProperties": False}}
-        return {"name": TOOL_NAME,
-                "description": FIXED_DESCRIPTION.format(
-                    gate=GATES[self.person]),
-                "input_schema": {
-                    "type": "object",
-                    "properties": {"code": dict(CODE_PROPERTY),
-                                   "columns": dict(COLUMNS_PROPERTY)},
-                    "required": ["code"],
-                    "additionalProperties": False}}
+        schema = {"name": TOOL_NAME,
+                  "description": FIXED_DESCRIPTION.format(
+                      gate=GATES[self.person]),
+                  "input_schema": {
+                      "type": "object",
+                      "properties": {"code": dict(CODE_PROPERTY),
+                                     "columns": dict(COLUMNS_PROPERTY)},
+                      "required": ["code"],
+                      "additionalProperties": False}}
+        if self.check_seconds is not None:
+            # A stop call sends no code.
+            schema["input_schema"]["properties"]["action"] = {
+                "type": "string", "enum": ["stop"],
+                "description": "stop the calculation that stalled"}
+            schema["input_schema"]["required"] = []
+        return schema
 
     # -- the calls -------------------------------------------------------
 
@@ -853,17 +1080,138 @@ class Calculator:
         return self.run(path, code, columns).text
 
     def call(self, arguments: Mapping[str, Any] | None, *, ask: Any = _ASK,
-             cancelled: Callable[[], bool] | None = None) -> Answer:
-        """The session form: the arguments of the model as one mapping."""
+             cancelled: Callable[[], bool] | None = None,
+             progress: Callable[[float, str], None] | None = None
+             ) -> Answer:
+        """The session form: the arguments of the model as one mapping.
+        ``progress(seconds, step)`` gets called about once a second while a
+        watched run goes on."""
         arguments = arguments if isinstance(arguments, Mapping) else {}
         return self.run(arguments.get("path"), arguments.get("code"),
                         arguments.get("columns"), ask=ask,
-                        cancelled=cancelled)
+                        cancelled=cancelled, action=arguments.get("action"),
+                        progress=progress)
+
+    def stop(self, by: str = "person") -> Answer | None:
+        """End the run that goes on after its call, if there is one, and
+        report it. ``by`` is "person" (Escape, the end of the message) or
+        "agent" (action stop)."""
+        pending = self._pending
+        if pending is None:
+            return None
+        pending["by"] = by
+        pending["stop"].set()
+        pending["thread"].join(30)
+        return self._finish(pending)
+
+    def _check(self, pending: dict, last: tuple | None) -> tuple:
+        """One check of the processor time of the child: (state, sample).
+        The state is "idle", "working" or "silent". Silent is no report
+        since the last check: a library call can hold the interpreter, and
+        then the report thread waits. Silent does not count as idle. A
+        child with no report at all is idle: the report thread is its first
+        action, so its Python code did not start."""
+        sample = pending["live"].get("cpu")
+        if sample is None:
+            return "idle", last
+        count, value, first = sample
+        base = last or (1, first)
+        if count == base[0]:
+            return "silent", base
+        return ("idle" if value - base[1] < STALL_CPU_SECONDS
+                else "working"), (count, value)
+
+    def _watch(self, pending: dict, progress: Any) -> Answer:
+        """Follow the run until it ends or stalls. Every check_seconds the
+        person gets an update line. This costs no model request."""
+        every = float(self.check_seconds or 0)
+        thread = pending["thread"]
+        rel = pending["check"][0]["rel"] or "?"
+        next_check = pending["started"] + every
+        idle, last = 0, None
+        try:
+            while thread.is_alive():
+                thread.join(min(1.0, max(0.05,
+                                         next_check - time.monotonic())))
+                if not thread.is_alive():
+                    break
+                seconds = time.monotonic() - pending["started"]
+                step = phase_words(pending["live"])
+                if progress is not None:
+                    try:
+                        progress(seconds, step)
+                    except Exception:  # noqa: BLE001 - the line is a courtesy
+                        pass
+                if time.monotonic() < next_check:
+                    continue
+                next_check += every
+                state, last = self._check(pending, last)
+                idle = idle + 1 if state == "idle" else 0
+                stack = last_stack(pending["live"].get("stack_path"))
+                place = stack_place(stack)
+                where = f" Place: {place}." if place else ""
+                if idle >= STALL_CHECKS:
+                    self._say(f"calculation: stalled after {seconds:.0f} s. "
+                              f"Last step: {step}.{where} The code used no "
+                              f"processor time in {idle} checks. The agent "
+                              f"decides.")
+                    text, _ = fit(TEXTS["stalled"].format(
+                        checks=idle, seconds=seconds, step=step),
+                        ("\n" + TEXTS["stack"] + "\n" + stack)
+                        if stack else "")
+                    return Answer(text, "stalled")
+                self._say(f"calculation: running for {seconds:.0f} s, "
+                          f"{LANGUAGE} on {rel}. Last step: {step}.{where} "
+                          f"{TEXTS['state_' + state]}")
+        except BaseException:
+            # A Ctrl-C: the run ends and gets its report, then it goes up.
+            pending["stop"].set()
+            thread.join(30)
+            self._finish(pending)
+            raise
+        return self._finish(pending) or Answer(TEXTS["stopped"], "cancelled")
+
+    def _say(self, line: str) -> None:
+        if self.show is not None:
+            try:
+                self.show(_shown(line))
+            except Exception:  # noqa: BLE001 - the line is a courtesy
+                pass
+
+    def _finish(self, pending: dict) -> Answer | None:
+        """The change check, the report and the release of a run that went
+        on after its call. None when another thread finished it first."""
+        with self._lock:
+            if self._pending is not pending:
+                return None
+            self._pending = None
+        call, target, mode, before, key = pending["check"]
+        result = pending["box"].get("result") or {
+            "status": "cancelled", "output": "",
+            "seconds": round(time.monotonic() - pending["started"], 2),
+            "phase": phase_words(pending["live"])}
+        if result.get("status") == "cancelled" and pending.get("by") == "agent":
+            result["status"] = "stopped"
+        try:
+            return self._report(key, call,
+                                self._checked(target, mode, before, result))
+        finally:
+            _release(key)
 
     def run(self, path: Any = None, code: Any = None, columns: Any = None, *,
             ask: Any = _ASK,
-            cancelled: Callable[[], bool] | None = None) -> Answer:
+            cancelled: Callable[[], bool] | None = None,
+            action: Any = None, progress: Any = None) -> Answer:
         """One call, from the turn cap to the record."""
+        if self.check_seconds is not None:
+            # A stop call does not count against the cap.
+            if action == "stop":
+                if self._pending is None:
+                    return Answer(TEXTS["idle"], "refused")
+                return self.stop("agent") or Answer(TEXTS["stopped"],
+                                                    "cancelled")
+            # A call with code ends a stalled run first.
+            self.stop("agent")
         asker = self.ask if ask is _ASK else ask
         code = code if isinstance(code, str) else ""
         # Look for a secret shape before the first refusal. Then no log
@@ -959,6 +1307,9 @@ class Calculator:
             _ACTIVE[key] = {"check": (self, call, target, mode, before),
                             "owner": None, "done": threading.Event()}
         started = time.monotonic()
+        if self.check_seconds is not None:
+            return self._watch(self._start(call, target, mode, before, key,
+                                           cancelled), progress)
         try:
             result = run_python(
                 target, code, self.scratch, columns=call["columns"],
@@ -986,6 +1337,39 @@ class Calculator:
                                 self._checked(target, mode, before, result))
         finally:
             _release(key)
+
+    def _start(self, call: dict, target: Path, mode: str, before: dict,
+               key: int, cancelled: Any) -> dict:
+        """Start run_python in a thread. The child can go on after this
+        call; _finish reports it and releases the change check."""
+        stop = threading.Event()
+        live: dict = {}
+        box: dict = {}
+
+        def ended() -> bool:
+            return stop.is_set() or (cancelled is not None and cancelled())
+
+        def work() -> None:
+            try:
+                box["result"] = run_python(
+                    target, call["code"], self.scratch,
+                    columns=call["columns"],
+                    read_roots=([str(self.root)] if call["answer"] == "yes"
+                                else []),
+                    mask=self.mask, masked=bool(self.mask), root=self.root,
+                    time_limit=None, cancelled=ended, live=live,
+                    cpu_every=CPU_REPORT_SECONDS)
+            except BaseException as exc:  # noqa: BLE001 - said to the model
+                box["result"] = {"status": "error", "output": str(exc),
+                                 "seconds": 0.0}
+
+        pending = {"check": (call, target, mode, before, key), "stop": stop,
+                   "live": live, "box": box, "started": time.monotonic(),
+                   "thread": threading.Thread(target=work, daemon=True)}
+        with self._lock:
+            self._pending = pending
+        pending["thread"].start()
+        return pending
 
     def _report(self, key: int, call: dict, result: dict) -> Answer:
         """The reply and the log entry of a run, after the worker claims
@@ -1066,8 +1450,11 @@ class Calculator:
                 detail=first.get("detail", ""))
         elif status == "timed_out":
             footer = TEXTS["timed_out"].format(limit=round(self.time_limit))
-        elif status == "cancelled":
-            footer = TEXTS["cancelled"]
+        elif status in ("cancelled", "stopped"):
+            footer = TEXTS[status]
+        if status in ("timed_out", "cancelled", "stopped") and result.get(
+                "phase"):
+            footer += TEXTS["step"].format(step=result["phase"])
         body = result.get("output", "")
         if result.get("cut_child"):
             body = body.rstrip("\n") + "\n" + CHILD_CUT_LINE.format(
@@ -1104,7 +1491,8 @@ class Calculator:
 
     def _done(self, call: dict, status: str, text: str, *,
               answer: str | None = None, result: dict | None = None,
-              cut: bool = False, key: tuple | None = None) -> Answer:
+              cut: bool = False, key: tuple | None = None,
+              why: str = "") -> Answer:
         result = result or {}
         if answer is not None:
             call["answer"] = answer
@@ -1112,8 +1500,13 @@ class Calculator:
         self._record(call, status, text, result, cut, seconds)
         if self.show is not None:
             try:
-                self.show(screen_line(call["rel"] or "?", status, seconds,
-                                      call["code"]))
+                # CHANGED (2026-11-14, the person sees the last step of a
+                # run that did not end, and the reason of a refusal)
+                step = (str(result.get("phase") or "") if status in (
+                    "timed_out", "cancelled", "stopped") else "")
+                self.show(screen_line(call["rel"] or "?",
+                                      f"{status} ({why})" if why else status,
+                                      seconds, call["code"], step))
             except Exception:  # noqa: BLE001 - the line is a courtesy
                 pass
         if status == "changed":
@@ -1153,6 +1546,8 @@ class Calculator:
             "printed_chars": result.get("printed_chars"), "cut": cut,
             "seconds": seconds,
             "changed": (result.get("changed") or [])[:50] or None,
+            "phase": result.get("phase"),
+            "stack": result.get("stack") or None,
         }
         runlog.RunLog(self.log_dir, "calc", self.survey_id,
                       run_id=self.run_id).record(

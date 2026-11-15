@@ -589,6 +589,15 @@ class ProposalDraftSession:
         self.override_granted: list[dict[str, Any]] = []
         self.override_kept: list[dict[str, Any]] = []
         self.override_record: dict[str, Any] | None = None
+        # Added (2026-11-14, the check at submit): ``construction_check``
+        # gets the valid draft and gives the reason of a construction fault
+        # that the card check finds, or None. The Fill session and the card
+        # talk set it (_construction_fault). None: no check.
+        self.construction_check: Callable[[Mapping[str, Any]], str | None] | None = None
+        # Added (2026-11-15, the column types): what code changed in the
+        # types of the draft (_match_column_types). The slot saves it in
+        # the acceptance receipt, and the card shows it in NOTES.
+        self.column_type_changes: list[dict[str, Any]] = []
 
     @property
     def revision(self) -> int:
@@ -738,6 +747,7 @@ def _submit_draft(
     # Added (2026-11-04, the override question): only code writes an
     # override limitation (_own_overrides).
     _own_overrides(session, candidate)
+    candidate = _match_column_types(session, candidate, keep=False)
     # A candidate for this task may be retained even when its schema is
     # invalid. It never leaves the session until fully valid.
     session._set_draft(candidate)
@@ -763,8 +773,52 @@ def _submit_draft(
     validation = _apply_code_rule(session, validation)
     _record_label_override(session, validation)
     _record_fill_flags(session, validation)
+    _construction_fault(session)
     session._validation = validation
     return session.accepted()
+
+
+def _match_column_types(session: ProposalDraftSession,
+                        candidate: dict[str, Any], *, keep: bool) -> dict[str, Any]:
+    """The candidate with the types of its columns
+    (schema_catalog.match_column_types), with the column types of the
+    session. ``column_type_changes`` of the session lists what code changed
+    in the draft. A repair (``keep``) adds to the list of the draft that it
+    changes. A full submission starts a new list.
+
+    Added (2026-11-15, the column types). This is the place where a
+    submitted, repaired or patched proposal becomes the draft. So the
+    stored proposal holds the types, and every reader sees the same
+    proposal. A candidate that needs no change stays the same object."""
+    fixed, changes = schema_catalog.match_column_types(
+        candidate, dict(getattr(session, "column_types", None) or {}))
+    held = list(getattr(session, "column_type_changes", None) or []) if keep else []
+    for change in changes:
+        same = next((item for item in held if item.get("column") == change["column"]
+                     and item.get("kind") == change.get("kind")), None)
+        if same is None:
+            held.append(dict(change))
+        elif "codes" in change:
+            same["codes"] = max(same["codes"], change["codes"])
+    session.column_type_changes = held
+    return fixed
+
+
+def _construction_fault(session: ProposalDraftSession) -> None:
+    """The check at submit: a construction fault that the card check finds
+    in a valid draft refuses the draft in the same turn, with its reason.
+    The draft stays, so the agent can repair it. With no check, or with no
+    fault, nothing changes.
+
+    Added (2026-11-14, the check at submit). Before, the Fill session
+    accepted a formula on a text column, and the card check refused it
+    later with no reason for the agent."""
+    check = getattr(session, "construction_check", None)
+    if check is None or session._draft is None:
+        return
+    reason = check(deepcopy(session._draft))
+    if reason:
+        raise _CandidateValidationError(reason, locations=("/construction",))
 
 
 def _repair_draft(
@@ -799,6 +853,7 @@ def _repair_draft(
         _directed_alias(candidate, session)
     # Added (2026-11-04, the override question), as in _submit_draft.
     _own_overrides(session, candidate)
+    candidate = _match_column_types(session, candidate, keep=True)
     _check_encoded_size(candidate, "Proposal", session._max_proposal_bytes)
     session._set_draft(candidate)
     if refusal is not None:
@@ -821,6 +876,7 @@ def _repair_draft(
     validation = _apply_code_rule(session, validation)
     _record_label_override(session, validation)
     _record_fill_flags(session, validation)
+    _construction_fault(session)
     session._validation = validation
     return session.accepted()
 
@@ -1122,9 +1178,12 @@ def _person_evidence(proposal: dict[str, Any],
         return None
     rules = list(dict.fromkeys(rule for rule, _pointer in problems))
     pointers = list(dict.fromkeys(pointer for _rule, pointer in problems))
+    # CHANGED (2026-11-14, card text has no limit): the message names every
+    # pointer. The card history and the fill_failed card show it, and it
+    # kept only the first 40. The locations field keeps its bound.
     return _CandidateValidationError(
         " ".join(rules) + " (PersonInstructionError at proposal:"
-        + ",".join(pointers[:MAX_REPORTED_LOCATIONS]) + ")",
+        + ",".join(pointers) + ")",
         locations=tuple(pointers[:MAX_REPORTED_LOCATIONS]),
         error_count=len(problems))
 
@@ -1206,11 +1265,15 @@ def _own_overrides(session: ProposalDraftSession, candidate: dict[str, Any]) -> 
 def _dry_run_refusal(texts: list[str], pointers: list[str], check: str
                      ) -> _CandidateValidationError:
     """One repairable refusal of the dry run with its plain texts. The
-    pointers hold trusted schema names and array indexes only."""
-    shown = list(dict.fromkeys(pointers))[:MAX_REPORTED_LOCATIONS] or ["/construction"]
+    pointers hold trusted schema names and array indexes only.
+
+    CHANGED (2026-11-14, card text has no limit): the message names every
+    pointer. It kept only the first 40. The locations field keeps its
+    bound."""
+    shown = list(dict.fromkeys(pointers)) or ["/construction"]
     return _CandidateValidationError(
         " ".join(dict.fromkeys(texts)) + f" ({check} at proposal:" + ",".join(shown) + ")",
-        locations=tuple(shown), error_count=max(len(texts), 1))
+        locations=tuple(shown[:MAX_REPORTED_LOCATIONS]), error_count=max(len(texts), 1))
 
 
 def _override_dry_run(session: ProposalDraftSession, candidate: dict[str, Any]) -> bool:
@@ -1237,6 +1300,14 @@ def _override_dry_run(session: ProposalDraftSession, candidate: dict[str, Any]) 
     3. Else code asks one question for all the rules of the change. On yes
        it adds one override limitation for each rule. On no it raises
        _OverrideDeclined, and the draft stays for a repair.
+
+    CHANGED (2026-11-14, flag and do not block). Owner, 2026-11-13: "it
+    should not block me, just flag that it is an issue". Step 3 asks no
+    question now. A draft whose whole construction the person directed
+    takes the path of a yes: code adds the override limitations, so the
+    card flags the change and the do-file gets a note. The answer to the
+    agent names each rule in plain words (override_rules.directed_answer).
+    The refusal of step 2 for a part that the person did not direct stays.
 
     An override that code added back from the receipt covers only its own
     rule. The question names only the rules that no override of the draft
@@ -1294,33 +1365,24 @@ def _override_dry_run(session: ProposalDraftSession, candidate: dict[str, Any]) 
     if not override_rules.whole_mark(candidate):
         raise _dry_run_refusal([*rules, override_rules.MARK_LINE], where,
                                override_rules.RULE_CHECK)
-    declined = getattr(session, "override_declined", set())
-    keys = {(fault["rule_id"], fault["strategy"]) for fault in faults}
-    # A draft that breaks a rule that the person kept in this message gets
-    # no second question, also when it breaks a new rule too. The refusal
-    # names the new rules first, then the kept rules and the kept line.
-    kept = [text for fault, text in zip(faults, rules)
-            if (fault["rule_id"], fault["strategy"]) in declined]
-    if kept:
-        others = [text for text in rules if text not in kept]
-        raise _dry_run_refusal(
-            [*others, *kept,
-             override_rules.KEPT_RULE if len(kept) == 1 else override_rules.KEPT_RULES],
-            where, override_rules.RULE_CHECK)
-    request = {"request_id": str(uuid.uuid4()),
-               "faults": [dict(fault) for fault in faults], "texts": rules,
-               "notes": notes,
-               "held_draft_sha256": override_rules.canonical_sha256(candidate)}
-    answer = session.override_ask(request)
-    if answer == "yes":
-        candidate["limitations"] = [
-            *(candidate.get("limitations") or []),
-            *(override_rules.override_limitation(note) for note in notes)]
-        session.override_granted = override_rules.receipt_entries(
-            faults, notes, proposal=candidate, request_id=request["request_id"])
-        return True
-    session.override_declined = set(declined) | keys
-    raise _OverrideDeclined(rules)
+    # CHANGED (2026-11-14, flag and do not block): the person directed the
+    # whole construction, so code applies it with no question. The entries
+    # of override_granted carry the answer to the agent.
+    # CHANGED (2026-11-14, early fixes): the hook override_directed of the
+    # card talk writes the override record with the answer "directed", so
+    # the receipt keeps the entries. A session with no hook keeps no record.
+    candidate["limitations"] = [
+        *(candidate.get("limitations") or []),
+        *(override_rules.override_limitation(note) for note in notes)]
+    answers = [override_rules.directed_answer(fault, variable) for fault in faults]
+    request_id = str(uuid.uuid4())
+    session.override_granted = override_rules.receipt_entries(
+        faults, answers, proposal=candidate, request_id=request_id)
+    directed = getattr(session, "override_directed", None)
+    if callable(directed):
+        directed({"request_id": request_id,
+                  "faults": [dict(fault) for fault in faults], "notes": notes})
+    return True
 
 
 def _drop_operation_inputs(proposal: dict[str, Any]) -> None:
@@ -1942,7 +2004,7 @@ def _operation_errors(
                            trusted_names)
         if pointer not in locations:
             locations.append(pointer)
-    return len(errors), locations[:MAX_REPORTED_LOCATIONS]
+    return len(errors), locations
 
 
 def _validate_candidate(
@@ -1991,7 +2053,7 @@ def _validate_candidate(
             f"The submitted proposal failed its local schema check in "
             f"{count} places (ValidationError at proposal:"
             + ",".join(narrowed) + ")",
-            locations=narrowed,
+            locations=narrowed[:MAX_REPORTED_LOCATIONS],
             error_count=count,
         )
     # CHANGED (2026-09-29, lstatus MVP): one answer reports every schema
@@ -2004,12 +2066,11 @@ def _validate_candidate(
             for location in _safe_proposal_locations(error, variable):
                 if location not in locations:
                     locations.append(location)
-        locations = locations[:MAX_REPORTED_LOCATIONS]
         raise _CandidateValidationError(
             f"The submitted proposal failed its local schema check in "
             f"{len(schema_errors)} places (ValidationError at proposal:"
             + ",".join(locations) + ")",
-            locations=locations,
+            locations=locations[:MAX_REPORTED_LOCATIONS],
             error_count=len(schema_errors),
         )
     # CHANGED (2026-09-29, check cleanup): a dependency without an approved
@@ -2045,6 +2106,8 @@ def _validate_candidate(
         # fixed one fault of several showed no progress.
         code = _safe_error_code(error)
         rule = _semantic_rule(error)
+        # CHANGED (2026-11-14, card text has no limit): the message names
+        # every pointer. The locations field keeps its bound.
         locations = _safe_proposal_locations(error, proposal.get("variable"))
         count = 1
         if rule:
@@ -2061,7 +2124,7 @@ def _validate_candidate(
             "The submitted proposal failed its authoritative local schema or "
             "reference checks" + (f": {rule}" if rule else "")
             + f" ({code}{shown})",
-            locations=locations,
+            locations=locations[:MAX_REPORTED_LOCATIONS],
             error_count=count,
         )
 
@@ -2119,14 +2182,16 @@ def _validate_candidate(
                     proposal.get("variable")):
                 if location not in locations:
                     locations.append(location)
-            locations = locations[:MAX_REPORTED_LOCATIONS]
+            # CHANGED (2026-11-14, card text has no limit): the message
+            # names every location. It kept only the first 40. The
+            # locations field keeps its bound.
             raise _CandidateValidationError(
                 "A data condition uses questions without a matched binding: "
                 + _shown_question_ids(unbound)
                 + ". Bind the question, or use a proxy or a provided variable "
                 "for that step and name it in substitutes "
                 f"(QuestionnaireBindingError at proposal:{','.join(locations)})",
-                locations=locations,
+                locations=locations[:MAX_REPORTED_LOCATIONS],
             )
     # CHANGED (2026-10-04, routes build, additions C and D): the route rules
     # of the fill (route_chain.route_problems). Owner, 2026-10-04: "it
@@ -2499,7 +2564,11 @@ def _shown_question_ids(question_ids: Iterable[Any]) -> str:
 
 
 def _safe_pointer_list(pointers: Iterable[Any], variable: Any) -> list[str]:
-    """Rebuild each pointer from trusted schema names and array indexes."""
+    """Rebuild each pointer from trusted schema names and array indexes.
+
+    CHANGED (2026-11-14, card text has no limit): the list holds every
+    pointer. It stopped at 12, so a refusal message lost the other
+    pointers. A caller bounds its locations field."""
     trusted_names = _schema_property_names(variable)
     result: list[str] = []
     if not trusted_names:
@@ -2514,8 +2583,6 @@ def _safe_pointer_list(pointers: Iterable[Any], variable: Any) -> list[str]:
         pointer = _pointer(tokens, trusted_names)
         if pointer != "/" and pointer not in result:
             result.append(pointer)
-        if len(result) >= 12:
-            break
     return result
 
 
@@ -2536,7 +2603,11 @@ def _semantic_rule(error: BaseException) -> str | None:
 
 
 def _safe_proposal_locations(error: BaseException, variable: Any) -> tuple[str, ...]:
-    """Return bounded instance pointers suitable for one JSON Patch repair."""
+    """Return the instance pointers of one error for one JSON Patch repair.
+
+    CHANGED (2026-11-14, card text has no limit): the tuple holds every
+    pointer. It stopped at 12, so a refusal message lost the other
+    pointers. A caller bounds its locations field."""
     # CHANGED (2026-09-29, data logic): a reference error of the catalog
     # carries its exact locations.
     # CHANGED (2026-09-30, fix 4): another error that is not a jsonschema
@@ -2570,8 +2641,6 @@ def _safe_proposal_locations(error: BaseException, variable: Any) -> tuple[str, 
         pointer = _pointer(parts, trusted_names)
         if pointer not in locations:
             locations.append(pointer)
-        if len(locations) >= 12:
-            break
     return tuple(locations)
 
 

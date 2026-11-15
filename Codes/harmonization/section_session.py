@@ -225,6 +225,9 @@ FILL_BUDGET_RULE = (
 ACCEPTANCE_RECEIPT = "acceptance.json"
 # The fill session of a section (2026-09-30, GEO section run).
 FILL_PROMPT = HERE / "prompts" / "section-fill.md"
+# Added (2026-11-14, Fill procedure): the ordered steps of a batch. Only
+# the Fill prompt holds them (SectionFillSession.FILL_PROCEDURE).
+FILL_PROCEDURE_PROMPT = HERE / "prompts" / "section-fill-procedure.md"
 FILL_AGENT_NAME = "section-fill"
 MAX_FILL_REQUESTS = session_limits.MAX_FILL_REQUESTS
 # CHANGED (2026-10-01, B4a item 5): the two stops of a fill, by their key.
@@ -317,9 +320,11 @@ EXECUTABLE_STRATEGIES = (
 )
 # CHANGED (2026-10-01, B2 new constructions): the operations of the closed
 # set that a model may pick (decision E1). The code-only operations stay out.
+# CHANGED (2026-11-14, flag and do not block): the directed_only operations
+# stay out too. The fill schema has no shape for them.
 EXECUTABLE_OPERATIONS = tuple(
     name for name, operation in schema_catalog.OPERATIONS.items()
-    if not operation.code_only)
+    if not operation.code_only and not operation.directed_only)
 
 
 def model_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
@@ -429,13 +434,22 @@ def executable_strategies(variables: Sequence[str]) -> list[str]:
     return names
 
 
-def executable_operations(variables: Sequence[str]) -> dict[str, list[str]]:
+def executable_operations(variables: Sequence[str], *,
+                          directed: bool = False) -> dict[str, list[str]]:
     """The operations that the model may pick, for each variable of a batch
-    that has one. Added (2026-10-01, B2 new constructions)."""
+    that has one. Added (2026-10-01, B2 new constructions).
+
+    CHANGED (2026-11-14, flag and do not block): ``directed`` adds the
+    directed_only operations. The card talk passes it, and the fill does
+    not."""
+    listed = [name for name, operation in schema_catalog.OPERATIONS.items()
+              if name in EXECUTABLE_OPERATIONS
+              or (directed and operation.directed_only and not operation.code_only)]
     result: dict[str, list[str]] = {}
     for variable in variables:
-        names = [name for name in EXECUTABLE_OPERATIONS
-                 if schema_catalog.operation_supports(name, variable)]
+        names = [name for name in listed
+                 if schema_catalog.operation_supports(name, variable,
+                                                      directed=directed)]
         if names:
             result[variable] = names
     return result
@@ -3588,6 +3602,17 @@ def prompt_with_primary(text: str) -> str:
     return str(text)[:found.start()] + passage + str(text)[found.start():]
 
 
+def prompt_with_procedure(text: str) -> str:
+    """The fill prompt text with the procedure block after its first
+    paragraph (Added 2026-11-14, Fill procedure). A text with one
+    paragraph gets the block at its end."""
+    block = FILL_PROCEDURE_PROMPT.read_text(encoding="utf-8").strip("\n")
+    first, gap, rest = str(text).partition("\n\n")
+    if not gap:
+        return str(text).rstrip("\n") + "\n\n" + block + "\n"
+    return first + "\n\n" + block + "\n\n" + rest
+
+
 def prompt_with_reference(text: str) -> str:
     """The fill prompt text with the reference passage (Added 2026-11-12,
     reference payload). The passage goes after the paragraphs about the
@@ -4224,6 +4249,29 @@ class VariableAgentSession:
             # CHANGED (2026-10-01, B4b item 14): the recode label rule.
             semantic_check=self._label_problems,
         )
+        # CHANGED (2026-11-14, the check at submit): the draft gets the
+        # render of the card check, with the column types of the shared
+        # payload (_construction_check). A construction fault then comes
+        # back as repair_required in the same turn.
+        self._check_inputs = {
+            "expected_variable": variable,
+            "available_columns": list(self.profiles.names),
+            "expected_survey_id": survey_id, "expected_row_unit": row_unit,
+            "expected_input_revision": expected_revision,
+            "expected_shared_payload_sha256": shared_sha,
+            "proposal_schema": proposal_schema}
+        try:
+            self.draft.construction_check = self._construction_check
+        except AttributeError:
+            pass
+        # Added (2026-11-15, the column types): the draft gives a text
+        # weight source the key conversion, and a code the type of its
+        # column, with the column types of the shared payload
+        # (proposal_transport._match_column_types).
+        try:
+            self.draft.column_types = override_rules.column_kinds(self.shared_payload)
+        except AttributeError:
+            pass
         # CHANGED (2026-10-05, the subnatid1 rule "code - name"): code writes
         # the "<code> - <name>" targets of a subnatid1 recode, and refuses a
         # copy of a code column with names. Owner, 2026-10-05: "ok add it in
@@ -4428,6 +4476,35 @@ class VariableAgentSession:
             json.dumps(key) + ":" + _canonical_json(value)
             for key, value in parts) + "}"
 
+    def _construction_check(self, proposal: Mapping[str, Any]) -> str | None:
+        """The reason of a construction fault that the card check finds, or
+        None.
+
+        Added (2026-11-14, the check at submit). The render is the render
+        of the card check (proposal_runtime.prepare_submission), with the
+        column types of the shared payload and the same render_required
+        rule. Only a fault with a reason in fixed words
+        (proposal_runtime.construction_reason) refuses. Another error
+        passes, because this session has no crosswalk and no household
+        period, and the card check then decides as before."""
+        if proposal.get("status") == "unresolved":
+            return None
+        import proposal_runtime  # noqa: PLC0415
+        import run_common  # noqa: PLC0415
+
+        try:
+            proposal_runtime.prepare_submission(
+                {"variable": self._check_inputs["expected_variable"],
+                 "proposal": dict(proposal)},
+                approved_dependencies={},
+                column_types=run_common._column_types(self.shared_payload),
+                render_required=True, **self._check_inputs)
+        except proposal_runtime.ProposalConstructionError as error:
+            return getattr(error, "reason", None)
+        except Exception:  # noqa: BLE001 - the card check decides as before
+            return None
+        return None
+
     def _repair_required(self, error: BaseException) -> bool:
         kind = getattr(proposal_transport, "ProposalRepairRequired", ())
         return isinstance(error, kind) if kind else False
@@ -4490,7 +4567,9 @@ class VariableAgentSession:
         count = getattr(error, "error_count", 1)
         self._error_counts.append(count if isinstance(count, int) else 1)
         message = " ".join(str(error).split())
-        self.last_check_message = message[:300] if message else None
+        # CHANGED (2026-11-14, card text has no limit): the whole message.
+        # The card shows it, and it was cut at 300 characters.
+        self.last_check_message = message or None
         errors = self._error_counts[-1]
         self._tell(action=f"repairing {errors:,} error{'' if errors == 1 else 's'}")
 
@@ -5047,6 +5126,11 @@ class VariableAgentSession:
         overrides = self._override_entries()
         if overrides:
             receipt["overrides"] = overrides
+        # Added (2026-11-15, the column types): what code changed in the
+        # types of the proposal. The card shows it in NOTES.
+        changes = getattr(self.draft, "column_type_changes", None)
+        if changes:
+            receipt["column_types"] = [dict(item) for item in changes]
         _atomic_json(self.acceptance_path, receipt, root=self.output_root)
         self.accepted_persisted = True
         # CHANGED (2026-10-02, benchmarks): comparison.json of a variable of
@@ -5598,6 +5682,10 @@ class SectionFillSession(VariableAgentSession):
     # Added (2026-11-12, session record): True when the session writes a
     # session transcript (talk_transcript.record_session).
     SESSION_RECORD = True
+    # Added (2026-11-14, Fill procedure): True when the prompt holds the
+    # ordered steps of a batch. The card talk and the second look set it
+    # to False, because they have their own steps.
+    FILL_PROCEDURE = True
     """One model conversation that fills the variables of one section batch.
 
     Each variable has its own VariableAgentSession slot, with a runner that
@@ -5630,6 +5718,8 @@ class SectionFillSession(VariableAgentSession):
     # CHANGED (2026-10-27, the card agent marks): True when the output schema
     # of the opening keeps the code-only operation shapes (talk_schema). The
     # card talk sets it; the fill keeps model_schema.
+    # CHANGED (2026-11-14, flag and do not block): the card talk also lists
+    # the directed_only operations (runtime_operations).
     CODE_ONLY_SHAPES = False
 
     # CHANGED (2026-10-01, B4b item 28): the limit of a fill. The lines that
@@ -5662,9 +5752,16 @@ class SectionFillSession(VariableAgentSession):
 
         CHANGED (2026-11-12, reference payload): a fill whose evidence holds
         the reference payload gets the reference passage
-        (prompt_with_reference). Another fill reads section-fill.md alone,
-        as before."""
+        (prompt_with_reference). Another fill does not get that passage.
+
+        CHANGED (2026-11-14, Fill procedure): a fill gets the ordered
+        steps of a batch (prompt_with_procedure). A card conversation
+        and a second look do not get them."""
         text = FILL_PROMPT.read_text(encoding="utf-8")
+        # CHANGED (2026-11-14, Fill procedure): the Fill prompt gets the
+        # ordered steps of a batch after its first paragraph.
+        if self.FILL_PROCEDURE:
+            text = prompt_with_procedure(text)
         # CHANGED (2026-11-12, section 10): and a fill whose evidence holds
         # the primary card gets that passage first.
         if reference_payload.PRIMARY_EVIDENCE_KEY in getattr(self, "evidence", {}):
@@ -6130,7 +6227,7 @@ class SectionFillSession(VariableAgentSession):
                 # CHANGED (2026-10-05, hotfix of the strategy list): the list
                 # holds the routes when the batch holds a route variable.
                 "executable_strategies": executable_strategies(self.variables),
-                "executable_operations": executable_operations(self.variables),
+                "executable_operations": self.runtime_operations(),
                 # CHANGED (2026-10-04, routes for every category variable):
                 # the variables of the batch that may use the routes.
                 **({"route_variables": route_variables(self.variables)}
@@ -6395,6 +6492,13 @@ class SectionFillSession(VariableAgentSession):
                 self._request_made_progress = True
             if slot._request_stalled:
                 self._request_stalled = True
+
+    def runtime_operations(self) -> dict[str, list[str]]:
+        """The runtime part executable_operations. Added (2026-11-14, flag
+        and do not block): the card talk (CODE_ONLY_SHAPES) also lists the
+        directed_only operations. The fill does not, because its schema has
+        no shape for them."""
+        return executable_operations(self.variables, directed=self.CODE_ONLY_SHAPES)
 
     def _chain_facts(self) -> dict[str, Any] | None:
         """The runtime part route_chain of a batch with route variables
@@ -6958,7 +7062,9 @@ def run_variable_agent(
             "error_type": _safe_error_type(error),
             "proposal_saved": proposal_saved,
             # A plain reason. A SectionSessionError holds runtime text only.
-            **({"reason": " ".join(str(error).split())[:500]}
+            # CHANGED (2026-11-14, card text has no limit): the whole reason,
+            # because the card shows it. It was cut at 500 characters.
+            **({"reason": " ".join(str(error).split())}
                if isinstance(error, SectionSessionError) else {}),
             "failed_at_utc": datetime.now(timezone.utc).isoformat(),
             "task": {"ref": "task.json", "sha256": _sha256(attempt_root / "task.json")},
@@ -7064,7 +7170,9 @@ def _section_failure(attempt_root: Path, harmonization_root: Path, *,
         "status": status,
         "error_type": error_type,
         "proposal_saved": proposal_saved,
-        **({"reason": " ".join(reason.split())[:500]} if reason else {}),
+        # CHANGED (2026-11-14, card text has no limit): the whole reason,
+        # because the card shows it. It was cut at 500 characters.
+        **({"reason": " ".join(reason.split())} if reason else {}),
         **({"stop": stop, "looked_at": bool(looked_at)} if stop else {}),
         **({"interruption": interruption, "gateway_status": gateway_status}
            if interruption else {}),

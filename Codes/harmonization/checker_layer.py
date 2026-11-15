@@ -646,12 +646,18 @@ def fixed_rule_inputs(rule: Sequence[Any]) -> tuple:
     kind = rule[0] if rule else None
     if kind in ('ne', 'missing') and len(rule) >= 2:
         return (str(rule[1]),)
-    if kind in ('labor_age', 'labor_age_known'):
+    # CHANGED (2026-11-14, lstatus residual): and the residual of lstatus
+    # (template_adapter.residual_rules).
+    if kind in ('labor_age', 'labor_age_known', 'labor_residual'):
         return ('age', 'minlaborage')
     # CHANGED (2026-10-08, the education-age rule): the rule of the section
     # "Correction min age" (template_adapter.education_age_rules).
     if kind == 'education_age':
         return schema_catalog.EDUCATION_AGE_INPUTS
+    # CHANGED (2026-11-14, text weight): the rule of 0 or less reads the
+    # value of the variable only (template_adapter.not_positive_rules).
+    if kind == 'not_positive':
+        return ()
     raise ValueError('The fixed template rule is not known.')
 
 
@@ -677,8 +683,12 @@ def education_age_clears(age: Any, minimum: Any) -> bool:
 
 
 def _fixed_rule_clears(rule: Sequence[Any], columns: Mapping[str, Sequence],
-                       row: int) -> bool:
+                       row: int, value: Any = None) -> bool:
     kind = rule[0]
+    # CHANGED (2026-11-14, text weight): `replace weight = . if weight <= 0`.
+    # ``value`` is the value of the variable on the row.
+    if kind == 'not_positive':
+        return numeric(value) and value <= 0
     if kind == 'ne':
         value = columns[rule[1]][row]
         # Stata: a missing input differs from every code.
@@ -707,10 +717,27 @@ def _fixed_rule_clears(rule: Sequence[Any], columns: Mapping[str, Sequence],
     return age < minimum
 
 
+# Added (2026-11-14, lstatus residual): the value that the residual gives.
+RESIDUAL_VALUE = 3
+
+
+def residual_fills(age: Any, minimum: Any) -> bool:
+    """True when the residual gives 3 to a person with a blank lstatus:
+    `age >= minlaborage & !missing(age)`. A blank minlaborage gives no 3,
+    because Stata sorts it above every number.
+
+    Added (2026-11-14, lstatus residual)."""
+    if missing(age) or missing(minimum):
+        return False
+    _labor_age_numbers(age, minimum)
+    return age >= minimum
+
+
 def apply_fixed_rules(variable: str, values: Sequence[Any],
                       rules: Sequence[Sequence[Any]],
                       columns: Mapping[str, Sequence[Any]], *,
-                      cleared_rows: list | None = None) -> tuple:
+                      cleared_rows: list | None = None,
+                      filled_rows: list | None = None) -> tuple:
     """Apply the fixed template lines of one variable to its values.
 
     Added (2026-09-30, B1 run loop). Spec R5: "Apply the fixed lines of the
@@ -729,6 +756,11 @@ def apply_fixed_rules(variable: str, values: Sequence[Any],
     rows) to it, in template order. The rows are the rows that the rule
     cleared. The executor counts the routes after the template lines with
     it. The values are the same with or without it.
+
+    CHANGED (2026-11-14, lstatus residual): the rule "labor_residual" fills
+    a blank value with 3 (residual_fills). It clears no value, so the
+    cleared count and ``cleared_rows`` do not count its rows. When
+    ``filled_rows`` is a list, it gets the rows that the rule filled.
     """
     result = list(values)
     cleared = 0
@@ -740,11 +772,19 @@ def apply_fixed_rules(variable: str, values: Sequence[Any],
             continue
         if any(len(columns[name]) != len(result) for name in inputs):
             raise ValueError(f'A fixed rule input of {variable} has another row count.')
+        if rule[0] == 'labor_residual':
+            for row, value in enumerate(result):
+                if stata_missing(value) and residual_fills(
+                        columns['age'][row], columns['minlaborage'][row]):
+                    result[row] = RESIDUAL_VALUE
+                    if filled_rows is not None:
+                        filled_rows.append(row)
+            continue
         rows = []
         for row, value in enumerate(result):
             if stata_missing(value):
                 continue
-            if _fixed_rule_clears(rule, columns, row):
+            if _fixed_rule_clears(rule, columns, row, value):
                 result[row] = None
                 cleared += 1
                 rows.append(row)
@@ -1173,6 +1213,60 @@ def contract(variable):
     return json.loads(path.read_text()) if path.is_file() else None
 
 
+# Added (2026-11-14, text weight): the replay copy of the read rule of a
+# text weight (proposal_executor._text_number). The code is separate, and
+# the rule is the same.
+_REPLAY_NUMBER_TEXT = re.compile(
+    r'[+-]?(?:[0-9]+[.]?[0-9]*|[.][0-9]+)(?:[eE][+-]?[0-9]+)?', re.ASCII)
+
+
+def _replay_text_number(value):
+    """The number of one value of a text weight source, or None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, Real):
+        return value if math.isfinite(value) else None
+    if not isinstance(value, str):
+        return None
+    text = value.strip(' ')
+    if not _REPLAY_NUMBER_TEXT.fullmatch(text):
+        return None
+    number = float(text)
+    if not math.isfinite(number):
+        return None
+    return int(number) if number.is_integer() else number
+
+
+def replay_number_view(variable, proposal, before):
+    """(proposal, before) with each source of a weight proposal that has
+    the key conversion "text_to_number" read as a number. A missing code of
+    such a source becomes a number, or goes when it is not a number. The
+    replay of the copy and of the formula then reads the same numbers as
+    the executor and the do-file. Another proposal comes back unchanged.
+
+    Added (2026-11-14, text weight)."""
+    if variable not in schema_catalog.WEIGHT_VARIABLES \
+            or not isinstance(proposal, Mapping) or not isinstance(before, Mapping) \
+            or not isinstance(proposal.get('sources'), list):
+        return proposal, before
+    view, sources = None, []
+    for source in proposal['sources']:
+        if not isinstance(source, Mapping) \
+                or source.get('conversion') != 'text_to_number' \
+                or source.get('id') not in before:
+            sources.append(source)
+            continue
+        name = source['id']
+        view = dict(before) if view is None else view
+        view[name] = [_replay_text_number(value) for value in before[name]]
+        codes = [_replay_text_number(code) for code in source.get('missing_codes') or []]
+        sources.append({**source, 'missing_codes': list(dict.fromkeys(
+            code for code in codes if code is not None))})
+    if view is None:
+        return proposal, before
+    return {**proposal, 'sources': sources}, view
+
+
 class Run:
     def __init__(self, variable, before, after, proposal, context):
         self.variable = variable
@@ -1214,7 +1308,13 @@ class Run:
         self.findings = []
         self.n = len(next(iter(after.values()))) if after else 0
         self.values = after.get(variable, [])
-        raw_sources = self.proposal.get('sources', [])
+        # CHANGED (2026-11-14, text weight): a text weight source with the
+        # key conversion is read as a number (replay_number_view). The
+        # values of the replay come from number_before. ``before`` keeps
+        # the text, so the input check compares the text.
+        self.number_proposal, self.number_before = replay_number_view(
+            variable, self.proposal, before)
+        raw_sources = self.number_proposal.get('sources', [])
         self.sources = ({s['id']: s for s in raw_sources
                          if isinstance(s, Mapping) and isinstance(s.get('id'), str)}
                         if isinstance(raw_sources, list) else {})
@@ -1335,7 +1435,7 @@ class Run:
         return [self.after[name] for name in names]
 
     def source_value(self, name, row):
-        column = self.before.get(name)
+        column = self.number_before.get(name)
         if column is None and name in self.approved_dependencies:
             column = self.after.get(name)
         if column is None:
@@ -1799,6 +1899,13 @@ def _common(run):
             changed.append(name)
         elif _unchanged_view(values, run.after[output_name]):
             continue
+        elif name == var and var in schema_catalog.WEIGHT_VARIABLES:
+            # CHANGED (2026-11-14, text weight): a retained weight of 0 or
+            # less becomes missing (template_adapter.not_positive_rules), as
+            # the do-file line does. Each other row stays as it was.
+            if any(not equal(a, b) and not (numeric(a) and a <= 0 and stata_missing(b))
+                   for a, b in zip(values, run.after[output_name])):
+                changed.append(name)
         elif any(not equal(a, b) for a, b in zip(values, run.after[output_name])):
             changed.append(name)
     run.add('input_preservation', 'fail' if changed else 'pass', 'Input columns must remain intact, including supplied targets.', columns=changed)
@@ -2310,7 +2417,7 @@ def _operation_mapping(run, states):
         # CHANGED (2026-11-04, rotation panel): household_count counts the
         # household of one period in a rotation panel (household_period).
         row_value = constructions.row_function(
-            run.proposal, run.before,
+            run.number_proposal, run.number_before,
             column_formats=formats if isinstance(formats, Mapping) else {},
             approved_columns=approved,
             household_period=household_period_parts(run))
