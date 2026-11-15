@@ -249,12 +249,14 @@ _HOUSEHOLD_FILL = "household_fill"
 _ANSWERED_ANYWAY = "answered_anyway_rows"
 # CHANGED (2026-10-01, B2 new constructions): the codes whose division
 # depends on the pad direction, for a pad_two_digit result whose width no
-# evidence decides. Codes and whole counts only, at most 20 codes.
+# evidence decides. Codes and whole counts only.
+# CHANGED (2026-11-14, card text is never cut): every code. The record
+# held at most 20 codes.
 _PAD_DIRECTION = "pad_direction"
-_PAD_DIRECTION_CODES = 20
 # CHANGED (2026-10-04, build D2b): the counts of a crosswalk result
-# (constructions.crosswalk_summary): codes and whole counts only, at most 12
-# codes of each list. Owner, 2026-10-04: "1 2 6 7 ... I think pretty much
+# (constructions.crosswalk_summary): codes and whole counts only, every
+# code of each list (CHANGED 2026-11-14, card text is never cut: it was
+# at most 12 codes). Owner, 2026-10-04: "1 2 6 7 ... I think pretty much
 # they are all important". A crosswalk result holds them, and no other
 # result does.
 _CROSSWALK = "crosswalk"
@@ -1051,7 +1053,6 @@ def _check_pad_direction(diagnostics: Mapping[str, Any],
             or not _summary_count(held.get("distinct_codes")) \
             or not _summary_count(held.get("cases")) \
             or not isinstance(held.get("codes"), list) \
-            or len(held["codes"]) > _PAD_DIRECTION_CODES \
             or len(held["codes"]) > held["distinct_codes"]:
         raise problem
     for item in held["codes"]:
@@ -1546,8 +1547,7 @@ def _check_crosswalk(diagnostics: Mapping[str, Any],
             continue
         listed = part.get("listed")
         item_keys = {"code", "rows", "targets"} if group == "split" else {"code", "rows"}
-        if not isinstance(listed, list) or len(listed) > part["codes"] \
-                or len(listed) > 12:
+        if not isinstance(listed, list) or len(listed) > part["codes"]:
             raise problem
         for item in listed:
             if not isinstance(item, Mapping) or set(item) != item_keys \
