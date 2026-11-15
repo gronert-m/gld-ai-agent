@@ -1146,9 +1146,12 @@ def _person_evidence(proposal: dict[str, Any],
         return None
     rules = list(dict.fromkeys(rule for rule, _pointer in problems))
     pointers = list(dict.fromkeys(pointer for _rule, pointer in problems))
+    # CHANGED (2026-11-14, card text has no limit): the message names every
+    # pointer. The card history and the fill_failed card show it, and it
+    # kept only the first 40. The locations field keeps its bound.
     return _CandidateValidationError(
         " ".join(rules) + " (PersonInstructionError at proposal:"
-        + ",".join(pointers[:MAX_REPORTED_LOCATIONS]) + ")",
+        + ",".join(pointers) + ")",
         locations=tuple(pointers[:MAX_REPORTED_LOCATIONS]),
         error_count=len(problems))
 
@@ -1230,11 +1233,15 @@ def _own_overrides(session: ProposalDraftSession, candidate: dict[str, Any]) -> 
 def _dry_run_refusal(texts: list[str], pointers: list[str], check: str
                      ) -> _CandidateValidationError:
     """One repairable refusal of the dry run with its plain texts. The
-    pointers hold trusted schema names and array indexes only."""
-    shown = list(dict.fromkeys(pointers))[:MAX_REPORTED_LOCATIONS] or ["/construction"]
+    pointers hold trusted schema names and array indexes only.
+
+    CHANGED (2026-11-14, card text has no limit): the message names every
+    pointer. It kept only the first 40. The locations field keeps its
+    bound."""
+    shown = list(dict.fromkeys(pointers)) or ["/construction"]
     return _CandidateValidationError(
         " ".join(dict.fromkeys(texts)) + f" ({check} at proposal:" + ",".join(shown) + ")",
-        locations=tuple(shown), error_count=max(len(texts), 1))
+        locations=tuple(shown[:MAX_REPORTED_LOCATIONS]), error_count=max(len(texts), 1))
 
 
 def _override_dry_run(session: ProposalDraftSession, candidate: dict[str, Any]) -> bool:
@@ -2068,6 +2075,8 @@ def _validate_candidate(
         # fixed one fault of several showed no progress.
         code = _safe_error_code(error)
         rule = _semantic_rule(error)
+        # CHANGED (2026-11-14, card text has no limit): the message names
+        # every pointer. The locations field keeps its bound.
         locations = _safe_proposal_locations(error, proposal.get("variable"))
         count = 1
         if rule:
@@ -2084,7 +2093,7 @@ def _validate_candidate(
             "The submitted proposal failed its authoritative local schema or "
             "reference checks" + (f": {rule}" if rule else "")
             + f" ({code}{shown})",
-            locations=locations,
+            locations=locations[:MAX_REPORTED_LOCATIONS],
             error_count=count,
         )
 
@@ -2142,14 +2151,16 @@ def _validate_candidate(
                     proposal.get("variable")):
                 if location not in locations:
                     locations.append(location)
-            locations = locations[:MAX_REPORTED_LOCATIONS]
+            # CHANGED (2026-11-14, card text has no limit): the message
+            # names every location. It kept only the first 40. The
+            # locations field keeps its bound.
             raise _CandidateValidationError(
                 "A data condition uses questions without a matched binding: "
                 + _shown_question_ids(unbound)
                 + ". Bind the question, or use a proxy or a provided variable "
                 "for that step and name it in substitutes "
                 f"(QuestionnaireBindingError at proposal:{','.join(locations)})",
-                locations=locations,
+                locations=locations[:MAX_REPORTED_LOCATIONS],
             )
     # CHANGED (2026-10-04, routes build, additions C and D): the route rules
     # of the fill (route_chain.route_problems). Owner, 2026-10-04: "it
@@ -2522,7 +2533,11 @@ def _shown_question_ids(question_ids: Iterable[Any]) -> str:
 
 
 def _safe_pointer_list(pointers: Iterable[Any], variable: Any) -> list[str]:
-    """Rebuild each pointer from trusted schema names and array indexes."""
+    """Rebuild each pointer from trusted schema names and array indexes.
+
+    CHANGED (2026-11-14, card text has no limit): the list holds every
+    pointer. It stopped at 12, so a refusal message lost the other
+    pointers. A caller bounds its locations field."""
     trusted_names = _schema_property_names(variable)
     result: list[str] = []
     if not trusted_names:
@@ -2537,8 +2552,6 @@ def _safe_pointer_list(pointers: Iterable[Any], variable: Any) -> list[str]:
         pointer = _pointer(tokens, trusted_names)
         if pointer != "/" and pointer not in result:
             result.append(pointer)
-        if len(result) >= 12:
-            break
     return result
 
 
@@ -2559,7 +2572,11 @@ def _semantic_rule(error: BaseException) -> str | None:
 
 
 def _safe_proposal_locations(error: BaseException, variable: Any) -> tuple[str, ...]:
-    """Return bounded instance pointers suitable for one JSON Patch repair."""
+    """Return the instance pointers of one error for one JSON Patch repair.
+
+    CHANGED (2026-11-14, card text has no limit): the tuple holds every
+    pointer. It stopped at 12, so a refusal message lost the other
+    pointers. A caller bounds its locations field."""
     # CHANGED (2026-09-29, data logic): a reference error of the catalog
     # carries its exact locations.
     # CHANGED (2026-09-30, fix 4): another error that is not a jsonschema
@@ -2593,8 +2610,6 @@ def _safe_proposal_locations(error: BaseException, variable: Any) -> tuple[str, 
         pointer = _pointer(parts, trusted_names)
         if pointer not in locations:
             locations.append(pointer)
-        if len(locations) >= 12:
-            break
     return tuple(locations)
 
 
