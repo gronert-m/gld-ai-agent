@@ -25,7 +25,7 @@ written for a person, not for a programmer. The rules:
 These entries are for the release after 0.1.0-rc24. The release has no
 number yet. Each entry names the merge commit of its work.
 
-### Card text is never cut (commits: 807b6e05, 9ee1ccdf, 22811986, c0e5f18c, 77e2ed6d)
+### Card text is never cut (commits: 807b6e05, 9ee1ccdf, 22811986, c0e5f18c, 77e2ed6d, 2944eeef)
 
 A card now shows each reason, note and error message in full. The card
 wraps a long text at the card width, between words. Before, the card of an
