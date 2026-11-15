@@ -76,9 +76,7 @@ class CardLabelOverrideTests(unittest.TestCase):
         talks = run_tests.change_talks(script)
         self.assertEqual(1, len(talks))
         self.assertEqual("accepted", talks[0]["replies"][0]["status"])
-        # CHANGED (2026-11-14, change result): the talk ends with an accepted
-        # change. The agent then gets one more request that reads the new result.
-        self.assertEqual(3, talks[0]["requests"])
+        self.assertEqual(2, talks[0]["requests"])
         self.assertIn("resolve", talks[0]["opening"])
         self.assertEqual(MESSAGE, talks[0]["openings"][1]["text"])
         self.assertEqual("review", proposal_review.inspect_attempt(attempt).next_action)

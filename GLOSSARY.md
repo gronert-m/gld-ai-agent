@@ -1414,10 +1414,6 @@ columns in order, with a separator. It has no width and no padding. A
 blank part gives a blank result. Only a directed change uses it, because
 no policy lists it.
 
-**Change result.** The one request that the card agent gets after the
-runtime accepts its change. It holds the new numbers of the new attempt.
-It offers no tool that changes the card.
-
 **Earlier cards in the talk.** The read tools of the general agent that the
 talk on a card also gets: list_variables, read_card, read_gld_definition
 and read_dofile_block. They read the other cards of the run and change

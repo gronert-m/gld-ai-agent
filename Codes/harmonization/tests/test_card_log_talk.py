@@ -218,13 +218,10 @@ class TheChangeTalkTests(GeoTalkCase):
         # the question session (its tool request_change) is gone from the
         # list, and the message has the mode "change". Owner, 2026-10-26:
         # "Yes please" (one session).
-        # CHANGED (2026-11-14, change result): after the accepted change, the
-        # agent gets one more request with the new result. Its reply is the last
-        # agent_reply. The list had no last agent_reply.
         self.assertEqual(["person_message", "revision_submitted",
-                          "agent_reply", "revision_accepted", "agent_reply"],
+                          "agent_reply", "revision_accepted"],
                          [event["event"] for event in events])
-        message, submitted, change_reply, accepted, _check_reply = events
+        message, submitted, change_reply, accepted = events
         self.assertEqual({"mode": "change", "text": MESSAGE}, message["payload"])
         self.assertEqual("change", change_reply["payload"]["mode"])
         self.assertEqual([SUBMIT], change_reply["payload"]["tools"])
@@ -540,9 +537,7 @@ class TheHistoryTests(GeoTalkCase):
         # one session of the talk makes one request, so 2 requests. It was
         # 3 with the request of the question session.
         self.assertTrue(shown[-1].startswith("Cost: "), shown[-1])
-        # CHANGED (2026-11-14, change result): after the accepted change, the
-        # agent gets one more request with the new result. It was 2 requests.
-        self.assertIn("3 requests", shown[-1])
+        self.assertIn("2 requests", shown[-1])
         # Read only: no history file, and the live log is the same.
         self.assertEqual(before, self.log.read_bytes())
         self.assertFalse((self.work / card_log.HISTORY_NAME).exists())

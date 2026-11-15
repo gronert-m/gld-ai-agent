@@ -220,20 +220,14 @@ class TheOneSessionTests(AgentCase):
         code, lines, text = self.run_geo(script, "yes", "s", BOTH, "a", "a")
         self.assertEqual(0, code, text)
         (talk,) = talks(script)
-        # CHANGED (2026-11-14, change result): after the accepted change, the
-        # agent gets one more request with the new result. It was 1 opening.
-        self.assertEqual(2, len(talk["openings"]))
-        self.assertEqual(card_conversation.CHANGE_RESULT,
-                         talk["openings"][-1]["message_type"])
+        self.assertEqual(1, len(talk["openings"]))
         self.assertEqual(1, len(script.systems))
         prompt = card_conversation.TALK_PROMPT.read_text(encoding="utf-8")
         self.assertIn(prompt.splitlines()[0], script.systems[0])
         self.assertFalse((card_conversation.HERE / "prompts" / "card-question.md")
                          .exists())
         self.assertNotIn("request_change", script.tools[0])
-        # CHANGED (2026-11-14, change result): after the accepted change, the
-        # agent gets one more request with the new result. It was 2 requests.
-        self.assertEqual(3, talk["requests"])
+        self.assertEqual(2, talk["requests"])
         self.assertEqual("accepted", talk["replies"][-1]["status"])
         first, revised = self.attempts()
         self.assertEqual(revised, self.case.current("subnatid1"))
@@ -552,9 +546,7 @@ class TheResolveTurnTests(AgentCase):
         self.assertLess(lines.index(card_conversation.RESOLVE_QUESTION),
                         next(number for number, line in enumerate(lines)
                              if card_conversation.RESOLVE_LINE in line))
-        # CHANGED (2026-11-14, change result): after the accepted change, the
-        # agent gets one more request with the new result. It was 1 request.
-        self.assertEqual(2, talk["requests"])
+        self.assertEqual(1, talk["requests"])
         self.assertIn(card_conversation.REVISED, text)
         self.assertNotIn(card_conversation.TALK_QUESTION, text)
         revised = self.case.current("subnatid1")
@@ -686,9 +678,7 @@ class TheResolveTurnTests(AgentCase):
         self.assertEqual(BOTH, talk["opening"]["person_message"])
         self.assertNotIn("resolve", talk["opening"])
         self.assertEqual("accepted", talk["replies"][0]["status"])
-        # CHANGED (2026-11-14, change result): after the accepted change, the
-        # agent gets one more request with the new result. It was 1 request.
-        self.assertEqual(2, talk["requests"])
+        self.assertEqual(1, talk["requests"])
         self.assertNotIn(card_conversation.RESOLVE_LINE, text)
         self.assertIn(card_conversation.REVISED, text)
         task = json.loads((self.case.current("subnatid1") / "task.json").read_text())
