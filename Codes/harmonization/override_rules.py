@@ -806,6 +806,13 @@ def copy_kind_fault(proposal: Any, schema: Any,
         return None
     source = construction.get("source_id")
     kind = column_types.get(source) if isinstance(source, str) else None
+    # CHANGED (2026-11-15, the column types): a text weight source with the
+    # key conversion text_to_number is a number for the copy, as in the
+    # executor. Code adds the key (schema_catalog.match_column_types).
+    if any(isinstance(item, Mapping) and item.get("id") == source
+           and item.get("conversion") == schema_catalog.TEXT_TO_NUMBER
+           for item in (proposal.get("sources") or [])):
+        kind = "numeric"
     if kind not in {"string", "numeric"}:
         return None
     target = value_kind(schema)

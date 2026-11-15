@@ -2930,6 +2930,164 @@ def person_marks(proposal):
     return [(item, cited[item['id']]) for item in items if cited[item['id']]]
 
 
+# Added (2026-11-15, the column types). Owner, 2026-11-15: "lets make sure
+# nothing will interrupt that or no execution error would occur", then "yes
+# lets do the fix as well". Code gives a text weight source the key
+# conversion, and gives a code the type of its column when the change is
+# lossless. The type of the column decides. No name and no word decides.
+TEXT_TO_NUMBER = 'text_to_number'
+_PLAIN_NUMBER = re.compile(r'[+-]?[0-9]+(?:[.][0-9]+)?', re.ASCII)
+# A test of order compares texts in another order than numbers, so a
+# number code of such a test on a text column stays as it is.
+_ORDER_OPERATORS = frozenset({'lt', 'le', 'gt', 'ge'})
+
+
+def _code_of_kind(value, kind):
+    """``value`` in the type of a column of ``kind``, or ``value`` itself.
+
+    A number for a text column gives the text of the number: 1 and 1.0 give
+    "1", and 2.5 gives "2.5". A text for a number column gives a number
+    only when the text, after a trim, is a plain number such as "1" or
+    "2.5". None, a boolean and each other value stay."""
+    if value is None or isinstance(value, bool):
+        return value
+    if kind == 'string' and isinstance(value, (int, float)):
+        if isinstance(value, float):
+            if value != value or value in (float('inf'), float('-inf')):
+                return value
+            return str(int(value)) if value.is_integer() else repr(value)
+        return str(value)
+    if kind == 'numeric' and isinstance(value, str):
+        text = value.strip()
+        if _PLAIN_NUMBER.fullmatch(text):
+            return float(text) if '.' in text else int(text)
+    return value
+
+
+def match_column_types(proposal, column_types):
+    """(proposal, changes): the proposal with the types of its columns, and
+    one record for each column that code changed.
+
+    1. A text source of weight or weight_q with no key conversion gets the
+       key text_to_number, when a source_id of the construction names it.
+       The record is {"column": c, "read_as_number": true}.
+    2. A code that meets a source column (a missing code, a stored code of
+       a binding, the value of a condition, a source code of a recode, a
+       band or a code alignment, and the code of an interval) gets the type
+       of the column (_code_of_kind). The record is {"column": c, "codes":
+       n, "kind": k}, with n the number of different codes that changed.
+
+    A source of a GLD dependency (derived_source) and a column with no
+    type keep their codes. A proposal that needs no change comes back as
+    the same object, so its bytes and its revision do not change. A changed
+    proposal is a copy."""
+    if not isinstance(proposal, dict) or not isinstance(column_types, dict) \
+            or not column_types:
+        return proposal, []
+    result = copy.deepcopy(proposal)
+    sources = result.get('sources') if isinstance(result.get('sources'), list) else []
+    kinds = {}
+    reads = []
+    quiet = set()
+    # The columns that the construction of a weight reads as numbers: each
+    # source_id of the construction. The period column of divide_by_periods
+    # (period_id) counts periods, so it reads text too and gets no key.
+    numbers_read = set()
+
+    def collect(node):
+        if isinstance(node, list):
+            for item in node:
+                collect(item)
+        elif isinstance(node, dict):
+            if isinstance(node.get('source_id'), str):
+                numbers_read.add(node['source_id'])
+            for item in node.values():
+                collect(item)
+
+    collect(result.get('construction'))
+    for source in sources:
+        if not isinstance(source, dict) or not isinstance(source.get('id'), str) \
+                or source.get('kind') == 'derived_source':
+            continue
+        kind = column_types.get(source['id'])
+        if kind not in ('string', 'numeric'):
+            continue
+        if result.get('variable') in WEIGHT_VARIABLES and kind == 'string' \
+                and 'conversion' not in source and source['id'] in numbers_read:
+            source['conversion'] = TEXT_TO_NUMBER
+            reads.append(source['id'])
+        # The number read of the runtime reads each missing code of a source
+        # with the key as a number. Its text form gets no record, because
+        # the record of the key says what code did.
+        if source.get('conversion') == TEXT_TO_NUMBER and kind == 'string':
+            quiet.add(source['id'])
+        kinds[source['id']] = kind
+    changed = {}
+
+    def fix(column, values, order=False):
+        kind = kinds.get(column) if isinstance(column, str) else None
+        if kind is None or not isinstance(values, list):
+            return values
+        out, moved = [], False
+        for value in values:
+            new = value if order and kind == 'string' else _code_of_kind(value, kind)
+            if new is not value:
+                changed.setdefault(column, set()).add(repr(value))
+                moved = True
+            out.append(new)
+        if not moved:
+            return values
+        # Two codes such as 1 and "1" become one code.
+        unique = []
+        for value in out:
+            if all(value != old or type(value) is not type(old) for old in unique):
+                unique.append(value)
+        return unique
+
+    for source in sources:
+        if isinstance(source, dict) and isinstance(source.get('missing_codes'), list):
+            source['missing_codes'] = fix(source.get('id'), source['missing_codes'])
+
+    def walk(node):
+        if isinstance(node, list):
+            for item in node:
+                walk(item)
+            return
+        if not isinstance(node, dict):
+            return
+        reference = node.get('input')
+        if isinstance(reference, dict) and 'operator' in node and 'value' in node:
+            column = reference.get('source_id')
+            value = node['value']
+            order = node.get('operator') in _ORDER_OPERATORS
+            if isinstance(value, list):
+                node['value'] = fix(column, value, order)
+            else:
+                node['value'] = fix(column, [value], order)[0]
+        column = node.get('source_id')
+        for key in ('stored_codes', 'source_codes'):
+            if isinstance(node.get(key), list):
+                node[key] = fix(column, node[key])
+        for key in ('mapping', 'bands'):
+            for row in node.get(key) if isinstance(node.get(key), list) else []:
+                if isinstance(row, dict) and isinstance(row.get('source_codes'), list):
+                    row['source_codes'] = fix(column, row['source_codes'])
+        for row in node.get('intervals') if isinstance(node.get('intervals'), list) else []:
+            if isinstance(row, dict) and 'source_code' in row:
+                row['source_code'] = fix(node.get('band_source_id'), [row['source_code']])[0]
+        for key, item in node.items():
+            if key != 'sources':
+                walk(item)
+
+    walk(result)
+    if not reads and not changed:
+        return proposal, []
+    changes = [{'column': name, 'read_as_number': True} for name in reads]
+    changes += [{'column': name, 'codes': len(codes), 'kind': kinds[name]}
+                for name, codes in changed.items() if name not in quiet]
+    return result, changes
+
+
 def person_parts(proposal):
     """The JSON pointers of the parts that the person directed, each once,
     in the order of person_marks. An empty tuple for a proposal with no

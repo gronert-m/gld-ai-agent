@@ -3825,6 +3825,11 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
                           do_file: bool = False) -> str:
     if not isinstance(proposal_schema, Mapping):
         raise ValueError("proposal_schema must be the trusted task output schema")
+    # CHANGED (2026-11-15, the column types): a text weight source gets the
+    # key conversion, and a code gets the type of its column, as in the
+    # stored proposal (schema_catalog.match_column_types). A saved proposal
+    # of before gets them here too.
+    proposal = schema_catalog.match_column_types(proposal, dict(column_types or {}))[0]
     schema_catalog.validate_proposal(
         proposal,
         available_columns=available_columns,

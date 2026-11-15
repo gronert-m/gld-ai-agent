@@ -594,6 +594,10 @@ class ProposalDraftSession:
         # that the card check finds, or None. The Fill session and the card
         # talk set it (_construction_fault). None: no check.
         self.construction_check: Callable[[Mapping[str, Any]], str | None] | None = None
+        # Added (2026-11-15, the column types): what code changed in the
+        # types of the draft (_match_column_types). The slot saves it in
+        # the acceptance receipt, and the card shows it in NOTES.
+        self.column_type_changes: list[dict[str, Any]] = []
 
     @property
     def revision(self) -> int:
@@ -743,6 +747,7 @@ def _submit_draft(
     # Added (2026-11-04, the override question): only code writes an
     # override limitation (_own_overrides).
     _own_overrides(session, candidate)
+    candidate = _match_column_types(session, candidate, keep=False)
     # A candidate for this task may be retained even when its schema is
     # invalid. It never leaves the session until fully valid.
     session._set_draft(candidate)
@@ -771,6 +776,32 @@ def _submit_draft(
     _construction_fault(session)
     session._validation = validation
     return session.accepted()
+
+
+def _match_column_types(session: ProposalDraftSession,
+                        candidate: dict[str, Any], *, keep: bool) -> dict[str, Any]:
+    """The candidate with the types of its columns
+    (schema_catalog.match_column_types), with the column types of the
+    session. ``column_type_changes`` of the session lists what code changed
+    in the draft. A repair (``keep``) adds to the list of the draft that it
+    changes. A full submission starts a new list.
+
+    Added (2026-11-15, the column types). This is the place where a
+    submitted, repaired or patched proposal becomes the draft. So the
+    stored proposal holds the types, and every reader sees the same
+    proposal. A candidate that needs no change stays the same object."""
+    fixed, changes = schema_catalog.match_column_types(
+        candidate, dict(getattr(session, "column_types", None) or {}))
+    held = list(getattr(session, "column_type_changes", None) or []) if keep else []
+    for change in changes:
+        same = next((item for item in held if item.get("column") == change["column"]
+                     and item.get("kind") == change.get("kind")), None)
+        if same is None:
+            held.append(dict(change))
+        elif "codes" in change:
+            same["codes"] = max(same["codes"], change["codes"])
+    session.column_type_changes = held
+    return fixed
 
 
 def _construction_fault(session: ProposalDraftSession) -> None:
@@ -822,6 +853,7 @@ def _repair_draft(
         _directed_alias(candidate, session)
     # Added (2026-11-04, the override question), as in _submit_draft.
     _own_overrides(session, candidate)
+    candidate = _match_column_types(session, candidate, keep=True)
     _check_encoded_size(candidate, "Proposal", session._max_proposal_bytes)
     session._set_draft(candidate)
     if refusal is not None:

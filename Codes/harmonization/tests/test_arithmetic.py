@@ -958,7 +958,18 @@ class TypeTests(unittest.TestCase):
         self.assertIsNotNone(constructions.row_function(proposal, {"h1": [8.0], "h2": [" "]}))
 
     def test_a_text_missing_code_of_a_number_column_stops_both_halves(self):
-        proposal = arithmetic_proposal("whours", HOURS, {"h1": ["99"]})
+        # CHANGED (2026-11-15, the column types): the text "99" of a number
+        # column becomes the number 99 (schema_catalog.match_column_types),
+        # so it gives the rows of the number code. The test asserted a stop
+        # for "99". A text that is not a plain number, "NA", still stops both
+        # halves. Owner, 2026-11-15: "yes lets do the fix as well".
+        text_number = arithmetic_proposal("whours", HOURS, {"h1": ["99"]})
+        self.assertEqual([None, 40.0], executor.execute_variable(
+            text_number, {"h1": [99.0, 8.0], "h2": [5.0, 5.0]},
+            column_types={"h1": "numeric", "h2": "numeric"}).result.after["whours"])
+        render(text_number, column_types={"h1": "numeric", "h2": "numeric"},
+               available_columns={"h1", "h2"})
+        proposal = arithmetic_proposal("whours", HOURS, {"h1": ["NA"]})
         with self.assertRaisesRegex(executor.ProposalExecutionError,
                                     "A missing code of h1 is not a number"):
             executor.execute_variable(proposal, {"h1": [8.0], "h2": [5.0]},
