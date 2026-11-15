@@ -1,10 +1,14 @@
 """The child process of run_calculation. calc.py starts it:
 
-    python -B calc_child.py <job.json>
+    python -B calc_child.py <job.json> [<report seconds> <dump seconds>]
 
 The parent writes the job file into the calculation scratch folder. The
 child:
 
+0. arms its diagnosis as its first action, before the large imports
+   (arm_diagnosis): a stack dump of every thread into a file next to the
+   job file at each <dump seconds>, and with <report seconds> above 0 a
+   thread that writes the processor seconds of the child on stderr;
 1. stops the libraries of NATIVE_LIBRARIES (pyarrow, lxml and others) from
    loading, so pandas reads them as not installed. They open a file in
    their own native code, where the audit hook sees nothing, and code
@@ -719,8 +723,9 @@ def user_traceback(exc: BaseException) -> str:
 
 
 def _status(status: dict) -> None:
-    sys.__stderr__.write("CALC_STATUS " + json.dumps(status) + "\n")
-    sys.__stderr__.flush()
+    with _ERR_LOCK:
+        sys.__stderr__.write("CALC_STATUS " + json.dumps(status) + "\n")
+        sys.__stderr__.flush()
 
 
 # CHANGED (2026-11-14, phase lines): the child writes one line at each step,
@@ -729,8 +734,85 @@ def _status(status: dict) -> None:
 def _phase(name: str, began: float, **counts: int) -> None:
     line = {"phase": name, "seconds": round(time.monotonic() - began, 3),
             **counts}
-    sys.__stderr__.write("CALC_PHASE " + json.dumps(line) + "\n")
-    sys.__stderr__.flush()
+    with _ERR_LOCK:
+        sys.__stderr__.write("CALC_PHASE " + json.dumps(line) + "\n")
+        sys.__stderr__.flush()
+
+
+# Added (2026-11-14, no hard limit in the card talk). One lock for the
+# lines of the child on stderr, so that the report thread and the main
+# thread never mix two lines.
+_ERR_LOCK = threading.Lock()
+# The open file of the stack dumps. It stays open for the whole run.
+_STACK = None
+
+
+def stack_file(job_path: str) -> str:
+    """The file of the stack dumps of a job, next to the job file."""
+    return os.path.splitext(job_path)[0] + "_stack.txt"
+
+
+def _seconds(text: str | None) -> float:
+    try:
+        value = float(text or 0)
+    except ValueError:
+        return 0.0
+    return value if math.isfinite(value) and value > 0 else 0.0
+
+
+def arm_diagnosis(argv: list[str]) -> None:
+    """The first action of the child, before numpy and pandas load.
+
+    A thread writes the Python stack of every thread into the stack file
+    at each dump interval. Each dump starts with the line "Stack dump at
+    N s:". A dump holds file names, line numbers and function names, and
+    no value of the data. With a report interval above 0, the same thread
+    writes one CALC_CPU line with the processor seconds of the child at
+    each interval. The parent compares these values (the stall check).
+
+    The thread dumps while it holds the interpreter lock. A timer of
+    faulthandler (dump_traceback_later) dumps without the lock. On Python
+    3.12 such a dump during an import of numpy or pandas often never ended
+    and used a full processor (probe of 2026-11-14)."""
+    global _STACK
+    import faulthandler
+    dump = faulthandler.dump_traceback
+    every = _seconds(argv[3] if len(argv) > 3 else "60")
+    if len(argv) > 1 and every:
+        try:
+            _STACK = open(stack_file(argv[1]), "w", encoding="utf-8")
+        except OSError:
+            _STACK = None
+    # Code that imports faulthandler then gets the import event and the
+    # refusal of the guard. The thread keeps its own reference.
+    sys.modules.pop("faulthandler", None)
+    report = _seconds(argv[2] if len(argv) > 2 else None)
+    if not report and _STACK is None:
+        return
+    began = time.monotonic()
+    tick = min(value for value in (report, every) if value)
+
+    def loop() -> None:
+        next_dump = began + every
+        while True:
+            if report:
+                with _ERR_LOCK:
+                    sys.__stderr__.write(
+                        f"CALC_CPU {time.process_time():.3f}\n")
+                    sys.__stderr__.flush()
+            if _STACK is not None and time.monotonic() >= next_dump:
+                next_dump += every
+                try:
+                    _STACK.write(f"Stack dump at "
+                                 f"{time.monotonic() - began:.0f} s:\n")
+                    _STACK.flush()
+                    dump(_STACK, all_threads=True)
+                    _STACK.flush()
+                except (OSError, ValueError):
+                    pass
+            time.sleep(tick)
+
+    threading.Thread(target=loop, daemon=True).start()
 
 
 # The exit code of a child that ended itself (watch_parent).
@@ -780,6 +862,7 @@ def watch_parent(job: dict) -> None:
 
 def main() -> None:
     began = time.monotonic()
+    arm_diagnosis(sys.argv)
     _phase("started", began)
     native = block_native_libraries()
     with open(sys.argv[1], encoding="utf-8") as handle:
@@ -795,9 +878,17 @@ def main() -> None:
     real_out = sys.stdout
     started = time.monotonic()
     try:
+        # CHANGED (2026-11-14, a hang on a laptop): one step for each
+        # large import, so a slow import shows by its name.
         import numpy as np
+        _phase("numpy", began)
         import pandas as pd
-        _phase("imports", began)
+        _phase("pandas", began)
+        if READERS.get(os.path.splitext(job["dataset"])[1].lower()) in (
+                "stata", "spss"):
+            import pyreadstat  # noqa: F401 - the reader of load()
+            _phase("pyreadstat", began)
+        read_began = time.monotonic()
         pd.set_option("display.max_rows", 60)
         pd.set_option("display.max_columns", 30)
         pd.set_option("display.width", 200)
@@ -819,7 +910,8 @@ def main() -> None:
         return
     status.update(rows=int(df.shape[0]), columns=int(df.shape[1]),
                   load_seconds=round(time.monotonic() - started, 3))
-    _phase("loaded", began, rows=int(df.shape[0]), columns=int(df.shape[1]))
+    _phase("loaded", began, rows=int(df.shape[0]), columns=int(df.shape[1]),
+           read=round(time.monotonic() - read_began, 3))
     # CHANGED (2026-11-14, the output check and the code helpers). The
     # snapshot and the helpers come before the guard is armed: the helpers
     # read the code lists of resources/, and such a read after arming is a

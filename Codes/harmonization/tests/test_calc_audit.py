@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 TOOLS = HERE.parents[1] / "tools"
@@ -336,21 +337,30 @@ class TheRealTool(_Tool):
             self.no_sentinel(answer.text)
 
     def test_a_run_with_no_check_sends_no_output(self):
+        # CHANGED (2026-11-14, no hard limit): the card talk has no time
+        # limit, so a stall and a stop replace the old hard limit there.
+        # The wba keeps its time limit, and that path stays checked here.
         code = ("print(df.respondent_name.iloc[0], flush=True)\n"
                 "while True:\n    pass")
         tool = calc.Calculator(self.root, scratch=self.root / "scratch",
                                log_dir=self.root / "log",
                                dataset=self.dataset, mask=["hhid"],
-                               person=False, wait_seconds=1, time_limit=4)
-        first = tool.call({"code": code})
-        self.assertEqual("running", first.status, first.text)
-        self.no_sentinel(first.text)
-        final = first
-        for _ in range(30):
-            if final.status != "running":
-                break
-            final = tool.call({"action": "wait"})
+                               person=False, time_limit=4)
+        final = tool.call({"code": code})
         self.assertEqual("timed_out", final.status, final.text)
+        self.no_sentinel(final.text)
+        code = ("print(df.respondent_name.iloc[0], flush=True)\n"
+                "import time\ntime.sleep(600)")
+        tool = calc.Calculator(self.root, scratch=self.root / "scratch",
+                               log_dir=self.root / "log",
+                               dataset=self.dataset, mask=["hhid"],
+                               ask=lambda lines: True, check_seconds=1)
+        with mock.patch.object(calc, "CPU_REPORT_SECONDS", 0.1):
+            first = tool.call({"code": code})
+            self.assertEqual("stalled", first.status, first.text)
+            self.no_sentinel(first.text)
+            final = tool.call({"action": "stop"})
+        self.assertEqual("stopped", final.status, final.text)
         self.no_sentinel(final.text)
 
 

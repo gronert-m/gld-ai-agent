@@ -72,10 +72,9 @@ An accepted change on an automatic card or a group card, or an accepted
 code map, gets no request that reads the new result.
 
 Why: before, the talk ended when the runtime accepted the change. So the
-agent never read the new numbers and could not tell you what changed
-(Issue 58).
+agent never read the new numbers and could not tell you what changed.
 
-Open question: Issue 58 does not yet say which case the owner meant. If he
+Open question: the issue does not yet say which case the owner meant. If he
 meant another case, this change can leave the release as one group of
 commits.
 
@@ -198,8 +197,9 @@ A held output asks "Type yes to send this output to the agent: ". Flagged
 code still asks "Type yes to run this calculation: ". The card talk, the
 readiness chat and the wba ask in the same way. Without a yes, the agent
 gets the reason and the column names, never the value. The answer
-"running" no longer holds the output printed so far. A run that ends
-before the check (time limit, stop) sends no output to the agent.
+"stalled" holds no output printed so far. A run that ends before the
+check (a stop, Escape, or the time limit of the wba and the readiness chat)
+sends no output to the agent.
 
 The output check has known limits. The value scan still holds a rare value
 or a tail value in each of these outputs:
@@ -469,21 +469,49 @@ classified" row of ILOSTAT stays in the ILO total, and no GLD code gets it.
 Why: three broad shares cannot show which code differs from ILOSTAT. The
 owner asked for the detailed ILOSTAT counts by industry.
 
-### A calculation of the card talk answers when it is ready (commit: 1aa5586d)
+### A calculation of the card talk runs until it has an answer (commit: 1aa5586d)
 
-A calculation of the card talk gives its answer as soon as the result is
-ready. If a calculation runs for more than 40 seconds, one line shows that
-it still runs and its **last step**. The agent then waits for it or stops it.
-A calculation ends after 120 seconds in all, and then no other calculation
-runs in that message. Each calculation line shows when the calculation
-ends. The line of a calculation that hit the time limit, was cancelled or
-was stopped also shows its last step. A refused calculation shows the
-reason on its line. The prompt asks for a short list of columns and one
-calculation at a time.
+What changed: a calculation of the card talk has no time limit. It gives
+its answer as soon as the result is ready. Every 40 seconds that it still
+runs, one line shows what runs, its **last step**, the seconds and the
+state of the code. This line costs no model request. At each line, code
+compares the processor time of the calculation process. The agent gets an
+answer only at the result, at an error, at Escape or at a **stall**. A
+stall is no processor time in two checks in a row (80 seconds). A process
+that gave no report at all in that time is stalled too. The stall answer
+names the last step and holds the last stack dump of the process.
+The agent then stops the calculation or sends new code. New code ends the
+stalled calculation first.
 
-Why: in one talk, two calculations ran to the old limit of 360 seconds, and
-the message took 12 minutes 45 seconds. The owner approved four fixes for
-this on 13 November.
+The calculation process now reports each step with its seconds: Python
+started, numpy, pandas and pyreadstat imported, data read, calculation
+started and calculation done. Every 60 seconds it writes a stack dump of
+its threads into a file. A thread of the process writes the dump. A timer
+of Python's faulthandler often hung during the imports in a probe, so the
+process does not use it. A dump holds file names, line numbers and function
+names, and no data value. The run log keeps the last dump. A free probe,
+`Codes/tools/calc_probe.py`, runs one small calculation on a dataset and
+prints each step with its seconds. The prompt asks for a short list of
+columns and one calculation at a time.
+
+Why: on the owner laptop, calculations stopped at the time limit and
+printed nothing. A trivial count of three columns ran for 360 seconds, so
+a time limit gave no answer. The owner decided on 14 November: no hard
+limit, a line every 40 seconds, and a check for a stall. The cause of the
+hang is not known yet. The steps, the dumps and the probe show where it is.
+
+What you will see: a line such as "calculation: running for 40 s, python
+on assembled.dta. Last step: data loaded (... rows, 2.1 s). The code is
+working." After 60 seconds the line also names the place in the code. A
+stall shows "calculation: stalled after 80 s" with the last step. Run
+`python Codes/tools/calc_probe.py "<path to assembled.dta>"` to see each
+step on your computer.
+
+Limits: a library call can hold the process, and then it gives no report.
+Code counts such a check as work, and the line says "The code gave no
+report since the last check." A hang inside such a call does not end by
+itself, and it gives no new stack dump. Press Escape to stop it. The wba workspace and the readiness chat
+keep their time limit of 360 seconds.
 
 ---
 

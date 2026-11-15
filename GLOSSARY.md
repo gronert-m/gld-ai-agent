@@ -4963,8 +4963,9 @@ with a push.
 
 **Calculation.** A short Python program that an agent writes and
 `run_calculation` runs on one dataset, read only, in its own process, for at
-most 360 seconds. In the **card conversation**, one call waits at most 40
-seconds, and a calculation stops after 120 seconds in all (release 25). The agent gets what the program prints, at most 6,000
+most 360 seconds. In the **card conversation** a calculation has no time
+limit (release 25). Every 40 seconds that it still runs, the person sees a
+line, and code checks for a **stall**. The agent gets what the program prints, at most 6,000
 bytes. The readiness chat (its readiness, prep and plan stages), wba and the
 **card conversation** have the tool. The **find session** and the **fill
 session** of a **section run** do not (CHANGED 2026-10-08; owner: "ok yes
@@ -5073,7 +5074,13 @@ It never holds the output, and it holds no code that has the shape of a
 password, a token or a key.
 
 **Last step.** The last step that a calculation finished, for example "data
-loaded". The line "still running" and the time-limit answer name it.
+loaded". The update line of a calculation and the stalled answer name it.
+
+**Stall.** A calculation of the card conversation that used no processor
+time in two checks in a row, 80 seconds. A calculation process that gave
+no report at all in that time is stalled too. The agent then gets the
+answer "stalled" with the last step and the last stack dump, and it stops
+the calculation or sends new code (`calc.Calculator._watch`).
 
 **Output check.** The check of the text that a calculation prints. It
 looks for rows of the data and for values that fewer than 5 rows have.
