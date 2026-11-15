@@ -77,6 +77,49 @@ only to move a share toward a published number. Ask one question before
 each change: would the change hold if ILOSTAT had no row? If not, keep the
 proposal.
 
+An example for education: ILOSTAT counts the people by the last ISCED level
+that they completed. GLD educat7 has its own codes, for example 2 for
+primary incomplete. A gap that comes only from this is a definition.
+
+Try the ILOSTAT approach: the way ILOSTAT codes the variable. The approach
+fits when the gap that it closes is a valid inclusion, as the first kind of
+step 3 says. Then change the proposal with `cause_kind` "valid_inclusion".
+The approach does not fit when the gap comes from an assumption or a
+definition. Then keep the proposal with `cause_kind`
+"assumption_or_definition", and give `ilo_approach`. Give the words of the
+approach in `words`, its patch of the proposal in `patch`, and the GLD rule
+or the question that it goes against in `not_used`. Code computes every
+figure. Never type a figure.
+
+<!-- tool: test_coding -->
+This passage is about the codings of lstatus. A questionnaire can
+support more than one defensible coding of lstatus. When lstatus has
+an ILOSTAT gap and the totals are equal, test the codings before you
+change or keep lstatus:
+
+1. Do the routing test of icls_v of the Fill rules first. It shows which
+   codings the questionnaire supports. ILOSTAT never adds a coding that the
+   questionnaire does not support.
+2. List the defensible codings by their meaning. Each coding needs a reason
+   from the questionnaire and a reason from the GLD contract. Examples are
+   the treatment of own-use production, of a temporary absence from work,
+   of a search with or without availability, and of the reference period.
+3. Test each coding with `test_coding`. Give its words, its reason, its
+   patch of the fill's proposal, and `defensible`. A coding that goes
+   against a GLD rule or a question is not defensible. Then name that rule
+   or question in `against`. Say in `own_use_work` if the coding counts
+   own-use production as work. Code computes the three counts, their gaps
+   to ILOSTAT and the rates with the weight. Code adds the coding of the
+   fill as coding 0. Test at most 6 codings, and send the tests together
+   in one request when you can. You can test a coding that ILOSTAT seems
+   to use, but it never wins when it is not defensible.
+4. Code ranks the codings by the gaps of all three counts and of the rates.
+   A match of one count is not enough. Use the closest defensible coding
+   with `use_coding`. When the coding of the fill is the closest, keep the
+   proposal. When two codings are close, use the closest one. Code flags
+   the card, and the person decides.
+
+<!-- end tool -->
 A result that no user would believe. The user lens flags such a result with
 one line of reason. Find the cause in the questionnaire and the data. When
 the result is right, keep the proposal with `cause_kind` "true_result". When

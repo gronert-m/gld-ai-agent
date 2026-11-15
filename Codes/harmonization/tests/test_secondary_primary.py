@@ -339,9 +339,14 @@ class PrimaryRunTests(b2.WholeRunB2Tests):
                                   ["input_schema"]["properties"])
                     continue
                 self.assertNotIn("primary_card", system)
+                # CHANGED (2026-11-14, Fill procedure): the Fill prompt gets the
+                # ordered steps of a batch after its first paragraph
+                # (prompt_with_procedure). It was section-fill.md alone.
                 self.assertEqual(section_session.prompt_for_tools(
                     section_session.prompt_for_section(
-                        section_session.FILL_PROMPT.read_text(encoding="utf-8"),
+                        section_session.prompt_with_procedure(
+                            section_session.FILL_PROMPT.read_text(
+                                encoding="utf-8")),
                         section, variables), tools), system)
                 self.assertEqual(proposal_transport.section_tool_schema(variables),
                                  next(tool for tool in tools if tool["name"]

@@ -448,7 +448,13 @@ class RenderRuleTests(unittest.TestCase):
         # The default keeps the block of before.
         plain = render(proposal, column_types=types)
         self.assertNotIn("missing(age)", plain)
-        self.assertEqual(plain, with_rule.replace(
+        # CHANGED (2026-11-14, lstatus residual): the rule also adds the
+        # residual line before the line for a blank age.
+        residual = ("\treplace lstatus = 3 if missing(lstatus) & age >= "
+                    "minlaborage & !missing(age)\n")
+        self.assertLess(with_rule.index(residual),
+                        with_rule.index("replace lstatus = . if missing(age)"))
+        self.assertEqual(plain, with_rule.replace(residual, "").replace(
             "\treplace lstatus = . if missing(age)\n", ""))
 
     def test_the_labor_age_line_belongs_to_lstatus_only(self):

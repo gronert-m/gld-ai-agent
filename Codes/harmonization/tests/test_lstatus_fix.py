@@ -1081,9 +1081,12 @@ class TheCardTests(CardCase):
         proposal = routed_proposal()
         proposal["status"] = "proposed"
         proposal["construction"]["routes"] = proposal["construction"]["routes"][:1]
+        # CHANGED (2026-11-14, lstatus residual): people 2 to 5 get blank
+        # ages. With known ages, the residual gives them 3, and the
+        # coverage is full. A blank age keeps the coverage low.
         lines, report, _decision, _run = self.card(
             proposal, {"q1": [1, 2, 2, 2, 2], "q2": [1, 1, 1, 1, 1]},
-            {"age": [30, 40, 50, 20, 25], "minlaborage": [15] * 5})
+            {"age": [30, None, None, None, None], "minlaborage": [15] * 5})
         text = "\n".join(lines)
         self.assertIn("flag labor status for 1 of 5 eligible people (20.0%, below "
                       "95%)", text)

@@ -29,6 +29,7 @@ for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
     if str(_folder) not in sys.path:
         sys.path.insert(0, str(_folder))
 
+import card_conversation  # noqa: E402
 import code_built  # noqa: E402
 import proposal_review as review  # noqa: E402
 import run_fixtures as rf  # noqa: E402
@@ -39,7 +40,11 @@ import section_run  # noqa: E402
 AFTER = ("k",) * 8
 # CHANGED (2026-10-26, set to missing): [m] follows [k]. Owner, 2026-10-26:
 # "a s k c and m for missing".
-KEYS = "[a] approve all   [k] skip   [m] set to missing   [c] show the harmonization code"
+# CHANGED (2026-11-14, [s] on every card): the group card of a run has [s]
+# with "(billable)", and [c] goes to the next line (the approved mockup).
+# The row had no [s].
+KEYS = ("[a] approve all   [s] spawn agent (billable)   [k] skip   [m] set to missing\n"
+        "[c] show the harmonization code")
 
 
 class ConstantsCase(rf.RunCase):
@@ -157,8 +162,9 @@ class TheConstantsCardTests(ConstantsCase):
         # "Yes to the four options in screen report".
         self.assertRegex(card, r"\n {11}computed by code\n")
         self.assertNotIn("proposal: proposed", card)
+        # CHANGED (2026-11-14, [s] on every card): the key row with [s] is in
+        # KEYS. The test also asserted no "spawn agent" on the card.
         self.assertIn(KEYS, text)
-        self.assertNotIn("spawn agent", card)
         # The checker compares each value with the folder (metadata_value).
         # CHANGED (2026-10-01, B4b item 15): the test asserted the member
         # status line "harmonization pass, countrycode pass, ..." of the
@@ -191,8 +197,11 @@ class TheConstantsCardTests(ConstantsCase):
                 self.assertFalse((attempt / review.APPROVAL_RECORD).exists())
                 self.assertEqual("skipped", review.outcome(attempt))
 
-    def test_c_shows_six_blocks_and_s_asks_again(self):
-        code, lines, _script = self.sur("c", "s", "spawn", "k", *AFTER)
+    def test_c_shows_six_blocks_and_s_opens_the_talk(self):
+        # CHANGED (2026-11-14, [s] on every card): "s" and "spawn" open the
+        # talk of the group, and an empty line ends each talk before a
+        # request. The test asserted two lines CODE_BUILT_NO_SPAWN.
+        code, lines, _script = self.sur("c", "s", "", "spawn", "", "k", *AFTER)
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         for name in code_built.CONSTANTS:
@@ -201,7 +210,8 @@ class TheConstantsCardTests(ConstantsCase):
                 if row.strip():
                     self.assertTrue(any(row.strip() in line for line in lines),
                                     (name, row))
-        self.assertEqual(2, text.count(review.CODE_BUILT_NO_SPAWN))
+        self.assertEqual(0, text.count(review.CODE_BUILT_NO_SPAWN))
+        self.assertEqual(2, text.count(card_conversation.TALK_QUESTION))
         self.assertFalse(any((self.attempt(name) / review.RETRY_RECORD).exists()
                              for name in code_built.CONSTANTS))
 

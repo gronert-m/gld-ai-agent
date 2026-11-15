@@ -788,7 +788,10 @@ class StataTextTests(unittest.TestCase):
         _text, rows, without = stata_text()
         # With the rule both proposals give the same rows: the rule clears
         # the person aged 12 and the person aged 8.
-        expected = [None, 2, 1, None, 3, 1, None, None]
+        # CHANGED (2026-11-14, lstatus residual): the last two people have
+        # no 1 or 2 and a known age of minlaborage or more, so the residual
+        # gives them 3. They were blank.
+        expected = [None, 2, 1, None, 3, 1, 3, 3]
         self.assertEqual(expected, rows["printed chain"])
         self.assertEqual(expected, rows["data chain"])
         # Without the rule the person aged 12 keeps 1. The printed scope

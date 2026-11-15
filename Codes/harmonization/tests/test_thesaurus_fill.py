@@ -107,9 +107,14 @@ class TheFillSliceTests(FillCase):
         self.assertIn("thesaurus_changes", schema["properties"])
         self.assertEqual(["variable", "proposal"], schema["required"])
         # The prompt file does not change: the rules are in the evidence.
+        # CHANGED (2026-11-14, Fill procedure): the Fill prompt gets the
+        # ordered steps of a batch (prompt_with_procedure), as in
+        # test_section_fill.
         self.assertEqual(section_session.prompt_for_tools(
             section_session.prompt_for_section(
-                section_session.FILL_PROMPT.read_text(encoding="utf-8"), "GEO"),
+                section_session.prompt_with_procedure(
+                    section_session.FILL_PROMPT.read_text(encoding="utf-8")),
+                "GEO"),
             runners[0].tools), runners[0].system)
 
     def test_the_answer_key_survey_of_another_year_matches(self):

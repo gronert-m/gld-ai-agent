@@ -171,14 +171,16 @@ COMPARE    stored series, computed by code (no tokens)
              post-secondary, short tertiary  4-5       6   505,000       496,631   +8,369   +1.7%
              bachelor or more                6-8       7   874,200       873,129   +1,071   +0.1%
 
-           shares from the counts                             ours  ILOSTAT 2024      gap
-           at least completed primary                         99.6          99.6      0.0
-           at least upper secondary                           93.4          93.5     -0.1
+           shares from the counts                             ours  ILOSTAT 2024      gap   limit
+           at least completed primary                         99.6          99.6      0.0     0.3
+           at least upper secondary                           93.4          93.5     -0.1     0.3
 
            source  ILOSTAT POP_XWAP_SEX_AGE_EDU_NB_A, ISCED-11 levels (labour force survey,
              published in thousands)
            same total: ours is within 0.1% of the ILO total, so the survey and the weights are
              the same.
+           ! less than primary differs by 4.8%, primary or lower secondary by 1.7%, upper
+             secondary by 1.2% and post-secondary, short tertiary by 1.7% (limit 1%).
            ! educat7 7 also holds an incomplete university. ILO counts that person by the last
              level completed, mostly ISCED 3 or 4. A gap in the last three rows can come from
              this.
@@ -519,6 +521,13 @@ class TheFlagTests(unittest.TestCase):
         lines = " ".join(sc.count_lines("! ", counts, "educat7"))
         # (C) No limit flag, and (W) the note of educat7 shows.
         self.assertNotIn("limit", lines)
+        self.assertIn("educat7 7 also holds an incomplete university", lines)
+        # CHANGED (2026-11-14, educat7 limit flag): the table now turns the
+        # flag on for educat7. The flag line names the row, and the note stays.
+        counts["limit_flag"] = shortlist.COUNT_TABLES["educat7"]["limit_flag"]
+        lines = " ".join(sc.count_lines("! ", counts, "educat7"))
+        self.assertIn("primary differs by 100.0%", lines)
+        self.assertIn("(limit 1%)", lines)
         self.assertIn("educat7 7 also holds an incomplete university", lines)
 
     def test_group_6_is_named_only_when_other_is_flagged(self):
@@ -1210,8 +1219,11 @@ class TheCardTests(CountCase):
                 self.assertFalse(any("..." in line for line in lines))
 
     def test_the_other_variables_have_no_count_table(self):
-        # (C) Only the three variables of the scope have a count table.
-        self.assertEqual({"lstatus", "educat7", "empstat"}, set(shortlist.COUNT_TABLES))
+        # (C) Only the four variables of the scope have a count table.
+        # CHANGED (2026-11-14, industry counts): industrycat10 has a
+        # count table too. The set was lstatus, educat7 and empstat.
+        self.assertEqual({"lstatus", "educat7", "empstat", "industrycat10"},
+                         set(shortlist.COUNT_TABLES))
         values = [1] * 26 + [0] * 14
         found = bt.register(bt.RunContext(
             survey=Path(self._tmp.name), folder=Path(self._tmp.name), country="GEO",

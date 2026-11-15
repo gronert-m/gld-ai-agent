@@ -39,8 +39,9 @@ The pairings:
   are codes 6 to 10, as the sector checks of the GLD validation code
   (checks_external.py) pair them. WDI SL.AGR.EMPL.ZS, SL.IND.EMPL.ZS and
   SL.SRV.EMPL.ZS; ILOSTAT EMP_TEMP_SEX_ECO_NB_A, the broad sector over the
-  total (the rows share_agriculture, share_industry and share_services of
-  ROW_DEFINITIONS, so the fetch asks no second time).
+  total. CHANGED (2026-11-14, industry counts): the ILOSTAT series is a
+  "counts" series in code form. It also gives the ISIC sections, and the
+  count table groups them into the 10 GLD codes.
 * occup, the employed aged 15+: each ISCO-08 major group is one GLD code of
   the same number. ISCO group 0 (armed forces) is GLD occup 10, "Armed
   forces occupations" in contract_occup.json. ILOSTAT EMP_TEMP_SEX_OCU_NB_A
@@ -217,11 +218,16 @@ SERIES: tuple[dict[str, Any], ...] = (
      "fetch": "wdi", "title": "employment in industry", "rows": {"industry": None}},
     {"variable": "industrycat10", "source": "WDI", "id": "SL.SRV.EMPL.ZS",
      "fetch": "wdi", "title": "employment in services", "rows": {"services": None}},
+    # CHANGED (2026-11-14, industry counts): the "counts" form in place of
+    # the row of the label request. One request in code form gives the
+    # broad sectors and the ISIC sections. A second entry of the same id
+    # collides in the block, so this entry changes.
     {"variable": "industrycat10", "source": "ILOSTAT", "id": "EMP_TEMP_SEX_ECO_NB_A",
-     "fetch": "row", "words": "broad sectors",
+     "fetch": "counts", "filters": {"sex": "SEX_T"}, "dimension": "classif1",
+     "total": "ECO_SECTOR_TOTAL", "unstated": (), "words": "broad sectors",
      "title": "employment by sex and economic activity",
-     "rows": {"agriculture": "share_agriculture", "industry": "share_industry",
-              "services": "share_services"}},
+     "rows": {"agriculture": ("ECO_SECTOR_AGR",), "industry": ("ECO_SECTOR_IND",),
+              "services": ("ECO_SECTOR_SER",)}},
     {"variable": "occup", "source": "ILOSTAT", "id": "EMP_TEMP_SEX_OCU_NB_A",
      "fetch": "counts", "filters": {"sex": "SEX_T"}, "dimension": "classif1",
      "total": "OCU_ISCO08_TOTAL", "unstated": (), "words": "ISCO-08 major groups",
@@ -281,6 +287,43 @@ REPLACED: tuple[dict[str, Any], ...] = (
 # person with a blank result must have to count in the blank row: empstat
 # is blank for every person who is not employed, so its blank row counts
 # the people with lstatus 1 only.
+# CHANGED (2026-11-14, industry counts): the 10 GLD codes of industrycat10
+# and the ISIC sections of each code. The grouping is the crosswalk of
+# VAR-industrycat10.md and constructions.INDUSTRYCAT10. ILOSTAT gives ISIC
+# Rev. 4 as ECO_ISIC4 and ISIC Rev. 3.1 as ECO_ISIC3. An ISIC Rev. 3 survey
+# uses the Rev. 3.1 sections.
+_INDUSTRIES = (
+    (1, "agriculture, hunting, fishing"), (2, "mining"), (3, "manufacturing"),
+    (4, "public utility services"), (5, "construction"), (6, "commerce"),
+    (7, "transport and communications"), (8, "financial and business services"),
+    (9, "public administration"), (10, "other services, unspecified"))
+_SECTIONS = {
+    "isic_4": {1: "A", 2: "B", 3: "C", 4: "DE", 5: "F", 6: "GI", 7: "HJ", 8: "KLMN",
+               9: "O", 10: "PQRSTU"},
+    "isic_3.1": {1: "AB", 2: "C", 3: "D", 4: "E", 5: "F", 6: "GH", 7: "I", 8: "JK",
+                 9: "L", 10: "MNOPQ"},
+}
+
+
+def _letters(text: str) -> str:
+    """The sections of one code as the table shows them: "A", "D, E" or "K-N"."""
+    if len(text) == 1:
+        return text
+    if len(text) == 2:
+        return f"{text[0]}, {text[1]}"
+    return f"{text[0]}-{text[-1]}"
+
+
+_ISIC_VERSIONS = {
+    version: {"prefix": prefix, "total": f"{prefix}_TOTAL",
+              "ilo": {f"cat_{code}": tuple(f"{prefix}_{letter}" for letter in letters)
+                      for code, letters in sections.items()},
+              "isced": {f"cat_{code}": _letters(letters) for code, letters in sections.items()},
+              "extra": {"not_classified": (f"{prefix}_X",)}}
+    for version, prefix, sections in (("isic_4", "ECO_ISIC4", _SECTIONS["isic_4"]),
+                                      ("isic_3.1", "ECO_ISIC3", _SECTIONS["isic_3.1"]))}
+_ISIC_VERSIONS["isic_3"] = _ISIC_VERSIONS["isic_3.1"]
+
 COUNT_TABLES: dict[str, dict[str, Any]] = {
     "lstatus": {
         "kind": "parts", "age_min": 15, "head": "people aged 15+",
@@ -334,7 +377,9 @@ COUNT_TABLES: dict[str, dict[str, Any]] = {
              "flag": "the share with at least completed primary"},
             {"key": "at_least_5", "label": "at least upper secondary",
              "flag": "the share with at least upper secondary"}),
-        "blank": "no educat7", "limit_flag": False, "same_tail": False,
+        # CHANGED (2026-11-14, educat7 limit flag): the card shows the limit
+        # column and the flag line for the count rows, as on lstatus.
+        "blank": "no educat7", "limit_flag": True, "same_tail": False,
         "note": "educat7", "group6": None},
     "empstat": {
         "kind": "codes", "id": "EMP_TEMP_SEX_STE_NB_A", "age_min": 15,
@@ -354,6 +399,29 @@ COUNT_TABLES: dict[str, dict[str, Any]] = {
         "blank": "no empstat", "blank_where": ("lstatus", 1),
         "limit_flag": True, "same_tail": True,
         "note": None, "group6": ("other", "STE_ICSE93_6")},
+    # CHANGED (2026-11-14, industry counts): the count table of industrycat10.
+    # The ILOSTAT side of each row comes from the ISIC version of the run
+    # (``versions``). "not classified" is a row of ILOSTAT only, and the ILO
+    # total keeps it. The blank row counts the people with lstatus 1 only.
+    "industrycat10": {
+        "kind": "codes", "id": "EMP_TEMP_SEX_ECO_NB_A", "age_min": 15,
+        "head": "employed aged 15+", "total": "total employed aged 15+",
+        "universe": "the employed aged 15+", "people": "aged 15+",
+        "code_heads": ("ISIC", "GLD"), "label_width": 34, "gap_width": 9,
+        "rows": tuple({"key": f"cat_{code}", "label": label, "codes": [code],
+                       "isced": "", "shown": str(code), "ilo": ()}
+                      for code, label in _INDUSTRIES),
+        "versions": _ISIC_VERSIONS,
+        "extra": ({"key": "not_classified", "label": "not classified", "isced": "X",
+                   "ilo": ()},),
+        "absent": "none",
+        "shares_head": "share of the employed",
+        "shares": (
+            {"key": "agriculture", "label": "agriculture (1)", "flag": "agriculture"},
+            {"key": "industry", "label": "industry (2 to 5)", "flag": "industry"},
+            {"key": "services", "label": "services (6 to 10)", "flag": "services"}),
+        "blank": "no industrycat10", "blank_where": ("lstatus", 1),
+        "limit_flag": True, "same_tail": True, "note": None, "group6": None},
 }
 
 
@@ -650,8 +718,24 @@ def _whole(value: Any) -> int | None:
     return None if number is None else int(round(number))
 
 
+def _version_table(table: Mapping[str, Any], counts: Mapping[str, int],
+                   version: Any) -> dict[str, Any] | None:
+    """The table of one ISIC version, or None.
+
+    Added (2026-11-14, industry counts). None when the version has no
+    sections or ILOSTAT gives no total of its sections in the chosen year.
+    Then the card shows the broad shares."""
+    chosen = (table.get("versions") or {}).get(version)
+    if chosen is None or chosen["total"] not in counts:
+        return None
+    rows = tuple({**row, "ilo": chosen["ilo"][row["key"]],
+                  "isced": chosen["isced"][row["key"]]} for row in table["rows"])
+    extra = tuple({**row, "ilo": chosen["extra"][row["key"]]} for row in table["extra"])
+    return {**table, "rows": rows, "extra": extra, "version_total": chosen["total"]}
+
+
 def count_table(cache: Mapping[str, Any] | None, variable: str, year: int,
-                window: int) -> dict[str, Any] | None:
+                window: int, version: Any = None) -> dict[str, Any] | None:
     """The ILOSTAT side of the count table of one variable.
 
     None for a variable with no count table or a cache with no stored
@@ -661,7 +745,12 @@ def count_table(cache: Mapping[str, Any] | None, variable: str, year: int,
     "data_source", "ids", "words", "total", "rows" ({key: people or None}),
     "extra" ({key: people}, the rows that ILOSTAT gives), "shares" ({measure:
     percent, not rounded, or None}) and "group6". Reading never touches the
-    network."""
+    network.
+
+    CHANGED (2026-11-14, industry counts): ``version`` is the approved
+    isic_version of the run. A table with ``versions`` gives None when that
+    version has no ILOSTAT total in the chosen year. The result also holds
+    "isced", the codes that the table shows for each row."""
     table = COUNT_TABLES.get(variable)
     if table is None or not held(cache):
         return None
@@ -703,8 +792,12 @@ def count_table(cache: Mapping[str, Any] | None, variable: str, year: int,
     counts = {str(code): _whole(value) for code, value in
               (entry.get("counts") or {}).items()}
     counts = {code: value for code, value in counts.items() if value is not None}
+    if table.get("versions"):
+        table = _version_table(table, counts, version)
+        if table is None:
+            return None
     listed = [code for row in (*table["rows"], *table["extra"]) for code in row["ilo"]]
-    total = counts.get(item["total"])
+    total = counts.get(table.get("version_total") or item["total"])
     if total is None:
         total = sum(counts.get(code, 0) for code in listed)
     rows: dict[str, int | None] = {}
@@ -721,9 +814,13 @@ def count_table(cache: Mapping[str, Any] | None, variable: str, year: int,
         shares[share["key"]] = (100.0 * sum(present) / base if present and base > 0
                                 else None)
     group6 = bool(table["group6"]) and counts.get(table["group6"][1], 0) > 0
+    words = item.get("words")
+    if table.get("versions"):
+        words = "ISIC Rev. 4 sections" if version == "isic_4" else "ISIC Rev. 3.1 sections"
     result.update(status=FOUND, year=_year(entry.get("year")), ids=ids,
-                  words=item.get("words"), data_source=entry.get("data_source"),
-                  total=total, rows=rows, extra=extra, shares=shares, group6=group6)
+                  words=words, data_source=entry.get("data_source"),
+                  total=total, rows=rows, extra=extra, shares=shares, group6=group6,
+                  isced={row["key"]: row["isced"] for row in (*table["rows"], *table["extra"])})
     return result
 
 

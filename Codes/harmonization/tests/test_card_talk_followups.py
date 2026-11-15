@@ -956,9 +956,14 @@ class TheDirectInstructionTests(GeoTalkCase):
         for path in (card_conversation.TALK_PROMPT,):
             text = " ".join(path.read_text(encoding="utf-8").split())
             with self.subTest(prompt=path.name):
-                self.assertIn("The search and read tools are there in every "
-                              "message. Use them when the answer needs a "
-                              "document.", text)
+                # CHANGED (2026-11-14, card procedure): steps 1 and 3 of
+                # the card procedure replace the sentence about documents.
+                # The test asserted "The search and read tools are there in
+                # every message. Use them when the answer needs a document."
+                self.assertIn("Use no tool for a fact that the card already "
+                              "gives.", text)
+                self.assertIn("then a search in the documents, then a page "
+                              "read.", text)
                 self.assertNotIn("Never search or read a document on your own.",
                                  text)
                 self.assertNotIn("did not ask you to look", text)
@@ -1549,7 +1554,11 @@ class TheStopOneMessageTests(GeoTalkCase):
 
         def start(*args, **kwargs):
             session = real(*args, **kwargs)
-            sessions.append(session)
+            # CHANGED (2026-11-14, [s] on every card): the session of the
+            # token figure of the first box makes no request, so the list
+            # leaves it out.
+            if not isinstance(session.runner, card_conversation._NoRequests):
+                sessions.append(session)
             return session
 
         return sessions, mock.patch.object(card_conversation, "_start", start)

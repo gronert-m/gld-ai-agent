@@ -16,6 +16,13 @@ one more ask; the contract list takes an override for that draft only; the
 person's marked parts pass the meaning rules with no question; a stop that
 the program cannot pass takes no override.
 
+CHANGED (2026-11-14, flag and do not block): a change that the person
+directed in whole passes a contract rule with no question, and the card
+flags it. The tests of a no, of an unclear answer, of the end of input at
+the question and of the question text are gone. The tests of a yes assert
+the same flag and note with no question. test_flag_not_block.py holds the
+talk test of the flag, the note and the missing record.
+
 The talk tests use the GEO section run of test_section_run.py with the
 scripted runner of test_card_agent.py, so no model call and no network
 call happen. Every message, value, code and column is INVENTED. Each rule is
@@ -207,117 +214,7 @@ class TheTalkTests(agent.AgentCase):
         return [event for event in card_log.read_events(card_log.log_path(self.case.survey))
                 if event["event"] in names]
 
-    def test_a_blocked_change_with_yes_is_applied_with_a_flag_a_record_and_a_note(self):
-        # (W) The person asks for a fixed subnatid1. The contract does not
-        # list a fixed value, so code asks one question on the card. The
-        # person types y. The agent spends one request, the change is
-        # applied, and [a] approves the card.
-        script = agent.AgentScript({FIXED: [(None, [submit(
-            fixed_region(), reason_for_change="The person sets one region.")])]})
-        code, lines, text = self.run_geo(script, "yes", "s", FIXED, "y", "a", "a")
-        self.assertEqual(0, code, text)
-        (talk,) = agent.talks(script)
-        self.assertEqual(1, talk["requests"])
-        accepted = talk["replies"][-1]
-        self.assertEqual("accepted", accepted["status"])
-        self.assertEqual([FIXED_NOTE], accepted["overridden"])
-        # The question shows on the screen, before "Applying the change...".
-        self.assertTrue(shown(lines, QUESTION_HEAD), text)
-        self.assertIn("1. " + FIXED_TEXT, flat(text))
-        self.assertTrue(shown(lines, ASK_LINE + "y"), text)
-        self.assertIn(override_rules.YES_ONE, flat(text))
-        self.assertLess(text.index(ASK_LINE), text.index(card_conversation.REVISED))
-        self.assertIn("subnatid1 approved", text)
-        # The saved proposal holds the override limitation, and the card
-        # shows the flag line in NOTES.
-        revised = self.case.current("subnatid1")
-        proposal = json.loads((revised / "proposal.json").read_text())
-        self.assertEqual([FIXED_NOTE], [item["issue"] for item in
-                                        override_rules.override_limitations(proposal)])
-        self.assertIn(override_rules.CARD_TAG + FIXED_NOTE,
-                      proposal_review._note_lines(proposal))
-        self.assertIn("override:", text)
-        # The record: override.json in the new attempt, the receipt entry,
-        # and the two card log events. Each one is valid.
-        record = json.loads((revised / "override.json").read_text())
-        self.assertEqual([], override_rules.validate_record(record))
-        self.assertEqual("yes", record["answer"])
-        self.assertEqual(["y"], record["typed"])
-        self.assertEqual(revised.name, record["new_attempt_id"])
-        self.assertEqual([FIXED_NOTE], record["do_file_notes"])
-        receipt = json.loads((revised / "acceptance.json").read_text())
-        (entry,) = receipt["overrides"]
-        self.assertEqual([], override_rules.validate_record(entry, "receipt_entry"))
-        self.assertEqual(record["request_id"], entry["request_id"])
-        asked, answered = self.events("override_asked", "override_answered")
-        self.assertEqual(("code", "person"), (asked["actor"], answered["actor"]))
-        self.assertEqual([], card_log.validate(asked))
-        self.assertEqual([], card_log.validate(answered))
-        self.assertEqual([], override_rules.validate_record(asked["payload"]))
-        self.assertEqual([FIXED_TEXT], [block["text"] for block in asked["payload"]["blocks"]])
-        # A rebuilt log gives the answer from override.json with the id of
-        # the live event, so the merge keeps one event.
-        rebuilt, _flags = card_log.rebuild(self.case.survey)
-        (again,) = [event for event in rebuilt if event["event"] == "override_answered"]
-        self.assertEqual(answered["event_id"], again["event_id"])
-        self.assertEqual([], card_log.validate(again))
-        self.assertEqual(["You overrode 1 rule."], card_log._entry(answered))
-        # The do-file gets a plain note with no attribution.
-        notes = template_adapter._note_lines(proposal)
-        self.assertTrue(any(FIXED_NOTE[:40] in line for line in notes), notes)
-        joined = " ".join(notes)
-        for word in ("reviewer", "by you", "at your request", "Coded by"):
-            self.assertNotIn(word, joined)
-
-    def test_a_blocked_change_with_no_keeps_the_rule_and_the_agent_sends_a_form_that_runs(self):
-        # (C) The person presses Enter. The agent gets override_declined,
-        # and it sends the recode of the next request. No override is saved.
-        script = agent.AgentScript({FIXED: [(None, [submit(fixed_region())]),
-                                            (None, [submit(marked_recode())])]})
-        code, lines, text = self.run_geo(script, "yes", "s", FIXED, "", "a", "a")
-        self.assertEqual(0, code, text)
-        (talk,) = agent.talks(script)
-        first, second = talk["replies"]
-        self.assertEqual(override_rules.DECLINED_STATUS, first["status"])
-        self.assertEqual([FIXED_TEXT], first["rules"])
-        self.assertEqual("accepted", second["status"])
-        self.assertNotIn("overridden", second)
-        self.assertIn(override_rules.NO_ONE, flat(text))
-        revised = self.case.current("subnatid1")
-        proposal = json.loads((revised / "proposal.json").read_text())
-        self.assertEqual([], override_rules.override_limitations(proposal))
-        self.assertFalse((revised / "override.json").exists())
-        self.assertNotIn("overrides", json.loads((revised / "acceptance.json").read_text()))
-        (answered,) = self.events("override_answered")
-        self.assertEqual("no", answered["payload"]["answer"])
-        self.assertEqual([""], answered["payload"]["typed"])
-
-    def test_the_kept_rule_gets_no_second_question_in_the_same_message(self):
-        # (C) After a no, the same rule in the same message is a repair with
-        # the kept-rule line, and no question comes again.
-        script = agent.AgentScript({FIXED: [(None, [submit(fixed_region())]),
-                                            (None, [submit(fixed_region())]),
-                                            (None, [submit(marked_recode())])]})
-        code, lines, text = self.run_geo(script, "yes", "s", FIXED, "n", "a", "a")
-        self.assertEqual(0, code, text)
-        (talk,) = agent.talks(script)
-        statuses = [reply["status"] for reply in talk["replies"]]
-        self.assertEqual([override_rules.DECLINED_STATUS, "repair_required", "accepted"],
-                         statuses)
-        self.assertIn(override_rules.KEPT_RULE, talk["replies"][1]["detail"])
-        self.assertEqual(1, text.count(ASK_LINE))
-
-    def test_an_unclear_answer_gets_one_more_ask_and_a_yes_after_it_overrides(self):
-        script = agent.AgentScript({FIXED: [(None, [submit(fixed_region())])]})
-        code, lines, text = self.run_geo(script, "yes", "s", FIXED, "ok keep it", "yes",
-                                         "a", "a")
-        self.assertEqual(0, code, text)
-        self.assertTrue(shown(lines, override_rules.ASK_AGAIN + "yes"), text)
-        self.assertIn(override_rules.YES_ONE, flat(text))
-        record = json.loads((self.case.current("subnatid1") / "override.json").read_text())
-        self.assertEqual(["ok keep it", "yes"], record["typed"])
-
-    def test_a_form_and_a_rule_in_one_change_give_the_form_first_then_the_question(self):
+    def test_a_form_and_a_rule_in_one_change_give_the_form_first_then_the_flag(self):
         # Two blocks in one change: a dollar sign that Stata cannot write
         # (a form, no question) and the contract list. The form comes first
         # with its plain text. The next draft breaks only the rule, so the
@@ -325,7 +222,7 @@ class TheTalkTests(agent.AgentCase):
         script = agent.AgentScript({DOLLAR: [
             (None, [submit(fixed_region("1 - North $"))]),
             (None, [submit(fixed_region())])]})
-        code, lines, text = self.run_geo(script, "yes", "s", DOLLAR, "y", "a", "a")
+        code, lines, text = self.run_geo(script, "yes", "s", DOLLAR, "a", "a")
         self.assertEqual(0, code, text)
         (talk,) = agent.talks(script)
         first, second = talk["replies"]
@@ -333,7 +230,8 @@ class TheTalkTests(agent.AgentCase):
         self.assertIn("Stata cannot write a value of subnatid1 as it is.", first["detail"])
         self.assertEqual(["/construction/value"], first["locations"])
         self.assertEqual("accepted", second["status"])
-        self.assertEqual(1, text.count(ASK_LINE))
+        # CHANGED (2026-11-14, flag and do not block): no question comes.
+        self.assertEqual(0, text.count(ASK_LINE.strip()))
 
     def test_a_block_that_cannot_be_overridden_asks_nothing(self):
         # (C) A text that Stata cannot write takes no override: the agent
@@ -375,20 +273,6 @@ class TheTalkTests(agent.AgentCase):
         self.assertIn(override_rules.MARK_LINE, reply["detail"])
         self.assertNotIn(ASK_LINE, text)
 
-    def test_the_end_of_input_at_the_question_stops_the_message(self):
-        script = agent.AgentScript({FIXED: [(None, [submit(fixed_region())]),
-                                            (None, [submit(marked_recode())])]})
-        script.talk_reply = card_conversation.FINISHED
-        # The answer list runs out at the question: the end of input. The
-        # message stops after the answer, so the second request never
-        # comes, and the card keeps its proposal.
-        _code, lines, _text = self.run_geo(script, "yes", "s", FIXED)
-        (talk,) = agent.talks(script)
-        self.assertEqual(1, talk["requests"])
-        self.assertEqual(override_rules.DECLINED_STATUS, talk["replies"][0]["status"])
-        self.assertIn(override_rules.NONE_ONE, flat("\n".join(lines)))
-        self.assertEqual(1, len(self.attempts()))
-
     # The tests below come from the probes of the build check of 2026-11-04.
 
     def test_a_question_only_message_and_an_unmarked_listed_change_ask_nothing(self):
@@ -415,14 +299,19 @@ class TheTalkTests(agent.AgentCase):
             FIXED: [(None, [submit(fixed_region(), reason_for_change="INVENTED reason.")])],
             again: [(None, [submit(fixed_region(),
                                    reason_for_change="INVENTED reason two.")])]})
-        code, lines, text = self.run_geo(script, "yes", "s", FIXED, "y",
+        code, lines, text = self.run_geo(script, "yes", "s", FIXED,
                                          "s", again, "a", "a")
         self.assertEqual(0, code, text)
-        self.assertEqual(1, text.count(ASK_LINE.strip()), text)
+        # CHANGED (2026-11-14, flag and do not block): no question comes.
+        self.assertEqual(0, text.count(ASK_LINE.strip()), text)
         statuses = [reply["status"] for talk in agent.talks(script)
                     for reply in talk["replies"]]
         self.assertEqual(["accepted", "accepted"], statuses, text)
         current = self.case.current("subnatid1")
+        # CHANGED (2026-11-14, early fixes): the directed change of the first
+        # talk writes the record and the receipt entry. The second talk adds
+        # the held override back, so the new receipt keeps the entry, as in
+        # release 24.
         receipt = json.loads((current / "acceptance.json").read_text())
         self.assertEqual([override_rules.CONTRACT_LIST],
                          [entry["rule_id"] for entry in receipt.get("overrides") or []])
@@ -486,67 +375,13 @@ class TheTalkTests(agent.AgentCase):
         task = json.loads((self.case.current("subnatid1") / "task.json").read_text())
         self.assertNotIn(override_rules.DECLINED_FIELD, task)
 
-    def test_after_a_no_notes_do_not_name_the_declined_change(self):
-        # (C) A no keeps the rule, and the agent sends the recode. The card
-        # does not hold the fixed value, so NOTES does not name the message
-        # as set by the person. The task and the card log keep the message
-        # that the person typed.
-        script = agent.AgentScript({FIXED: [(None, [submit(fixed_region())]),
-                                            (None, [submit(marked_recode())])]})
-        code, lines, text = self.run_geo(script, "yes", "s", FIXED, "", "a", "a")
-        self.assertEqual(0, code, text)
-        self.assertIn(card_conversation.REVISED, text)
-        self.assertNotIn(proposal_review.SET_BY_YOU.strip(), text)
-        task = json.loads((self.case.current("subnatid1") / "task.json").read_text())
-        self.assertIs(True, task[override_rules.DECLINED_FIELD])
-        self.assertEqual(FIXED, task["human_review_feedback"])
-        self.assertIn(FIXED, [event["payload"].get("text")
-                              for event in self.events("person_message")])
-
-    def test_after_a_no_the_card_keeps_the_override_that_it_holds(self):
-        # (W) The first talk overrides the rule for one region. In a second
-        # talk the person asks for another region and says no. The agent
-        # sends the region that the card holds, and code adds the held
-        # override back with no question. NOTES keeps the override line of
-        # the change that the card holds, and it does not name the declined
-        # message.
-        south = "INVENTED: Set subnatid1 to 2 - South for every row."
-        script = agent.AgentScript({
-            FIXED: [(None, [submit(fixed_region(), reason_for_change="INVENTED reason.")])],
-            south: [(None, [submit(fixed_region("2 - South"))]),
-                    (None, [submit(fixed_region())])]})
-        code, lines, text = self.run_geo(script, "yes", "s", FIXED, "y",
-                                         "s", south, "", "a", "a")
-        self.assertEqual(0, code, text)
-        self.assertEqual(2, text.count(ASK_LINE.strip()), text)
-        statuses = [reply["status"] for talk in agent.talks(script)
-                    for reply in talk["replies"]]
-        self.assertEqual(["accepted", override_rules.DECLINED_STATUS, "accepted"],
-                         statuses, text)
-        # The card of the first talk names its message.
-        first = flat(text[:text.index(override_rules.NO_ONE)])
-        self.assertIn(flat(proposal_review.SET_BY_YOU + FIXED), first)
-        # The card after the no keeps the override line and names no message.
-        last = flat(text[text.rindex(card_conversation.REVISED):])
-        self.assertIn(flat(override_rules.CARD_TAG + FIXED_NOTE), last)
-        self.assertNotIn(proposal_review.SET_BY_YOU.strip(), last)
-        self.assertNotIn("2 - South", last)
-        current = self.case.current("subnatid1")
-        proposal = json.loads((current / "proposal.json").read_text())
-        self.assertEqual([FIXED_NOTE], [item["issue"] for item in
-                                        override_rules.override_limitations(proposal)])
-        task = json.loads((current / "task.json").read_text())
-        self.assertIs(True, task[override_rules.DECLINED_FIELD])
-        self.assertIn("subnatid1 approved", text)
-
-
 # ---------------------------------------------------------------------------
 # the transport and the record
 # ---------------------------------------------------------------------------
 
 
 class TheTransportTests(unittest.TestCase):
-    def test_two_rules_of_one_change_get_one_question_that_names_both(self):
+    def test_two_rules_of_one_change_pass_with_two_flags_and_no_question(self):
         # A fixed industrycat_isic with the crosswalk available breaks the
         # contract list and the crosswalk rule. One question names both, and
         # a yes passes both.
@@ -559,22 +394,21 @@ class TheTransportTests(unittest.TestCase):
         session = draft_session("industrycat_isic", answers=answers)
         accepted, _validation = session.submit({"variable": "industrycat_isic",
                                                 "proposal": proposal})
-        (request,) = answers.requests
+        # CHANGED (2026-11-14, flag and do not block): no question comes.
+        self.assertEqual([], answers.requests)
         self.assertEqual([override_rules.CONTRACT_LIST, override_rules.CONTRACT_CONDITION],
-                         [fault["rule_id"] for fault in request["faults"]])
+                         [entry["rule_id"] for entry in session.override_granted])
         self.assertEqual(2, len(override_rules.override_limitations(accepted)))
-        lines = override_rules.question_lines(request["texts"])
-        self.assertEqual(override_rules.QUESTION_MANY.format(count=2), lines[0])
-        self.assertEqual(override_rules.ASK_MANY, override_rules.ask_prompt(2))
-        self.assertIn("these rules", override_rules.ASK_MANY)
 
-    def test_a_yes_to_the_crosswalk_rule_reaches_every_later_stage(self):
+    def test_a_directed_crosswalk_change_reaches_every_later_stage(self):
         answers = Answers("yes")
         session = draft_session("industrycat_isic", answers=answers)
         accepted, _validation = session.submit({"variable": "industrycat_isic",
                                                 "proposal": isic_recode()})
+        # CHANGED (2026-11-14, flag and do not block): no question comes.
+        self.assertEqual([], answers.requests)
         self.assertEqual([override_rules.CONTRACT_CONDITION],
-                         [fault["rule_id"] for fault in answers.requests[0]["faults"]])
+                         [entry["rule_id"] for entry in session.override_granted])
         raw = {"raw_value": ["8610", "8610", "4711"]}          # INVENTED codes
         types = {"raw_value": "string"}
         schema_catalog.validate_proposal(accepted, available_columns=set(raw))
@@ -604,15 +438,18 @@ class TheTransportTests(unittest.TestCase):
             proposal_executor.execute_variable(bare, raw, column_types=types)
 
     def test_only_code_writes_an_override(self):
-        # A model draft that copies an override limitation loses it, so the
-        # question still comes; with a no, nothing is accepted.
+        # A model draft that copies an override limitation loses it. CHANGED
+        # (2026-11-14, flag and do not block): no question comes, and code
+        # writes its own limitation with the note of the rule in its place.
         forged = fixed_age()
         forged["limitations"].append(override_rules.override_limitation("INVENTED note."))
         answers = Answers("no")
         session = draft_session("age", answers=answers)
-        with self.assertRaises(proposal_transport.OverrideDeclined):
-            session.submit({"variable": "age", "proposal": forged})
-        self.assertEqual(1, len(answers.requests))
+        accepted, _ = session.submit({"variable": "age", "proposal": forged})
+        self.assertEqual([], answers.requests)
+        issues = [item["issue"] for item in override_rules.override_limitations(accepted)]
+        self.assertEqual(1, len(issues))
+        self.assertNotIn("INVENTED note.", issues)
         # A fill has no person: the copied limitation goes, no question
         # comes, and the contract refuses the draft as before.
         fill = draft_session("age", person=False, answers=Answers("yes"))
@@ -638,12 +475,14 @@ class TheTransportTests(unittest.TestCase):
         self.assertEqual([], again.override_ask.requests)
         self.assertEqual(1, len(override_rules.override_limitations(kept)))
         self.assertEqual(held, again.override_kept)
-        # Another value gets a new question.
+        # CHANGED (2026-11-14, flag and do not block): another value passes
+        # with its own flag and no question. Before, it got a new question.
         other = draft_session("age", answers=Answers("no"))
         other.override_held = tuple(held)
-        with self.assertRaises(proposal_transport.OverrideDeclined):
-            other.submit({"variable": "age", "proposal": fixed_age(16)})
-        self.assertEqual(1, len(other.override_ask.requests))
+        changed, _ = other.submit({"variable": "age", "proposal": fixed_age(16)})
+        self.assertEqual([], other.override_ask.requests)
+        self.assertEqual([], other.override_kept)
+        self.assertEqual(1, len(override_rules.override_limitations(changed)))
         # A fill or a second look (no person) never takes it over.
         draft = fixed_age()
         self.assertEqual([], override_rules.own_overrides(
@@ -715,7 +554,7 @@ class TheTransportTests(unittest.TestCase):
 
     # The tests below come from the probes of the build check of 2026-11-04.
 
-    def test_a_repair_patch_that_reaches_the_rule_gets_the_question(self):
+    def test_a_repair_patch_that_reaches_the_rule_applies_it_with_the_flag(self):
         # (W) The first draft has a dollar sign (a form). The repair patch
         # takes it out, and the draft then breaks only the contract list. The
         # question comes in the repair path too, and a yes adds the override.
@@ -727,7 +566,8 @@ class TheTransportTests(unittest.TestCase):
         accepted, _ = session.repair({
             "variable": "subnatid1", "base_revision": session.revision,
             "patch": [{"op": "replace", "path": "/construction/value", "value": REGION}]})
-        self.assertEqual(1, len(answers.requests))
+        # CHANGED (2026-11-14, flag and do not block): no question comes.
+        self.assertEqual([], answers.requests)
         self.assertEqual([FIXED_NOTE], [item["issue"] for item in
                                         override_rules.override_limitations(accepted)])
 
@@ -838,24 +678,7 @@ class TheKeptOverrideTests(unittest.TestCase):
                          [entry["rule_id"] for entry in again.override_kept])
         self.assertEqual(1, len(override_rules.override_limitations(kept)))
 
-    def test_a_new_rule_on_the_same_value_gets_a_question_and_a_no_keeps_it(self):
-        # (W) The domain now says that the crosswalk is available, so the
-        # crosswalk rule also stops the same fixed code. The held override
-        # covers the contract list only. The question names only the
-        # crosswalk rule, and a no refuses the draft.
-        held = held_list_override()
-        answers = Answers("no")
-        again = draft_session("industrycat_isic", answers=answers)
-        again.override_held = tuple(held)
-        with self.assertRaises(proposal_transport.OverrideDeclined) as caught:
-            again.submit({"variable": "industrycat_isic", "proposal": isic_fixed("available")})
-        (request,) = answers.requests
-        self.assertEqual([override_rules.CONTRACT_CONDITION],
-                         [fault["rule_id"] for fault in request["faults"]])
-        self.assertEqual([ISIC_CROSSWALK_TEXT], request["texts"])
-        self.assertEqual((ISIC_CROSSWALK_TEXT,), caught.exception.rules)
-
-    def test_a_yes_to_the_new_rule_records_both_rules(self):
+    def test_a_directed_new_rule_records_both_rules(self):
         # (W) A yes to the crosswalk rule: the draft holds one override for
         # each rule, the receipt gets the new entry and keeps the held one,
         # and the crosswalk line of the checker becomes a review line.
@@ -865,7 +688,8 @@ class TheKeptOverrideTests(unittest.TestCase):
         again.override_held = tuple(held)
         accepted, _ = again.submit({"variable": "industrycat_isic",
                                     "proposal": isic_fixed("available")})
-        self.assertEqual(1, len(answers.requests))
+        # CHANGED (2026-11-14, flag and do not block): no question comes.
+        self.assertEqual([], answers.requests)
         self.assertEqual([override_rules.CONTRACT_CONDITION],
                          [entry["rule_id"] for entry in again.override_granted])
         self.assertEqual([override_rules.CONTRACT_LIST],
@@ -909,32 +733,6 @@ class TheKeptOverrideTests(unittest.TestCase):
         self.assertEqual([override_rules.CONTRACT_CONDITION],
                          [fault["rule_id"] for fault in
                           override_rules.strategy_rule_faults(widened, partial)])
-
-    def test_a_kept_rule_and_a_new_rule_in_one_message_get_no_second_question(self):
-        # (W) After a no to the contract list, a draft in the same message
-        # that breaks the list and the crosswalk rule gets the kept-rule
-        # line, and no second question.
-        answers = Answers("no", "no")
-        session = draft_session("industrycat_isic", answers=answers)
-        with self.assertRaises(proposal_transport.OverrideDeclined):
-            session.submit({"variable": "industrycat_isic",
-                            "proposal": isic_fixed("not_needed")})
-        with self.assertRaises(proposal_transport.ProposalRepairRequired) as caught:
-            session.submit({"variable": "industrycat_isic",
-                            "proposal": isic_fixed("available")})
-        self.assertEqual(1, len(answers.requests))
-        detail = str(caught.exception)
-        self.assertIn(override_rules.KEPT_RULE, detail)
-        self.assertIn(ISIC_CROSSWALK_TEXT, detail)
-        self.assertLess(detail.index(ISIC_CROSSWALK_TEXT), detail.index(ISIC_LIST_TEXT))
-        # (C) A draft that breaks only the new rule still gets its question.
-        recode = draft_session("industrycat_isic", answers=Answers("no", "no"))
-        with self.assertRaises(proposal_transport.OverrideDeclined):
-            recode.submit({"variable": "industrycat_isic",
-                           "proposal": isic_fixed("not_needed")})
-        with self.assertRaises(proposal_transport.OverrideDeclined):
-            recode.submit({"variable": "industrycat_isic", "proposal": isic_recode()})
-        self.assertEqual(2, len(recode.override_ask.requests))
 
     def test_a_fill_never_keeps_a_held_override(self):
         # (C) The same held override in a session with no person: code
@@ -1234,6 +1032,12 @@ class TheRecordTests(unittest.TestCase):
         self.assertIsNone(no["new_attempt_id"])
         broken = dict(yes, overridden=[])
         self.assertTrue(override_rules.validate_record(broken))
+        # A directed change acts as a yes: it names the override, and a
+        # directed record with no override is not valid.
+        directed = override_rules.answer_record(answer="directed", typed=[], **common)
+        self.assertEqual([], override_rules.validate_record(directed))
+        self.assertEqual(yes["overridden"], directed["overridden"])
+        self.assertTrue(override_rules.validate_record(dict(directed, overridden=[])))
         attributed = dict(yes, do_file_notes=["Coded by the reviewer."])
         self.assertTrue(override_rules.validate_record(attributed))
         # From the probes of the build check: an unclear answer and then the
@@ -1292,28 +1096,6 @@ class TheTextFixTests(unittest.TestCase):
         self.assertEqual("", proposal_review.conversation_note(declined))
         # (C) A fill names no message, as before.
         self.assertEqual("", proposal_review.conversation_note(dict(task, agent="fill")))
-
-    def test_a_yes_after_a_no_in_one_message_holds_the_change(self):
-        # (W) A no to the contract list, then a recode that breaks only the
-        # crosswalk rule, and a yes: the card holds the change of the yes.
-        both = draft_session("industrycat_isic", answers=Answers("no", "yes"))
-        with self.assertRaises(proposal_transport.OverrideDeclined):
-            both.submit({"variable": "industrycat_isic", "proposal": isic_fixed("not_needed")})
-        both.submit({"variable": "industrycat_isic", "proposal": isic_recode()})
-        self.assertEqual(2, len(both.override_ask.requests))
-        self.assertFalse(card_conversation.kept_rules(talk_of(both)))
-        # (C) A no, then a recode that breaks no rule: the card does not
-        # hold the change of the message.
-        kept = draft_session("industrycat_isic", answers=Answers("no"))
-        with self.assertRaises(proposal_transport.OverrideDeclined):
-            kept.submit({"variable": "industrycat_isic", "proposal": isic_fixed("not_needed")})
-        kept.submit({"variable": "industrycat_isic", "proposal": isic_recode("not_needed")})
-        self.assertEqual(1, len(kept.override_ask.requests))
-        self.assertTrue(card_conversation.kept_rules(talk_of(kept)))
-        # (C) A change with no question.
-        quiet = draft_session("industrycat_isic", answers=Answers())
-        quiet.submit({"variable": "industrycat_isic", "proposal": isic_recode("not_needed")})
-        self.assertFalse(card_conversation.kept_rules(talk_of(quiet)))
 
     # the arithmetic stop
 
@@ -1375,64 +1157,6 @@ class TheTextFixTests(unittest.TestCase):
         (fixed,) = override_rules.strategy_rule_faults(output_schema("subnatid1"),
                                                       fixed_region())
         self.assertEqual(FIXED_NOTE, override_rules.fault_note(fixed, "subnatid1"))
-
-    def test_the_card_log_says_these_rules_when_the_person_kept_more_than_one(self):
-        import tempfile
-
-        def events(survey, proposal, answer):
-            answers = Answers("no")
-            session = draft_session("industrycat_isic", answers=answers)
-            with self.assertRaises(proposal_transport.OverrideDeclined):
-                session.submit({"variable": "industrycat_isic", "proposal": proposal})
-            (request,) = answers.requests
-            card = {"survey_id": survey.name, "variable": "industrycat_isic",
-                    "attempt_id": "a-1", "place": "card_talk"}
-            asked = override_rules.request_record(
-                request_id=request["request_id"], card=card, message_number=1,
-                faults=request["faults"], texts=request["texts"], notes=request["notes"],
-                question=override_rules.question_lines(request["texts"]),
-                held_sha256=request["held_draft_sha256"])
-            answered = override_rules.answer_record(
-                request_id=request["request_id"], card=card, message_number=1,
-                answer=answer, typed=[""] if answer == "no" else [],
-                faults=request["faults"], notes=request["notes"],
-                person_words="INVENTED message.", reason=None, new_attempt_id=None)
-            common = dict(survey_id=survey.name, run_id="INVENTED-run", agent="card",
-                          variable="industrycat_isic", attempt_id="a-1")
-            return [card_log.make_event(event="override_asked", actor="code",
-                                        payload=asked, at="2026-11-04T10:00:00Z", **common),
-                    card_log.make_event(event="override_answered", actor="person",
-                                        payload=answered, at="2026-11-04T10:00:05Z",
-                                        **common)]
-
-        cases = [(isic_fixed("available"), "no", "Code asked you whether to override "
-                  "2 rules of the GLD contract.", "You kept these rules."),
-                 (isic_fixed("available"), "none", None,
-                  "You gave no answer, so these rules stayed."),
-                 (isic_fixed("not_needed"), "no", "Code asked you whether to override "
-                  "a rule of the GLD contract.", "You kept the rule."),
-                 (isic_fixed("not_needed"), "none", None,
-                  "You gave no answer, so the rule stayed.")]
-        for proposal, answer, asked_line, answered_line in cases:
-            with self.subTest(answer=answer, line=answered_line), \
-                    tempfile.TemporaryDirectory() as folder:
-                survey = Path(folder) / "INV_2024_LFS"
-                survey.mkdir()
-                card_log.harmonization_root(survey).mkdir(parents=True)
-                for event in events(survey, proposal, answer):
-                    self.assertEqual([], card_log.validate(event))
-                    self.assertTrue(card_log.append_event(survey, event))
-                lines, _flags = card_log.history_lines(survey, "industrycat_isic")
-                self.assertTrue(any(line.endswith(answered_line) for line in lines), lines)
-                if asked_line is not None:
-                    self.assertTrue(any(line.endswith(asked_line) for line in lines), lines)
-                for wrong in ("You kept the rule.", "You kept these rules."):
-                    if wrong != answered_line:
-                        self.assertFalse(any(line.endswith(wrong) for line in lines), lines)
-        # (C) With no count, a no keeps the words of one rule.
-        self.assertEqual(["You kept the rule."], card_log._entry(
-            {"event": "override_answered", "payload": {"answer": "no"}}))
-
 
 if __name__ == "__main__":
     unittest.main()

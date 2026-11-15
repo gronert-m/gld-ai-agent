@@ -72,6 +72,7 @@ import benchmarks  # noqa: E402
 import card_log  # noqa: E402
 import checker_layer  # noqa: E402
 import draft_results  # noqa: E402
+import ilo_approach  # noqa: E402 - Added (2026-11-14, ILO approach)
 import proposal_executor  # noqa: E402
 import proposal_review  # noqa: E402
 import proposal_runtime  # noqa: E402
@@ -220,7 +221,36 @@ RECREATED_FORM = ("Give recreated as the share to compute: the variable, the cod
                   "the universe (among, age_min, age_max, sex) and the way in one line. "
                   "Code computes the figure with the weight. Do not type the figure.")
 RECREATED_WORDS = "{percent}% {words}, with {weight}. Way: {way}"
+# Added (2026-11-14, ILO approach): the refusal of a field ilo_approach that
+# does not have its form.
+ILO_FORM = ("Give ilo_approach as words (the approach), patch (a patch of the fill's "
+            "proposal) and not_used (the GLD rule or the question that it goes "
+            "against). Code computes every figure. Do not type a figure.")
 RECREATED_NONE = "no weighted figure ({reason}). Way: {way}"
+# Added (2026-11-14, lstatus candidates): the two tools of the codings of
+# lstatus. test_coding runs one coding in memory, and use_coding submits the
+# closest defensible coding. Owner, 2026-11-13: "whichever one of those can
+# replicate the closest should be used".
+TEST_TOOL = "test_coding"
+USE_TOOL = "use_coding"
+CODING_FORM = ("Give test_coding as variable, words, reason, defensible, own_use_work and "
+               "patch (a patch of the fill's proposal). Give against when the coding is "
+               "not defensible. Code computes every figure. Do not type a figure.")
+AGAINST_MISSING = ("A coding that is not defensible needs against: the GLD rule or the "
+                   "question that it goes against.")
+CODING_LIMIT = ("Code tests at most {limit} codings of {variable}. Use or keep one of the "
+                "codings that you tested.")
+NOT_TESTED = "Test the codings of {variable} with test_coding before you use one."
+USE_FORM = "Give use_coding as variable and number, the number of a tested coding."
+NOT_CLOSEST = ("Coding {number} is not the closest defensible coding. The closest is "
+               "coding {winner}.")
+NO_CLOSEST = ("No tested coding of {variable} is defensible with figures. Keep the "
+              "proposal with keep_proposal.")
+FILL_USED = "Coding 0 is the coding of the fill. Keep it with keep_proposal."
+USE_FIRST = ("You tested codings of {variable}. Use the closest coding with use_coding, "
+             "or keep the proposal with keep_proposal.")
+FILL_REASON = "The proposal of the fill."
+ICLS_19 = "ICLS-19"
 
 
 class SecondLookError(RuntimeError):
@@ -1037,11 +1067,107 @@ def keep_schema(variables: Sequence[str]) -> dict[str, Any]:
                         "differ from the ILOSTAT population. true_result: the result is "
                         "right. no_fix: the documents and the data give no fix.")},
                 RECREATED: copy.deepcopy(RECREATED_FIELD),
+                # CHANGED (2026-11-14, ILO approach): the ILOSTAT approach that
+                # the keep sets aside. Code runs its patch in memory.
+                ilo_approach.FIELD: ilo_approach.field_schema(MAX_REASON),
             },
             "required": ["variable", "reason", "cause_kind"],
             "additionalProperties": False,
         },
     }
+
+
+def coding_schemas(variables: Sequence[str]) -> list[dict[str, Any]]:
+    """The tools test_coding and use_coding of the second look (Added
+    2026-11-14, lstatus candidates). A strict schema has no conditional
+    field, so against is optional and code refuses a coding that is not
+    defensible with no against."""
+    text = {"type": "string", "minLength": 1, "maxLength": MAX_REASON}
+    name = {"type": "string", "enum": list(variables)}
+    patch = ilo_approach.field_schema(MAX_REASON)["properties"]["patch"]
+    test = {
+        "name": TEST_TOOL,
+        "description": (
+            "Test one defensible coding of a variable in memory. words: the coding. "
+            "reason: its reason from the questionnaire and the GLD contract. patch: a "
+            "patch of the fill's proposal that codes it. defensible: false when it goes "
+            "against a GLD rule or a question, and then against names it. own_use_work: "
+            "true when the coding counts own-use production as work. Code computes the "
+            "counts, the gaps to ILOSTAT and the rates with the weight. Give no figure. "
+            f"At most {ilo_approach.MAX_CANDIDATES} codings."),
+        "input_schema": {
+            "type": "object",
+            "properties": {"variable": dict(name), "words": dict(text),
+                           "reason": dict(text), "defensible": {"type": "boolean"},
+                           "against": dict(text), "own_use_work": {"type": "boolean"},
+                           "patch": copy.deepcopy(patch)},
+            "required": ["variable", "words", "reason", "defensible", "own_use_work",
+                         "patch"],
+            "additionalProperties": False,
+        },
+    }
+    use = {
+        "name": USE_TOOL,
+        "description": (
+            "Submit the closest defensible coding that test_coding tested, by its "
+            "number. Code submits the tested proposal once. Coding 0 is the coding of "
+            "the fill: keep it with keep_proposal."),
+        "input_schema": {
+            "type": "object",
+            "properties": {"variable": dict(name),
+                           "number": {"type": "integer", "minimum": 0},
+                           **{key: copy.deepcopy(SUBMIT_FIELDS[key])
+                              for key in ("reason_for_change", "cause", "cause_kind")}},
+            "required": ["variable", "number", "reason_for_change", "cause_kind"],
+            "additionalProperties": False,
+        },
+    }
+    return [test, use]
+
+
+def _parsed(arguments: Any) -> Mapping[str, Any]:
+    """The arguments of a tool call as a mapping. A call in JSON text is
+    read, and any other form gives an empty mapping."""
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except ValueError:
+            return {}
+    return arguments if isinstance(arguments, Mapping) else {}
+
+
+def coding_spec(arguments: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The words, reason, defensible, against, own_use_work and patch of one
+    test_coding call, or None when the call does not have the form of the
+    schema (Added 2026-11-14, lstatus candidates)."""
+    if not isinstance(arguments.get("defensible"), bool) \
+            or not isinstance(arguments.get("own_use_work"), bool):
+        return None
+    spec = ilo_approach.spec_of({"words": arguments.get("words"),
+                                 "patch": arguments.get("patch"),
+                                 "not_used": arguments.get("reason")}, MAX_REASON)
+    if spec is None:
+        return None
+    against = arguments.get("against")
+    against = " ".join(against.split()) if isinstance(against, str) else ""
+    if len(against) > MAX_REASON:
+        return None
+    return {"words": spec["words"], "reason": spec["not_used"],
+            "defensible": arguments["defensible"], "against": against or None,
+            "own_use_work": arguments["own_use_work"], "patch": spec["patch"]}
+
+
+def icls_flag(drafts: Any, rows: Sequence[Mapping[str, Any]], used: Any) -> str | None:
+    """ICLS_19 when the used coding counts own-use production as work and
+    the draft of icls_v holds ICLS-19, else None (Added 2026-11-14, lstatus
+    candidates). The lstatus agent fills icls_v and lstatus together, so the
+    card flags the pair."""
+    row = next((item for item in rows if item.get("number") == used), None)
+    if row is None or row.get("own_use_work") is not True or drafts is None:
+        return None
+    column = drafts.column("icls_v")
+    return ICLS_19 if column is not None and any(
+        isinstance(value, str) and value.strip() == ICLS_19 for value in column) else None
 
 
 def with_submit_fields(tool: Mapping[str, Any]) -> dict[str, Any]:
@@ -1144,6 +1270,9 @@ class SecondLookSession(section_session.SectionFillSession):
     the person."""
 
     CALC_MOUNTED = True
+    # Added (2026-11-14, Fill procedure): the second look has no steps of a
+    # Fill batch in its prompt.
+    FILL_PROCEDURE = False
     AGENT_NAME = LOOK_AGENT
 
     def __init__(self, *, look_part: Mapping[str, Any],
@@ -1159,6 +1288,9 @@ class SecondLookSession(section_session.SectionFillSession):
         self.kept: dict[str, dict[str, Any]] = {}
         self.fields: dict[str, dict[str, Any]] = {}
         self.changed: dict[str, dict[str, Any]] = {}
+        # Added (2026-11-14, lstatus candidates): the tested codings of each
+        # variable. "rows" goes to the record. "proposals" stays in memory.
+        self.candidates: dict[str, dict[str, Any]] = {}
         super().__init__(review_feedback=None, **fill_options)
 
     def _prompt_text(self) -> str:
@@ -1172,7 +1304,10 @@ class SecondLookSession(section_session.SectionFillSession):
             if name == benchmark_tools.SEARCH_WDI_TOOL:
                 continue
             kept.append(with_submit_fields(tool) if name == SUBMIT_TOOL else tool)
-        return kept + [keep_schema(self.variables)]
+        # CHANGED (2026-11-14, lstatus candidates): the tools of the codings,
+        # only for a batch with lstatus.
+        coded = [name for name in self.variables if name in ilo_approach.CANDIDATE_VARIABLES]
+        return kept + [keep_schema(self.variables)] + (coding_schemas(coded) if coded else [])
 
     def _opening_parts(self) -> list[tuple[str, Any]]:
         parts = []
@@ -1188,6 +1323,10 @@ class SecondLookSession(section_session.SectionFillSession):
     def dispatch(self, name: str, arguments: Mapping[str, Any]) -> Any:
         if name == KEEP_TOOL:
             return self._keep(arguments)
+        if name == TEST_TOOL:
+            return self._test(arguments)
+        if name == USE_TOOL:
+            return self._use(arguments)
         if name == benchmark_tools.SEARCH_WDI_TOOL:
             return self._refused(section_session.UNKNOWN_TOOL.format(names=", ".join(
                 str(tool.get("name")) for tool in self.tools)))
@@ -1211,6 +1350,12 @@ class SecondLookSession(section_session.SectionFillSession):
             # computes the figure.
             if name == SUBMIT_TOOL and self._bad_recreated(arguments):
                 return self._refused(RECREATED_FORM)
+            # CHANGED (2026-11-14, lstatus candidates): after a test, only
+            # use_coding submits, so a tested coding never becomes the
+            # proposal by mistake. A repair stays open.
+            tested = _parsed(arguments).get("variable")
+            if name == SUBMIT_TOOL and isinstance(tested, str) and tested in self.candidates:
+                return self._refused(USE_FIRST.format(variable=tested))
             arguments, variable = self._take_fields(name, arguments)
         reply = super().dispatch(name, arguments)
         if variable is not None:
@@ -1413,17 +1558,144 @@ class SecondLookSession(section_session.SectionFillSession):
             if held is None:
                 return self._refused(RECREATED_FORM)
             figure = self._recreated(held)
+        # CHANGED (2026-11-14, ILO approach): code checks the patch of the
+        # approach and runs it in memory. No session accepts it. A refused
+        # patch gives a fault line, and the keep stays.
+        approach = None
+        if ilo_approach.FIELD in arguments:
+            spec = ilo_approach.spec_of(arguments.get(ilo_approach.FIELD), MAX_REASON)
+            if spec is None:
+                return self._refused(ILO_FORM)
+            approach = ilo_approach.compute(self.drafter, slot, variable,
+                                            self.fill_proposals.get(variable), spec)
         with self._stop_lock:
             slot.kept_by_look = True
             self.kept[variable] = {"reason": text, "cause_kind": cause}
             if figure:
                 self.kept[variable][RECREATED] = figure
+            if approach is not None:
+                self.kept[variable][ilo_approach.FIELD] = approach
             self._note_request_variable(variable)
             self._made_progress()
         reply = {"status": "kept", "variable": variable}
         if figure:
             reply[RECREATED] = figure
+        if approach is not None:
+            reply[ilo_approach.FIELD] = approach.get("fault") or "code computed the figures"
         return section_session._canonical_json(reply)
+
+    def _test(self, arguments: Any) -> str:
+        """One test_coding call (Added 2026-11-14, lstatus candidates). Code
+        runs the coding in memory and records its figures. No session
+        accepts it. The first test adds the coding of the fill as coding 0."""
+        if self.should_stop():
+            return self._stopped_reply()
+        arguments = _parsed(arguments)
+        variable = arguments.get("variable")
+        slot = self.slots.get(variable) if isinstance(variable, str) else None
+        if slot is None or variable not in ilo_approach.CANDIDATE_VARIABLES:
+            return self._refused(NOT_IN_BATCH)
+        if not self._slot_open(slot):
+            return self._refused(ALREADY_CLOSED)
+        spec = coding_spec(arguments)
+        if spec is None:
+            return self._refused(CODING_FORM)
+        if not spec["defensible"] and not spec["against"]:
+            return self._refused(AGAINST_MISSING)
+        limit = CODING_LIMIT.format(limit=ilo_approach.MAX_CANDIDATES, variable=variable)
+        if self._tested_count(variable) >= ilo_approach.MAX_CANDIDATES:
+            return self._refused(limit)
+        base = self.fill_proposals.get(variable)
+        drafts = getattr(self.drafter, "drafts", None)
+        fill_column = drafts.column(variable) if drafts is not None else None
+        if base is None or fill_column is None:
+            return self._refused(ilo_approach.NO_TABLE.format(variable=variable))
+        try:
+            proposal = ilo_approach.checked_proposal(slot, base, spec["patch"])
+        except Exception:  # noqa: BLE001 - a refusal, the proposal stays
+            return self._refused(ilo_approach.REFUSED)
+        try:
+            column = ilo_approach.draft_column(self.drafter, variable, proposal)
+        except ilo_approach._Waits as waits:
+            return self._refused(ilo_approach.WAITS.format(
+                names=approved_columns.names_text(waits.names)))
+        except Exception:  # noqa: BLE001 - a refusal, the proposal stays
+            return self._refused(ilo_approach.FAILED)
+        options = {"year": self.drafter.year, "cache": self.drafter.cache}
+        figures = ilo_approach.candidate_figures(variable, column, drafts, **options)
+        if figures.get("fault"):
+            return self._refused(figures["fault"])
+        fill = None
+        if variable not in self.candidates:
+            fill = ilo_approach.candidate_figures(variable, list(fill_column), drafts,
+                                                  **options)
+        with self._stop_lock:
+            if self._tested_count(variable) >= ilo_approach.MAX_CANDIDATES:
+                return self._refused(limit)
+            held = self.candidates.get(variable)
+            if held is None:
+                held = self.candidates[variable] = {"rows": [], "proposals": {}}
+                held["rows"].append({
+                    "number": 0, "words": ilo_approach.FILL_CODING, "reason": FILL_REASON,
+                    "defensible": True, "against": None, "own_use_work": None,
+                    **{key: value for key, value in (fill or {}).items() if key != "fault"}})
+                held["proposals"][0] = copy.deepcopy(dict(base))
+            number = len(held["rows"])
+            row = {"number": number, **{key: value for key, value in spec.items()
+                                        if key != "patch"}, **figures}
+            held["rows"].append(row)
+            held["proposals"][number] = proposal
+            ranked = ilo_approach.rank(held["rows"])
+            codings = [{"number": item["number"], "distance": item.get("distance"),
+                        "defensible": item["defensible"]} for item in held["rows"]]
+            self._note_request_variable(variable)
+            self._made_progress()
+        reply = {"status": "tested", "variable": variable, "number": number,
+                 "counts": row["counts"], "rates": row["rates"],
+                 "distance": row["distance"], "codings": codings, **ranked,
+                 "tested": f"{number} of {ilo_approach.MAX_CANDIDATES}"}
+        return section_session._canonical_json(reply)
+
+    def _tested_count(self, variable: str) -> int:
+        """The number of codings that the model tested, with no coding 0."""
+        return max(0, len((self.candidates.get(variable) or {}).get("rows") or []) - 1)
+
+    def _use(self, arguments: Any) -> Any:
+        """One use_coding call (Added 2026-11-14, lstatus candidates): one
+        submit of the tested proposal of the winner or of a close coding,
+        through the submit path of the second look. A refused submit leaves
+        the fill's proposal, and a repair stays open."""
+        if self.should_stop():
+            return self._stopped_reply()
+        arguments = _parsed(arguments)
+        variable = arguments.get("variable")
+        slot = self.slots.get(variable) if isinstance(variable, str) else None
+        if slot is None:
+            return self._refused(NOT_IN_BATCH)
+        if not self._slot_open(slot):
+            return self._refused(ALREADY_CLOSED)
+        held = self.candidates.get(variable)
+        if held is None:
+            return self._refused(NOT_TESTED.format(variable=variable))
+        number = arguments.get("number")
+        if not isinstance(number, int) or isinstance(number, bool):
+            return self._refused(USE_FORM)
+        if number == 0:
+            return self._refused(FILL_USED)
+        with self._stop_lock:
+            ranked = ilo_approach.rank(held["rows"])
+            proposal = copy.deepcopy(held["proposals"].get(number))
+        if ranked["winner"] is None:
+            return self._refused(NO_CLOSEST.format(variable=variable))
+        if number not in {ranked["winner"], *ranked["close"]} or proposal is None:
+            return self._refused(NOT_CLOSEST.format(number=number, winner=ranked["winner"]))
+        call = {"variable": variable, "proposal": proposal,
+                **{key: arguments[key] for key in ("reason_for_change", "cause", "cause_kind")
+                   if key in arguments}}
+        held["used"] = number
+        call, _variable = self._take_fields(SUBMIT_TOOL, call)
+        reply = super().dispatch(SUBMIT_TOOL, call)
+        return self._with_draft(variable, reply)
 
     def stop_text(self) -> str:
         """Why the session ended with open variables, in plain words."""
@@ -1455,16 +1727,22 @@ def with_implied_note(proposal: Mapping[str, Any], old: Mapping[str, Any] | None
     return found
 
 
-def with_definition_note(proposal: Mapping[str, Any], year: Any, reason: str) -> dict[str, Any]:
+def with_definition_note(proposal: Mapping[str, Any], year: Any, reason: str,
+                         note: str | None = None) -> dict[str, Any]:
     """The fill's proposal with DEFINITION_NOTE as one more limitation. The
     construction does not change. With no ILOSTAT year (a keep of a flag of
-    the lens with no ILOSTAT gap), the note is DEFINITION_PLAIN."""
+    the lens with no ILOSTAT gap), the note is DEFINITION_PLAIN.
+
+    CHANGED (2026-11-14, ILO approach): ``note`` takes the place of
+    DEFINITION_NOTE. A set-aside ILO approach gives the note "ILO approach
+    not used" (ilo_approach.note_text)."""
     found = copy.deepcopy(dict(proposal))
     text = reason.rstrip(".") + "."
     limitations = found.get("limitations")
     limitations = list(limitations) if isinstance(limitations, list) else []
     limitations.append({"affected_refs": [],
-                        "issue": (DEFINITION_NOTE.format(year=year, reason=text)
+                        "issue": (note if note
+                                  else DEFINITION_NOTE.format(year=year, reason=text)
                                   if year is not None
                                   else DEFINITION_PLAIN.format(reason=text)),
                         "needed_evidence": NOTE_EVIDENCE})
@@ -1610,6 +1888,16 @@ def run_look(survey: Path, payload: Any, *, section: str,
                 "found": found_words(triggers), "requests": requests,
                 "totals": _trigger_totals(triggers),
                 "before": summary_words(before[name].get("summary"))}
+        # CHANGED (2026-11-14, lstatus candidates): the tested codings, for
+        # each outcome. used is the number of a change, 0 for a keep and
+        # None for a stop.
+        tested = session.candidates.get(name)
+        if tested:
+            used = (tested.get("used") if slot.accepted_persisted
+                    else 0 if name in session.kept else None)
+            base[ilo_approach.CANDIDATES] = {
+                "rows": copy.deepcopy(tested["rows"]), **ilo_approach.rank(tested["rows"]),
+                "used": used, "icls_v": icls_flag(drafts, tested["rows"], used)}
         if slot.accepted_persisted:
             fields = session.fields.get(name, {})
             after = (session.changed.get(name) or {}).get("after") or {}
@@ -1642,11 +1930,18 @@ def run_look(survey: Path, payload: Any, *, section: str,
                                          cause_kind=keep["cause_kind"])}
             if keep.get(RECREATED):
                 record[RECREATED] = keep[RECREATED]
+            # CHANGED (2026-11-14, ILO approach): the record keeps the set-aside
+            # approach with the figures of code, and its note replaces the
+            # definition note.
+            approach = keep.get(ilo_approach.FIELD)
+            if approach is not None:
+                record[ilo_approach.FIELD] = approach
             target = fill_attempts[name]
             if keep["cause_kind"] == DEFINITION and fill_proposals[name] is not None \
                     and error is None:
-                note, fault = _note_by_code(session, name, fill_proposals[name],
-                                            _gap_year(triggers), keep["reason"])
+                note, fault = _note_by_code(
+                    session, name, fill_proposals[name], _gap_year(triggers), keep["reason"],
+                    text=ilo_approach.note_text(name, approach) if approach else None)
                 if note is not None:
                     record["note"] = note
                     record["before_ilostat"] = before_ilostat[name]
@@ -1675,12 +1970,13 @@ def run_look(survey: Path, payload: Any, *, section: str,
 
 
 def _note_by_code(session: SecondLookSession, variable: str, proposal: Mapping[str, Any],
-                  year: Any, reason: str) -> tuple[str | None, str | None]:
-    """Submit the fill's proposal with DEFINITION_NOTE through the slot of
-    the variable, with no request. (the note, None) when the runtime
-    accepts it, else (None, the fault in fixed words)."""
+                  year: Any, reason: str,
+                  text: str | None = None) -> tuple[str | None, str | None]:
+    """Submit the fill's proposal with DEFINITION_NOTE (or ``text``)
+    through the slot of the variable, with no request. (the note, None) when
+    the runtime accepts it, else (None, the fault in fixed words)."""
     slot = session.slots[variable]
-    copied = with_definition_note(proposal, year, reason)
+    copied = with_definition_note(proposal, year, reason, note=text)
     try:
         # The transport fills the task identity again from the trusted task.
         slot.dispatch(SUBMIT_TOOL, {"variable": variable, "proposal": copied})

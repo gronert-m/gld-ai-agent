@@ -213,12 +213,16 @@ class TheOperationTests(unittest.TestCase):
         self.assertEqual(0, execution.display["unmapped_rows"])
 
     def test_a_text_source_and_a_period_with_no_value_stop(self):
+        # CHANGED (2026-11-15, the column types): code gives the text weight
+        # source the key conversion, so it divides the numbers. The test
+        # asserted the stop "The weight source wgt is not numeric". Owner,
+        # 2026-11-15: "lets make sure nothing will interrupt that or no
+        # execution error would occur".
         before = {"wgt": ["9", "3"], "quarter": ["Q1", "Q2"]}
-        with self.assertRaisesRegex(executor.ProposalExecutionError,
-                                    "The weight source wgt is not numeric"):
-            executor.execute_variable(period_proposal(), before,
-                                      column_types={"wgt": "string",
-                                                    "quarter": "string"})
+        run = executor.execute_variable(period_proposal(), before,
+                                        column_types={"wgt": "string",
+                                                      "quarter": "string"})
+        self.assertEqual([4.5, 1.5], list(run.result.after["weight"]))
         before = {"wgt": [9.0, 3.0], "quarter": ["", "  "]}
         with self.assertRaisesRegex(executor.ProposalExecutionError,
                                     "The period column quarter has no value"):

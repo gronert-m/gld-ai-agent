@@ -18,10 +18,11 @@ questions. This is questionnaire routing. It is not the GLD labor-age rule:
 code applies that rule after the routes, with the approved age and
 minlaborage.
 
-Build the employment routes first. Then build the unemployment routes for
-the people who are not employed. Count own-use production only as the GLD
-contract directs. A person is outside the labor force only when every
-employment and unemployment route that applies is false.
+Write routes for 1 (employed) and 2 (unemployed) only. Code gives 3
+(outside the labor force) to each person with no 1 or 2 and a known age of
+minlaborage or more. Write no new route for 3. Build the employment routes
+first. Then build the unemployment routes for the people who are not
+employed. Count own-use production only as the GLD contract directs.
 
 Each route has two logics. `questionnaire_when` is the questionnaire logic:
 the printed chain of questions and answers that leads to the conclusion.

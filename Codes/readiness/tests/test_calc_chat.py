@@ -205,5 +205,23 @@ class TheTurnCap(_Survey):
             "python, "))
 
 
+class TheQuestionOfFlaggedCode(unittest.TestCase):
+    """Flagged code asks to run the code. The panel is INVENTED.
+
+    CHANGED (2026-11-14, owner decision): the output check is gone, so the
+    question to send a held output is gone with its assert."""
+
+    def test_the_question_says_what_a_yes_does(self):
+        asked, heads = [], []
+        with mock.patch.object(rc.ui, "ask",
+                               lambda prompt, *a, **k: asked.append(prompt) or "no"), \
+                mock.patch.object(rc.ui, "confirm_panel",
+                                  lambda action, lines: heads.append(action)):
+            self.assertFalse(rc._calc_ask(
+                ["RUN a Python calculation on x.dta", "  print(1)"]))
+        self.assertEqual(["  Type yes to run this calculation: "], asked)
+        self.assertEqual(["run this calculation"], heads)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -213,7 +213,10 @@ class StorageTypeParityTests(unittest.TestCase):
                 proposal, columns, column_types={variable: "numeric"})
             values = list(execution.result.after[variable])
             self.assertAlmostEqual(1234.56789, values[0], places=9)
-            self.assertEqual([None, None, None, 0.0], values[2:6])
+            # CHANGED (2026-11-14, text weight): a weight of 0 becomes
+            # missing in Python and in the do-file (the owner's decision of
+            # 2026-11-13). The Stata assertions below check the same rows.
+            self.assertEqual([None, None, None, None], values[2:6])
             self.assertIsNone(values[12])
             block = render(proposal, column_types={variable: "numeric"},
                            available_columns={variable})

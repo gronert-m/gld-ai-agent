@@ -30,9 +30,9 @@
 
   [2mAfter the last GLD variable, the run automatically creates the draft do-file, checks it in Stata[0m
   [2mand saves a complete verified file in Programs.[0m
-  [2mInitial generation and Stata checks are free. Failed checks may start billable code repair[0m
-  [2mautomatically: at most 10 extra requests and 3 repair drafts; stop after 3 consecutive requests[0m
-  [2mwithout progress.[0m
+  [2mInitial generation and Stata checks are free. Failed checks ask one question before billable code[0m
+  [2mrepair: at most 10 extra requests and 3 repair drafts; stop after 3 consecutive requests without[0m
+  [2mprogress.[0m
   [2mIf finalization cannot finish, the draft and report stay in Work.[0m
   [2mBefore the draft, one agent fills the preamble of the do-file from the documents: at most 10[0m
   [2mbillable requests. The run shows the preamble, and you accept it or change a field.[0m

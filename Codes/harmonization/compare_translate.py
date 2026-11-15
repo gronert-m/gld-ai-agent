@@ -866,6 +866,8 @@ def reference_text(label: str, version: str, lines: Sequence[int] | None,
         first, last = lines[0], lines[-1]
         text += f", line {first}" if first == last else f", lines {first} to {last}"
     if later:
-        shown = ", ".join(str(number) for number in list(later)[:4])
+        # CHANGED (2026-11-14, card text has no limit): every later line.
+        # The text kept the first 4.
+        shown = ", ".join(str(number) for number in later)
         text += f" and later line{'s' if len(later) > 1 else ''} {shown}"
     return text

@@ -21,6 +21,14 @@
         "pattern": "\\b(pol|prog|sess)-[0-9]+\\b"
       }
     },
+    "rule_text": {
+      "description": "The plain text of one rule of the override question. It has no length bound, so the record and the card history keep the whole text. It never names an internal plan label of a design map. Added 2026-11-14 (card text is never cut).",
+      "type": "string",
+      "minLength": 1,
+      "not": {
+        "pattern": "\\b(pol|prog|sess)-[0-9]+\\b"
+      }
+    },
     "utc": {
       "description": "ISO 8601 in UTC with the letter Z, as the card log writes it.",
       "type": "string",
@@ -105,7 +113,7 @@
           ]
         },
         "text": {
-          "$ref": "#/$defs/plain"
+          "$ref": "#/$defs/rule_text"
         },
         "pointers": {
           "type": "array",
@@ -333,11 +341,12 @@
           "minimum": 1
         },
         "answer": {
-          "description": "yes, no, or none when the input ended (Escape, no keyboard). none acts as no.",
+          "description": "yes, no, or none when the input ended (Escape, no keyboard). none acts as no. directed: the person directed the whole change, so code applied it with no question; it acts as yes (added 2026-11-14).",
           "enum": [
             "yes",
             "no",
-            "none"
+            "none",
+            "directed"
           ]
         },
         "overridden": {
@@ -400,7 +409,10 @@
       "if": {
         "properties": {
           "answer": {
-            "const": "yes"
+            "enum": [
+              "yes",
+              "directed"
+            ]
           }
         }
       },

@@ -470,13 +470,13 @@ def geo_cards() -> list[str]:
     def body(case):
         script = t.agent.AgentScript({t.FIXED: [(None, [t.submit(
             t.fixed_region(), reason_for_change="The person sets one region.")])]})
-        _code, lines, _text = case.run_geo(script, "yes", "s", t.FIXED, "y", "a", "a")
+        # CHANGED (2026-11-14, flag and do not block): no question comes, so
+        # the person types no "y".
+        _code, lines, _text = case.run_geo(script, "yes", "s", t.FIXED, "a", "a")
         start = next(index for index, line in enumerate(lines)
                      if "Geography (GEO) 1/2" in line)
         return lines[start:]
-    return _run_case(t.TheTalkTests,
-                     "test_a_blocked_change_with_yes_is_applied_with_a_flag_a_record_and_a_note",
-                     body)
+    return _run_case(t.TheTalkTests, "test_a_change_with_no_block_asks_no_question", body)
 
 
 def compare_block() -> list[str]:
@@ -569,14 +569,46 @@ class TheSameWordsTests(unittest.TestCase):
     line under the rows of NUMBERS of the urban card. The check is the
     same: the card spacing changes no word."""
 
+    # CHANGED (2026-11-14, flag and do not block): the GEO card shows no
+    # override question now, so its words are the words of rc23 without the
+    # question, the typed "y" and the answer lines.
+    QUESTION_WORDS = (
+        "Your change breaks this rule: 1. The GLD contract of subnatid1 does not "
+        "list a fixed value. It lists the GLD variable kept from the data, a copy, "
+        "a recode or a calculation. Do you want to override this rule? We do not "
+        "recommend it. [y/N] y You overrode 1 rule. The card shows it as an "
+        "override, and the do-file gets a note. ")
+
+    # CHANGED (2026-11-14, [s] on every card): the words that release 25
+    # adds to the words of rc23, as (card, rc23 words, new words). The keys
+    # card shows [s] (mockup of 13 November, section 3, decision 1). The
+    # first box of the GEO talk shows the tokens of one request (decision
+    # 27). N stands for the token figure, which follows the size of the
+    # opening.
+    NEW_WORDS = (
+        ("keys card", "[a] approve all [k] skip",
+         "[a] approve all [s] spawn agent (billable) [k] skip", 2),
+        ("GEO cards with the override question",
+         "Esc stops this message. Ask the agent",
+         "Esc stops this message. This talk uses the agent: about N tokens a "
+         "request. Ask the agent", 1))
+    TOKEN_FIGURE = re.compile(r"(?<=the agent: about )[\d,]+(?= tokens a request\.)")
+
     def test_each_card_has_the_words_of_rc23(self):
         golden = json.loads(GOLDEN.read_text(encoding="utf-8"))
         self.assertEqual(sorted(CARDS), sorted(golden))
+        geo = "GEO cards with the override question"
+        self.assertEqual(1, golden[geo].count(self.QUESTION_WORDS))
+        golden[geo] = golden[geo].replace(self.QUESTION_WORDS, "")
+        for name, old, new, count in self.NEW_WORDS:
+            self.assertEqual(count, golden[name].count(old), old)
+            golden[name] = golden[name].replace(old, new)
         for name, render in CARDS.items():
             with self.subTest(card=name):
                 lines = render()
                 self.assertGreater(len(lines), 5)
-                self.assertEqual(golden[name], card_words(lines))
+                self.assertEqual(golden[name],
+                                 self.TOKEN_FIGURE.sub("N", card_words(lines)))
                 # No line of a block or of the question is cut with "...". A
                 # status line such as "Applying the change..." is not one.
                 block = [line for line in lines if BLOCK_LINE.match(line)]

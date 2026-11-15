@@ -366,6 +366,51 @@ class TheOursTests(unittest.TestCase):
         self.assertIn("fewer than 30 people", record["ours_note"])
 
 
+class TheWholeErrorTests(unittest.TestCase):
+    """Added (2026-11-14). Owner, 2026-11-14: "No text cut please". When code
+    cannot compute ours again, the COMPARE block shows the whole message of
+    a known error. An error of another type can hold a data value, so the
+    block names its type only. Every message is INVENTED."""
+
+    def refusal(self, error):
+        def values():
+            raise error
+        share, refusal = bt.card_share(Store(weight=[1.0] * 40), values, "lstatus",
+                                       {"codes": [1], "among": None, "sex": "all"})
+        self.assertIsNone(share)
+        return refusal
+
+    def block(self, refusal):
+        stored = {"held": True, "variable": "lstatus", "ours_note": refusal}
+        found = sc.lines(plan_page.Screen(say=lambda _line: None), stored)
+        return [re.sub(r"\x1b\[[0-9;]*m", "", line) for line in found]
+
+    def test_a_long_known_error_shows_whole_on_the_compare_block(self):
+        import proposal_executor  # noqa: PLC0415
+        words = [f"invented{n:03d}" for n in range(30)]
+        message = ("The INVENTED rule of the card reads a column that the draft "
+                   f"lacks: {' '.join(words)} end.")
+        for kind in (proposal_executor.ProposalExecutionError, bt.CardValuesError):
+            with self.subTest(kind=kind.__name__):
+                refusal = self.refusal(kind(message))
+                # (W) The refusal and the card keep the whole message.
+                self.assertIn(message, refusal)
+                lines = self.block(refusal)
+                self.assertIn(message, " ".join(" ".join(lines).split()))
+                # (W) The lines wrap at the card width, and no word is cut.
+                self.assertTrue(all(len(line) <= bt.CARD_WIDTH for line in lines), lines)
+                pieces = " ".join(lines).split()
+                self.assertTrue(all(word in pieces for word in words), lines)
+
+    def test_an_error_of_another_type_gives_only_its_type_name(self):
+        error = ValueError("could not convert 'INVENTED-PERSON-77' to a float")
+        refusal = self.refusal(error)
+        # (C) A value in the message of an unknown error type reaches no card.
+        self.assertNotIn("INVENTED-PERSON-77", refusal)
+        self.assertIn("(ValueError)", refusal)
+        self.assertNotIn("INVENTED-PERSON-77", " ".join(self.block(refusal)))
+
+
 # ---------------------------------------------------------------------------
 # the automatic block, the year flag and a missing benchmark
 # ---------------------------------------------------------------------------
@@ -927,7 +972,12 @@ class TheConversationTests(unittest.TestCase):
         for index in questions:
             self.assertIn("about 31,000 tokens a request, 3 to 6 requests",
                           " ".join(lines[index - 3:index]))
-        self.assertEqual(["talk", "talk"], [label for label, _tokens in seen])
+        # CHANGED (2026-11-14, [s] on every card): the first box of the talk
+        # shows the tokens of one request, so the first estimate comes
+        # before the message, and the line shows it. The two estimates of
+        # the token questions follow, as before. The list had two entries.
+        self.assertEqual(["talk", "talk", "talk"], [label for label, _tokens in seen])
+        self.assertIn(card_conversation.TOKENS_LINE.format(tokens=seen[0][1]), lines)
         self.assertEqual([], self.dry)
         self.assertIn("urban approved", text)
 

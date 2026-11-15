@@ -849,6 +849,8 @@ class TheGuardTests(AgentCase):
         ask = card_conversation.calc_asker(screen)
         self.assertFalse(ask(["print(1)"]))
         self.assertEqual(["Type yes to run this calculation: "], asked)
+        # CHANGED (2026-11-14, owner decision): the output check is gone, so
+        # the question to send a held output is gone with its assert.
 
     def test_a_planted_value_reaches_no_status_line_log_or_card(self):
         # 9.4 item 4. The column respondent_name of the fixture holds the

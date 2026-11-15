@@ -900,7 +900,12 @@ class ProposalReviewTests(unittest.TestCase):
         self.assertIn(f"\n{pad}data\n{pad}\n{pad}1   lstatus = 1\n{pad}    One synthetic "
                       f"employment path requiring work and market orientation.\n"
                       f"{pad}      * q1 == 1 & q2 == 1\n", text)
-        self.assertIn(f"{pad}otherwise   lstatus = .\n{pad}    No route fits\n", text)
+        # CHANGED (2026-11-14, lstatus residual): code gives 3 after the
+        # routes, so the residual comes before "otherwise", and the people
+        # with no value have a blank age or an age below minlaborage.
+        self.assertIn(f"{pad}residual   lstatus = 3\n", text)
+        self.assertIn(f"{pad}otherwise   lstatus = .\n{pad}    The age is blank or "
+                      "below minlaborage.\n", text)
         # CHANGED (2026-09-29, card keys): the legend has one block per
         # source variable: its name, then its codes two spaces in, and one
         # blank line between two variables. This fixture has no saved
@@ -1077,6 +1082,86 @@ class ProposalReviewTests(unittest.TestCase):
         self.assertEqual("none", decision.decision)
         self.assertEqual("review", review.next_resume_action(self.root))
         self.assertTrue(any("No review decision was saved" in line for line in lines))
+
+
+class TheTalkFirstTests(unittest.TestCase):
+    """Added (2026-11-02, the general agent): ``talk_first`` of the card
+    reviews. A card that the chat of the general agent opened for a change
+    starts its talk at once, as [s] does, and the keys come after it. Owner,
+    2026-11-02: "lets add the general harmonizaton agent, with lots of
+    capabilities, to edit do fies and go back to previous cards". Each
+    attempt is the invented lstatus attempt of ProposalReviewTests."""
+
+    def setUp(self):
+        self.case = ProposalReviewTests(
+            methodName="test_end_of_input_leaves_the_review_resumable")
+        self.case.setUp()
+        self.addCleanup(self.case.tearDown)
+        self.root = self.case.root
+
+    def converse(self, lines, *outcomes):
+        held = list(outcomes)
+
+        def talk(root):
+            lines.append("TALK")
+            return held.pop(0) if held else False
+
+        return talk
+
+    def test_26_talk_first_acts_as_s_once_before_the_keys(self):
+        review.persist_checked_attempt(self.root, self.case.checked("pass"))
+        screen, lines = self.case.screen("a")
+        decision = review.review_attempt(self.root, screen=screen,
+                                         converse=self.converse(lines), talk_first=True)
+        self.assertEqual("approve", decision.decision)
+        # (W) The talk ran once with no key question, then the keys came.
+        self.assertEqual(1, lines.count("TALK"))
+        self.assertEqual(["lstatus > a"], [line for line in lines
+                                           if line.startswith("lstatus > ")])
+        self.assertLess(lines.index("TALK"), lines.index("lstatus > a"))
+        self.assertTrue(any("[a] approve" in line for line in lines[lines.index("TALK"):]))
+
+    def test_26_a_revision_of_the_first_talk_returns_revised(self):
+        review.persist_checked_attempt(self.root, self.case.checked("pass"))
+        screen, lines = self.case.screen()
+        decision = review.review_attempt(self.root, screen=screen,
+                                         converse=self.converse(lines, True),
+                                         talk_first=True)
+        self.assertEqual("revised", decision.decision)
+        self.assertFalse(any(line.startswith("lstatus > ") for line in lines))
+
+    def test_26_false_and_no_talk_change_nothing(self):
+        review.persist_checked_attempt(self.root, self.case.checked("pass"))
+        # (C) talk_first False: the keys come first, and [s] opens the talk.
+        screen, lines = self.case.screen("s", "k")
+        decision = review.review_attempt(self.root, screen=screen,
+                                         converse=self.converse(lines))
+        self.assertEqual("skip", decision.decision)
+        self.assertLess(lines.index("lstatus > s"), lines.index("TALK"))
+        # (C) talk_first with no talk: the keys come first, as before.
+        (self.root / review.SKIP_RECORD).unlink()
+        screen, lines = self.case.screen("k")
+        decision = review.review_attempt(self.root, screen=screen, talk_first=True)
+        self.assertEqual("skip", decision.decision)
+        self.assertEqual(["lstatus > k"], [line for line in lines
+                                           if line.startswith("lstatus > ")])
+
+    def test_26_the_failure_card_talks_first_too(self):
+        review.persist_failed_attempt(self.root, stage="execution",
+                                      error=RuntimeError("an invented failure"))
+        screen, lines = self.case.screen("k")
+        decision = review.review_failed_attempt(self.root, screen=screen,
+                                                converse=self.converse(lines),
+                                                talk_first=True)
+        self.assertEqual("skip", decision.decision)
+        self.assertLess(lines.index("TALK"), lines.index("lstatus > k"))
+        self.assertEqual(1, lines.count("TALK"))
+        # (C) With no talk the failure card asks first.
+        (self.root / review.SKIP_RECORD).unlink()
+        screen, lines = self.case.screen("k")
+        decision = review.review_failed_attempt(self.root, screen=screen, talk_first=True)
+        self.assertEqual("skip", decision.decision)
+        self.assertNotIn("TALK", lines)
 
 
 if __name__ == "__main__":

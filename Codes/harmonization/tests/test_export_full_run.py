@@ -43,12 +43,14 @@ class FullExportRunTests(unittest.TestCase):
         # plain form, where the line that reads the age source starts with
         # gen. The compiled form had a replace line. The test took the
         # replace line only.
+        # CHANGED (2026-11-14, plain do-file): the block reads the raw age by
+        # its new name __age_raw_0. It read age.
         compute = [line for line in age[1].splitlines()
                    if line.lstrip().startswith(("replace ", "gen "))
-                   and " = age if " in line]
+                   and " = __age_raw_0 if " in line]
         self.assertEqual(1, len(compute))
         correct = compute[0]
-        broken = correct.replace(" = age if ", " = gld_missing_age_source if ", 1)
+        broken = correct.replace(" = __age_raw_0 if ", " = gld_missing_age_source if ", 1)
         damaged = original.replace(correct, broken, 1)
         result.path.write_text(damaged, encoding="utf-8")
         manifest = json.loads(result.manifest_path.read_text())
@@ -68,7 +70,8 @@ class FullExportRunTests(unittest.TestCase):
 
         def scripted_builder(provider, system, tools, dispatch, *, observer):
             self.assertEqual("company", provider)
-            self.assertIn("submit_export_repair", [tool["function"]["name"] for tool in tools])
+            # CHANGED (2026-11-14, flat tool form): a tool has its name at the top level.
+            self.assertIn("submit_export_repair", [tool["name"] for tool in tools])
             control = RequestControl()
 
             def turn(opening):
@@ -88,14 +91,20 @@ class FullExportRunTests(unittest.TestCase):
             return readiness_chat.ChatRunner(provider, system, [], turn, control=control)
 
         lines = []
-        screen = plan_page.Screen(say=lines.append, plain=True,
-            ask=lambda _: self.fail("Automatic finalization must not ask another question."))
+        # CHANGED (2026-11-14, repair question): this run must repair, so the
+        # repair question gets a yes. The run asks no other question.
+        screen = plan_page.Screen(say=lines.append, plain=True, ask=lambda _prompt: "yes")
         with mock.patch.object(export_do, "export_survey", return_value=result) as generate, \
                 mock.patch.object(readiness_chat, "build_runner", side_effect=scripted_builder) as build, \
                 mock.patch("builtins.input", side_effect=AssertionError("Unexpected sign-in or confirmation")):
             status = export_run.run(result.survey, screen, stata_exe=os.environ["GLD_STATA_EXE"])
         self.assertEqual(0, status, "\n".join(lines) + f"\nRepair replies: {replies!r}")
-        generate.assert_called_once_with(result.survey)
+        # CHANGED (2026-11-14, plain do-file): the age block has the plain
+        # form, because the do-file form differs from the saved block. So the
+        # free second tries of the plain helper form run before the repair:
+        # one export and MAX_SAVED_CHECKS more. It asserted one call.
+        self.assertEqual(1 + export_run.MAX_SAVED_CHECKS, generate.call_count)
+        self.assertEqual(mock.call(result.survey), generate.call_args_list[0])
         build.assert_called_once()
         self.assertEqual(1, len(requests))
         self.assertEqual([True], stopped)
@@ -137,7 +146,10 @@ class FullExportRunTests(unittest.TestCase):
         self.assertEqual([], summary["log_flags"])
         self.assertEqual(1, len((run_root / "repair-requests.jsonl").read_text().splitlines()))
         events = [json.loads(line) for line in (run_root / "run.jsonl").read_text().splitlines()]
-        self.assertEqual(["failed", "passed"],
+        # CHANGED (2026-11-14, plain do-file): the two free second tries also
+        # fail, because the export of this test gives the damaged draft each
+        # time. It asserted ["failed", "passed"].
+        self.assertEqual(["failed", "failed", "failed", "passed"],
                          [event["status"] for event in events if event["event"] == "verification_finished"])
         self.assertEqual("published", events[-1]["event"])
         self.assertIn("Updating harmonization code…", lines)

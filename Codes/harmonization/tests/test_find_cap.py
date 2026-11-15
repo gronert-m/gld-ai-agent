@@ -159,10 +159,13 @@ class TheLsPassageTests(unittest.TestCase):
                               "these questions.", text)
                 self.assertIn("List a needed question even when you find no "
                               "column for it.", text)
+                # CHANGED (2026-11-14, Issue 56): the bullet no longer says that
+                # ICLS-19 excludes the own-use producers. That sentence made an
+                # own-use question a cue for ICLS-19.
                 self.assertIn("icls_v: list the questions that decide the labor "
                               "definition, the own-use production questions "
-                              "included. ICLS-19 excludes people who produce "
-                              "only for their own use.", text)
+                              "included. An own-use production question alone "
+                              "does not decide icls_v.", text)
                 self.assertIn('lstatus needs the questions of the labor module. '
                               'Classify it "several questions".', text)
         # The other direction: a find with no LS variable gets no LS passage.

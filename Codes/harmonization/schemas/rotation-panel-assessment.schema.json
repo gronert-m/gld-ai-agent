@@ -697,8 +697,7 @@
         },
         "text": {
           "type": "string",
-          "minLength": 10,
-          "maxLength": 240
+          "minLength": 10
         },
         "columns": {
           "$ref": "#/$defs/column_list"

@@ -200,8 +200,11 @@ class TheWeightCardTests(WeightRunCase):
         card, text = self.run_card()
         numbers = numbers_block(card)
         self.assertRegex(numbers, r"positive +4  100\.0%")
-        self.assertRegex(numbers, r"zero +0    0\.0%")
-        self.assertRegex(numbers, r"below 0 \(impossible\) +0    0\.0%")
+        # CHANGED (2026-11-14, text weight): a weight of 0 or less becomes
+        # missing, so the rows "zero" and "below 0 (impossible)" give way to
+        # one row. The owner's decision of 2026-11-13.
+        self.assertRegex(numbers, r"0 or less, set to missing +0    0\.0%")
+        self.assertNotIn("zero ", numbers)
         self.assertRegex(numbers, r"Blank +0    0\.0%")
         self.assertRegex(numbers, r"sum of weights \(whole file\) +5\.50\n")
         self.assertIn(review.POPULATION_MISSING, numbers)
@@ -258,10 +261,12 @@ class TheBelowZeroWeightTests(WeightRunCase):
         text = "\n".join(lines)
         self.assertEqual(0, code, text)
         self.assertEqual([], held)
-        self.assertRegex(text, r"below 0 \(impossible\) +1   25\.0%")
-        # CHANGED (2026-10-01, B3 short fixes, F5): "1 rows" became "1 row".
-        # Owner: "On the short-fix: yes do them". Reason: F5, one row, one code.
-        self.assertIn("flag below 0 (impossible): 1 row", text)
+        # CHANGED (2026-11-14, text weight): the weight below 0 becomes
+        # missing and counts in the row "0 or less, set to missing". That
+        # row has no flag line. The owner's decisions of 2026-11-13.
+        self.assertRegex(text, r"0 or less, set to missing +1   25\.0%")
+        self.assertNotIn("below 0 (impossible)", text)
+        self.assertNotIn("flag 0 or less", text)
         self.assertNotIn("1 rows", text)
         self.assertNotIn("weight positive", text)
         self.assertNotIn("A fail result cannot be approved.", text)

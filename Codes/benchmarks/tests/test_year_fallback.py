@@ -469,9 +469,12 @@ class TheAnswerThatIsNotTheCsvTests(unittest.TestCase):
         # rate series with a request each, so the stored series send 7
         # requests, not 5. Owner, 2026-10-25: "So can we pull the counts
         # instead of the percent".
-        self.assertEqual(16, result["requests"])
-        self.assertEqual(16, result["failed_requests"])
-        self.assertEqual(15, sum("not the expected CSV" in sentence
+        # CHANGED (2026-11-14, industry counts): 1 more request, the
+        # industry series of ILOSTAT in code form, and it gets the page too.
+        # The counts were 16, 16 and 15. They are 17, 17 and 16.
+        self.assertEqual(17, result["requests"])
+        self.assertEqual(17, result["failed_requests"])
+        self.assertEqual(16, sum("not the expected CSV" in sentence
                                  for sentence in result["sentences"]))
         self.assertIsNone(result["population_note"])
         # The other direction: real answers with no value fail no request.
@@ -479,7 +482,9 @@ class TheAnswerThatIsNotTheCsvTests(unittest.TestCase):
                                     "rplumber": ilostat_body([])}))
         # CHANGED (2026-10-25, benchmark counts): 2 more requests of the stored
         # series (the lstatus counts). It was (14, 0).
-        self.assertEqual((16, 0), (result["requests"], result["failed_requests"]))
+        # CHANGED (2026-11-14, industry counts): 1 more request of the
+        # stored series (the industry series). It was (16, 0).
+        self.assertEqual((17, 0), (result["requests"], result["failed_requests"]))
         self.assertEqual({"wdi": (0, 9), "ilostat": (0, 11)}, result["counts"])
 
 

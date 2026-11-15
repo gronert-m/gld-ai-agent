@@ -734,30 +734,34 @@ class TheExportTests(unittest.TestCase):
     part by its raw name, and the export restores the raw column around
     them when a GLD block of the same name ran first."""
 
-    def compose(self, hsize):
+    def compose(self, hsize, renames):
         template = template_adapter.Template.from_path()
         pending = dict.fromkeys(template.blocks, "skipped")
         wave = export_do.ExportRecord("wave", Path("/tmp/wave"), None, "SUR", WAVE_PROPOSAL,
                                       {}, WAVE_BLOCK, "r")
         return export_do._compose(template, (wave, hsize), pending, ("wave", "x"), [],
-                                  "use raw, clear", {})
+                                  "use raw, clear", {}, renames=renames)
 
-    def test_the_export_restores_the_raw_time_part_around_hsize(self):
+    def test_the_export_renames_the_raw_time_part_for_hsize(self):
+        # CHANGED (2026-11-14, plain do-file): the rename step gives the raw
+        # wave the name __wave_raw_0, and hsize reads that name. The restore
+        # around hsize (_raw_sources, _hold_wave, _raw_wave) is gone. The
+        # test was test_the_export_restores_the_raw_time_part_around_hsize.
         hsize = export_do.ExportRecord(
             "hsize", Path("/tmp/hsize"), None, "DEM", count_proposal(), {},
             "*<_hsize_>\ngen hsize = 1\n*</_hsize_>", "r", inputs=("hhid",),
             render={"household_period": [["wave", 1]]})
-        self.assertIn("wave", export_do._raw_sources(hsize))
-        text = self.compose(hsize)
-        start = text.index("* hsize uses the raw wave")
-        self.assertLess(text.index("*</_wave_>"), start)
-        self.assertIn("* hsize uses the raw wave\nclonevar _hold_wave = wave\ndrop wave\n"
-                      "clonevar wave = _raw_wave\n", text)
-        self.assertIn("*</_hsize_>\ndrop wave\nrename _hold_wave wave", text)
-        # The other direction: a file that is not a panel gives no restore.
-        text = self.compose(replace(hsize, render={"household_period": []}))
-        self.assertNotIn("hsize uses the raw wave", text)
-        self.assertNotIn("wave", export_do._raw_sources(replace(hsize, render=None)))
+        renames = export_do.raw_renames(("wave", "x"), template_adapter.Template.from_path())
+        self.assertEqual({"wave": "__wave_raw_0"}, renames)
+        self.assertEqual(renames, export_do._used_renames(hsize, renames))
+        text = self.compose(hsize, renames)
+        self.assertIn("rename wave __wave_raw_0\n", text)
+        for mark in ("hsize uses the raw wave", "_hold_wave", "_raw_wave"):
+            self.assertNotIn(mark, text)
+        # The other direction: a file that is not a panel reads no time part.
+        self.assertEqual({}, export_do._used_renames(
+            replace(hsize, render={"household_period": []}), renames))
+        self.assertEqual({}, export_do._used_renames(replace(hsize, render=None), renames))
 
     def test_the_blocks_read_the_raw_name_of_the_time_part(self):
         block = template_adapter.render_proposal(
@@ -1237,6 +1241,36 @@ def listed_master(key, roles):
     for item in found["variables"]:
         item["in_selected_id"] = item["variable"] in key
     return found
+
+
+class TheWholeFlagTests(unittest.TestCase):
+    """Added (2026-11-14). Owner, 2026-11-14: "No text cut please ... Card
+    text should flow to no limit." The record keeps each flag whole, and
+    the keys card shows it whole. All names are INVENTED."""
+
+    def test_a_long_flag_shows_whole_on_the_keys_card(self):
+        parts = [f"LINE_INVENTED_PART_NUMBER_{index}" for index in range(4)]
+        roles = {"HH": "household", "QTR": "period",
+                 **{name: "person line" for name in parts}}
+        columns = {"HH": [1, 1, 2, 2], "QTR": [1, 2, 1, 2],
+                   **{name: [1, 1, 1, 1] for name in parts}}
+        record = record_of(["HH", "QTR", *parts], roles, columns)
+        whole = (f"The key has 4 person-line parts: {rp.names_text(parts)}. Code "
+                 "builds hhid, and pid gets its own card, as before. The counts read "
+                 "all of these parts.")
+        self.assertGreater(len(whole), 240)
+        texts = [flag["text"] for flag in record["flags"]
+                 if flag["code"] == "person_line_not_clear"]
+        self.assertEqual([whole], texts)
+        # The record with the long flag passes its schema, so code writes it.
+        self.assertEqual([], rp.problems_of(record))
+        lines = code_cards.panel_lines(plan_page.Screen(say=lambda _text: None),
+                                       code_built.panel_fields(record))
+        self.assertIn(whole, " ".join(" ".join(lines).split()))
+        # The schema still refuses a flag text of fewer than 10 characters.
+        wrong = copy.deepcopy(record)
+        wrong["flags"][0]["text"] = "short"
+        self.assertTrue(rp.problems_of(wrong))
 
 
 class TheRoundThreeProbeTests(unittest.TestCase):

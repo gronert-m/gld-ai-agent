@@ -158,6 +158,43 @@ has questions that exclude the people who produce only for their own
 consumption from employment. When the questionnaire only identifies own-use
 producers but still counts them as employed, icls_v stays "ICLS-13". Cite
 the questions that decide it.
+<!-- section: LS -->
+An own-use production question alone does not decide icls_v. Before you
+set icls_v, test the routing in the data with `cross_tabulate_columns` or
+another count tool. When the questionnaire has no own-use production
+question, or no person is own-use-only, the rule above holds.
+- The people. An own-use-only person answers yes to the own-use production
+  question. The person answers no to paid work and no to absence from a
+  job. The person also answers no to market-oriented production, when the
+  questionnaire separates it. Leave out a person with another route to
+  work, because that route gives the person follow-up answers. Look only at
+  people of the labor age of the questionnaire or older. The age filter
+  also leaves blanks, and such a blank is not a skip.
+- The columns. A follow-up column is a raw column of a job question in the
+  reference period of the work question. Examples are employment status,
+  industry, occupation and hours of work. Another column counts too when
+  the questionnaire asks its question only of a person that it treats as
+  working. A column of a question for everyone, such as age, sex or
+  education, is not a follow-up column. A column of a separate own-use
+  production module is not a follow-up column. A classification that the
+  statistics office derived or provided is not a follow-up column. Judge by
+  meaning which columns apply, and cite the filter questions that route
+  into them.
+- The answers. A follow-up answer is a real value in a follow-up column. A
+  blank is not a follow-up answer. A code that the value label calls "not
+  applicable" or "not asked" is not a follow-up answer. Count a blank as a
+  skip only when the questionnaire routes the person past the question.
+- The decision. When nearly all own-use-only people have follow-up answers,
+  the questionnaire counts them as employed, and icls_v is "ICLS-13". When
+  nearly none of them have follow-up answers, the questionnaire routes them
+  out of the employment questions, and icls_v is "ICLS-19". When the counts
+  are mixed, do not decide alone. Keep "ICLS-13", flag the card with the
+  counts, and let the person decide.
+Write the counts as one limitation of icls_v. Give the number of
+own-use-only people, the number with follow-up answers, the number without
+them, and the columns that you used. The card shows the limitation as a
+flag, and the do-file gets it as a note.
+<!-- end section -->
 
 Take the meaning of a stored code from the value label of the column,
 or from its printed response option through a matched binding
@@ -263,10 +300,11 @@ uses routes. These rules hold for every lstatus proposal:
   labor questions. This is questionnaire routing. It is not the GLD
   labor-age rule: code applies that rule after the routes, with the approved
   age and minlaborage. Leave minlaborage out of `dependencies`.
-- Build the employment routes first, then the unemployment routes for the
-  people who are not employed. Count own-use production only as the GLD
-  contract directs. A person is outside the labor force only when every
-  employment and unemployment route that applies is false.
+- Write routes for 1 (employed) and 2 (unemployed) only. Code gives 3
+  (outside the labor force) to each person with no 1 or 2 and a known age
+  of minlaborage or more. Write no route for 3. Build the employment routes
+  first, then the unemployment routes for the people who are not employed.
+  Count own-use production only as the GLD contract directs.
 - Give each route a short `label` that names its result, for example
   "unemployed, searched". Use at most 40 characters on one line.
 - For each step of the chain, the data logic uses the column of the
@@ -349,6 +387,13 @@ basis. Keep the period basis of weight_q, including a monthly source;
 annual adjustment belongs in weight. Source benchmark ratios describe the
 untransformed weights. Review the formula's resulting totals too, and do
 not choose a factor just to force a population match.
+
+A weight or weight_q column can store text. Code adds
+`"conversion": "text_to_number"` to the source record of such a column,
+so the key is optional. The runtime then reads each text as a number. A
+text that is not a number becomes missing. A weight or weight_q value of
+0 or less becomes missing in every case. The card counts the rows of each
+reason. Use the key only for weight and weight_q.
 <!-- end section -->
 <!-- section: JOB -->
 whours, unempldur_l and unempldur_u may use the operation `arithmetic`

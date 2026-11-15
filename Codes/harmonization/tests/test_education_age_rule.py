@@ -108,7 +108,10 @@ class TemplateRuleTests(unittest.TestCase):
                          "urban", "marital", "age"):
             with self.subTest(variable=variable):
                 self.assertEqual((), template_adapter.education_age_rules(variable))
-                self.assertEqual(template_adapter.fixed_rules(variable),
+                # CHANGED (2026-11-14, lstatus residual): the final rules of
+                # lstatus start with the residual.
+                first = (("labor_residual",),) if variable == "lstatus" else ()
+                self.assertEqual(first + template_adapter.fixed_rules(variable),
                                  template_adapter.final_rules(variable))
 
     def test_a_changed_section_raises(self):

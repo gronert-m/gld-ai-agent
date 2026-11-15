@@ -330,8 +330,11 @@ class TheStartTests(unittest.TestCase):
         # CHANGED (2026-10-25, benchmark counts): the stored series send 2 more
         # requests (the lstatus counts), which answer, so the line counts 14
         # web requests. It said "3 of 12".
+        # CHANGED (2026-11-14, industry counts): the industry series of
+        # ILOSTAT sends 1 more request in code form, so the line counts 15 web
+        # requests. It said "3 of 14".
         self.assertEqual(["flag  benchmark fetch: population of 2024, WDI 1 of 9, "
-                          "ILOSTAT 0 of 11, 3 of 14 web requests failed"],
+                          "ILOSTAT 0 of 11, 3 of 15 web requests failed"],
                          held.lines[answered + 1:])
 
     # Added (2026-10-03, benchmarks finish, item 2). When every request of the
@@ -387,8 +390,11 @@ class TheStartTests(unittest.TestCase):
         # CHANGED (2026-10-25, benchmark counts): the stored series send 2 more
         # requests (the lstatus counts), which answer with no row, so the line
         # counts 16 web requests. It said "1 of 14".
+        # CHANGED (2026-11-14, industry counts): the industry series of
+        # ILOSTAT sends 1 more request in code form, so the line counts 17 web
+        # requests. It said "1 of 16".
         self.assertEqual("flag  benchmark fetch: no WDI population within 5 years of "
-                         "2024, WDI 0 of 9, ILOSTAT 0 of 11, 1 of 16 web requests "
+                         "2024, WDI 0 of 9, ILOSTAT 0 of 11, 1 of 17 web requests "
                          "failed. The weight card shows no population.",
                          held.lines[answered + 1])
 
@@ -1362,6 +1368,40 @@ class TheCompareBlockWidthTests(unittest.TestCase):
         self.assertIn("the table was not found in GEO_2024_LFS_AR-Labour-Force-"
                       "Survey-Annual-Report-2024-Final.pdf; no comparison with the "
                       "report", text)
+
+    def test_a_long_source_name_wraps_in_its_column(self):
+        """Added (2026-11-14). Owner, 2026-11-14: "No text cut please". A long
+        report table name and a long lookup name go whole on their own line,
+        and the figures follow on the next line. All names are INVENTED."""
+        table = "Table 3.2 INVENTED labour force participation rate by sex and age"
+        indicator = "INVENTED.LONG.INDICATOR.CODE.NUMBER.TWO"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / bt.COMPARISON_FILE).write_text(json.dumps({
+                "variable": "lstatus", "rows": [
+                    {"source": "report", "page": 12, "table": table, "year": 2024,
+                     "published": 61.5, "ours": 60.2, "gap": -1.3,
+                     "pairing": "INVENTED pairing"},
+                    {"source": "report", "page": 4, "table": "Table 1", "year": 2024,
+                     "published": 50.0, "ours": 51.0, "gap": 1.0,
+                     "pairing": "INVENTED pairing"}],
+                "lookups": {"allowed": True, "found": [{
+                    "indicator": indicator, "source": "WDI", "value": 61.2,
+                    "year": 2021, "comparable": False}]}}), encoding="utf-8")
+            lines = bt.card_lines(plan_page.Screen(say=lambda _line: None), root,
+                                  "lstatus")
+        self.assertTrue(all(len(line) <= bt.CARD_WIDTH for line in lines), lines)
+        self.assertFalse([line for line in lines if "..." in line], lines)
+        text = " ".join(" ".join(lines).split())
+        self.assertIn(f"report p.12 {table}", text)
+        self.assertIn(f"WDI {indicator}", text)
+        after = lines[next(index for index, line in enumerate(lines)
+                           if line.startswith("report p.12 ")) + 1]
+        self.assertEqual(" " * 34 + "  2024      61.5    60.2    -1.3", after)
+        # The other direction: a short name keeps its one row of before.
+        short = bt._row("report p.4 Table 1", 2024, 50.0, 51.0, 1.0)
+        self.assertEqual(1, len(short))
+        self.assertIn(short[0], lines)
 
 
 class TheWeightCardYearTests(unittest.TestCase):

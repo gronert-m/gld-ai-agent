@@ -27,6 +27,7 @@ from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 import math
+import re
 from numbers import Real
 from typing import Any, Mapping, Optional, Sequence
 
@@ -285,6 +286,7 @@ def _apply_fixed_rules(
     columns: Mapping[str, Sequence[Any]],
     *,
     cleared_rows: Optional[list] = None,
+    filled_rows: Optional[list] = None,
 ) -> tuple[list[Any], int, tuple]:
     """The fixed template lines of one variable, with trusted inputs only.
 
@@ -300,7 +302,10 @@ def _apply_fixed_rules(
     CHANGED (2026-10-08, the education-age rule): the rules are
     template_adapter.final_rules, so the rule of the section "Correction min
     age" follows the fixed lines of the block, as in the do-file. The
-    checker replay applies the same rules."""
+    checker replay applies the same rules.
+
+    CHANGED (2026-11-14, lstatus residual): ``filled_rows`` gets the rows
+    that the residual of lstatus filled with 3."""
     try:
         try:
             from . import template_adapter  # noqa: PLC0415
@@ -308,7 +313,7 @@ def _apply_fixed_rules(
             import template_adapter  # noqa: PLC0415
         return checker_layer.apply_fixed_rules(
             variable, values, template_adapter.final_rules(variable), columns,
-            cleared_rows=cleared_rows)
+            cleared_rows=cleared_rows, filled_rows=filled_rows)
     except ValueError as error:
         raise ProposalExecutionError(
             f"The fixed lines of the {variable} block cannot run "
@@ -452,6 +457,74 @@ def _lossless_numeric(value: Any, target: str = "lstatus") -> int | float:
             f"numeric {target}"
         )
     return int(number) if number == number.to_integral_value() else float(number)
+
+
+# Added (2026-11-14, text weight): the read rule of a text weight. A text
+# with one optional sign, ASCII digits with at most one dot and one optional
+# exponent is a number. Each other text is missing. The Stata line uses the
+# same pattern before real(), because real() also reads texts such as "1d3".
+# The checker replay has its own copy of the rule.
+TEXT_TO_NUMBER = "text_to_number"
+# The display keys of a weight card: the text sources that were read as a
+# number, with their count of texts that are not a number, and the count of
+# the weights of 0 or less that the rule set to missing.
+NUMBER_READS = "number_reads"
+NOT_POSITIVE_ROWS = "not_positive_rows"
+_NUMBER_TEXT = re.compile(r"[+-]?(?:[0-9]+[.]?[0-9]*|[.][0-9]+)(?:[eE][+-]?[0-9]+)?",
+                          re.ASCII)
+
+
+def _text_number(value: Any) -> tuple[Any, bool]:
+    """The number of one text weight value, and True when a text that is
+    not blank is not a number. A number stays. A blank gives None."""
+    if value is None or isinstance(value, bool):
+        return None, value is not None
+    if isinstance(value, Real):
+        return (None, False) if _missing(value) else (value, False)
+    text = str(value).strip(" ")
+    if not text:
+        return None, False
+    if not _NUMBER_TEXT.fullmatch(text):
+        return None, True
+    number = float(text)
+    if not math.isfinite(number):
+        return None, True
+    return (int(number) if number.is_integer() else number), False
+
+
+def _number_view(proposal: dict, columns: dict,
+                 column_types: Mapping[str, str] | None) -> tuple:
+    """The proposal, columns and types with each text source of a weight
+    proposal that has the key conversion read as a number, and the rows of
+    each such source whose text is not a number, by source name.
+
+    Added (2026-11-14, text weight). Only weight and weight_q read the key.
+    A missing code of such a source becomes a number, or goes when it is
+    not a number, so the code compares with the number as in the do-file.
+    A source with a number type keeps its values."""
+    types = dict(column_types or {})
+    bad_rows: dict[str, list[int]] = {}
+    if proposal.get("variable") not in WEIGHT_VARIABLES:
+        return proposal, columns, types, bad_rows
+    view = dict(columns)
+    for source in proposal.get("sources") or []:
+        name = source.get("id")
+        if source.get("conversion") != TEXT_TO_NUMBER or name not in view \
+                or types.get(name) != "string":
+            continue
+        values, bad = [], []
+        for row, value in enumerate(view[name]):
+            number, wrong = _text_number(value)
+            values.append(number)
+            if wrong:
+                bad.append(row)
+        view[name] = values
+        types[name] = "numeric"
+        codes = [_text_number(code)[0] for code in source.get("missing_codes") or []]
+        source["missing_codes"] = list(dict.fromkeys(
+            code for code in codes if code is not None))
+        bad_rows[name] = bad
+    return proposal, view, types, bad_rows
 
 
 class _Interpreter:
@@ -811,6 +884,9 @@ def _build_display(
     route_states: Optional[Mapping[str, int]] = None,
     answered_anyway_rows: Optional[int] = None,
     template_cleared: Optional[Sequence[Mapping[str, Any]]] = None,
+    residual_rows: int = 0,
+    residual_outside_rows: int = 0,
+    residual_unknown_rows: int = 0,
 ) -> dict[str, Any]:
     total = len(values)
 
@@ -873,6 +949,17 @@ def _build_display(
         # route counts above are counted after the rule.
         **({"template_cleared": list(template_cleared)} if template_cleared
            else {}),
+        # CHANGED (2026-11-14, lstatus residual): the people that the
+        # residual gave 3, when there are some.
+        **({"residual_rows": residual_rows} if residual_rows else {}),
+        # CHANGED (2026-11-14, residual outside the universe): of these
+        # people, the people outside the universe and the people with an
+        # unknown scope. The counts above still hold them, but they are
+        # not blank.
+        **({"residual_outside_rows": residual_outside_rows}
+           if residual_outside_rows else {}),
+        **({"residual_unknown_rows": residual_unknown_rows}
+           if residual_unknown_rows else {}),
         "result_revision": revision,
     }
 
@@ -902,6 +989,11 @@ def execute_lstatus(
     if not isinstance(proposal, Mapping):
         raise ProposalExecutionError("proposal must be a mapping")
     proposal_copy = copy.deepcopy(dict(proposal))
+    # CHANGED (2026-11-15, the column types): a code gets the type of its
+    # column, as in the stored proposal (schema_catalog.match_column_types).
+    # A saved proposal of before gets it here too.
+    proposal_copy = schema_catalog.match_column_types(
+        proposal_copy, dict(column_types or {}))[0]
     if proposal_copy.get("variable") != "lstatus":
         raise ProposalExecutionError("The restricted executor accepts only lstatus")
 
@@ -1008,6 +1100,16 @@ def execute_lstatus(
     # the template lines): the index of the route of each row, for the
     # counts after the labor-age rule.
     chosen: list[Optional[int]] = [None] * row_count
+    # CHANGED (2026-11-14, lstatus residual): the rows that no route fits
+    # and the rows that a route could not decide. The residual takes its
+    # rows off these counts.
+    no_route_rows: set[int] = set()
+    undecided_rows: set[int] = set()
+    # CHANGED (2026-11-14, residual outside the universe): the rows outside
+    # the universe and the rows with an unknown scope. The residual can
+    # also fill these rows.
+    outside_rows: set[int] = set()
+    unknown_rows: set[int] = set()
     route_walk = checker_layer.RouteDiagnostics(
         routes, proposal_copy.get("questions", [])
     )
@@ -1024,10 +1126,12 @@ def execute_lstatus(
         applicable = interpreter.condition(scope, row)
         if applicable is False or applicable is _NOT_APPLICABLE:
             out_of_scope_rows += 1
+            outside_rows.add(row)
             answered_anyway_rows += _answered(counted, base_columns, row)
             continue
         if applicable is None:
             scope_unknown_rows += 1
+            unknown_rows.add(row)
             continue
         in_scope[row] = True
         if construction is None:
@@ -1087,8 +1191,10 @@ def execute_lstatus(
             chosen[row] = index
         elif outcome == "unknown":
             unresolved_route_rows += 1
+            undecided_rows.add(row)
         else:
             no_true_route_rows += 1
+            no_route_rows.add(row)
 
     # The official lstatus template applies the labor-age rule after its main
     # construction.  Reproduce that rule only when both inputs are approved
@@ -1103,10 +1209,15 @@ def execute_lstatus(
     # cleared after a route get a count of their own. The values do not
     # change.
     cleared_rows: list = []
+    filled_rows: list = []
     values, labor_age_rows_set_missing, pending = _apply_fixed_rules(
         "lstatus", values, {**dependency_values, **approved_values},
-        cleared_rows=cleared_rows)
+        cleared_rows=cleared_rows, filled_rows=filled_rows)
     labor_age_gate_status = "pending_dependencies" if pending else "applied"
+    # CHANGED (2026-11-14, lstatus residual): "No route fits" and "could not
+    # be decided" count only the people that the residual did not fill.
+    no_true_route_rows -= len(no_route_rows.intersection(filled_rows))
+    unresolved_route_rows -= len(undecided_rows.intersection(filled_rows))
     # CHANGED (2026-10-04, lstatus fix A3, F20): the route counts are the
     # people that each route gives after the labor-age rule, as NUMBERS
     # counts them. Before, the route table counted them in their route,
@@ -1140,6 +1251,9 @@ def execute_lstatus(
         route_states=route_walk.counts,
         answered_anyway_rows=answered_anyway_rows,
         template_cleared=template_cleared,
+        residual_rows=len(filled_rows),
+        residual_outside_rows=len(outside_rows.intersection(filled_rows)),
+        residual_unknown_rows=len(unknown_rows.intersection(filled_rows)),
     )
     display["route_counts_after_rule"] = True
     if operation is not None:
@@ -2176,6 +2290,12 @@ def execute_variable(
             column_types=column_types,
         )
     proposal_copy = copy.deepcopy(dict(proposal))
+    # CHANGED (2026-11-15, the column types): a text weight source gets the
+    # key conversion, and a code gets the type of its column, as in the
+    # stored proposal (schema_catalog.match_column_types). A saved proposal
+    # of before gets them here too.
+    proposal_copy = schema_catalog.match_column_types(
+        proposal_copy, dict(column_types or {}))[0]
     variable = proposal_copy.get("variable")
     if (not isinstance(variable, str)
             or variable not in schema_catalog.catalog_scopes()["active"]):
@@ -2234,6 +2354,12 @@ def execute_variable(
         if alias in after:
             raise ProposalExecutionError(f"Preservation alias already exists: {alias}")
         after[alias] = copy.deepcopy(list(base_columns[source_id]))
+    # CHANGED (2026-11-14, text weight): a text source of a weight proposal
+    # with the key conversion is read as a number (_number_view). The copy
+    # and the formula then read a number column. ``after`` keeps the text.
+    # proposal_copy is a deep copy, so its missing codes can change.
+    proposal_copy, base_columns, column_types, number_reads = _number_view(
+        proposal_copy, base_columns, column_types)
 
     construction = proposal_copy.get("construction")
     strategy = construction.get("strategy") if construction else None
@@ -2656,6 +2782,22 @@ def execute_variable(
         # CHANGED (2026-10-08, the education-age rule): the status of the
         # rule and the people that it took out of the universe.
         display[EDUCATION_AGE_GATE] = {"status": age_rule, "rows": age_rule_rows}
+    number_missing: set[int] = set()
+    if variable in WEIGHT_VARIABLES:
+        # CHANGED (2026-11-14, text weight): the count of each reason that
+        # set a weight to missing, in the scope. A row counts once: a text
+        # that is not a number and a weight that stays missing. Counts and
+        # trusted column names only.
+        reads = []
+        for name, rows in number_reads.items():
+            mine = [row for row in rows if in_scope[row] and row not in number_missing
+                    and checker_layer.stata_missing(values[row])]
+            number_missing.update(mine)
+            reads.append({"column": name, "not_a_number_rows": len(mine)})
+        if reads:
+            display[NUMBER_READS] = reads
+        display[NOT_POSITIVE_ROWS] = sum(
+            len(rows) for rule, rows in cleared_rows if rule[0] == "not_positive")
     if route_walk is not None:
         # CHANGED (2026-10-04, routes for every category variable): the
         # route counts of the card, as for lstatus. Counts, codes and names
@@ -2741,8 +2883,14 @@ def execute_variable(
         # formula: the people of each blank reason, the people that the
         # template lines cleared, and the people whose blank zero column
         # counted as 0. Counts and column names only.
+        # CHANGED (2026-11-14, text weight): the rows of a weight that the
+        # card counts as "not a number" or "0 or less" are not blank
+        # outcomes of the formula, so the counts leave them out.
         arithmetic = constructions.arithmetic_summary(
-            proposal_copy, base_columns, asked, values, asked_cleared)
+            proposal_copy, base_columns,
+            [inside and row not in number_missing for row, inside in enumerate(asked)],
+            values,
+            [(rule, rows) for rule, rows in asked_cleared if rule[0] != "not_positive"])
         if arithmetic is not None:
             display["arithmetic"] = arithmetic
     return VariableExecution(result=result, display=display)
