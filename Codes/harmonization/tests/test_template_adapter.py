@@ -459,13 +459,26 @@ class TemplateAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(adapter.UnsupportedConstruction,
                                     'trusted column_types'):
             render(recode())
+        # CHANGED (2026-11-15, the column types): a code that can take the
+        # type of its column gets it (schema_catalog.match_column_types), so
+        # the number codes of recode() on a text column and the text '18' on
+        # a number column render now. The test asserted a refusal for both.
+        # A code that cannot take the type still refuses: a number in a test
+        # of order on a text column, and the text 'eighteen' on a number
+        # column. Owner, 2026-11-15: "yes lets do the fix as well".
+        render(recode(), column_types={'raw_value': 'string'})
+        p = age_exact()
+        p['scope']['applies_if'] = {
+            'input': {'source_id': 'raw_value'}, 'operator': 'ge', 'value': 18}
         with self.assertRaisesRegex(adapter.UnsupportedConstruction,
                                     'raw_value is string'):
-            render(recode(), column_types={'raw_value': 'string'})
+            render(p, column_types={'raw_value': 'string'})
 
         p = age_exact()
         p['scope']['applies_if'] = {
             'input': {'source_id': 'raw_value'}, 'operator': 'eq', 'value': '18'}
+        render(p, column_types={'raw_value': 'numeric'})
+        p['scope']['applies_if']['value'] = 'eighteen'
         with self.assertRaisesRegex(adapter.UnsupportedConstruction,
                                     'raw_value is numeric'):
             render(p, column_types={'raw_value': 'numeric'})

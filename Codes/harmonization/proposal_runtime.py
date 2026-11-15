@@ -414,6 +414,13 @@ def prepare_submission(
         expected_survey_id=expected_survey_id,
         expected_input_revision=expected_input_revision,
     )
+    # CHANGED (2026-11-15, the column types): the render and the checker
+    # read the proposal with the types of its columns
+    # (schema_catalog.match_column_types), as the executor does. A stored
+    # proposal has them already, so it does not change. ``proposal`` and its
+    # revision stay the stored ones.
+    execution_proposal = proposal_transport.schema_catalog.match_column_types(
+        execution_proposal, dict(column_types or {}))[0]
     if type(render_required) is not bool:
         raise ProposalRuntimeError("render_required must be boolean")
     render_note = None

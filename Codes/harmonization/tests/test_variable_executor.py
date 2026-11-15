@@ -401,10 +401,14 @@ class VariableExecutorTests(unittest.TestCase):
         )
 
     def test_a_section_variable_renders_with_render_required(self):
-        # A numeric source code for the text column cannot be written in
+        # A boolean source code for the text column cannot be written in
         # Stata, so the render refuses it before any number exists.
+        # CHANGED (2026-11-15, the column types): the test used the number
+        # code 1. Code now gives such a code the type of the text column
+        # ("1"), so the render writes it. A boolean keeps its type, and the
+        # refusal stays. Owner, 2026-11-15: "yes lets do the fix as well".
         proposal = name_recode()
-        proposal["construction"]["mapping"][0]["source_codes"] = [1]
+        proposal["construction"]["mapping"][0]["source_codes"] = [True]
         with self.assertRaises(proposal_runtime.ProposalConstructionError):
             self.checked(proposal)
         # The same proposal with a text code renders and runs.

@@ -4264,6 +4264,14 @@ class VariableAgentSession:
             self.draft.construction_check = self._construction_check
         except AttributeError:
             pass
+        # Added (2026-11-15, the column types): the draft gives a text
+        # weight source the key conversion, and a code the type of its
+        # column, with the column types of the shared payload
+        # (proposal_transport._match_column_types).
+        try:
+            self.draft.column_types = override_rules.column_kinds(self.shared_payload)
+        except AttributeError:
+            pass
         # CHANGED (2026-10-05, the subnatid1 rule "code - name"): code writes
         # the "<code> - <name>" targets of a subnatid1 recode, and refuses a
         # copy of a code column with names. Owner, 2026-10-05: "ok add it in
@@ -5118,6 +5126,11 @@ class VariableAgentSession:
         overrides = self._override_entries()
         if overrides:
             receipt["overrides"] = overrides
+        # Added (2026-11-15, the column types): what code changed in the
+        # types of the proposal. The card shows it in NOTES.
+        changes = getattr(self.draft, "column_type_changes", None)
+        if changes:
+            receipt["column_types"] = [dict(item) for item in changes]
         _atomic_json(self.acceptance_path, receipt, root=self.output_root)
         self.accepted_persisted = True
         # CHANGED (2026-10-02, benchmarks): comparison.json of a variable of

@@ -989,6 +989,11 @@ def execute_lstatus(
     if not isinstance(proposal, Mapping):
         raise ProposalExecutionError("proposal must be a mapping")
     proposal_copy = copy.deepcopy(dict(proposal))
+    # CHANGED (2026-11-15, the column types): a code gets the type of its
+    # column, as in the stored proposal (schema_catalog.match_column_types).
+    # A saved proposal of before gets it here too.
+    proposal_copy = schema_catalog.match_column_types(
+        proposal_copy, dict(column_types or {}))[0]
     if proposal_copy.get("variable") != "lstatus":
         raise ProposalExecutionError("The restricted executor accepts only lstatus")
 
@@ -2285,6 +2290,12 @@ def execute_variable(
             column_types=column_types,
         )
     proposal_copy = copy.deepcopy(dict(proposal))
+    # CHANGED (2026-11-15, the column types): a text weight source gets the
+    # key conversion, and a code gets the type of its column, as in the
+    # stored proposal (schema_catalog.match_column_types). A saved proposal
+    # of before gets them here too.
+    proposal_copy = schema_catalog.match_column_types(
+        proposal_copy, dict(column_types or {}))[0]
     variable = proposal_copy.get("variable")
     if (not isinstance(variable, str)
             or variable not in schema_catalog.catalog_scopes()["active"]):

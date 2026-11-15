@@ -1717,6 +1717,13 @@ def _read_variable_result(root: Path, result: Mapping[str, Any],
     # CHANGED (2026-10-08, the arithmetic operation).
     _check_arithmetic(diagnostics, result["summary"], proposal)
     # CHANGED (2026-11-14, text weight).
+    # CHANGED (2026-11-15, the column types): the proposal with the types of
+    # its columns, as the run read it. A saved proposal of before gets the
+    # key conversion here too (schema_catalog.match_column_types).
+    held = _shared_payload(root)
+    if held is not None:
+        proposal = schema_catalog.match_column_types(
+            proposal, override_rules.column_kinds(held[0]))[0]
     _check_weight_reasons(diagnostics, proposal, variable)
     return dict(result)
 
@@ -9483,8 +9490,49 @@ def _last_request(root: Path) -> bool:
 
 
 def _with_last_request(root: Path, notes: list[str]) -> list[str]:
-    """The notes with the last-request line first when it applies."""
+    """The notes with the last-request line first when it applies.
+
+    CHANGED (2026-11-15, the column types): the lines of what code changed
+    in the types of the proposal (column_type_lines) come after it."""
+    notes = [*column_type_lines(root), *notes]
     return [LAST_REQUEST_NOTE, *notes] if _last_request(root) else notes
+
+
+# Added (2026-11-15, the column types): a column name of the record
+# "column_types" of acceptance.json. Another name gives no line.
+_COLUMN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,31}")
+
+
+def column_type_lines(root: Path) -> list[str]:
+    """One NOTES line for each change of code in the types of the proposal
+    (acceptance.json "column_types", proposal_transport._match_column_types):
+    "The column raw_weight stores text. The code reads it as a number." or
+    "The code made 3 codes of q_1 text, because the column is text."
+
+    Added (2026-11-15, the column types). The lines hold fixed words, a
+    trusted column name and a count. A record of another form gives no
+    line."""
+    try:
+        acceptance = _read_json(_artifact_path(root, "acceptance.json"))
+    except (ProposalReviewError, OSError, ValueError):
+        return []
+    records = acceptance.get("column_types") if isinstance(acceptance, Mapping) else None
+    lines: list[str] = []
+    for item in records if isinstance(records, list) else []:
+        column = item.get("column") if isinstance(item, Mapping) else None
+        if not isinstance(column, str) or not _COLUMN_NAME.fullmatch(column):
+            continue
+        codes = item.get("codes")
+        if item.get("read_as_number") is True:
+            lines.append(f"The column {column} stores text. The code reads it as a number.")
+        elif type(codes) is int and codes > 0 and item.get("kind") in {"string", "numeric"}:
+            word = "code" if codes == 1 else "codes"
+            lines.append(
+                f"The code made {codes} {word} of {column} text, because the column is text."
+                if item["kind"] == "string" else
+                f"The code made {codes} {word} of {column} numbers, because the column "
+                "stores numbers.")
+    return lines
 
 
 def _task_record(root: Path) -> dict[str, Any]:

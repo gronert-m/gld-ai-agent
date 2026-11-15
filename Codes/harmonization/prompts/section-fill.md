@@ -388,17 +388,12 @@ annual adjustment belongs in weight. Source benchmark ratios describe the
 untransformed weights. Review the formula's resulting totals too, and do
 not choose a factor just to force a population match.
 
-A weight or weight_q column can store text. To copy such a column or to
-use it in a formula, add `"conversion": "text_to_number"` to its source
-record. The runtime then reads each text as a number. A text that is not
-a number becomes missing. A weight or weight_q value of 0 or less becomes
-missing in every case. The card counts the rows of each reason. Use the
-key only for weight and weight_q.
-
-Without the key, the runtime refuses a text column in a formula. The
-reply has the status `repair_required`, and its `detail` gives the
-reason. Add the key to that source, or correct the formula. Then send
-the repair or a new submission.
+A weight or weight_q column can store text. Code adds
+`"conversion": "text_to_number"` to the source record of such a column,
+so the key is optional. The runtime then reads each text as a number. A
+text that is not a number becomes missing. A weight or weight_q value of
+0 or less becomes missing in every case. The card counts the rows of each
+reason. Use the key only for weight and weight_q.
 <!-- end section -->
 <!-- section: JOB -->
 whours, unempldur_l and unempldur_u may use the operation `arithmetic`

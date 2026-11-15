@@ -192,12 +192,19 @@ class TheStataParityTests(unittest.TestCase):
         output = run_stata("\n".join(text) + "\n")
         self.assertIn("\nTEXT_WEIGHT_PASSED\n", output, output[-4000:])
 
-    def test_with_no_key_a_text_source_in_a_formula_still_refuses(self):
+    def test_with_no_key_a_text_source_in_a_formula_gets_the_key(self):
+        # CHANGED (2026-11-15, the column types): code adds the key, so the
+        # block of the formula with no key is the block with the key. The
+        # test asserted the refusal TEXT_REASON. Owner, 2026-11-15: "lets
+        # make sure nothing will interrupt that or no execution error would
+        # occur". A formula of another variable on a text column still
+        # refuses (test_text_column_types).
         proposal = arithmetic_proposal("weight", {"multiply": [
             col("raw_weight", "thousands of people"), num(1000)]})
-        with self.assertRaises(adapter.UnsupportedConstruction) as caught:
-            render(proposal, column_types=STRING, available_columns={"raw_weight"})
-        self.assertEqual(TEXT_REASON, str(caught.exception))
+        block = render(proposal, column_types=STRING, available_columns={"raw_weight"})
+        self.assertEqual(render(keyed(copy.deepcopy(proposal)), column_types=STRING,
+                                available_columns={"raw_weight"}), block)
+        self.assertIn("gen double raw_weight_str_0 = real(strtrim(raw_weight))", block)
 
 
 class TheReasonTests(unittest.TestCase):
@@ -268,8 +275,9 @@ class TheOtherVariablesTests(unittest.TestCase):
 
 
 class TheCheckAtSubmitTests(WeightRunCase):
-    """Test 5: the Fill session refuses a formula on a text column in the
-    same turn, with the reason, and accepts the corrected proposal."""
+    """Test 5: the Fill session and the card talk accept a formula on a
+    text column with no key, because code adds the key (CHANGED
+    2026-11-15, the column types). Before, they refused it with the reason."""
 
     extra = {"raw_weight": ["1.25", "NA", "-99", "2"]}
 
@@ -297,11 +305,14 @@ class TheCheckAtSubmitTests(WeightRunCase):
                    for reply in record["replies"]
                    if reply.get("status") == "repair_required"
                    or reply.get("variable") == "weight"]
+        # CHANGED (2026-11-15, the column types): code adds the key to the
+        # first submit, which has no key, so the session accepts it and
+        # sends no refusal. The test asserted one refusal with TEXT_REASON.
+        # Owner, 2026-11-15: "lets make sure nothing will interrupt that or
+        # no execution error would occur".
         refused = [reply for reply in replies if reply["status"] == "repair_required"]
-        self.assertEqual(1, len(refused), replies)
-        self.assertEqual(TEXT_REASON, refused[0]["detail"])
-        self.assertEqual(["/construction"], refused[0]["locations"])
-        self.assertTrue(any(reply["status"] == "accepted" for reply in replies), replies)
+        self.assertEqual(0, len(refused), replies)
+        self.assertEqual("accepted", replies[0]["status"], replies)
         # The card of the corrected proposal: the line of the text column
         # and one count row for each reason.
         self.assertIn("raw_weight is text, read as a number", text)
@@ -327,9 +338,13 @@ class TheCheckAtSubmitTests(WeightRunCase):
         talk = [reply for record in script.sessions
                 if record.get("kind") == "card_conversation_task"
                 for reply in record["replies"]]
-        self.assertEqual(["repair_required", "accepted"],
+        # CHANGED (2026-11-15, the column types): code adds the key to the
+        # first submit, so the talk accepts it, and the second submit meets
+        # the end of the session. The test asserted a refusal of the first
+        # submit with TEXT_REASON. Owner, 2026-11-15: "yes lets do the fix
+        # as well".
+        self.assertEqual(["accepted", "stopped"],
                          [reply.get("status") for reply in talk], talk)
-        self.assertEqual(TEXT_REASON, talk[0]["detail"])
         self.assertIn("weight approved", text)
 
 
