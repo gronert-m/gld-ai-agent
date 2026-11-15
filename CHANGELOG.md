@@ -187,9 +187,7 @@ no valid ISIC class. fold_small puts each group of fewer than 5 rows into
 one other line.
 
 The calculation tool prints exactly what the program prints, as in release
-24. An earlier build of this release held some output until you typed yes.
-The owner stopped that check on 14 November. Flagged code still asks "Type
-yes to run this calculation: ".
+24. Flagged code still asks "Type yes to run this calculation: ".
 
 Why: no helper gave the valid ISIC or ISCO codes, so the card agent could
 not check them.
