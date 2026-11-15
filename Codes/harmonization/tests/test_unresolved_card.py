@@ -381,7 +381,7 @@ class UnresolvedCardRunTests(unittest.TestCase):
         # Added (2026-11-14, card text has no limit). The texts are INVENTED.
         reason = " ".join(f"invented{index:03d}" for index in range(80))
         self.assertGreater(len(reason), 900)
-        # (W) failure.json keeps the whole reason, because the card shows it.
+        # The whole text: failure.json keeps the whole reason, because the card shows it.
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "task.json").write_text("{}", encoding="utf-8")
@@ -390,18 +390,18 @@ class UnresolvedCardRunTests(unittest.TestCase):
                 error_type="SectionSessionError", reason=reason)
             stored = json.loads((root / "failure.json").read_text(encoding="utf-8"))
         self.assertEqual(reason, stored["reason"])
-        # (W) The last check message of a session keeps the whole text.
+        # The whole text: the last check message of a session keeps the whole text.
         slot = mock.Mock(_error_counts=[], last_check_message=None)
         section_session.VariableAgentSession._note_check_failure(
             slot, section_session.SectionSessionError(reason))
         self.assertEqual(reason, slot.last_check_message)
-        # (W) A known error with a long message gives its whole message.
+        # The whole text: a known error with a long message gives its whole message.
         self.assertEqual(reason, run_common._safe_error(
             section_session.SectionSessionError(reason)))
-        # (C) An error of another type still gives the safe line, with no text.
+        # The protection holds: an error of another type still gives the safe line, with no text.
         self.assertEqual("The labor-status run failed safely (TypeError).",
                          run_common._safe_error(TypeError(reason)))
-        # (C) The rule of 30 people still hides a small count: 3 INVENTED
+        # The protection holds: the rule of 30 people still hides a small count: 3 INVENTED
         # people with code 2 give no count of code 2.
         drafts = draft_tests.drafts_of(weight=[1.0] * 63, age=[30] * 63,
                                        minlaborage=[15] * 63)

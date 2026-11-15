@@ -35,11 +35,14 @@ showed that short text. The card history cut a check message at 600
 characters. The basis of a card that code built was cut at 200 characters.
 The flag of the lstatus group named three columns and "or N more columns".
 An error message of more than 500 characters became a short safe line.
+The COMPARE block cut a long source name with "...". The keys card cut a
+flag of the rotation panel at 240 characters.
 
 Why: the owner rule of 2026-11-14 says that card text is never cut.
 
 What you will see: a long reason fills as many lines as it needs, and no
-word is cut. Some limits stay. The rule of 30 people still hides small
+word is cut. A long source name in the COMPARE block shows whole on its own
+line, and its figures follow on the next line. Some limits stay. The rule of 30 people still hides small
 counts. A long table of codes still shows its first rows and a line with
 the number of the other rows. The label check still shortens a stored code
 to 12 characters, because a code can hold a value of a person. An error of

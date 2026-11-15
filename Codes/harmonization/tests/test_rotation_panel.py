@@ -1243,6 +1243,36 @@ def listed_master(key, roles):
     return found
 
 
+class TheWholeFlagTests(unittest.TestCase):
+    """Added (2026-11-14). Owner, 2026-11-14: "No text cut please ... Card
+    text should flow to no limit." The record keeps each flag whole, and
+    the keys card shows it whole. All names are INVENTED."""
+
+    def test_a_long_flag_shows_whole_on_the_keys_card(self):
+        parts = [f"LINE_INVENTED_PART_NUMBER_{index}" for index in range(4)]
+        roles = {"HH": "household", "QTR": "period",
+                 **{name: "person line" for name in parts}}
+        columns = {"HH": [1, 1, 2, 2], "QTR": [1, 2, 1, 2],
+                   **{name: [1, 1, 1, 1] for name in parts}}
+        record = record_of(["HH", "QTR", *parts], roles, columns)
+        whole = (f"The key has 4 person-line parts: {rp.names_text(parts)}. Code "
+                 "builds hhid, and pid gets its own card, as before. The counts read "
+                 "all of these parts.")
+        self.assertGreater(len(whole), 240)
+        texts = [flag["text"] for flag in record["flags"]
+                 if flag["code"] == "person_line_not_clear"]
+        self.assertEqual([whole], texts)
+        # The record with the long flag passes its schema, so code writes it.
+        self.assertEqual([], rp.problems_of(record))
+        lines = code_cards.panel_lines(plan_page.Screen(say=lambda _text: None),
+                                       code_built.panel_fields(record))
+        self.assertIn(whole, " ".join(" ".join(lines).split()))
+        # The schema still refuses a flag text of fewer than 10 characters.
+        wrong = copy.deepcopy(record)
+        wrong["flags"][0]["text"] = "short"
+        self.assertTrue(rp.problems_of(wrong))
+
+
 class TheRoundThreeProbeTests(unittest.TestCase):
     """Added (2026-11-04, check round 3 of the build). The unit probes of the
     checker of round 3, in both directions. Every value is invented."""
