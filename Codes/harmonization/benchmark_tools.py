@@ -350,6 +350,22 @@ class CardValuesError(RuntimeError):
     """The result column of a card cannot be computed again."""
 
 
+def _card_error(error: BaseException) -> str:
+    """The error text of CARD_RESULT_FAILED.
+
+    Added (2026-11-14, card text has no limit). Owner, 2026-11-14: "No text
+    cut please". A known error gives its whole message. Before, the card
+    and the model got the first 120 characters of any error. An error of
+    another type can hold a data value, so it gives its type name only."""
+    import run_common  # noqa: PLC0415 - it imports the card modules
+
+    if isinstance(error, CardValuesError):
+        message = " ".join(str(error).split())
+    else:
+        message = run_common.known_error_text(error)
+    return message or run_common.safe_error_name(error)
+
+
 def card_values(survey: Path | str, payload: Any, card_root: Path | str, *,
                 section: str,
                 column_loader: Callable[[], Mapping[str, Any]] | None = None
@@ -2230,8 +2246,7 @@ def _card_sums(store: Any, values: Callable[[], Sequence[Any]], variable: str,
     try:
         column = list(values())
     except Exception as error:  # noqa: BLE001 - one plain refusal
-        return None, CARD_RESULT_FAILED.format(error=" ".join(str(error).split())[:120]
-                                               or type(error).__name__)
+        return None, CARD_RESULT_FAILED.format(error=_card_error(error))
     weight = store.column("weight")
     age = store.column("age") if "age" in needed else None
     male = store.column("male") if "male" in needed else None

@@ -36,7 +36,9 @@ characters. The basis of a card that code built was cut at 200 characters.
 The flag of the lstatus group named three columns and "or N more columns".
 An error message of more than 500 characters became a short safe line.
 The COMPARE block cut a long source name with "...". The keys card cut a
-flag of the rotation panel at 240 characters.
+flag of the rotation panel at 240 characters. The COMPARE block cut the
+error of a failed "ours" at 120 characters, and it now shows a known error
+whole.
 
 Why: the owner rule of 2026-11-14 says that card text is never cut.
 

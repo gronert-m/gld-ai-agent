@@ -88,6 +88,18 @@ def _safe_error(error: BaseException, *, run: str = "labor-status") -> str:
     stays whole at any length. A message of more than 500 characters gave
     the safe line, so the issue card lost its reason. An error of another
     type still gives the safe line."""
+    message = known_error_text(error)
+    if message:
+        return message
+    return f"The {run} run failed safely ({safe_error_name(error)})."
+
+
+def known_error_text(error: BaseException) -> str | None:
+    """The whole message of an error of a known type, or None.
+
+    Added (2026-11-14, card text has no limit). The messages of these types
+    hold names and fixed text. An error of another type can hold a data
+    value, so it gives None. _safe_error and the COMPARE block use it."""
     known = (
         RunError,
         payload_builder.PayloadBuildError,
@@ -101,10 +113,15 @@ def _safe_error(error: BaseException, *, run: str = "labor-status") -> str:
         message = " ".join(str(error).split())
         if message:
             return _durable(message)
+    return None
+
+
+def safe_error_name(error: BaseException) -> str:
+    """The type name of an error, or RunFailure for a name of another form."""
     name = type(error).__name__
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", name):
         name = "RunFailure"
-    return f"The {run} run failed safely ({name})."
+    return name
 
 
 def _read_json(path: Path, label: str) -> dict[str, Any]:
