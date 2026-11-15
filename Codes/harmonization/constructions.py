@@ -113,7 +113,6 @@ _DIGITS = re.compile(r"[0-9]+")
 _FOUR_DIGITS = re.compile(r"[0-9]{4}")
 _LETTER = re.compile(r"[A-Z]")
 MAX_KEY_WIDTH = 32
-MAX_PAD_CODES = 20
 
 
 def operation_of(construction: Any) -> str | None:
@@ -508,8 +507,6 @@ def band_value(value: Any, bands: Sequence[Mapping[str, Any]], empstat: Any,
 
 # The width of the codes of every bundled table.
 CROSSWALK_WIDTH = 4
-# The most split codes and codes not in the table that the diagnostics list.
-CROSSWALK_LISTED = 12
 
 
 def crosswalk_code(value: Any) -> str | None:
@@ -568,7 +565,7 @@ def _listed(counts: Mapping[str, int], links: Mapping[str, Sequence[str]] | None
     ordered = sorted(counts, key=lambda code: (-counts[code], code))
     return [{"code": code, "rows": counts[code],
              **({"targets": len(links[code])} if links is not None else {})}
-            for code in ordered[:CROSSWALK_LISTED]]
+            for code in ordered]
 
 
 def crosswalk_summary(proposal: Mapping[str, Any], before: Mapping[str, Sequence[Any]],
@@ -578,9 +575,13 @@ def crosswalk_summary(proposal: Mapping[str, Any], before: Mapping[str, Sequence
 
     Only the in-scope rows count, and a blank or a declared missing code
     does not count. Each group gives its distinct codes and its rows: one
-    target, split (two or more targets) and not in the table, with at most
-    12 codes of the last two. A value that is not a code is counted and
-    never named, so no free text reaches the card."""
+    target, split (two or more targets) and not in the table, with every
+    code of the last two. A value that is not a code is counted and
+    never named, so no free text reaches the card.
+
+    CHANGED (2026-11-14, card text is never cut). Owner, 2026-11-14: "Card
+    text should flow to no limit." The last two groups list every code.
+    They listed 12 codes."""
     construction = proposal.get("construction")
     if operation_of(construction) != "crosswalk":
         return None
@@ -1183,8 +1184,12 @@ def pad_direction(proposal: Mapping[str, Any], before: Mapping[str, Sequence[Any
 
     Added (2026-10-01, B2 new constructions). Spec S7: "When no evidence
     decides, the card flags the codes of the pad-direction warning." Only
-    the in-scope rows count. The result holds at most 20 codes with their
-    counts, and the totals."""
+    the in-scope rows count. The result holds every code with its count,
+    and the totals.
+
+    CHANGED (2026-11-14, card text is never cut). Owner, 2026-11-14: "Card
+    text should flow to no limit." The result holds every code. It held
+    20 codes."""
     construction = proposal.get("construction")
     if operation_of(construction) != "pad_two_digit" \
             or construction.get("width_basis") != "undecided":
@@ -1207,7 +1212,7 @@ def pad_direction(proposal: Mapping[str, Any], before: Mapping[str, Sequence[Any
     ordered = sorted(shifted, key=lambda code: (-shifted[code], code))
     return {"distinct_codes": len(shifted), "cases": sum(shifted.values()),
             "codes": [{"code": code, "cases": shifted[code]}
-                      for code in ordered[:MAX_PAD_CODES]]}
+                      for code in ordered]}
 
 
 # ---------------------------------------------------------------------------
