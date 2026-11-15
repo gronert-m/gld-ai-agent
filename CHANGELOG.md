@@ -25,6 +25,26 @@ written for a person, not for a programmer. The rules:
 These entries are for the release after 0.1.0-rc24. The release has no
 number yet. Each entry names the merge commit of its work.
 
+### Card text is never cut (commit: 793307f4)
+
+A card now shows each reason, note and error message in full. The card
+wraps a long text at the card width, between words. Before, the card of an
+unresolved proposal cut its reason at 300 characters, sometimes inside a
+word. The saved failure record cut a reason at 500 characters, and the card
+showed that short text. The card history cut a check message at 600
+characters. The basis of a card that code built was cut at 200 characters.
+The flag of the lstatus group named three columns and "or N more columns".
+An error message of more than 500 characters became a short safe line.
+
+Why: the owner rule of 2026-11-14 says that card text is never cut.
+
+What you will see: a long reason fills as many lines as it needs, and no
+word is cut. Some limits stay. The rule of 30 people still hides small
+counts. A long table of codes still shows its first rows and a line with
+the number of the other rows. The label check still shortens a stored code
+to 12 characters, because a code can hold a value of a person. An error of
+an unknown type still gives the short safe line.
+
 ### The card talk can go back to an earlier card (commit: e8efaa4a)
 
 You can go back to an earlier card from the talk on a card. When you ask
