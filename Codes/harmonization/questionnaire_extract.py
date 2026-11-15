@@ -2815,10 +2815,12 @@ def find_from_extract(
         section_session.questionnaire_page_counts(
             document_access.holder(survey, shared)),
         _column_names(shared), assigned)
+    # CHANGED (2026-11-14, card text has no limit): every error. The text
+    # kept the first 5.
     if errors:
         raise SectionSessionError(
             "The questionnaire extract does not give a valid labor-status "
-            "find: " + "; ".join(errors[:5]))
+            "find: " + "; ".join(errors))
     section_session._atomic_json(path, {
         "schema_version": "1.0",
         "section": section,

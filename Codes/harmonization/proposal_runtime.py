@@ -58,7 +58,13 @@ class PromotionError(ProposalRuntimeError):
 
 
 class ProposalConstructionError(ProposalRuntimeError):
-    """A valid model proposal uses a construction this runtime cannot execute."""
+    """A valid model proposal uses a construction this runtime cannot execute.
+
+    CHANGED (2026-11-14, text weight): ``reason`` holds the reason of the
+    refusal in fixed words with a trusted column name
+    (construction_reason), or None."""
+
+    reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -408,6 +414,13 @@ def prepare_submission(
         expected_survey_id=expected_survey_id,
         expected_input_revision=expected_input_revision,
     )
+    # CHANGED (2026-11-15, the column types): the render and the checker
+    # read the proposal with the types of its columns
+    # (schema_catalog.match_column_types), as the executor does. A stored
+    # proposal has them already, so it does not change. ``proposal`` and its
+    # revision stay the stored ones.
+    execution_proposal = proposal_transport.schema_catalog.match_column_types(
+        execution_proposal, dict(column_types or {}))[0]
     if type(render_required) is not bool:
         raise ProposalRuntimeError("render_required must be boolean")
     render_note = None
@@ -427,11 +440,16 @@ def prepare_submission(
         )
     except template_adapter.UnsupportedConstruction as error:
         if render_required:
-            raise ProposalConstructionError(
+            # CHANGED (2026-11-14, text weight): the error keeps the reason
+            # (construction_reason). The card and the agent show it.
+            refusal = ProposalConstructionError(
                 "The validated proposal cannot be rendered by the supported local "
                 f"template adapter ({type(error).__name__})"
-            ) from error
-        reason = _render_reason(error)
+            )
+            refusal.reason = construction_reason(error, available_columns)
+            raise refusal from error
+        reason = (construction_reason(error, available_columns)
+                  or _render_reason(error)).rstrip(".")
         rendered = f"* The Stata template cannot write this proposal: {reason}.\n"
         render_note = (f"The Stata template cannot write this proposal ({reason}). "
                        "The numbers come from the Python executor.")
@@ -451,6 +469,31 @@ def prepare_submission(
 
 
 _RENDER_REASON = re.compile(r"[A-Za-z][A-Za-z0-9 ,.'()-]{0,119}")
+
+
+# Added (2026-11-14, text weight): the refusals of a column that is not a
+# number (constructions.py). Only these fixed words and a trusted column
+# name go to the card, to local-failure.json and to the agent.
+_COLUMN_REASON = re.compile(
+    r"The (?:formula column|weight source) ([A-Za-z_][A-Za-z0-9_]{0,31}) is not "
+    r"(?:a number column|numeric)(?:\. It is a text column\.)?")
+
+
+def construction_reason(error: BaseException, columns: Any) -> str | None:
+    """The reason of a refusal of a column that is not a number, for example
+    "The formula column raw_weight is not a number column. It is a text
+    column." The column must be in ``columns``, the trusted columns of the
+    assembled dataset. Another error or another name gives None, and the
+    caller keeps its general text."""
+    match = _COLUMN_REASON.fullmatch(str(error).strip())
+    try:
+        trusted = match is not None and match.group(1) in columns
+    except TypeError:
+        trusted = False
+    if not trusted:
+        return None
+    text = match.group(0)
+    return text if text.endswith(".") else text + "."
 
 
 def _render_reason(error: BaseException) -> str:

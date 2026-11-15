@@ -249,12 +249,14 @@ _HOUSEHOLD_FILL = "household_fill"
 _ANSWERED_ANYWAY = "answered_anyway_rows"
 # CHANGED (2026-10-01, B2 new constructions): the codes whose division
 # depends on the pad direction, for a pad_two_digit result whose width no
-# evidence decides. Codes and whole counts only, at most 20 codes.
+# evidence decides. Codes and whole counts only.
+# CHANGED (2026-11-14, card text is never cut): every code. The record
+# held at most 20 codes.
 _PAD_DIRECTION = "pad_direction"
-_PAD_DIRECTION_CODES = 20
 # CHANGED (2026-10-04, build D2b): the counts of a crosswalk result
-# (constructions.crosswalk_summary): codes and whole counts only, at most 12
-# codes of each list. Owner, 2026-10-04: "1 2 6 7 ... I think pretty much
+# (constructions.crosswalk_summary): codes and whole counts only, every
+# code of each list (CHANGED 2026-11-14, card text is never cut: it was
+# at most 12 codes). Owner, 2026-10-04: "1 2 6 7 ... I think pretty much
 # they are all important". A crosswalk result holds them, and no other
 # result does.
 _CROSSWALK = "crosswalk"
@@ -328,8 +330,34 @@ _TEMPLATE_UNIVERSE = "template_universe"
 _HEAD_RULE_ROWS = "head_rule_rows"
 # CHANGED (2026-10-08, the education-age rule): and the rule of the section
 # "Correction min age" (template_adapter.education_age_rules).
+# CHANGED (2026-11-14, lstatus residual): and the residual of lstatus
+# (template_adapter.residual_rules).
+# CHANGED (2026-11-14, text weight): and the rule of 0 or less of a weight
+# (template_adapter.not_positive_rules).
 _RULE_ARITY = {"ne": 3, "missing": 2, "labor_age": 1, "labor_age_known": 1,
-               "education_age": 1}
+               "education_age": 1, "labor_residual": 1, "not_positive": 2}
+# Added (2026-11-14, text weight): the counts of a weight result
+# (proposal_executor.NUMBER_READS and NOT_POSITIVE_ROWS). number_reads names
+# each text source that was read as a number, with its texts that are not a
+# number. not_positive_rows counts the weights of 0 or less that became
+# missing. Counts and trusted column names only.
+_NUMBER_READS = "number_reads"
+_NOT_POSITIVE_ROWS = "not_positive_rows"
+# Added (2026-11-14, lstatus residual): the people that the residual gave 3
+# (proposal_executor.execute_lstatus). A result has the key only when the
+# residual gave 3 to some people.
+_RESIDUAL_ROWS = "residual_rows"
+# Added (2026-11-14, residual outside the universe): of these people, the
+# people outside the universe and the people with an unknown scope. The
+# counts out_of_scope_rows and scope_unknown_rows still hold them, but they
+# are not blank. A result has each key only above 0.
+_RESIDUAL_OUTSIDE = "residual_outside_rows"
+_RESIDUAL_UNKNOWN = "residual_unknown_rows"
+# The row of the route table and the LOGIC words of the residual.
+RESIDUAL_ROW = "outside the labor force (no route 1 or 2, age >= minlaborage)"
+RESIDUAL_WHEN = "missing(lstatus) & age >= minlaborage & !missing(age)"
+RESIDUAL_MEANING = ("Code gives 3 to each person with no 1 or 2 and a known age "
+                    "of minlaborage or more.")
 _RULE_INPUT = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,31}\Z")
 # CHANGED (2026-10-04, the minimum ages): the data minimum of minlaborage
 # and ed_mod_age (proposal_executor.data_minimum).
@@ -422,6 +450,22 @@ def _safe_error_type(error: BaseException) -> str:
     """Return an exception class name without retaining its message or arguments."""
     name = type(error).__name__
     return name if _ERROR_TYPE.fullmatch(name) else "RunFailure"
+
+
+# Added (2026-11-14, text weight): the optional key reason of
+# local-failure.json. It holds the fixed words of a refusal of a column that
+# is not a number, with a trusted column name
+# (proposal_runtime.construction_reason). The card and the agent show it.
+_FAILURE_REASON_KEY = "reason"
+_FAILURE_REASON = re.compile(
+    r"The (?:formula column|weight source) [A-Za-z_][A-Za-z0-9_]{0,31} is not "
+    r"(?:a number column|numeric)\.(?: It is a text column\.)?")
+
+
+def _failure_reason(failure: Mapping[str, Any] | None) -> str:
+    """The reason of a local failure, with a space before it, or ""."""
+    reason = failure.get(_FAILURE_REASON_KEY) if isinstance(failure, Mapping) else None
+    return " " + reason if isinstance(reason, str) else ""
 
 
 def _safe_failure_details(error: BaseException, stage: str,
@@ -1009,7 +1053,6 @@ def _check_pad_direction(diagnostics: Mapping[str, Any],
             or not _summary_count(held.get("distinct_codes")) \
             or not _summary_count(held.get("cases")) \
             or not isinstance(held.get("codes"), list) \
-            or len(held["codes"]) > _PAD_DIRECTION_CODES \
             or len(held["codes"]) > held["distinct_codes"]:
         raise problem
     for item in held["codes"]:
@@ -1475,7 +1518,7 @@ def _check_crosswalk(diagnostics: Mapping[str, Any],
                      proposal: Mapping[str, Any]) -> None:
     """The crosswalk record exists only for a crosswalk proposal, and it
     names the table of the proposal. It holds 4-digit codes and whole counts
-    only, at most 12 codes of a list.
+    only.
 
     Added (2026-10-04, build D2b). Owner, 2026-10-04: "1 2 6 7 ... I think
     pretty much they are all important"."""
@@ -1504,8 +1547,7 @@ def _check_crosswalk(diagnostics: Mapping[str, Any],
             continue
         listed = part.get("listed")
         item_keys = {"code", "rows", "targets"} if group == "split" else {"code", "rows"}
-        if not isinstance(listed, list) or len(listed) > part["codes"] \
-                or len(listed) > 12:
+        if not isinstance(listed, list) or len(listed) > part["codes"]:
             raise problem
         for item in listed:
             if not isinstance(item, Mapping) or set(item) != item_keys \
@@ -1570,8 +1612,18 @@ def _check_arithmetic(diagnostics: Mapping[str, Any], summary: Any,
             or not _summary_count(missing) \
             or not _summary_count(summary.get("total_rows")):
         raise problem
-    blank = missing - _count(diagnostics.get("out_of_scope_rows")) \
-        - _count(diagnostics.get("scope_unknown_rows"))
+    # CHANGED (2026-11-14, lstatus residual): the residual gave 3 to some
+    # people that the counts below hold as blank, so they count here too.
+    # CHANGED (2026-11-14, text weight): the weights of 0 or less and the
+    # texts that are not a number have their own rows, so they do not
+    # count here.
+    reads = diagnostics.get(_NUMBER_READS)
+    blank = missing + _count(diagnostics.get(_RESIDUAL_ROWS)) \
+        - _count(diagnostics.get("out_of_scope_rows")) \
+        - _count(diagnostics.get("scope_unknown_rows")) \
+        - _count(diagnostics.get(_NOT_POSITIVE_ROWS)) \
+        - sum(_count(item.get("not_a_number_rows")) for item in reads or []
+              if isinstance(item, Mapping))
     if sum(held[name] for name in _ARITHMETIC_BLANKS) != blank:
         raise problem
     counted = held.get(_COUNTED_AS_ZERO)
@@ -1641,7 +1693,8 @@ def _read_variable_result(root: Path, result: Mapping[str, Any],
                                    _CHAIN_STEPS, _CROSSWALK, _TEMPLATE_CLEARED,
                                    _HEAD_RULE_ROWS, _ROUTE_BLANK,
                                    _EDUCATION_AGE_GATE, _ARITHMETIC,
-                                   _TEMPLATE_UNIVERSE} \
+                                   _TEMPLATE_UNIVERSE, _NUMBER_READS,
+                                   _NOT_POSITIVE_ROWS} \
             != set(_VARIABLE_DIAGNOSTICS) \
             or not all(_summary_count(diagnostics[name]) for name in counted):
         raise ProposalReviewError(
@@ -1663,7 +1716,45 @@ def _read_variable_result(root: Path, result: Mapping[str, Any],
     _check_crosswalk(diagnostics, proposal)
     # CHANGED (2026-10-08, the arithmetic operation).
     _check_arithmetic(diagnostics, result["summary"], proposal)
+    # CHANGED (2026-11-14, text weight).
+    # CHANGED (2026-11-15, the column types): the proposal with the types of
+    # its columns, as the run read it. A saved proposal of before gets the
+    # key conversion here too (schema_catalog.match_column_types).
+    held = _shared_payload(root)
+    if held is not None:
+        proposal = schema_catalog.match_column_types(
+            proposal, override_rules.column_kinds(held[0]))[0]
+    _check_weight_reasons(diagnostics, proposal, variable)
     return dict(result)
+
+
+def _check_weight_reasons(diagnostics: Mapping[str, Any],
+                          proposal: Mapping[str, Any], variable: str) -> None:
+    """The counts of a weight result: number_reads names sources of the
+    proposal with the key conversion, and each count is a whole number.
+    Only weight and weight_q have the keys. A result of before has none.
+
+    Added (2026-11-14, text weight)."""
+    problem = ProposalReviewError("result.json does not contain valid weight counts")
+    reads = diagnostics.get(_NUMBER_READS)
+    rows = diagnostics.get(_NOT_POSITIVE_ROWS)
+    if variable not in schema_catalog.WEIGHT_VARIABLES:
+        if reads is not None or rows is not None:
+            raise problem
+        return
+    if rows is not None and not _summary_count(rows):
+        raise problem
+    if reads is None:
+        return
+    keyed = {source.get("id") for source in proposal.get("sources") or []
+             if isinstance(source, Mapping)
+             and source.get("conversion") == "text_to_number"}
+    if not isinstance(reads, list) or not all(
+            isinstance(item, Mapping)
+            and set(item) == {"column", "not_a_number_rows"}
+            and item.get("column") in keyed
+            and _summary_count(item.get("not_a_number_rows")) for item in reads):
+        raise problem
 
 
 def _check_household_pointer(result: Mapping[str, Any],
@@ -1727,8 +1818,11 @@ def _read_result(root: Path) -> dict[str, Any] | None:
     # after a route.
     # CHANGED (2026-10-05, option B): and the counts of the data steps of a
     # chain from the data (_check_chain_steps below).
+    # CHANGED (2026-11-14, lstatus residual): and the people that the
+    # residual gave 3.
     optional = {*_ROUTE_STATE_COUNTS, _ANSWERED_ANYWAY, _TEMPLATE_CLEARED,
-                _CHAIN_STEPS, _ARITHMETIC}
+                _CHAIN_STEPS, _ARITHMETIC, _RESIDUAL_ROWS,
+                _RESIDUAL_OUTSIDE, _RESIDUAL_UNKNOWN}
     if not isinstance(diagnostics, Mapping) \
             or set(diagnostics) - optional - {_AFTER_RULE} != expected_diagnostics:
         raise ProposalReviewError(
@@ -1812,7 +1906,12 @@ def _read_local_failure(root: Path) -> dict[str, Any] | None:
         "error_code", "safe_explanation", "failed_at_utc", "proposal",
         "acceptance",
     }
-    if (set(failure) != expected
+    # CHANGED (2026-11-14, text weight): the key reason is optional. A
+    # receipt of before has no reason and still reads.
+    reason = failure.get(_FAILURE_REASON_KEY)
+    if (set(failure) - {_FAILURE_REASON_KEY} != expected
+            or (reason is not None and not (isinstance(reason, str)
+                                            and _FAILURE_REASON.fullmatch(reason)))
             or failure.get("schema_version") != "1.0"
             or failure.get("variable") != _attempt_variable(root)
             or failure.get("status") != "failed"
@@ -2012,6 +2111,11 @@ def persist_failed_attempt(
         "proposal": _pointer(_artifact_path(root, "proposal.json")),
         "acceptance": _pointer(acceptance_path),
     }
+    # CHANGED (2026-11-14, text weight): the reason of a refusal of a column
+    # that is not a number, in fixed words with a trusted column name.
+    reason = getattr(error, "reason", None)
+    if isinstance(reason, str) and _FAILURE_REASON.fullmatch(reason):
+        receipt[_FAILURE_REASON_KEY] = reason
     _write_json_immutable(failure_path, receipt)
     return inspect_attempt(root)
 
@@ -2141,6 +2245,13 @@ def _execution_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
     # display holds one. A 0 for a count that was not made would be false.
     if _summary_count(display.get(_ANSWERED_ANYWAY)):
         counts[_ANSWERED_ANYWAY] = display[_ANSWERED_ANYWAY]
+    # CHANGED (2026-11-14, lstatus residual): the people that the residual
+    # gave 3, when there are some.
+    # CHANGED (2026-11-14, residual outside the universe): and, of these
+    # people, the people outside the universe or with an unknown scope.
+    for name in (_RESIDUAL_ROWS, _RESIDUAL_OUTSIDE, _RESIDUAL_UNKNOWN):
+        if _summary_count(display.get(name)) and display[name]:
+            counts[name] = display[name]
     after_rule = {_AFTER_RULE: True} if display.get(_AFTER_RULE) is True else {}
     routes: list[dict[str, Any]] = []
     seen_routes: set[int] = set()
@@ -2222,6 +2333,12 @@ def _variable_diagnostics(display: Mapping[str, Any] | None) -> dict[str, Any]:
     arithmetic = display.get(_ARITHMETIC)
     if isinstance(arithmetic, Mapping):
         counts[_ARITHMETIC] = copy.deepcopy(dict(arithmetic))
+    # CHANGED (2026-11-14, text weight): the counts of each reason that set
+    # a weight to missing. _check_weight_reasons checks them.
+    if isinstance(display.get(_NUMBER_READS), list):
+        counts[_NUMBER_READS] = copy.deepcopy(list(display[_NUMBER_READS]))
+    if _summary_count(display.get(_NOT_POSITIVE_ROWS)):
+        counts[_NOT_POSITIVE_ROWS] = display[_NOT_POSITIVE_ROWS]
     fill = display.get(_HOUSEHOLD_FILL)
     if isinstance(fill, Mapping):
         counts[_HOUSEHOLD_FILL] = {key: copy.deepcopy(fill[key])
@@ -3682,7 +3799,8 @@ def _logic_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
         return line
     codes, columns = _stata_codes(proposal)
     title = chain_title(proposal)
-    lines = (_question_lines(screen, construction, proposal, heading=title)
+    lines = (_question_lines(screen, construction, proposal, heading=title,
+                             residual=True)
              if construction.get("routes") else [])
     steps = chain_step_lines(screen, proposal, result) \
         if construction.get("routes") else []
@@ -3732,6 +3850,13 @@ def _logic_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
                                  parts, f"/construction/routes/{number - 1}"))
     fallback = ("No route fits" if construction.get("routes")
                 else "No mapping fits")
+    # CHANGED (2026-11-14, lstatus residual): code gives 3 after the routes,
+    # so the people with no value are the people with a blank age or an age
+    # below minlaborage.
+    if construction.get("routes"):
+        lines += _data_route(screen, "residual", gld(3), [RESIDUAL_WHEN],
+                             RESIDUAL_MEANING)
+        fallback = "The age is blank or below minlaborage."
     lines += ["", _route_head(screen, "otherwise", gld(None))]
     lines += _wrap_at(fallback, ROUTE_TEXT, " " * ROUTE_TEXT)
     return lines + ([""] + _codes_lines(screen, proposal, used, root)
@@ -3948,7 +4073,8 @@ def _question_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
                     gap: str = "  ",
                     widths: Sequence[int] = _CHAIN_WIDTHS,
                     spaced: bool = True,
-                    heading: str = "questionnaire") -> list[str]:
+                    heading: str = "questionnaire",
+                    residual: bool = False) -> list[str]:
     """The questionnaire table: for each route, the chain of questions and
     answers that leads to its conclusion.
 
@@ -4031,6 +4157,14 @@ def _question_lines(screen: plan_page.Screen, construction: Mapping[str, Any],
         lines += ["", _route_head(screen, str(number), result)]
         tree = _answer_tree(route.get("questionnaire_when", route.get("when")), questions)
         lines += _route_bullets(screen, tree, name, place)
+    # CHANGED (2026-11-14, lstatus residual): ``residual`` adds the residual
+    # of lstatus before "otherwise".
+    if residual:
+        bullet = screen.marks["bullet"]
+        lines += ["", _route_head(screen, "residual", conclusion(3))]
+        lines += _wrap_at("no 1 or 2, and the age is minlaborage or more",
+                          ROUTE_BULLET + len(bullet) + 1,
+                          " " * ROUTE_BULLET + screen.c("c", bullet) + " ")
     lines += ["", _route_head(screen, "otherwise", otherwise)]
     return lines
 
@@ -4708,8 +4842,8 @@ def _answer_names(proposal: Mapping[str, Any]) -> str:
                  and isinstance(item.get("id"), str) and item["id"] not in read]
     names = [_terminal_text(name).strip() for name in names]
     names = [name for name in names if name]
-    if len(names) > 3:
-        return f"{', '.join(names[:3])} or {len(names) - 3} more columns"
+    # CHANGED (2026-11-14, card text has no limit): every column. More than
+    # three columns gave "a, b, c or 2 more columns".
     return names[0] if len(names) == 1 else \
         (", ".join(names[:-1]) + " or " + names[-1] if names else "")
 
@@ -4817,9 +4951,16 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
     undecided = _count(diagnostics.get("scope_unknown_rows"))
     total = _count(total)
     asked = total - outside - undecided
-    blank = missing - outside - undecided
+    # CHANGED (2026-11-14, residual outside the universe): the residual gave
+    # 3 to some people outside the universe or with an unknown scope. The
+    # rows above the line hold them, so they count in the sum and in the
+    # shares. "people asked" stays the people asked.
+    residual = _count(diagnostics.get(_RESIDUAL_OUTSIDE)) \
+        + _count(diagnostics.get(_RESIDUAL_UNKNOWN))
+    blank = missing - outside - undecided + residual
     broken = asked < 0 or blank < 0
     asked, blank = max(asked, 0), max(blank, 0)
+    counted = asked + residual
     rows = [(label, _count(count)) for label, count in categories]
     shares: list[Any] = (list(cells["codes"]) if cells is not None
                          else [None] * len(rows))
@@ -4842,7 +4983,7 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
         earlier.append(max(earlier_blank, 0))
         if sum(earlier) != asked:
             broken = True
-    if sum(count for _, count in rows) != asked:
+    if sum(count for _, count in rows) != counted:
         broken = True
     longest = max(len(label) for label, _ in rows)
     width = (_UNIVERSE_WIDTH if longest < _UNIVERSE_WIDTH
@@ -4884,7 +5025,7 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
         # its first letter after the code (_number_hang).
         for (label, count), was, part in zip(rows, earlier, shares):
             lines += _cell_row([(_cell(label, width - 1, _number_hang(label)), width), (
-                [f"{was:>10,}{count:>10,}  {_share(count, asked):>5.1f}%"
+                [f"{was:>10,}{count:>10,}  {_share(count, counted):>5.1f}%"
                  + (_weighted_text(part) if cells is not None else "")], None)])
     else:
         if cells is not None:
@@ -4893,7 +5034,7 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
         for (label, count), part in zip(rows, shares):
             # A label keeps at least one space before its count column.
             lines += _cell_row([(_cell(label, width - 1, _number_hang(label)), width), (
-                [f"{count:>10,}  {_share(count, asked):>5.1f}%"
+                [f"{count:>10,}  {_share(count, counted):>5.1f}%"
                  + (_weighted_text(part) if cells is not None else "")], None)])
     if weighted is not None:
         lines += _weighted_lines(screen, weighted, blank, cells)
@@ -5268,7 +5409,16 @@ def _route_table(proposal: Mapping[str, Any],
         value = item.get("assigned_value")
         rows.append((str(number), (describe or _route_words)(route, value),
                      _gld_cell(variable, route, value), _count(item.get("rows"))))
-    outside = _count(diagnostics.get("out_of_scope_rows"))
+    # CHANGED (2026-11-14, lstatus residual): the people that the residual
+    # gave 3 get a row after the routes. The row has no flag.
+    residual = _count(diagnostics.get(_RESIDUAL_ROWS))
+    if residual:
+        rows.append(("-", RESIDUAL_ROW, _gld_cell(variable, None, 3), residual))
+    # CHANGED (2026-11-14, residual outside the universe): the row counts
+    # only the people outside the universe that stay blank. The residual
+    # row above holds the others.
+    outside = max(_count(diagnostics.get("out_of_scope_rows"))
+                  - _count(diagnostics.get(_RESIDUAL_OUTSIDE)), 0)
     words = _outside_words(proposal)
     # CHANGED (2026-10-08, the education-age rule): the people that the rule
     # left out are among the people outside the universe.
@@ -6019,8 +6169,7 @@ def _crosswalk_lines(screen: plan_page.Screen, held: Mapping[str, Any],
     """The counts of a crosswalk result, one fact a line: the codes and the
     people with one target, the split codes (two or more targets) with the
     split rule, the codes that are not in the table, and the values that are
-    not codes. Under each of the middle two, at most 12 codes with their
-    people.
+    not codes. Under each of the middle two, every code with its people.
 
     Added (2026-10-04, build D2b). Owner, 2026-10-04: "1 2 6 7 ... I think
     pretty much they are all important". The brief: the card shows "how many
@@ -6122,6 +6271,18 @@ def _classification_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         lines.append(_flagged(screen, "flag", pieces[0]))
         lines += ["  " + piece for piece in pieces[1:]]
     return lines
+
+
+def number_read_lines(result: Mapping[str, Any] | None) -> list[str]:
+    """One LOGIC line for each text source of a weight that the run read as
+    a number, for example "raw_weight is text, read as a number".
+
+    Added (2026-11-14, text weight). The names come from the counts of the
+    result, which _check_weight_reasons checked."""
+    diagnostics = result.get("diagnostics") if isinstance(result, Mapping) else None
+    reads = diagnostics.get(_NUMBER_READS) if isinstance(diagnostics, Mapping) else None
+    return [f"{_terminal_text(item.get('column')).strip()} is text, read as a number"
+            for item in reads or [] if isinstance(item, Mapping)]
 
 
 def _variable_logic_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
@@ -6967,13 +7128,33 @@ def _weight_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     and the sums. A blank weight is not an error by itself (CARD-RULES.md
     section 4)."""
     below = _count(summary["below_zero_rows"])
+    # CHANGED (2026-11-14, text weight): a weight of 0 or less becomes
+    # missing, so the rows "zero" and "below 0 (impossible)" give way to
+    # the row "0 or less, set to missing". A text source adds the row "not a
+    # number, set to missing" and its flag. Blank holds the other missing
+    # weights. A result of before keeps its rows "zero" and "below 0".
+    reads = diagnostics.get(_NUMBER_READS) if isinstance(diagnostics, Mapping) else None
+    reads = reads if isinstance(reads, list) else []
+    not_number = sum(_count(item.get("not_a_number_rows")) for item in reads
+                     if isinstance(item, Mapping))
+    not_positive = _count(diagnostics.get(_NOT_POSITIVE_ROWS)) \
+        if isinstance(diagnostics, Mapping) else 0
+    categories = [("positive", summary["positive_rows"])]
+    if reads:
+        categories.append(("not a number, set to missing", not_number))
+    categories.append(("0 or less, set to missing", not_positive))
+    if _count(summary["zero_rows"]) or below:
+        categories += [("zero", summary["zero_rows"]),
+                       ("below 0 (impossible)", summary["below_zero_rows"])]
     lines = _universe_numbers(
         screen, proposal, total=summary["total_rows"], diagnostics=diagnostics,
-        categories=[("positive", summary["positive_rows"]),
-                    ("zero", summary["zero_rows"]),
-                    ("below 0 (impossible)", summary["below_zero_rows"])],
-        other=0, missing=summary["missing_rows"], blank_label="Blank",
+        categories=categories, other=0,
+        missing=_count(summary["missing_rows"]) - not_number - not_positive,
+        blank_label="Blank",
         between=_arithmetic_number_lines(screen, proposal, diagnostics))
+    if not_number:
+        lines.append(_flagged(screen, "flag",
+                              f"not a number, set to missing: {_rows(not_number)}"))
     if below:
         # CHANGED (2026-10-02, lighter checks): weight_positive is a review,
         # so the line is a flag (plausibility_mark).
@@ -6983,17 +7164,27 @@ def _weight_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     return lines + _weight_sum_lines(screen, summary, checker, root)
 
 
-def _compare_block(screen: plan_page.Screen, root: Path, variable: str) -> None:
+def _compare_block(screen: plan_page.Screen, root: Path, variable: str,
+                   proposal: Mapping[str, Any] | None = None) -> None:
     """The COMPARE block: the comparison table of comparison.json, with its
     sources and years. An attempt with no comparison.json has no block.
 
     Added (2026-10-02, benchmarks). Owner addition 5: "The card shows the
-    comparison table with its sources and years." """
+    comparison table with its sources and years."
+
+    CHANGED (2026-11-14, ILO approach): the block ILO comes after COMPARE
+    when the second look set the ILO approach aside (ilo_approach.card_lines).
+    Owner, 2026-11-13: "Every set aside, call it ILO approach in card, only
+    when we decide not to use the ilo approach". """
     import benchmark_tools  # noqa: PLC0415
+    import ilo_approach  # noqa: PLC0415 - it imports this module
 
     lines = benchmark_tools.card_lines(screen, root, variable)
     if lines:
         _block(screen, "COMPARE", lines)
+    approach = ilo_approach.card_lines(screen, root, proposal)
+    if approach:
+        _block(screen, "ILO", approach)
 
 
 def _compare_stamp(root: Path) -> str | None:
@@ -8550,7 +8741,11 @@ def route_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     head = _head_rule_counts(diagnostics)
     no_route = _count(diagnostics.get("no_true_route_rows")) - head["new_heads_no_route"]
     short = ROUTE_NOUNS.get(variable, ("value", "value"))[1]
-    exact = (missing - outside - undecided == no_route
+    # CHANGED (2026-11-14, residual outside the universe): the people that
+    # the residual gave 3 outside the universe are not blank.
+    exact = (missing - outside - undecided
+             + _count(diagnostics.get(_RESIDUAL_OUTSIDE))
+             + _count(diagnostics.get(_RESIDUAL_UNKNOWN)) == no_route
              and not (_count(diagnostics.get("unresolved_route_rows"))
                       - head["new_heads_undecided"]))
     blank_label = f"No {short}" + (" (no route fits)" if exact else "")
@@ -8967,6 +9162,7 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     else:
         _block(screen, "LOGIC", _variable_logic_lines(screen, proposal, root,
                                                       result=result, checker=checker)
+               + number_read_lines(result)
                + data_minimum_lines(screen, proposal, result))
     mapped = _map_lines(screen, proposal, root)
     if mapped and not (routed and mapped == [_MAP_AGREES]):
@@ -8977,7 +9173,7 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
                                        checker=checker, root=root))
     # CHANGED (2026-10-02, benchmarks): the comparison with the published
     # figures (benchmark_tools.card_lines), when the attempt has one.
-    _compare_block(screen, root, variable)
+    _compare_block(screen, root, variable, proposal)
     notes = ([route_note_line(proposal)] if routed else []) \
         + _note_lines(proposal, _document_files(root))
     # CHANGED (2026-10-26, screen layout): each note is one whole text, and a
@@ -9294,8 +9490,49 @@ def _last_request(root: Path) -> bool:
 
 
 def _with_last_request(root: Path, notes: list[str]) -> list[str]:
-    """The notes with the last-request line first when it applies."""
+    """The notes with the last-request line first when it applies.
+
+    CHANGED (2026-11-15, the column types): the lines of what code changed
+    in the types of the proposal (column_type_lines) come after it."""
+    notes = [*column_type_lines(root), *notes]
     return [LAST_REQUEST_NOTE, *notes] if _last_request(root) else notes
+
+
+# Added (2026-11-15, the column types): a column name of the record
+# "column_types" of acceptance.json. Another name gives no line.
+_COLUMN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,31}")
+
+
+def column_type_lines(root: Path) -> list[str]:
+    """One NOTES line for each change of code in the types of the proposal
+    (acceptance.json "column_types", proposal_transport._match_column_types):
+    "The column raw_weight stores text. The code reads it as a number." or
+    "The code made 3 codes of q_1 text, because the column is text."
+
+    Added (2026-11-15, the column types). The lines hold fixed words, a
+    trusted column name and a count. A record of another form gives no
+    line."""
+    try:
+        acceptance = _read_json(_artifact_path(root, "acceptance.json"))
+    except (ProposalReviewError, OSError, ValueError):
+        return []
+    records = acceptance.get("column_types") if isinstance(acceptance, Mapping) else None
+    lines: list[str] = []
+    for item in records if isinstance(records, list) else []:
+        column = item.get("column") if isinstance(item, Mapping) else None
+        if not isinstance(column, str) or not _COLUMN_NAME.fullmatch(column):
+            continue
+        codes = item.get("codes")
+        if item.get("read_as_number") is True:
+            lines.append(f"The column {column} stores text. The code reads it as a number.")
+        elif type(codes) is int and codes > 0 and item.get("kind") in {"string", "numeric"}:
+            word = "code" if codes == 1 else "codes"
+            lines.append(
+                f"The code made {codes} {word} of {column} text, because the column is text."
+                if item["kind"] == "string" else
+                f"The code made {codes} {word} of {column} numbers, because the column "
+                "stores numbers.")
+    return lines
 
 
 def _task_record(root: Path) -> dict[str, Any]:
@@ -9600,7 +9837,7 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str,
     # CHANGED (2026-10-03, compare): the lstatus card shows the COMPARE block
     # too, when its attempt has comparison rows. Owner, 2026-10-03: "can you
     # compare our estimates with the official report or ILOSTAT?"
-    _compare_block(screen, root, variable)
+    _compare_block(screen, root, variable, proposal)
     notes = _note_lines(proposal, _document_files(root))
     render_note = result.get("render_note")
     if isinstance(render_note, str) and render_note.strip():
@@ -9777,8 +10014,9 @@ def conversation_facts(attempt_root: Path | str) -> dict[str, Any]:
         failure = _read_local_failure(root)
     except (ProposalReviewError, OSError, ValueError):
         failure = None
+    # CHANGED (2026-11-14, text weight): and its reason (_failure_reason).
     if isinstance(failure, Mapping) and isinstance(failure.get("safe_explanation"), str):
-        facts["local_failure"] = failure["safe_explanation"]
+        facts["local_failure"] = failure["safe_explanation"] + _failure_reason(failure)
     # CHANGED (2026-10-27, do-file notes): the do-file notes of the variable,
     # when it has notes, so the agent keeps them when it sets the notes. A
     # file that cannot be read gives none here; the card flags it.
@@ -10063,8 +10301,10 @@ def _failure_retry_feedback(
     CHANGED (2026-10-27, the card agent marks): no length cap. Owner,
     2026-10-26: "Don't add a check on what I'm saying." It refused a
     feedback of more than 4,000 characters."""
+    # CHANGED (2026-11-14, text weight): and the reason of the failure.
     feedback = (
-        f"Local validation feedback: {failure['safe_explanation']} "
+        f"Local validation feedback: {failure['safe_explanation']}"
+        f"{_failure_reason(failure)} "
         f"Human review: {instructions}"
     )
     return feedback
@@ -10486,6 +10726,10 @@ SECOND_LOOK_STOPPED = "stopped"
 SECOND_LOOK_UNCITED = "no question, page or data fact backs this change"
 SECOND_LOOK_CHANGE = "changed on a second look"
 SECOND_LOOK_KEEP = "kept on a second look: {reason}"
+# Added (2026-11-14, ILO approach): the end of the NOTES line of a card that
+# shows the block ILO, and of a change that uses the ILO approach.
+SECOND_LOOK_ILO_ASIDE = "; the ILO approach is set aside (block ILO)"
+SECOND_LOOK_ILO_USED = "the ILO approach agrees with the GLD definition"
 SECOND_LOOK_STOP = "second look did not finish ({stop}). The fill's coding stays."
 # The label of the line of the figure that the data can recreate (Added
 # 2026-10-28, second look follow-up).
@@ -10589,15 +10833,29 @@ def second_look_lines(attempt_root: Path | str) -> list[str]:
     if outcome == SECOND_LOOK_STOPPED:
         stop = _terminal_text(record.get("stop")).strip() or "it did not finish"
         return [DimNote(SECOND_LOOK_STOP.format(stop=stop))]
+    # CHANGED (2026-11-14, ILO approach): a change for a valid inclusion of
+    # an ILOSTAT gap uses the ILO approach, and the line says so. A keep that
+    # sets the approach aside names the block ILO.
+    import ilo_approach  # noqa: PLC0415 - it imports this module
+
     if outcome == SECOND_LOOK_CHANGED:
         verdict = _terminal_text(record.get("verdict")).strip()
-        notes.append(FlagNote(SECOND_LOOK_CHANGE + (f": {verdict}" if verdict else "")))
+        words = [verdict] if verdict else []
+        if ilostat and kind == "valid_inclusion":
+            words.append(SECOND_LOOK_ILO_USED)
+        notes.append(FlagNote(SECOND_LOOK_CHANGE + (": " + "; ".join(words) if words else "")))
     elif outcome == SECOND_LOOK_KEPT:
         reason = _terminal_text(record.get("reason")).strip()
         verdict = _terminal_text(record.get("verdict")).strip()
         line = SECOND_LOOK_KEEP.format(reason=reason or "no reason")
         if verdict:
             line = f"{line} ({verdict})"
+        try:
+            accepted = _accepted_proposal(Path(attempt_root))
+        except (ProposalReviewError, OSError, ValueError):
+            accepted = None
+        if ilo_approach.shown(record, accepted) is not None:
+            line += SECOND_LOOK_ILO_ASIDE
         notes.append(FlagNote(line) if kind in _FLAGGED_KEEPS else line)
     else:
         return []
@@ -10641,6 +10899,12 @@ def second_look_lines(attempt_root: Path | str) -> list[str]:
     fault = _terminal_text(record.get("note_fault")).strip()
     if fault:
         notes.append(FlagNote(fault))
+    # CHANGED (2026-11-14, ILO approach): the fault line of an ILO approach
+    # that code could not compute.
+    approach = record.get(ilo_approach.FIELD)
+    fault = _terminal_text(approach.get("fault") if isinstance(approach, Mapping) else "")
+    if fault.strip():
+        notes.append(FlagNote("ILO approach: " + fault.strip()))
     return notes
 
 
@@ -10701,6 +10965,9 @@ def render_failed_review(screen: plan_page.Screen, attempt_root: Path | str) -> 
     screen.line(f"Exception type: {_terminal_text(failure['error_type'])}")
     screen.line(f"Reason code: {_terminal_text(failure['error_code'])}")
     _wrapped(screen, failure["safe_explanation"])
+    # CHANGED (2026-11-14, text weight): the reason, when the receipt has one.
+    if _failure_reason(failure):
+        _wrapped(screen, failure[_FAILURE_REASON_KEY])
     screen.dim("Approval is unavailable because there is no complete checked result.")
 
 
@@ -10710,6 +10977,7 @@ def review_failed_attempt(
     screen: plan_page.Screen,
     billable: bool = True,
     converse: Callable[[Path], bool] | None = None,
+    talk_first: bool = False,
 ) -> ReviewDecision:
     """Review a local failure and durably request a retry or skip it for now.
 
@@ -10723,7 +10991,12 @@ def review_failed_attempt(
     issue (design section 5.3). CHANGED (2026-11-12, chat box first): the
     chat box comes first, and an empty Enter in it starts the resolve turn
     (card_conversation.talk). A revised proposal returns "revised". With
-    None, [s] keeps the note and the retry of before."""
+    None, [s] keeps the note and the retry of before.
+
+    CHANGED (2026-11-02, the general agent): with ``talk_first`` and a
+    talk, the first pass of the keys acts as [s] with no question, because
+    the person asked for a change in the chat of the general agent. The key
+    row comes after the talk. False changes nothing."""
     root = _attempt_root(attempt_root)
     failure = _read_local_failure(root)
     if failure is None:
@@ -10749,12 +11022,18 @@ def review_failed_attempt(
 
     keys = _key_row(screen, approvable=False, code=False, billable=billable)
     prompt = _key_prompt(screen, _attempt_variable(root))
+    # CHANGED (2026-11-02, the general agent): the talk opens first.
+    pending = talk_first and converse is not None
     while True:
-        screen.blank()
-        screen.line(keys)
-        # CHANGED (2026-10-15, reply style): the key question and the
-        # note question have the question color of theme.py (cyan).
-        answer = screen.ask(prompt, color=QUESTION_COLOR)
+        if pending:
+            pending = False
+            answer = "s"
+        else:
+            screen.blank()
+            screen.line(keys)
+            # CHANGED (2026-10-15, reply style): the key question and the
+            # note question have the question color of theme.py (cyan).
+            answer = screen.ask(prompt, color=QUESTION_COLOR)
         if converse is not None and answer is not None \
                 and answer.strip().casefold() == "s":
             # CHANGED (2026-10-27, do-file notes): the card shows again after
@@ -10849,8 +11128,17 @@ def review_attempt(
     converse: Callable[[Path], bool] | None = None,
     pair: VersionPair | None = None,
     billable: bool = True,
+    talk_first: bool = False,
 ) -> ReviewDecision:
     """Show one checked lstatus routing result and save one typed decision.
+
+    CHANGED (2026-11-02, the general agent): with ``talk_first`` and a
+    ``converse`` callback, the first pass of the keys acts as [s] with no
+    question, because the person asked for a change in the chat of the
+    general agent. The card shows first, then the talk, then the key row.
+    False changes nothing. Owner, 2026-11-02: "lets add the general
+    harmonizaton agent, with lots of capabilities, to edit do fies and go
+    back to previous cards".
 
     CHANGED (2026-10-20, the waiting cards): ``billable`` False shows [s]
     with no "(billable)", because [s] on this card makes no model call. The
@@ -10947,11 +11235,17 @@ def review_attempt(
     keys = _key_row(screen, approvable=status in {"pass", "review"}
                     and not unresolved, code=not unresolved,
                     spawn=not by_code or talks, billable=billable)
+    # CHANGED (2026-11-02, the general agent): the talk opens first.
+    pending = talk_first and talks
     while True:
-        screen.blank()
-        screen.line(keys)
-        answer = screen.ask(_key_prompt(screen, variable),
-                            color=QUESTION_COLOR)
+        if pending:
+            pending = False
+            answer = "s"
+        else:
+            screen.blank()
+            screen.line(keys)
+            answer = screen.ask(_key_prompt(screen, variable),
+                                color=QUESTION_COLOR)
         if by_code and not talks and answer is not None \
                 and answer.strip().casefold() in {"s", "spawn"}:
             screen.mark("fail", CODE_BUILT_NO_SPAWN, whole=True)

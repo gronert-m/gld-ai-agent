@@ -74,6 +74,7 @@ module.
 from __future__ import annotations
 
 import re
+import signal
 import sys
 import textwrap
 from dataclasses import dataclass
@@ -240,8 +241,9 @@ NO_REQUEST_LEFT = "no model request for harmonization sessions in this run"
 EXPORT_PLAN = (
     "After the last GLD variable, the run automatically creates the draft "
     "do-file, checks it in Stata and saves a complete verified file in Programs.",
-    "Initial generation and Stata checks are free. Failed checks may start "
-    f"billable code repair automatically: at most {session_limits.MAX_EXPORT_REQUESTS} extra requests and "
+    # CHANGED (2026-11-14, repair question): a failed check asks first.
+    "Initial generation and Stata checks are free. Failed checks ask one "
+    f"question before billable code repair: at most {session_limits.MAX_EXPORT_REQUESTS} extra requests and "
     f"{session_limits.MAX_EXPORT_REPAIRS} repair drafts; stop after "
     f"{session_limits.MAX_EXPORT_NO_PROGRESS} consecutive requests without progress.",
     "If finalization cannot finish, the draft and report stay in Work.",
@@ -668,19 +670,93 @@ class Screen:
         CHANGED (2026-10-17, later list): the default is
         theme.QUESTION_COLOR (cyan), the one color of every question
         (owner, 2026-10-15: "they should be all consistent"). It was bold
-        ("b"). A caller that wants another color passes it."""
+        ("b"). A caller that wants another color passes it.
+
+        CHANGED (2026-11-14, stray stop key): after the first card of this
+        screen (``survey_shown``), a Ctrl+C or a Ctrl+Break at the question
+        asks STOP_QUESTION. A typed yes, the end of input or a second stop
+        key ends the run with the KeyboardInterrupt, as before. Any other
+        answer asks the first question again. Before the first card, a stop
+        key ends the run at once, as before, because no card is saved yet.
+
+        CHANGED (2026-11-14, stop key in the chat box): read_or_stop holds
+        these rules, so the chat box of the talk uses them too."""
         shown = self.c(color, prompt) if self.styled else prompt
         self.asking = True
-        try:
-            raw_answer = self._ask(shown)
-            answer = None if raw_answer is None else str(raw_answer)
-        except EOFError:
-            answer = None
+        answer = self.read_or_stop(lambda: self._read(shown), color)
         self.asking = False
         if answer is not None and self._reads_input \
                 and not _terminal(sys.stdin):
             self.end_prompt_line()
         return answer
+
+    def read_or_stop(self, read: Callable[[], str | None],
+                     color: str = theme.QUESTION_COLOR) -> str | None:
+        """This gives the answer of ``read``. A stop key during the read can
+        ask STOP_QUESTION.
+
+        Added (2026-11-14, stop key in the chat box). The rules are those of
+        ask. After the first card of this screen, a stop key during the
+        read asks STOP_QUESTION. A typed yes, the end of input or a second
+        stop key ends the run with the KeyboardInterrupt. Any other answer
+        calls ``read`` again. On Windows, Ctrl+Break raises a
+        KeyboardInterrupt only during this call, so the screen can ask the
+        question.
+        At other times, for example while the agent works on a message,
+        Ctrl+Break stops the run as before."""
+        caught, previous = _catch_break()
+        try:
+            while True:
+                try:
+                    return read()
+                except KeyboardInterrupt:
+                    if not self.survey_shown:
+                        raise
+                    self.end_prompt_line()
+                    stop = self._read(self.c(color, STOP_QUESTION)
+                                      if self.styled else STOP_QUESTION)
+                    if stop is None or stop.strip().lower() == "yes":
+                        raise KeyboardInterrupt from None
+        finally:
+            if caught:
+                signal.signal(signal.SIGBREAK, previous)
+
+    def _read(self, shown: str) -> str | None:
+        """Read one answer with the input of the screen. The answer is None
+        at the end of input.
+
+        Added (2026-11-14, stray stop key). CHANGED (2026-11-14, stop key in
+        the chat box): read_or_stop now sets the Ctrl+Break handler."""
+        try:
+            raw_answer = self._ask(shown)
+        except EOFError:
+            return None
+        return None if raw_answer is None else str(raw_answer)
+
+
+# Added (2026-11-14, stray stop key): the question after a stop key at a
+# prompt. Windows asks "Terminate batch job (Y/N)?" only after the run stopped.
+STOP_QUESTION = ("Stop the run? Your cards are saved. "
+                 "Type yes to stop, or press Enter to go on. ")
+
+
+def _break_to_interrupt(signum: int, frame: Any) -> None:
+    raise KeyboardInterrupt
+
+
+def _catch_break() -> tuple[bool, Any]:
+    """Make Ctrl+Break raise a KeyboardInterrupt (Windows only).
+
+    Added (2026-11-14, stray stop key). It gives (True, the old handler),
+    or (False, None) when the system has no SIGBREAK or this is not the
+    main thread."""
+    if not hasattr(signal, "SIGBREAK"):
+        return False, None
+    try:
+        previous = signal.signal(signal.SIGBREAK, _break_to_interrupt)
+    except (ValueError, OSError):
+        return False, None
+    return True, signal.SIG_DFL if previous is None else previous
 
 
 def _terminal(stream: Any) -> bool:

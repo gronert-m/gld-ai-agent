@@ -51,6 +51,13 @@ MAX_MODEL_REQUESTS_PER_ATTEMPT = MAX_SESSION_REQUESTS
 # allows this many requests (decision B4b-D22), and it is the same constant as
 # every other session (item 26).
 MAX_TALK_REQUESTS = MAX_SESSION_REQUESTS
+# Added (2026-11-02, the general agent): one message of the general agent in
+# the chat at the end of the whole run. Owner, 2026-11-02: "lets add the
+# general harmonizaton agent, with lots of capabilities". With 20, one
+# message can finish one template section. The session has no cap, because
+# each message is typed. A card change starts the card agent of that card,
+# which keeps MAX_TALK_REQUESTS for each message.
+GENERAL_REQUESTS = 20
 # CHANGED (2026-10-08, JOB fill of 20): the fill of the JOB agent gets 20
 # requests, because JOB has 11 model variables in one fill batch. Owner,
 # 2026-10-08: "how many variables do we have for JOB? I think we should also
@@ -298,3 +305,37 @@ def requests_left(agents: Iterable, decided: Mapping[str, Iterable[str]],
             if any(name not in done and name in agent.variables
                    for name in group))
     return total
+
+
+# Added (2026-11-14, parallel sections): the most sections that fill at the
+# same time. The setting GLD_PARALLEL_SECTIONS gives the number, from 0 to
+# PARALLEL_MAX. The default 0, and also 1, give the run of one section after
+# the other. Each session keeps its own request limit. More sessions at the
+# same time make an HTTP 429 of the gateway more likely, so the default is 0.
+PARALLEL_SECTIONS = 0
+PARALLEL_MAX = 4
+PARALLEL_ENV = "GLD_PARALLEL_SECTIONS"
+
+
+def parallel_sections() -> int:
+    """The most sections that fill at the same time (Added 2026-11-14,
+    parallel sections).
+
+    gld_settings.get reads PARALLEL_ENV: the environment wins, then the
+    config file of the person. A value that is not a whole number, or a
+    value below 0, gives PARALLEL_SECTIONS. A value above PARALLEL_MAX gives
+    PARALLEL_MAX. gld_settings imports no model module, so this module still
+    loads no model module. Codes/readiness goes at the end of sys.path, so
+    the import order of the other modules does not change."""
+    import sys  # noqa: PLC0415
+    from pathlib import Path  # noqa: PLC0415
+
+    folder = str(Path(__file__).resolve().parent.parent / "readiness")
+    if folder not in sys.path:
+        sys.path.append(folder)
+    import gld_settings  # noqa: PLC0415
+
+    text = gld_settings.get(PARALLEL_ENV, "").strip()
+    if not text.isascii() or not text.isdigit():
+        return PARALLEL_SECTIONS
+    return min(int(text), PARALLEL_MAX)

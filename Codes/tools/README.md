@@ -42,7 +42,12 @@ mounts the one conversion tool. `calc_pack` mounts `run_calculation`.
 process and sends what the code prints, at most 6,000 UTF-8 bytes per call.
 `df` holds the codes, `labels` the value labels and `varlabels` the
 variable labels. The child stops after 360 seconds, and at most 5
-calculations run in one turn. Code that only reads asks nothing and shows
+calculations run in one turn. In the card conversation of the harmonization
+run, a calculation has no time limit. Every 40 seconds that it still runs,
+one line shows its last step, and code compares the processor time of the
+child. The call returns at the result, an error, Escape or a stall: no
+processor time in two checks in a row. The stall answer holds the last
+stack dump of the child (code places only). Code that only reads asks nothing and shows
 one dim line. Code with a **calculation flag** (a write, a read of another
 file, another program, the network or native code) shows the red box and
 asks for a typed yes; with no person it does not run. After a yes the code
@@ -69,9 +74,11 @@ Work do not count, but the dataset file does. At a normal end or after a
 Ctrl-C, the program kills a calculation that still runs and reads the files
 once more. When a signal ends the program with no clean-up (a closed
 terminal window, a kill), the child ends by itself because its stdin pipe
-closes, and nothing reads the files once more. The child also keeps its own
-limit, `CHILD_GRACE_SECONDS` (10) after the time limit. One long step in C
-code delays both ends until that limit. For each file
+closes, and nothing reads the files once more. A run that has a time limit
+also keeps a limit of its own for the child, `CHILD_GRACE_SECONDS` (10)
+after the time limit. A calculation of the card talk has no time limit. With
+a time limit, one long step in C code delays both ends until that limit.
+For each file
 it compares the size, the modification time, the mode, the inode and (on
 macOS and Linux) the change time. A change shows a WARNING, goes into the
 log, and turns the tool off for the session. In a harmonization run the
@@ -87,6 +94,31 @@ the old modification time back.
 The three GLD tools are read-only static audits. They were ported from the
 Codex-like agent scaffold and adapted: flat imports, the folder parser pulled
 out as a shared module, and every entry point resolving its own workspace.
+
+### The probe of a calculation
+
+If a calculation of the card talk gives no result on your computer, run
+the free probe:
+
+```
+python Codes/tools/calc_probe.py "<path to assembled.dta>"
+```
+
+The probe first times a plain Python start with the same imports and the
+same read, two times. One line has the full environment, and one line has
+the small environment of the calculation process:
+`plain python: imports 0.5 s, read 0.2 s (200,000 rows, 6 columns)`. These
+numbers are an invented example.
+Then it runs one small calculation through the real tool, with the
+settings of the card talk. The calculation counts the rows and sums one
+number column. The probe prints each step of the calculation process with
+its seconds: started, numpy, pandas, pyreadstat, loaded, armed (the
+calculation started) and finished. Every 40 seconds it prints the update
+line of the card talk. If the process stalls, it prints the last stack
+dump. A dump names the code place where each thread waits. The probe
+ends itself after 10 minutes. It sends no request and prints counts and
+seconds only, never a value of the data. Send the printed lines to the
+owner of the code.
 
 ## Confinement
 

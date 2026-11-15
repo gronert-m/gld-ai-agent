@@ -147,7 +147,10 @@ KB_TESTS = (
     "test_template_adapter.py", "test_thesaurus.py", "test_weight_rule.py",
     # CHANGED (2026-10-27, the card agent): the test of the best-source rule
     # reads the 51 contracts and the VAR pages.
-    "test_best_source_rule.py")
+    "test_best_source_rule.py",
+    # CHANGED (2026-11-14, the do-file form): the test of the do-file form
+    # compares a golden/ file.
+    "test_dofile_form.py")
 # The tests of this tool. They read fixed commits and temporary
 # repositories, never the current knowledge base, so C7 does not run them.
 # CHANGED (2026-10-09, kb-lf-writes): test_kb_lf_writes.py checks the line

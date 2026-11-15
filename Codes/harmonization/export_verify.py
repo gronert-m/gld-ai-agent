@@ -26,6 +26,9 @@ for _folder in (HERE, HERE.parent / "readiness", HERE.parent / "assembly"):
         sys.path.insert(0, str(_folder))
 
 import stata_exec  # noqa: E402
+# Added (2026-11-14, table of differences): the path of a saved file. The
+# import is at the top, because a test replaces sys.modules during a run.
+import approved_values  # noqa: E402
 
 ROW_TOKEN = "_gld_export_row"
 ASSEMBLY_END = "* GLD_EXPORT_ASSEMBLY_END"
@@ -38,9 +41,13 @@ OUTPUT_SETUP_END = "* GLD_EXPORT_OUTPUT_SETUP_END"
 class ExportVerificationError(ValueError):
     """The export cannot be verified or safely published."""
 
-    def __init__(self, message: str, *, details: dict | None = None):
+    def __init__(self, message: str, *, details: dict | None = None,
+                 mismatches: list | None = None):
         super().__init__(message)
         self.details = details or {}
+        # Added (2026-11-14, table of differences): each variable of the
+        # final compare that differs, from _compare_final.
+        self.mismatches = mismatches or []
 
 
 def _get(result: Any, name: str, default=None):
@@ -213,6 +220,73 @@ def _same_result(expected, actual, storage: str) -> bool:
                              and abs(left - right) <= 8 * math.ulp(left))
 
 
+# Added (2026-11-14, table of differences): a data minimum. For these
+# variables the table also shows the youngest ages on each side.
+DATA_MINIMUMS = frozenset({"minlaborage", "ed_mod_age"})
+TABLE_PAIRS = 10
+
+
+def _shown(value: Any) -> str:
+    if _missing(value) or value == "":
+        return "blank"
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def _mismatch(name: str, pairs: list, kind: str, ages, mapping) -> dict:
+    """One row of the table of differences. Added (2026-11-14, table of
+    differences). pairs holds (replay value, final value) for each final row.
+    The entry holds the row count, up to TABLE_PAIRS distinct pairs with
+    their row counts (most rows first) and, for a data minimum, the three
+    youngest ages with a value on each side. Only report.md and the screen
+    show the pairs and the ages. The verification record keeps no value."""
+    counts: dict[tuple[str, str], int] = {}
+    differ = []
+    for index, (left, right) in enumerate(pairs):
+        if not _same_result(left, right, kind):
+            differ.append(index)
+            key = (_shown(left), _shown(right))
+            counts[key] = counts.get(key, 0) + 1
+    entry = {"variable": name, "rows": len(differ),
+             "pairs": sorted(counts.items(), key=lambda item: -item[1])[:TABLE_PAIRS]}
+    if name in DATA_MINIMUMS and ages is not None:
+        def youngest(side: int) -> list[str]:
+            found = sorted({ages[mapping[i]] for i, pair in enumerate(pairs)
+                            if not _missing(pair[side]) and pair[side] != ""
+                            and not _missing(ages[mapping[i]])})
+            return [_shown(age) for age in found[:3]]
+        entry["youngest"] = (youngest(0), youngest(1))
+    return entry
+
+
+def _mismatch_table(mismatches: list) -> list[str]:
+    """The lines of the table of differences for report.md and the screen."""
+    lines = []
+    for entry in mismatches:
+        lines.append(f"- {entry['variable']}: {entry['rows']} rows differ "
+                     f"(replay value -> final value).")
+        for (left, right), rows in entry["pairs"]:
+            lines.append(f"  - {left} -> {right}: {rows} rows")
+        if "youngest" in entry:
+            replay, final = (", ".join(ages) or "none" for ages in entry["youngest"])
+            lines.append(f"  - The youngest ages with a replay value: {replay}.")
+            lines.append(f"  - The youngest ages with a final value: {final}.")
+    return lines
+
+
+def _mismatch_record(result, mismatches: list, final_path) -> list[dict]:
+    """The value-free part of the table for the verification record: the
+    name, the row count, the two paths and saved_file."""
+    entries = []
+    for entry in mismatches:
+        saved = approved_values.path_of(Path(_get(result, "survey")), entry["variable"])
+        entries.append({"variable": entry["variable"], "rows": entry["rows"],
+                        "final_path": str(final_path), "saved_path": str(saved),
+                        "saved_file": saved.is_file()})
+    return entries
+
+
 def _compare_final(expected: Mapping[str, list], actual, meta,
                    approved, keys: tuple[str, ...], aliases: Mapping[str, str],
                    alias_values: Mapping[str, list] | None = None) -> dict:
@@ -230,6 +304,11 @@ def _compare_final(expected: Mapping[str, list], actual, meta,
     keyed = actual[key_tokens].rename(columns=dict(zip(key_tokens, keys)))
     mapping = _align(approved, keyed, keys)
     types = getattr(meta, "readstat_variable_types", {})
+    # CHANGED (2026-11-14, table of differences): the loop collects each
+    # variable that differs and raises one error after the loop. The first
+    # sentence of the reason still names the first variable, because
+    # _comparison_diagnostics reads the name from it.
+    mismatches = []
     for name, values in expected.items():
         if len(values) != len(approved):
             raise ExportVerificationError(f"The replay has a different row count for {name}.")
@@ -237,9 +316,16 @@ def _compare_final(expected: Mapping[str, list], actual, meta,
             if all(_missing(v) or v == "" for v in values):
                 continue
             raise ExportVerificationError(f"The final dataset is missing approved variable {name}.")
-        if any(not _same_result(values[row], value, types.get(name, ""))
-               for row, value in zip(mapping, actual[name].tolist())):
-            raise ExportVerificationError(f"The final dataset differs from approved replay for {name}.")
+        pairs = [(values[row], value) for row, value in zip(mapping, actual[name].tolist())]
+        if any(not _same_result(left, right, types.get(name, "")) for left, right in pairs):
+            mismatches.append(_mismatch(name, pairs, types.get(name, ""),
+                                        expected.get("age"), mapping))
+    if mismatches:
+        names = [entry["variable"] for entry in mismatches]
+        reason = f"The final dataset differs from approved replay for {names[0]}."
+        if len(names) > 1:
+            reason += f" It also differs for {', '.join(names[1:])}."
+        raise ExportVerificationError(reason, mismatches=mismatches)
     for alias, raw in aliases.items():
         source = (alias_values or {}).get(alias)
         if source is None and raw in approved:
@@ -544,7 +630,10 @@ def _run(result, code: str, exe: str, scratch: str, filename: str, *,
     return Path(run["result_dta"])
 
 
-def _write_report(result, report: dict) -> None:
+def _write_report(result, report: dict, table: list[str] | None = None) -> None:
+    # CHANGED (2026-11-14, table of differences): table holds the lines of
+    # the table of differences. They go to report.md only, never to the
+    # verification record.
     _report_path(result).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     human = _get(result, "report_path")
     if not human:
@@ -559,6 +648,12 @@ def _write_report(result, report: dict) -> None:
     if report.get("label_flags"):
         section += ["", f"### {LABEL_FLAGS_HEAD}", "", LABEL_FLAGS_NOTE, "",
                     *[f"- {flag}" for flag in report["label_flags"]]]
+    # Added (2026-11-14, the minlaborage compare): the flags of the final compare.
+    if report.get("compare_flags"):
+        section += ["", "### Flags of the final compare", "",
+                    *[f"- {flag}" for flag in report["compare_flags"]]]
+    if table:
+        section += ["", "### Variables that differ from the approved replay", "", *table]
     for run in report.get("runs", []):
         if run.get("log_path"):
             section += ["", f"[{run['phase']} log]({Path(run['log_path']).as_posix()})"]
@@ -584,13 +679,16 @@ def _comparison_diagnostics(result, text: str, phase: str, reason: str) -> dict:
 
 
 def verify_export(result, stata_exe: str | None = None, *,
-                  before_stata: Callable[[dict], None] | None = None) -> dict:
+                  before_stata: Callable[[dict], None] | None = None,
+                  show_table: Callable[[list[str]], None] | None = None) -> dict:
     """Compare isolated Stata outputs with the approved assembly and replay."""
     report = {"status": "running", "reason": "Verification did not finish.",
               "path": str(_report_path(result)), "phase": "preflight", "repairable": False,
               "repair": {"phase": "preflight", "block": None, "candidate_line": None,
                          "r_codes": [], "messages": []}, "runs": []}
     text = ""
+    table: list[str] = []
+    final_path = None
 
     def starting(event):
         report["phase"] = event["phase"]
@@ -628,6 +726,13 @@ def verify_export(result, stata_exe: str | None = None, *,
             if any(str(c).startswith("_gld_export_") for c in approved):
                 raise ExportVerificationError("The input already contains the validation row token.")
             aliases = _alias_values(result, expected_values, approved)
+            # Added (2026-11-14, the minlaborage compare): the final compare
+            # gets the replay after the labor clean-up of the template.
+            # _alias_values above keeps the original replay.
+            import labor_cleanup
+            compare_values, compare_flag = labor_cleanup.compare_values(expected_values)
+            if compare_flag:
+                report["compare_flags"] = [compare_flag]
             labels = _expected_labels(result, manifest, approved_meta)
             scratch = "check-" + uuid.uuid4().hex[:8]
             report["phase"] = "assembly_run"
@@ -645,7 +750,7 @@ def verify_export(result, stata_exe: str | None = None, *,
                               record=final_run, before_stata=starting)
             report["phase"] = "final_compare"
             final, final_meta = _read(final_path)
-            compared = _compare_final(expected_values, final, final_meta, approved, keys,
+            compared = _compare_final(compare_values, final, final_meta, approved, keys,
                                       _get(result, "aliases", {}) or {}, aliases)
             _compare_pending(_get(result, "pending", {}) or {}, final, final_meta)
             # CHANGED (2026-10-27, check audit): a label difference is a
@@ -669,6 +774,14 @@ def verify_export(result, stata_exe: str | None = None, *,
             report["repairable"] = bool(error.details.get("repairable"))
         elif report["phase"] in {"assembly_compare", "final_compare"}:
             report["repair"] = _comparison_diagnostics(result, text, report["phase"], str(error))
+            # Added (2026-11-14, table of differences): the record keeps the
+            # names and the row counts. The pairs go to report.md and the
+            # screen only.
+            if error.mismatches:
+                report["mismatches"] = _mismatch_record(result, error.mismatches, final_path)
+                table = _mismatch_table(error.mismatches)
+                if show_table is not None:
+                    show_table(table)
             report["repairable"] = not any(word in str(error) for word in
                                           ("required", "unverified", "replay has a different row count"))
     except KeyboardInterrupt:
@@ -695,7 +808,7 @@ def verify_export(result, stata_exe: str | None = None, *,
         report["repair"]["phase"] = report["phase"]
         if report["status"] not in {"passed", "running"} and not report["repair"]["messages"]:
             report["repair"]["messages"] = [report["reason"]]
-    _write_report(result, report)
+    _write_report(result, report, table)
     return report
 
 

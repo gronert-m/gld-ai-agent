@@ -119,11 +119,13 @@ MAX_SAVED = 32
 
 
 def _printed(find: Mapping[str, Any], question_id: Any) -> str:
+    # CHANGED (2026-11-14, card text has no limit): the whole id. It was
+    # cut at 40 characters.
     for item in find.get("questions") or []:
         if isinstance(item, Mapping) and item.get("id") == question_id:
             shown = item.get("printed_id") or question_id
-            return " ".join(str(shown).split())[:40]
-    return " ".join(str(question_id).split())[:40]
+            return " ".join(str(shown).split())
+    return " ".join(str(question_id).split())
 
 
 def classification_of(find: Any, variable: str) -> dict[str, Any] | None:

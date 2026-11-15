@@ -511,7 +511,9 @@ _STOPS = {"request_limit": "the message used its requests",
           "no_progress": "the requests made no progress"}
 _ENDS = {"end_of_input": "the end of input", "empty_message": "an empty message",
          "accepted": "the runtime accepted a revised proposal",
-         "error": "an error", "interrupted": "the run was interrupted"}
+         "error": "an error", "interrupted": "the run was interrupted",
+         # Added (2026-11-14, go back to a card).
+         "go_back": "the person went back to an earlier card"}
 
 
 def transcript_lines(steps: Sequence[Mapping[str, Any]], *,
@@ -735,18 +737,31 @@ def _new_session(name: str, head: Mapping[str, Any],
         # before the session record).
         "tools_known": _whole(listed) is not None,
         "requests": [], "messages": [],
+        # CHANGED (2026-11-14, card procedure): the tool calls of each
+        # message, and if the agent wrote text before the first call.
+        "tool_calls": [], "plan_written": [],
         "nothing": {"repeated_page_reads": 0, "repeated_searches": 0,
                     "empty_searches": 0, "refused_calls": [],
                     "refused_proposals": []},
         "results": [], "files": 0, "file_bytes": 0,
         # The working values of the count, removed at the end.
         "_grown": 0, "_opened": False, "_calls": {}, "_pages": set(),
-        "_searches": set(), "_input": {},
+        "_searches": set(), "_input": {}, "_said": False,
     }
 
 
 def _fixed(session: Mapping[str, Any]) -> int:
     return sum(session["fixed"].values())
+
+
+def _next_message(session: dict[str, Any]) -> None:
+    """Start the counts of the next message of the session.
+
+    Added (2026-11-14, card procedure)."""
+    session["messages"].append(0)
+    session["tool_calls"].append(0)
+    session["plan_written"].append(None)
+    session["_said"] = False
 
 
 def _nothing(session: dict[str, Any], step: Mapping[str, Any]) -> None:
@@ -797,7 +812,12 @@ def file_sessions(name: str, steps: Sequence[Mapping[str, Any]]
     ``input_characters`` of a request is an estimate from the file: the
     fixed load (the system prompt, the tool list and the opening) and
     every text of the session before the request. An attached file is not
-    in it."""
+    in it.
+
+    ``tool_calls`` and ``plan_written`` hold one value for each message, as
+    ``messages`` does: the tool calls of the agent, and True when the agent
+    wrote text before its first tool call (None when the message has no
+    tool call)."""
     head: Mapping[str, Any] = {}
     sessions: list[dict[str, Any]] = []
     current: dict[str, Any] | None = None
@@ -809,7 +829,7 @@ def file_sessions(name: str, steps: Sequence[Mapping[str, Any]]
             current = _new_session(name, head)
             sessions.append(current)
         if waiting:
-            current["messages"].append(0)
+            _next_message(current)
             waiting = False
         return current
 
@@ -840,6 +860,16 @@ def file_sessions(name: str, steps: Sequence[Mapping[str, Any]]
             now["_input"].setdefault(step.get("request_no"),
                                      _fixed(now) + now["_grown"])
             now["_grown"] += _size(step.get("text"))
+            # CHANGED (2026-11-14, card procedure): count the tool calls of
+            # the message, and note if text came before the first call.
+            if not now["messages"]:
+                _next_message(now)
+            said = bool(str(step.get("text") or "").strip())
+            calls = len(step.get("tool_calls") or [])
+            now["tool_calls"][-1] += calls
+            if calls and now["plan_written"][-1] is None:
+                now["plan_written"][-1] = now["_said"] or said
+            now["_said"] = now["_said"] or said
             now["_calls"] = {}
             for call in step.get("tool_calls") or []:
                 arguments = call.get("arguments", call.get("arguments_text"))
@@ -893,7 +923,7 @@ def file_sessions(name: str, steps: Sequence[Mapping[str, Any]]
                 now["requests"][late[-1]] = row
                 continue
             if not now["messages"]:
-                now["messages"].append(0)
+                _next_message(now)
             now["messages"][-1] += 1
             row["message"] = len(now["messages"])
             now["requests"].append(row)
@@ -1013,6 +1043,13 @@ def report_lines(found: Mapping[str, Any]) -> list[str]:
         lines.append("  requests for each message: "
                      + (", ".join(str(count) for count in item["messages"])
                         or "none"))
+        # CHANGED (2026-11-14, card procedure): the two counts of each message.
+        lines.append("  tool calls for each message: "
+                     + (", ".join(str(count) for count in item["tool_calls"])
+                        or "none"))
+        lines.append("  text before the first tool call: "
+                     + (", ".join({True: "yes", False: "no", None: "no call"}[value]
+                                  for value in item["plan_written"]) or "none"))
         if item["files"]:
             lines.append(f"  files to the model: {item['files']}, "
                          f"{item['file_bytes']:,} bytes")

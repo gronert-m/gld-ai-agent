@@ -37,6 +37,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import sys
+import threading
 from typing import Any, Callable, Mapping, NamedTuple, Sequence
 
 HERE = Path(__file__).resolve().parent
@@ -146,9 +147,14 @@ def declared(proposal: Mapping[str, Any] | None) -> list[str]:
 
 
 class ApprovedColumns:
-    """The approved columns of the run and their approval identities."""
+    """The approved columns of the run and their approval identities.
+
+    CHANGED (2026-11-14, sections in parallel): one lock guards each change
+    and each read that iterates, because agents of a parallel run share
+    the store."""
 
     def __init__(self) -> None:
+        self._lock = threading.RLock()
         self._columns: dict[str, list[Any]] = {}
         self._identities: dict[str, dict[str, Any]] = {}
         # The last executed column of each variable in this pass, so that
@@ -159,62 +165,71 @@ class ApprovedColumns:
         self.stale: set[str] = set()
 
     def __contains__(self, name: object) -> bool:
-        return name in self._columns
+        with self._lock:
+            return name in self._columns
 
     def names(self) -> tuple[str, ...]:
-        return tuple(self._columns)
+        with self._lock:
+            return tuple(self._columns)
 
     def column(self, name: str) -> list[Any] | None:
-        return self._columns.get(name)
+        with self._lock:
+            return self._columns.get(name)
 
     def identity(self, name: str) -> dict[str, Any] | None:
-        identity = self._identities.get(name)
-        return dict(identity) if identity is not None else None
+        with self._lock:
+            identity = self._identities.get(name)
+            return dict(identity) if identity is not None else None
 
     def complete(self) -> dict[str, dict[str, Any]]:
         """The identities of the complete approvals, for a later payload."""
-        return {name: dict(self._identities[name]) for name in sorted(self._identities)}
+        with self._lock:
+            return {name: dict(self._identities[name]) for name in sorted(self._identities)}
 
     def add(self, variable: str, column: Sequence[Any],
             identity: Mapping[str, Any]) -> None:
         """Keep one approved column. Only a complete approval is kept."""
-        if variable not in schema_catalog.catalog_scopes()["active"]:
-            raise ApprovedColumnsError("Only an active variable has an approved column.")
-        if not isinstance(identity, Mapping) or set(identity) != _IDENTITY_KEYS \
-                or identity.get("approval_scope") != proposal_runtime.COMPLETE_APPROVAL_SCOPE:
-            raise ApprovedColumnsError(
-                f"The approval of {variable} is not a complete result.")
-        if isinstance(column, (str, bytes)):
-            raise ApprovedColumnsError(f"The approved {variable} is not a column.")
-        values = list(column)
-        for other in self._columns.values():
-            if len(other) != len(values):
+        with self._lock:
+            if variable not in schema_catalog.catalog_scopes()["active"]:
+                raise ApprovedColumnsError("Only an active variable has an approved column.")
+            if not isinstance(identity, Mapping) or set(identity) != _IDENTITY_KEYS \
+                    or identity.get("approval_scope") != proposal_runtime.COMPLETE_APPROVAL_SCOPE:
                 raise ApprovedColumnsError(
-                    f"The approved {variable} has another row count.")
-            break
-        self._columns[variable] = values
-        self._identities[variable] = dict(identity)
-        self._held.pop(variable, None)
+                    f"The approval of {variable} is not a complete result.")
+            if isinstance(column, (str, bytes)):
+                raise ApprovedColumnsError(f"The approved {variable} is not a column.")
+            values = list(column)
+            for other in self._columns.values():
+                if len(other) != len(values):
+                    raise ApprovedColumnsError(
+                        f"The approved {variable} has another row count.")
+                break
+            self._columns[variable] = values
+            self._identities[variable] = dict(identity)
+            self._held.pop(variable, None)
 
     def discard(self, variable: str) -> None:
         """Forget the approved column of one variable, for example before
         the person reopens its card (Added 2026-10-20, the earlier
         decisions). A variable with no column does nothing."""
-        self._columns.pop(variable, None)
-        self._identities.pop(variable, None)
-        self._held.pop(variable, None)
-        self.stale.discard(variable)
+        with self._lock:
+            self._columns.pop(variable, None)
+            self._identities.pop(variable, None)
+            self._held.pop(variable, None)
+            self.stale.discard(variable)
 
     def hold(self, attempt: Path, variable: str, values: Sequence[Any],
              revision: str) -> None:
         """Keep the column of the last execution of one variable."""
-        self._held[variable] = (_key(attempt), list(values), str(revision))
+        with self._lock:
+            self._held[variable] = (_key(attempt), list(values), str(revision))
 
     def held(self, attempt: Path, variable: str) -> tuple[list[Any], str] | None:
-        found = self._held.get(variable)
-        if found is None or found[0] != _key(attempt):
-            return None
-        return found[1], found[2]
+        with self._lock:
+            found = self._held.get(variable)
+            if found is None or found[0] != _key(attempt):
+                return None
+            return found[1], found[2]
 
     def parents(self, variable: str,
                 proposal: Mapping[str, Any] | None = None) -> list[str]:
@@ -234,9 +249,10 @@ class ApprovedColumns:
         Decision D3: "A skipped or unresolved parent makes its dependents
         unresolved, with no model call." A parent that is still open (its
         card comes later in the same agent) does not count."""
-        waiting = set(open_names)
-        return [name for name in self.parents(variable, proposal)
-                if name not in self._columns and name not in waiting]
+        with self._lock:
+            waiting = set(open_names)
+            return [name for name in self.parents(variable, proposal)
+                    if name not in self._columns and name not in waiting]
 
     def inputs_for(self, variable: str, proposal: Mapping[str, Any]) -> Inputs:
         """The approved columns that the executor of one proposal takes.
@@ -250,23 +266,24 @@ class ApprovedColumns:
         ed_mod_age (schema_catalog.EDUCATION_AGE_INPUTS), with their pins, so
         a new approval of either makes its approval stale (decision D4).
         They are no parents: missing() does not list them."""
-        names = declared(proposal)
-        dependency_columns = {name: self._columns[name] for name in names
-                              if name in self._columns}
-        dependency_revisions = {
-            name: str(self._identities[name]["result_revision"])
-            for name in dependency_columns}
-        wanted = [*schema_catalog.NEEDS.get(variable, ()),
-                  *code_inputs(variable, proposal)]
-        if template_adapter.education_age_rules(variable):
-            wanted += [name for name in schema_catalog.EDUCATION_AGE_INPUTS
-                       if name not in wanted]
-        approved = {name: self._columns[name] for name in wanted
-                    if name not in names and name != variable
-                    and name in self._columns}
-        pins = {name: str(self._identities[name]["result_revision"])
-                for name in sorted({*dependency_columns, *approved})}
-        return Inputs(dependency_columns, dependency_revisions, approved, pins)
+        with self._lock:
+            names = declared(proposal)
+            dependency_columns = {name: self._columns[name] for name in names
+                                  if name in self._columns}
+            dependency_revisions = {
+                name: str(self._identities[name]["result_revision"])
+                for name in dependency_columns}
+            wanted = [*schema_catalog.NEEDS.get(variable, ()),
+                      *code_inputs(variable, proposal)]
+            if template_adapter.education_age_rules(variable):
+                wanted += [name for name in schema_catalog.EDUCATION_AGE_INPUTS
+                           if name not in wanted]
+            approved = {name: self._columns[name] for name in wanted
+                        if name not in names and name != variable
+                        and name in self._columns}
+            pins = {name: str(self._identities[name]["result_revision"])
+                    for name in sorted({*dependency_columns, *approved})}
+            return Inputs(dependency_columns, dependency_revisions, approved, pins)
 
 
 def _key(attempt: Path) -> str:

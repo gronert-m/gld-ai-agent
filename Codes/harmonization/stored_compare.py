@@ -55,7 +55,7 @@ everything" and "Ok so all defaults". The default of the design
 counts, with the limit 0.3 points at the survey year plus 1.0 point for
 each year of distance, and a count gap counts only at the survey year with
 the same total. ``year_limit`` gives that limit. The limit flag of the
-lstatus and empstat cards uses it, and the second look (draft_results.py)
+lstatus, empstat, educat7 and industrycat10 cards uses it, and the second look (draft_results.py)
 uses the same function, so the card and the trigger have one rule. The
 table of rates of these cards gets the column "limit", and the year line
 names the limit. ``compute`` takes ``before``, the stored record of the
@@ -281,7 +281,10 @@ def compute(found: Any, cache: Mapping[str, Any] | None, variable: str,
             column.append(list(read()))
         return column[0]
 
-    table = shortlist.count_table(cache, variable, year, benchmarks.YEAR_WINDOW)
+    # CHANGED (2026-11-14, industry counts): the approved isic_version picks
+    # the ISIC sections of the industrycat10 table.
+    table = shortlist.count_table(cache, variable, year, benchmarks.YEAR_WINDOW,
+                                  version=_isic_version(found))
     in_table = ({item["id"] for item in shortlist.table_series(variable)}
                 if table is not None and table.get("held") else set())
     values = values_once
@@ -377,6 +380,20 @@ def compute(found: Any, cache: Mapping[str, Any] | None, variable: str,
     if before is not None:
         _add_before(record, before)
     return record
+
+
+def _isic_version(found: Any) -> str | None:
+    """The approved isic_version of the run, or None.
+
+    Added (2026-11-14, industry counts). The first value that is not blank
+    gives the version. A run with no isic_version column gives None."""
+    store = getattr(found, "store", None)
+    if store is None or "isic_version" not in store:
+        return None
+    for value in store.column("isic_version") or []:
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
 
 
 def _add_before(record: dict[str, Any], before: Mapping[str, Any]) -> None:
@@ -505,10 +522,14 @@ def _count_part(found: Any, variable: str, values: Callable[[], Sequence[Any]],
     rows = []
     for row in spec["rows"]:
         mine, small = kept(count(row["codes"])[0] if total is not None else None)
-        rows.append({"key": row["key"], "label": row["label"], "isced": row.get("isced"),
+        # CHANGED (2026-11-14, industry counts): the table gives the codes
+        # that it shows when they depend on the ISIC version.
+        rows.append({"key": row["key"], "label": row["label"],
+                     "isced": (table.get("isced") or {}).get(row["key"], row.get("isced")),
                      "shown": row.get("shown"), "ours": mine, "small": small,
                      "ilo": table["rows"].get(row["key"])})
-    extra = [{"key": row["key"], "label": row["label"], "isced": row.get("isced"),
+    extra = [{"key": row["key"], "label": row["label"],
+              "isced": (table.get("isced") or {}).get(row["key"], row.get("isced")),
               "ilo": table["extra"][row["key"]]}
              for row in spec["extra"] if row["key"] in table["extra"]]
     blank = None
@@ -944,7 +965,8 @@ def count_lines(flag: str, counts: Mapping[str, Any], variable: str) -> list[str
     bench = f"{counts.get('source')} {counts.get('year')}"
     # CHANGED (2026-10-28, second look): the column "before" when the record
     # holds the draft of the fill, and the column "limit" in the table of
-    # rates of a card with the limit flag (lstatus and empstat).
+    # rates of a card with the limit flag (lstatus, empstat, educat7 and
+    # industrycat10).
     before = bool(counts.get("before"))
     limits = bool(counts.get("limit_flag"))
     limit = _table_limit(counts)
@@ -1043,7 +1065,9 @@ def count_lines(flag: str, counts: Mapping[str, Any], variable: str) -> list[str
         out += _fold(SMALL.format(limit=benchmark_tools.MIN_SHARE_ROWS,
                                   rows=", ".join(small)))
     if blank is not None:
-        text = BLANK_EMPLOYED if variable == "empstat" else BLANK_ROW
+        # CHANGED (2026-11-14, industry counts): the blank row of
+        # industrycat10 also holds the employed people only.
+        text = BLANK_EMPLOYED if variable in {"empstat", "industrycat10"} else BLANK_ROW
         out += _fold(text.format(label=blank.get("label"), people=counts.get("people"),
                                  variable=variable))
     return out
@@ -1081,9 +1105,9 @@ def _at_survey_year(counts: Mapping[str, Any]) -> bool:
 
 def _limit_text(counts: Mapping[str, Any], rows: Sequence[Mapping[str, Any]],
                 shares: Sequence[Mapping[str, Any]], same: bool) -> str:
-    """The limit flag of lstatus and empstat: every count row above 1% of
-    its ILOSTAT value (with a same total only) and every share above 0.3
-    points, or "" when there is none.
+    """The limit flag of the lstatus, empstat, educat7 and industrycat10
+    cards: every count row above 1% of its ILOSTAT value (with a same
+    total only) and every share above 0.3 points, or "" when there is none.
 
     CHANGED (2026-10-25, benchmark counts, fix round 1): the check compares
     the gap before it is rounded. Before, it compared the gap to one

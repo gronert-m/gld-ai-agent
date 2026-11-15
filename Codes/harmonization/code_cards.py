@@ -45,7 +45,7 @@ import json
 from pathlib import Path
 import re
 import sys
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 HERE = Path(__file__).resolve().parent
 for _folder in (HERE, HERE.parent / "readiness"):
@@ -177,6 +177,116 @@ def record_id(parent_revision: str, formula_sha256: str) -> str:
         "utf-8")).hexdigest()
 
 
+# Added (2026-11-14, [s] on every card): the talk on an automatic card
+# gives a map from the parent codes to the codes of the card. The marker in
+# the automatic folder names the parent result of the map. While the parent
+# keeps that result, the card shows the record of the map. The record id
+# then holds the sha256 of the map in place of the sha256 of the formula.
+MAP_MARKER = "talk-map.json"
+MAP_AGAIN_FLAG = ("Code computed {variable} again from the template after a "
+                  "new approved result of {parent}. Your change of {variable} "
+                  "in the talk is not in this result. [s] opens the talk to make "
+                  "the change again.")
+
+
+def code_key(value: Any) -> str:
+    """The text of one parent code in a map: an integer code without ".0"."""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def map_marker(survey: Path, variable: str) -> dict[str, Any] | None:
+    """The marker of the last accepted map of the talk, or None."""
+    path = _folder(survey, variable, MAP_MARKER)
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        return None
+    return value if isinstance(value, dict) and isinstance(value.get("map"), dict) \
+        else None
+
+
+def live_map(survey: Path, variable: str, parent: ParentState) -> dict[str, Any] | None:
+    """The map of the talk while the parent keeps the result of the map."""
+    marker = map_marker(survey, variable)
+    revision = (parent.identity or {}).get("result_revision")
+    if marker is None or parent.decision != "approved" \
+            or marker.get("parent_result_revision") != revision:
+        return None
+    return dict(marker["map"])
+
+
+def save_map(survey: Path, variable: str, parent: ParentState,
+             code_map: Mapping[str, Any]) -> None:
+    """Write the marker of a map that the talk accepted. A parent with no
+    approval refuses the map."""
+    revision = (parent.identity or {}).get("result_revision")
+    if parent.decision != "approved" or not isinstance(revision, str):
+        raise CodeCardsError(f"{parent.name} has no approved result.")
+    path = _folder(survey, variable, MAP_MARKER)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "schema_version": "1.0", "variable": variable, "parent": parent.name,
+        "parent_result_revision": revision, "map": dict(code_map["map"])},
+        indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+_CODE_TEXT = re.compile(r"-?[0-9]+")
+
+
+def map_block(variable: str, code_map: Mapping[str, Any] | None) -> str:
+    """The template block, with one replace line after the recode line for
+    each parent code of the map. With no map, the template block."""
+    block = template_block(variable)
+    if not code_map:
+        return block
+    parent = constructions.AUTOMATIC_PARENT[variable]
+    lines = block.split("\n")
+    at = _map_line(variable, lines)
+    extra = []
+    for key, code in code_map.items():
+        if not _CODE_TEXT.fullmatch(str(key)) \
+                or (code is not None and not _CODE_TEXT.fullmatch(str(code))):
+            raise CodeCardsError(f"The map of {variable} holds a code that is not a number.")
+        extra.append(f"\treplace {variable} = {'.' if code is None else code} "
+                     f"if {parent} == {key}")
+    return "\n".join(lines[:at] + extra + lines[at:])
+
+
+def _map_line(variable: str, lines: Sequence[str]) -> int:
+    """The index where the replace lines of a map go. CHANGED (2026-11-14,
+    a block with no recode line): the lines go after the recode line, else
+    after the last line that sets the variable, else before the labels."""
+    words = [line.strip().split() for line in lines]
+    for index, word in enumerate(words):
+        if word[:1] == ["recode"]:
+            return index + 1
+    sets = [index for index, word in enumerate(words)
+            if word[:1] in (["gen"], ["replace"]) and variable in word[1:3]]
+    if sets:
+        return sets[-1] + 1
+    for index, word in enumerate(words):
+        if word[:1] in (["la"], ["label"]):
+            return index
+    raise CodeCardsError(f"The block of {variable} has no place for the map.")
+
+
+def _mapped(values: Sequence[Any], parents: Sequence[Any],
+            code_map: Mapping[str, Any] | None) -> list[Any]:
+    """``values`` with the code of the map for each parent code that the map
+    names. A null code of the map gives missing."""
+    if not code_map:
+        return list(values)
+    result = []
+    for value, parent in zip(values, parents):
+        key = None if checker_layer.missing(parent) else code_key(parent)
+        if key in code_map:
+            value = None if code_map[key] is None else int(code_map[key])
+        result.append(value)
+    return result
+
+
 def waits_id(parent: ParentState) -> str:
     """The id of the "waits for" record of one parent decision."""
     return WAITS_PREFIX + _sha256([parent.name, parent.decision,
@@ -200,7 +310,11 @@ def record_folder(survey: Path, variable: str, parent: ParentState) -> Path:
     if parent.decision != "approved" or not isinstance(revision, str):
         raise CodeCardsError(f"{parent.name} has no approved result.")
     record = trusted_record(variable)
-    return _folder(survey, variable, record_id(revision, record["formula_sha256"]))
+    # CHANGED (2026-11-14, [s] on every card): the record of the map of the
+    # talk while the parent keeps the result of the map.
+    code_map = live_map(survey, variable, parent)
+    return _folder(survey, variable, record_id(
+        revision, _sha256(code_map) if code_map else record["formula_sha256"]))
 
 
 def waits_folder(survey: Path, variable: str, parent: ParentState) -> Path:
@@ -270,7 +384,8 @@ def _codes_summary(values: Sequence[Any], labels: Mapping[int, str]) -> dict[str
 
 
 def compute(variable: str, parent: ParentState,
-            inputs: AutomaticInputs) -> dict[str, Any]:
+            inputs: AutomaticInputs,
+            code_map: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Compute and check one automatic variable from its approved parent.
 
     The executed values come from the parsed pinned formula and the
@@ -284,8 +399,13 @@ def compute(variable: str, parent: ParentState,
         raise CodeCardsError(f"{parent.name} has no approved result.")
     record = trusted_record(variable)
     parents = list(parent.values)
-    values = constructions.automatic_values(variable, parents, record["formula"])
-    expected = constructions.automatic_expected(variable, parents)
+    # CHANGED (2026-11-14, [s] on every card): a map of the talk changes the
+    # codes that it names, in the values and in the expected values.
+    values = _mapped(constructions.automatic_values(variable, parents,
+                                                    record["formula"]),
+                     parents, code_map)
+    expected = _mapped(constructions.automatic_expected(variable, parents),
+                       parents, code_map)
     labels = template_labels(variable)
     keys = list(inputs.row_keys)
     before = {**{name: inputs.key_columns[name] for name in keys},
@@ -330,7 +450,8 @@ def write_records(survey: Path, variable: str, parent: ParentState,
     """Write the records of the automatic card of an approved parent, or
     verify the records of an earlier run. Returns the record folder."""
     folder = record_folder(survey, variable, parent)
-    computed = compute(variable, parent, inputs)
+    code_map = live_map(survey, variable, parent)
+    computed = compute(variable, parent, inputs, code_map)
     record = computed["record"]
     folder.mkdir(parents=True, exist_ok=True)
     section_session._assert_confined_output(folder, _root(survey))
@@ -342,9 +463,10 @@ def write_records(survey: Path, variable: str, parent: ParentState,
             "parent_result_revision": parent.identity["result_revision"],
             "formula_sha256": record["formula_sha256"],
             "provenance": record["provenance"],
+            **({"code_map": code_map} if code_map else {}),
         })
         proposal_review._write_immutable(folder / BLOCK,
-                                         template_block(variable).encode("utf-8"))
+                                         map_block(variable, code_map).encode("utf-8"))
         # The record depends on the parent result and the pinned formula
         # only, so a later run writes the same bytes. The universe words of
         # the card come from the parent at render time.
@@ -430,7 +552,8 @@ def _what(variable: str, parent: str) -> list[str]:
 STORED_WIDEST = 36
 
 
-def _logic(variable: str, parent: str) -> list[str]:
+def _logic(variable: str, parent: str,
+           code_map: Mapping[str, Any] | None = None) -> list[str]:
     """The recode table: each parent code with its contract label, to the
     GLD code with its template label.
 
@@ -445,7 +568,8 @@ def _logic(variable: str, parent: str) -> list[str]:
         if not isinstance(item, Mapping):
             continue
         code = item.get("value")
-        result = constructions.automatic_values(variable, [code], record["formula"])[0]
+        result = _mapped(constructions.automatic_values(
+            variable, [code], record["formula"]), [code], code_map)[0]
         stored = (f"{proposal_review._scalar_text(code)} "
                   f"{proposal_review._terminal_text(item.get('label')).strip()}").strip()
         target = ("missing" if result is None
@@ -454,7 +578,9 @@ def _logic(variable: str, parent: str) -> list[str]:
     width = min(max([len("missing"), *(len(stored) for stored, _ in rows)]) + 2,
                 STORED_WIDEST)
     room = proposal_review.LINE_LIMIT - proposal_review.CARD_LABEL - 2 - width - 4
-    lines = [f"recode {parent} to {variable} (the official template block)"]
+    lines = [f"recode {parent} to {variable} (the official template block)"
+             if not code_map else
+             f"recode {parent} to {variable} (the template with your change)"]
     lines += [line for stored, target in rows
               for line in proposal_review._recode_row(stored, width, target, room)]
     lines.append(f"  {'missing':<{width}}-> missing")
@@ -503,7 +629,9 @@ def _numbers(screen: plan_page.Screen, parent: ParentState,
 
 
 def render_automatic(screen: plan_page.Screen, survey_id: str, variable: str,
-                     parent: ParentState, folder: Path) -> str:
+                     parent: ParentState, folder: Path,
+                     code_map: Mapping[str, Any] | None = None,
+                     notes: Sequence[str] = ()) -> str:
     """Print the card of one automatic variable. Returns the checker status."""
     result = _read(folder / RESULT)
     checker = _read(folder / CHECKER)
@@ -514,8 +642,11 @@ def render_automatic(screen: plan_page.Screen, survey_id: str, variable: str,
     proposal_review._block(screen, "SOURCE", [
         f"{'source variable':<16}{'kind':<16}",
         f"{parent.name:<16}{'approved GLD':<16}"])
-    proposal_review._block(screen, "LOGIC", _logic(variable, parent.name))
+    proposal_review._block(screen, "LOGIC", _logic(variable, parent.name, code_map))
     proposal_review._block(screen, "NUMBERS", _numbers(screen, parent, result))
+    if notes:
+        proposal_review._block(screen, "NOTES",
+                               proposal_review.notes_lines(screen, notes))
     # CHANGED (2026-10-01, B4b item 15): no CHECKER block. The verdict prints
     # the check lines. Owner, 2026-10-01: "Can we also remove the checker in
     # the output? we dont need that".
@@ -596,8 +727,9 @@ def _save_values(survey: Path, variable: str, parent: ParentState, folder: Path,
     if parent.values is None or not isinstance(parent.identity, Mapping):
         return
     try:
-        values = constructions.automatic_values(
-            variable, list(parent.values), trusted_record(variable)["formula"])
+        values = _mapped(constructions.automatic_values(
+            variable, list(parent.values), trusted_record(variable)["formula"]),
+            list(parent.values), live_map(survey, variable, parent))
     except Exception:  # noqa: BLE001 - the export computes the values again
         return
     line = approved_values.save(
@@ -611,7 +743,8 @@ def _save_values(survey: Path, variable: str, parent: ParentState, folder: Path,
 
 def automatic_step(survey: Path, variable: str, parent: ParentState, *,
                    inputs: AutomaticInputs, screen: plan_page.Screen,
-                   again: bool = False) -> str:
+                   again: bool = False,
+                   converse: Callable[[Path], bool] | None = None) -> str:
     """Show the card of one automatic variable and save one decision.
 
     An approved parent gives the automatic card with the keys [a] [k] [c]
@@ -635,7 +768,13 @@ def automatic_step(survey: Path, variable: str, parent: ParentState, *,
     approval or the missing.json, with a skip before it, into replaced/<n>
     (_replace) and saves the new record. A skip stays as the audit record
     of a later approval or missing.json, as before. The end of input saves
-    nothing, so the decision of before stays."""
+    nothing, so the decision of before stays.
+
+    CHANGED (2026-11-14, [s] on every card): ``converse`` is the talk of the
+    card. With it, both cards show "[s] spawn agent (billable)", and [s]
+    calls it with the folder of the card. A map that the talk accepted
+    gives the card of the map with no decision. After a new parent result,
+    the template card shows MAP_AGAIN_FLAG."""
     if parent.name != constructions.AUTOMATIC_PARENT.get(variable):
         raise CodeCardsError(f"{parent.name} is not the parent of {variable}.")
     prompt = proposal_review._key_prompt(screen, variable)
@@ -646,7 +785,7 @@ def automatic_step(survey: Path, variable: str, parent: ParentState, *,
             return "done"
         render_waits(screen, inputs.survey_id, variable, parent)
         keys = proposal_review._key_row(screen, approvable=False, code=False,
-                                        spawn=False)
+                                        spawn=converse is not None)
         while True:
             screen.blank()
             screen.line(keys)
@@ -659,6 +798,9 @@ def automatic_step(survey: Path, variable: str, parent: ParentState, *,
             if folded in {"a", "approve"}:
                 screen.mark("fail", "An unresolved card cannot be approved.",
                             whole=True)
+                continue
+            if folded in {"s", "spawn"} and converse is not None:
+                converse(folder)
                 continue
             if folded in {"k", "skip", "skip for now"}:
                 if found == "missing":
@@ -688,9 +830,15 @@ def automatic_step(survey: Path, variable: str, parent: ParentState, *,
     if found is not None and not again:
         return "done"
     folder = write_records(survey, variable, parent, inputs)
-    status = render_automatic(screen, inputs.survey_id, variable, parent, folder)
+    code_map = live_map(survey, variable, parent)
+    marker = map_marker(survey, variable)
+    notes = ([proposal_review.FlagNote(MAP_AGAIN_FLAG.format(
+        variable=variable, parent=parent.name))]
+        if marker is not None and code_map is None else [])
+    status = render_automatic(screen, inputs.survey_id, variable, parent, folder,
+                              code_map, notes)
     keys = proposal_review._key_row(screen, approvable=status in {"pass", "review"},
-                                    code=True, spawn=False)
+                                    code=True, spawn=converse is not None)
     while True:
         screen.blank()
         screen.line(keys)
@@ -701,11 +849,16 @@ def automatic_step(survey: Path, variable: str, parent: ParentState, *,
             return "paused"
         folded = answer.strip().casefold()
         if folded in {"c", "code"}:
-            for line in template_block(variable).rstrip("\n").splitlines():
+            for line in map_block(variable, code_map).rstrip("\n").splitlines():
                 screen.line(proposal_review._code_line(screen, line))
             continue
         if folded in {"s", "spawn"}:
-            screen.mark("fail", proposal_review.CODE_BUILT_NO_SPAWN, whole=True)
+            if converse is None:
+                screen.mark("fail", proposal_review.CODE_BUILT_NO_SPAWN, whole=True)
+            elif converse(folder):
+                return automatic_step(survey, variable, parent, inputs=inputs,
+                                      screen=screen, again=again,
+                                      converse=converse)
             continue
         if folded in {"k", "skip", "skip for now"}:
             if found in {"approve", "missing"}:
@@ -1360,13 +1513,18 @@ def key_ids_words(info: Mapping[str, Any] | None) -> str:
 
 
 def _group_key_row(screen: plan_page.Screen, *, approvable: bool,
-                   time_words: str | None = None) -> str:
+                   time_words: str | None = None, spawn: bool = False) -> str:
     """[a] approve all (when every member can be approved), [k] skip and
-    [c] show the harmonization code. No [s] (decision B2-D14).
+    [c] show the harmonization code.
 
     CHANGED (2026-11-04, rotation panel): the keys card adds [t], which keeps
-    or leaves out the time part of hhid and pid (``time_words``)."""
+    or leaves out the time part of hhid and pid (``time_words``).
+
+    CHANGED (2026-11-14, [s] on every card): [s] follows [a] when the card
+    has a talk (``spawn``)."""
     keys = [("a", "approve all")] if approvable else []
+    if spawn:
+        keys.append(("s", "spawn agent (billable)"))
     # CHANGED (2026-10-26, set to missing): [m] follows [k], as on every card.
     keys += [("k", "skip"), ("m", "set to missing")]
     if time_words:
@@ -1376,7 +1534,13 @@ def _group_key_row(screen: plan_page.Screen, *, approvable: bool,
         screen, [screen.c("b", f"[{key}]") + " " + words for key, words in keys])
 
 
-def review_group(roots: Sequence[Path], *, screen: plan_page.Screen) -> str:
+# Added (2026-11-14, [s] on every card): the answer of review_group after a
+# talk that changed one member. The changed member then shows its own card.
+TALKED = "talked"
+
+
+def review_group(roots: Sequence[Path], *, screen: plan_page.Screen,
+                 converse: Callable[[Sequence[Path]], bool] | None = None) -> str:
     """Show one group card and save one decision for every member.
 
     Returns "done" after a decision and "paused" at the end of input. [a]
@@ -1387,6 +1551,10 @@ def review_group(roots: Sequence[Path], *, screen: plan_page.Screen) -> str:
     reviewed" prompt of decision B2-D15 is gone; the [a] answer is the
     acknowledgement of a review member. The spec: "The "Type reviewed"
     prompt goes away."
+
+    CHANGED (2026-11-14, [s] on every card): ``converse`` is the talk of the
+    group. [s] calls it with the roots of the members. After a change that
+    the runtime accepted, the step returns TALKED.
     """
     records = _group_records(roots)
     names = [name for name, *_rest in records]
@@ -1401,7 +1569,8 @@ def review_group(roots: Sequence[Path], *, screen: plan_page.Screen) -> str:
     # of an earlier run (the saved record, not its task.json) has no [t].
     info, from_record = panel_info(records) if keys_card else (None, False)
     time_words = None if from_record else time_key_words(info)
-    row = _group_key_row(screen, approvable=approvable, time_words=time_words)
+    row = _group_key_row(screen, approvable=approvable, time_words=time_words,
+                         spawn=converse is not None)
     prompt = proposal_review._key_prompt(screen, KEYS_TITLE if keys_card
                                          else CONSTANTS_TITLE)
     while True:
@@ -1418,7 +1587,10 @@ def review_group(roots: Sequence[Path], *, screen: plan_page.Screen) -> str:
                 proposal_review._show_code(screen, root)
             continue
         if folded in {"s", "spawn"}:
-            screen.mark("fail", proposal_review.CODE_BUILT_NO_SPAWN, whole=True)
+            if converse is None:
+                screen.mark("fail", proposal_review.CODE_BUILT_NO_SPAWN, whole=True)
+            elif converse(list(roots)):
+                return TALKED
             continue
         if time_words and folded in {"t", "time"}:
             return TIME_PART

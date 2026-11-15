@@ -591,7 +591,9 @@ def refused_payload(tool: str, reply: Any = None,
     payload["check"] = found.group(1) if found else (
         "submission rule" if status == "refused" else "local check")
     if message:
-        payload["message"] = " ".join(message.split())[:600]
+        # CHANGED (2026-11-14, card text has no limit): the whole message.
+        # The history of the card shows it, and it was cut at 600 characters.
+        payload["message"] = " ".join(message.split())
     locations = answer.get("locations")
     if isinstance(locations, list):
         payload["locations"] = [item for item in locations
@@ -2045,7 +2047,7 @@ def _entry(event: Mapping[str, Any], *, rules: int | None = None) -> list[str] |
     if kind == "override_answered":
         count = len([item for item in payload.get("overridden") or []
                      if isinstance(item, Mapping)])
-        if payload.get("answer") == "yes":
+        if payload.get("answer") in ("yes", "directed"):
             return [f"You overrode {count} rule{'' if count == 1 else 's'}."]
         # CHANGED (2026-11-04, the override question, text fixes): a no or
         # no answer says "these rules" when the question had more than one

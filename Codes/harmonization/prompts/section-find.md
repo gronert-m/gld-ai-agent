@@ -203,8 +203,12 @@ Put one entry for each variable of the brief in `shortlist`:
   Put the column of each listed question in `columns`, the work question
   first. List a needed question even when you find no column for it.
 - icls_v: list the questions that decide the labor definition, the own-use
-  production questions included. ICLS-19 excludes people who produce only
-  for their own use.
+  production questions included. An own-use production question alone does
+  not decide icls_v. The fill tests in the data whether the questionnaire
+  asks the job questions of the people who only do own-use production. So
+  also list the job questions of the reference period, such as employment
+  status, industry, occupation and hours of work, and the filter questions
+  that route into them.
 <!-- end section -->
 - When the brief marks a variable `household_level`, you may add the columns
   that identify a household to its `columns`, after the columns that can give

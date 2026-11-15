@@ -9,7 +9,6 @@ import textwrap
 import approved_values
 import export_do
 import export_verify
-import session_limits
 
 # Added (2026-10-27, check audit): the screen lines of the flags of the
 # export. A flag does not stop the export. The do-file goes to Programs when
@@ -27,8 +26,10 @@ LINE_LIMIT = 99
 # never starts a paid repair or a model call.
 # CHANGED (2026-10-28, readable export, check round 2): the words are true
 # also when every plain block goes back after the second check.
+# CHANGED (2026-11-14, plain do-file): the second try writes the block in
+# the plain helper form. Before, it used the saved block.
 SAVED_FLAG = ("Stata did not pass the draft with the plain blocks, so the do-file "
-              "uses {blocks} of {names}.")
+              "writes {blocks} of {names} in the plain helper form.")
 SAVED_FOLDER = "saved-blocks-{number}"
 # The most free Stata checks of the drafts with saved blocks, after the
 # first check.
@@ -38,6 +39,17 @@ MAX_SAVED_CHECKS = 2
 # no paid repair. Owner, 2026-10-28: "I just want it a proposal".
 NO_REPAIR_LINE = ("The evaluation starts no repair, so the do-file stays as "
                   "the agents wrote it.")
+# Added (2026-11-14, repair question): a failed Stata check asks one
+# question before the billable repair. Only a typed yes starts it.
+REPAIR_INTRO = "Stata found a problem that the agent can try to repair."
+REPAIR_TABLE = "These variables differ from the approved replay (replay value -> final value):"
+REPAIR_LIMITS = "The repair is billable: at most {requests} requests and {drafts} drafts."
+REPAIR_TOKENS = "Request 1 has about {first:,} tokens. A later request can have about {later:,}."
+REPAIR_NO_TOKENS = "Code could not count the tokens of the requests."
+REPAIR_ASK = "Type yes to start the repair, or press Enter to keep the draft in Work: "
+NO_REPAIR_STARTED = "No repair started. The draft and the logs stay in Work."
+REPAIRED_FLAG = ("The repair agent changed the do-file, and Stata passed it. The do-file "
+                 "now differs from the code of the cards. The report shows the repair.")
 
 
 def _names(names) -> str:
@@ -49,6 +61,9 @@ def _names(names) -> str:
 def _saved_blocks(result, report, verify, event):
     """Build the draft again with the saved blocks when the first Stata check
     of a draft with plain blocks fails, and check it again, for free.
+    CHANGED (2026-11-14, plain do-file): a block that goes back gets the
+    plain helper form (export_do.FORM_HELPER), with no tempvar. Before, it
+    got its saved block.
 
     Added (2026-10-28, readable export). Owner, 2026-10-28: "we would convert
     those codes into like a readable format". The first try keeps the saved
@@ -116,6 +131,36 @@ def _flag(screen, text: str, subs=()) -> None:
             screen.line(" " * (lead + len(dash) + 1) + part)
 
 
+def _repair_yes(screen, result, report, event, table=()) -> bool:
+    """Ask the repair question. True only after a typed yes.
+
+    Added (2026-11-14, repair question). The question names the limits and
+    the tokens of request 1 and of a later request. The code does not read
+    Screen.interactive, so the end of input on a run with no terminal ends
+    as a no does."""
+    import export_repair
+    import plan_page  # noqa: PLC0415 - the one question color
+    screen.line(REPAIR_INTRO)
+    # Added (2026-11-14, table of differences): the table of the last check.
+    if table:
+        screen.line(REPAIR_TABLE)
+        for line in table:
+            screen.line(line)
+    screen.line(REPAIR_LIMITS.format(requests=export_repair.MAX_REQUESTS,
+                                     drafts=export_repair.MAX_REPAIRS))
+    try:
+        first, later = export_repair.request_tokens(result, report)
+        screen.line(REPAIR_TOKENS.format(first=first, later=later))
+    except Exception:  # noqa: BLE001 - the count only informs the question
+        screen.line(REPAIR_NO_TOKENS)
+    # CHANGED (2026-11-14, question color): the repair question uses the
+    # question color, as every other question does.
+    answer = screen.ask(REPAIR_ASK, color=plan_page.theme.QUESTION_COLOR)
+    agreed = (answer or "").strip().lower() == "yes"
+    event("repair_question", answer="yes" if agreed else "no")
+    return agreed
+
+
 def run(survey: Path, screen, *, stata_exe: str | None = None,
         runner_factory=None, repair: bool = True) -> int:
     """Retain every attempt and publish only exact verified candidate bytes.
@@ -128,6 +173,9 @@ def run(survey: Path, screen, *, stata_exe: str | None = None,
     don't want it to have so much blockers."
     """
     root = None
+    # Added (2026-11-14, table of differences): the table lines of the last
+    # Stata check, for the repair question.
+    table: list[str] = []
 
     def event(message, **details):
         # Write the progress log before starting an operation that can fail.
@@ -142,8 +190,10 @@ def run(survey: Path, screen, *, stata_exe: str | None = None,
         def before_stata(info):
             event("stata_started", **info)
             screen.line(f"Stata log: {info['log_path']}")
+        table.clear()
         report = export_verify.verify_export(result, stata_exe=stata_exe,
-                                             before_stata=before_stata)
+                                             before_stata=before_stata,
+                                             show_table=table.extend)
         event("verification_finished", candidate=str(result.path),
               status=report.get("status"), phase=report.get("phase"))
         return report
@@ -155,6 +205,13 @@ def run(survey: Path, screen, *, stata_exe: str | None = None,
         event("draft_created", candidate=str(result.path))
         screen.line(f"Draft: {result.path}")
         screen.line(f"Run folder: {root}")
+        # Added (2026-11-14, plain do-file): one dim line names the raw
+        # columns that the rename step of the do-file renamed.
+        renamed = tuple(getattr(result, "renamed", ()) or ())
+        if renamed:
+            count = "1 raw column" if len(renamed) == 1 else f"{len(renamed)} raw columns"
+            _dim(screen, export_do.RENAMED_LINE.format(
+                count=count, names=", ".join(f"{old} to {new}" for old, new in renamed)))
         # Added (2026-11-12, saved approved values): one dim line with the
         # count of the variables that used their saved values and of the
         # variables that were computed again. A values file that code could
@@ -180,10 +237,15 @@ def run(survey: Path, screen, *, stata_exe: str | None = None,
             _flag(screen, name_flag)
         publishable = result.status == "ready_for_verification" and not name_flag
         if publishable and repair:
-            screen.dim("Local Stata checks are free. If code needs repair, the agent may "
-                       f"use up to {session_limits.MAX_EXPORT_REQUESTS} billable requests and save up to "
-                       f"{session_limits.MAX_EXPORT_REPAIRS} repair drafts.")
+            # CHANGED (2026-11-14, repair question): no repair starts
+            # automatically. The run asks first.
+            screen.dim("Local Stata checks are free. If a check fails, the run asks "
+                       "one question before a billable repair.")
         report = verify(result)
+        # Added (2026-11-14, the minlaborage compare): a flag of the final
+        # compare shows one time.
+        for flag in report.get("compare_flags") or ():
+            _flag(screen, flag)
         # CHANGED (2026-10-28, readable export): when the first check fails
         # and the draft holds plain blocks, the draft is built again with the
         # saved blocks and checked again, for free, before the repair path.
@@ -194,7 +256,7 @@ def run(survey: Path, screen, *, stata_exe: str | None = None,
         if reverted:
             _flag(screen, SAVED_FLAG.format(
                 names=_names(reverted),
-                blocks="the saved block" if len(reverted) == 1 else "the saved blocks"))
+                blocks="the block" if len(reverted) == 1 else "the blocks"))
             screen.line(f"Draft: {result.path}")
             name_flag = getattr(result, "name_flag", "")
             publishable = result.status == "ready_for_verification" and not name_flag
@@ -212,6 +274,11 @@ def run(survey: Path, screen, *, stata_exe: str | None = None,
                 and publishable and not repair:
             event("repair_not_started")
             screen.line(NO_REPAIR_LINE)
+        elif report.get("status") != "passed" and report.get("repairable") and publishable \
+                and not _repair_yes(screen, result, report, event, table):
+            # Added (2026-11-14, repair question): each answer other than
+            # yes, and the end of input, ends here with exit 2 below.
+            screen.line(NO_REPAIR_STARTED)
         elif report.get("status") != "passed" and report.get("repairable") and publishable:
             import export_repair
             screen.line("Stata found a problem. The agent is checking where it stopped…")
@@ -233,6 +300,10 @@ def run(survey: Path, screen, *, stata_exe: str | None = None,
             if session.stop_reason and report.get("status") != "passed" \
                     and session.stop_reason not in log_flags:
                 screen.mark("flag", session.stop_reason, whole=True)
+            # Added (2026-11-14, repair question): a passed repair publishes
+            # as before, with one flag line.
+            if report.get("status") == "passed":
+                _flag(screen, REPAIRED_FLAG)
         screen.line(f"Report: {result.report_path}")
         if report.get("status") != "passed":
             screen.mark("flag", report.get("reason") or "The do-file is not verified.", whole=True)

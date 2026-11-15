@@ -11,7 +11,9 @@ harmonization "C:\Surveys\GEO_2024_LFS" --export-do
 
 This command uses the same finalization flow as the whole-survey run.
 It starts from saved approvals and runs local Stata checks without a model
-call. If those checks fail, it may start billable code repair automatically.
+call. If those checks fail, the run asks one question before billable code
+repair. Only a typed yes starts the repair, and each other answer keeps the
+draft in Work.
 The whole-survey plan discloses this separate repair budget before you
 start: at most 10 extra model requests and 3 repair drafts, stopping after
 3 consecutive requests without progress. These limits do not change the

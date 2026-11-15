@@ -7,6 +7,7 @@ Unsupported constructions raise rather than silently becoming missing values.
 """
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 import hashlib
 import json
@@ -354,9 +355,53 @@ def final_rules(variable: str, template: Template | None = None) -> tuple:
 
     CHANGED (2026-10-09, the lstatus group): the group rule (group_rules)
     comes first, because its line ends the slot, before the fixed lines of
-    the block."""
-    return group_rules(variable, template) + fixed_rules(variable, template) \
-        + education_age_rules(variable, template)
+    the block.
+
+    CHANGED (2026-11-14, lstatus residual): the residual of lstatus
+    (residual_rules) comes first, because its line is in the slot, before
+    the line for a blank age.
+
+    CHANGED (2026-11-14, text weight): the rule of 0 or less (not_positive_rules)
+    comes last."""
+    fixed = fixed_rules(variable, template)
+    return residual_rules(variable, fixed) + group_rules(variable, template) \
+        + fixed + education_age_rules(variable, template) \
+        + not_positive_rules(variable)
+
+
+def not_positive_rules(variable: str) -> tuple:
+    """(("not_positive", variable),) for weight and weight_q, else (). The
+    rule sets a weight of 0 or less to missing (NOT_POSITIVE_LINE).
+
+    Added (2026-11-14, text weight). The rule holds for every weight card,
+    with a text source or a number source."""
+    if variable in schema_catalog.WEIGHT_VARIABLES:
+        return (("not_positive", variable),)
+    return ()
+
+
+# Added (2026-11-14, text weight): the line of the slot of a weight. Stata
+# sorts a missing value above every number, so a blank stays blank.
+NOT_POSITIVE_LINE = "replace {variable} = . if {variable} <= 0"
+
+
+# Added (2026-11-14, lstatus residual): the line of the slot that gives 3
+# to each person with no 1 or 2 and a known age of minlaborage or more.
+RESIDUAL_LINE = ("replace lstatus = 3 if missing(lstatus) & age >= minlaborage "
+                 "& !missing(age)")
+
+
+def residual_rules(variable: str, fixed: tuple) -> tuple:
+    """(("labor_residual",),) for lstatus when its block has the labor-age
+    line, else (). The rule fills a blank lstatus with 3 where age and
+    minlaborage are known and age >= minlaborage (RESIDUAL_LINE).
+
+    Added (2026-11-14, lstatus residual). The agent writes routes for 1 and
+    2 only. The executor and the checker replay apply this rule as the
+    do-file does."""
+    if variable == "lstatus" and ("labor_age",) in fixed:
+        return (("labor_residual",),)
+    return ()
 
 
 def lstatus_rule(variable: str) -> tuple | None:
@@ -678,6 +723,14 @@ class _Compiler:
         # Added (2026-10-28, readable code): the flag line of a block that
         # keeps the compiled form (_plain_lines sets it), or None.
         self.plain_flag: str | None = None
+        # CHANGED (2026-11-14, plain do-file): the export sets do_file, and
+        # then the writers give the do-file form. The card keeps its bytes.
+        # do_file_pre holds the lines of the helpers that a condition reads
+        # (the plain helper _universe). They come first in the block.
+        self.do_file = False
+        self.do_file_pre: list[str] = []
+        self.do_file_helpers: list[str] = []
+        self.do_file_lists: dict[tuple, str] = {}
 
     def source_kind(self, source: str) -> str:
         source = _name(source)
@@ -1434,6 +1487,133 @@ def _negate(expression: tuple) -> tuple:
     return f"!({expression[0]})", "atom", ()
 
 
+# Added (2026-11-14, plain do-file): the positive form of "not a test" for
+# the do-file, as a harmonizer writes it: "q_work != 1" in place of
+# "!(q_work == 1)". Each step is an exact Stata negation, also on a missing
+# value. A test of another shape keeps the form of _negate.
+_COMPARE = re.compile(r'([A-Za-z_][A-Za-z0-9_]*) (==|!=|>=|<=|>|<) '
+                      r'(-?[0-9][0-9.e+-]*|"[^"`$]*"|\.[a-z]?|int\([A-Za-z_][A-Za-z0-9_]*\))')
+_OPPOSITE = {"==": "!=", "!=": "==", ">=": "<", "<": ">=", "<=": ">", ">": "<="}
+
+
+def _one_call(text: str) -> bool:
+    """True when ``text`` is one function call, such as inlist(x, 1, 2)."""
+    match = re.match(r"[a-z][a-z0-9]*\(", text)
+    if not match:
+        return False
+    depth, quoted = 0, False
+    for index in range(match.end() - 1, len(text)):
+        char = text[index]
+        if char == '"':
+            quoted = not quoted
+        elif not quoted and char == "(":
+            depth += 1
+        elif not quoted and char == ")":
+            depth -= 1
+            if depth == 0:
+                return index == len(text) - 1
+    return False
+
+
+def _whole(value: Any) -> bool:
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value) and float(value).is_integer())
+
+
+def _long_list(compiler: "_Compiler", name: str, values: list,
+               negate: bool) -> tuple:
+    """The do-file test of a number list past the Stata limit (added
+    2026-11-14, plain do-file). Whole numbers in runs give inrange() terms
+    and the test "name == int(name)", which keeps a code such as 2.5
+    outside. Else the helper _universe takes the list, in commands of 200
+    numbers, before the lines of the block."""
+    if all(_whole(value) for value in values):
+        numbers = sorted({int(value) for value in values})
+        runs, start = [], 0
+        while start < len(numbers):
+            end = start
+            while end + 1 < len(numbers) and numbers[end + 1] == numbers[end] + 1:
+                end += 1
+            runs.append((numbers[start], numbers[end]))
+            start = end + 1
+        if sum(1 if low == high else 2 for low, high in runs) <= _CONDITION_NUMBERS:
+            try:
+                if negate:
+                    terms = [(f"{name} != {low}" if low == high else
+                              f"!inrange({name}, {low}, {high})", "atom", ())
+                             for low, high in runs]
+                    return _join([_join(terms, "&"),
+                                  (f"{name} != int({name})", "atom", ())], "|")
+                terms = [(f"{name} == {low}" if low == high else
+                          f"inrange({name}, {low}, {high})", "atom", ())
+                         for low, high in runs]
+                return _join([_join(terms, "|"),
+                              (f"{name} == int({name})", "atom", ())], "&")
+            except _NotReadable:
+                pass
+    key = (name, tuple(values))
+    helper = compiler.do_file_lists.get(key)
+    if helper is None:
+        helper = _free_helper("_universe", _taken_names(compiler))
+        compiler.do_file_lists[key] = helper
+        compiler.do_file_helpers.append(helper)
+        compiler.do_file_pre.append(f"gen byte {helper} = 0")
+        for start in range(0, len(values), _INLIST_NUMBERS):
+            chunk = ", ".join(_literal(value)
+                              for value in values[start:start + _INLIST_NUMBERS])
+            compiler.do_file_pre += _wrap(f"replace {helper} = 1 if inlist({name}, {chunk})")
+    return f"{helper} {'!=' if negate else '=='} 1", "atom", ()
+
+
+def _number_runs(numbers: list[int]) -> str:
+    """The numbers of a recode rule: a run of three or more as "a/b"."""
+    parts, start = [], 0
+    while start < len(numbers):
+        end = start
+        while end + 1 < len(numbers) and numbers[end + 1] == numbers[end] + 1:
+            end += 1
+        if end - start >= 2:
+            parts.append(f"{numbers[start]}/{numbers[end]}")
+        else:
+            parts += [str(number) for number in numbers[start:end + 1]]
+        start = end + 1
+    return " ".join(parts)
+
+
+def _continued(head: str, words: list[str]) -> list[str]:
+    """One command of ``head`` and ``words``, continued with "///" at 80
+    columns. A continued line has an indent of 4 spaces."""
+    lines, line = [], head
+    for word in words:
+        if len(line) + 1 + len(word) + len(" ///") > _READABLE_WIDTH:
+            lines.append(line + " ///")
+            line = "    " + word
+        else:
+            line += " " + word
+    return [*lines, line]
+
+
+def _positive_not(expression: tuple) -> tuple:
+    """The test that ``expression`` is false, in the positive form."""
+    text, kind, members = expression
+    if kind == "true":
+        return _FALSE
+    if kind == "false":
+        return _TRUE
+    if kind in ("and", "or"):
+        return _join([_positive_not(member) for member in members],
+                     "|" if kind == "and" else "&")
+    compare = _COMPARE.fullmatch(text)
+    if compare:
+        name, sign, value = compare.groups()
+        return f"{name} {_OPPOSITE[sign]} {value}", "atom", ()
+    if text.startswith("!") and _one_call(text[1:]):
+        return text[1:], "atom", ()
+    if _one_call(text):
+        return "!" + text, "atom", ()
+    return _negate(expression)
+
+
 def _blank_value(value: Any) -> bool:
     """True for a value that the executor reads as blank ("" and null too)."""
     return checker_layer.missing(value)
@@ -1493,6 +1673,12 @@ class _Readable:
         if len(values) == 1:
             return (f"{name} {'!=' if negate else '=='} {_literal(values[0])}",
                     "atom", ())
+        # CHANGED (2026-11-14, plain do-file): in the do-file form, a number
+        # list past the Stata limit becomes inrange() terms or the helper
+        # _universe. Before, the block kept the compiled form.
+        if (self.compiler.do_file and kind != "string"
+                and len(values) > _CONDITION_NUMBERS):
+            return _long_list(self.compiler, name, values, negate)
         size = _INLIST_STRINGS if kind == "string" else _INLIST_NUMBERS
         parts = [(("!" if negate else "") + f"inlist({name}, "
                   + ", ".join(_literal(value) for value in values[start:start + size])
@@ -1804,6 +1990,8 @@ def _readable_lines(compiler: "_Compiler") -> list[str] | None:
     try:
         readable = _Readable(compiler)
         scope = readable.truth(proposal["scope"]["applies_if"], True)
+        if compiler.do_file:
+            return _do_file_routes(compiler, readable, scope)
         # CHANGED (2026-10-28, readable export): the line "* Universe:
         # <test>" is gone, because each replace line holds the universe
         # test. Owner, 2026-10-28: "Avoid ai sounding comments or prose."
@@ -1826,6 +2014,47 @@ def _readable_lines(compiler: "_Compiler") -> list[str] | None:
         return lines
     except (_NotReadable, UnsupportedConstruction):
         return None
+
+
+def _do_file_routes(compiler: "_Compiler", readable: "_Readable",
+                    scope: tuple) -> list[str]:
+    """The lstatus routes in the do-file form (added 2026-11-14, plain
+    do-file). It is the form of the GLD files of BGD 2013 and LBR 2010: one
+    line for each route, "missing(lstatus)" on a later route so that the
+    first true route wins, and the universe in one line at the end. A route
+    that is not decided gives no value, and no later route can give one. So
+    one comment takes the place of the rest of the routes."""
+    variable = compiler.variable
+    construction = compiler.proposal["construction"]
+    lines = [f"gen byte {variable} = ."]
+    for number, route in enumerate(construction["routes"], start=1):
+        value = route["assign"].get("value")
+        if isinstance(value, bool) or value not in _ROUTE_WORDS:
+            raise _NotReadable("route value")
+        comment = "* " + _route_comment(number, _route_label(route), compiler) \
+            .split(": ", 1)[1]
+        when = route["when"]
+        if isinstance(when, Mapping) and "unresolved" in when:
+            words = f"{comment}: the route is not decided, so it gives no code"
+            lines.append(words if len(words) <= _READABLE_WIDTH else
+                         "* The next route is not decided, so it gives no code")
+            break
+        condition = readable.truth(when, True)
+        if number > 1:
+            condition = _join([(f"missing({variable})", "atom", ()), condition], "&")
+        _check_limits(condition[0])
+        head = f"replace {variable} = {_literal(value)}"
+        lines += [comment, *_wrap(head if condition[1] == "true"
+                                  else f"{head} if {condition[0]}")]
+    if scope[1] == "false":
+        lines.append(f"replace {variable} = .")
+    elif scope[1] != "true":
+        outside = _positive_not(scope)
+        _check_limits(outside[0])
+        lines += _wrap(f"replace {variable} = . if {outside[0]}")
+    for entry in compiler.proposal["preserve_and_compare"]["preserved_names"]:
+        lines.append(f"clonevar {_name(entry['name'])} = {_name(entry['source_id'])}")
+    return lines
 
 
 # CHANGED (2026-10-04, routes for every category variable): the category
@@ -2414,6 +2643,11 @@ class _Plain:
     # -- the parts of every block ------------------------------------------
 
     def start(self) -> list[str]:
+        # CHANGED (2026-11-14, plain do-file): the do-file form has no
+        # "confirm new variable" line, because no column has a GLD name
+        # after the rename of the export.
+        if self.compiler.do_file:
+            return []
         if self.target == self.variable and not self.self_same:
             return [f"confirm new variable {self.variable}"]
         return []
@@ -2437,7 +2671,11 @@ class _Plain:
             return []
         if self.scope[1] == "false":
             return [f"replace {target} = {self.blank}"]
-        return self.command(f"replace {target} = {self.blank}", _negate(self.scope))
+        # CHANGED (2026-11-14, plain do-file): the do-file form writes the
+        # test in the positive form, for example "q_work != 1".
+        outside = (_positive_not(self.scope) if self.compiler.do_file
+                   else _negate(self.scope))
+        return self.command(f"replace {target} = {self.blank}", outside)
 
     def finish(self) -> list[str]:
         lines = []
@@ -2676,6 +2914,8 @@ class _Plain:
         writers = {"date_year": self.date_part, "date_month": self.date_part,
                    "pad_two_digit": self.pad, "pad_full": self.pad,
                    "concatenate_padded": self.join,
+                   # CHANGED (2026-11-14, flag and do not block): the text join.
+                   "join_text": self.join,
                    "isic_broad_group": self.isic_group,
                    "isco_major_group": self.isco_group,
                    "divide_by_periods": self.periods,
@@ -2787,22 +3027,37 @@ class _Plain:
     def join(self, name: str) -> list[str]:
         """Write concatenate_padded (constructions._join_lines). The zeros of a
         part are as many as its width, because the assert line stops a
-        longer part first."""
+        longer part first.
+
+        CHANGED (2026-11-14, flag and do not block): join_text
+        (constructions._join_text_lines) uses the same lines with no width
+        and no zeros."""
+        padded = name == "concatenate_padded"
         parts = self.construction["parts"]
-        separator = _literal(self.construction.get("separator", "-"))
+        separator = _literal(self.construction.get("separator", "-" if padded else ""))
         pieces, lines = [], []
         for number, part in enumerate(parts, start=1):
             source = _name(part["source_id"])
-            width = int(part["width"])
+            width = int(part["width"]) if padded else 0
             piece = self.helper(f"_part{number}")
             pieces.append(piece)
             known = self.atom(f"!missing({source})")
-            lines += self.either(
-                f"confirm string variable {source}", [f"gen strL {piece} = {source}"],
-                [*self.inner(f"assert {source} == floor({source}) & abs({source}) "
-                             "< 2^53", known),
-                 *self.inner(f'gen strL {piece} = strtrim(strofreal({source}, '
-                             '"%24.17g"))', known)])
+            text = [f"gen strL {piece} = {source}"]
+            number = [*self.inner(f"assert {source} == floor({source}) & abs({source}) "
+                                  "< 2^53", known),
+                      *self.inner(f'gen strL {piece} = strtrim(strofreal({source}, '
+                                  '"%24.17g"))', known)]
+            # CHANGED (2026-11-14, plain do-file): the do-file form keeps
+            # one branch when the column type is trusted.
+            kind = self.compiler.types.get(source) if self.compiler.do_file else None
+            if kind == "string":
+                lines += text
+            elif kind == "numeric":
+                lines += [line.strip() for line in number]
+            else:
+                lines += self.either(f"confirm string variable {source}", text, number)
+            if not padded:
+                continue
             lines += [f"assert ustrlen({piece}) <= {width}",
                       *self.line(f'replace {piece} = substr("{"0" * width}", 1, '
                                     f'{width} - ustrlen({piece})) + {piece}',
@@ -2813,9 +3068,10 @@ class _Plain:
         # blank part. Owner, 2026-10-28: "Avoid ai sounding comments or
         # prose."
         described = self.listed(_name(part["source_id"]) for part in parts)
-        words = f"Join {described} with {separator}, each padded with zeros"
+        tail = ", each padded with zeros" if padded else ""
+        words = f"Join {described} with {separator}{tail}"
         if not _comment_safe(words):
-            words = "Join the parts, each padded with zeros"
+            words = f"Join the parts{tail}"
         present = _join([self.atom(f'{piece} != ""') for piece in pieces], "&")
         return [*self.comments(words), *self.start(), *lines,
                 *self.line(f"gen strL {self.target} = "
@@ -2846,6 +3102,8 @@ class _Plain:
                 lines += self.line(f"replace {target} = {value}",
                                       self.atom(f'regexm({detail}, "{pattern}")'))
             return lines + self.universe_clear()
+        if self.compiler.do_file:
+            return self.isic_recode(detail, version, lines)
         division = self.helper("_division")
         lines += self.line(f"gen strL {division} = substr({detail}, 1, 2)",
                               self.atom(f'regexm({detail}, "^[0-9][0-9][0-9][0-9]$")'))
@@ -2862,6 +3120,33 @@ class _Plain:
             lines += self.line(f"replace {target} = {group}", test)
         return lines + self.universe_clear()
 
+    def isic_recode(self, detail: str, version: str, lines: list[str]) -> list[str]:
+        """The do-file form of isic_broad_group (added 2026-11-14, plain
+        do-file): the division in one gen line and one recode line, as in the
+        GLD files of LBR 2010, BGD 2013 and MNG 2022. The section letters
+        keep their lines, because a code can be a letter only."""
+        operations = _operations()
+        target = self.target
+        if self.compiler.types.get(detail) == "string":
+            lines = [line for line in lines
+                     if line != f"confirm string variable {detail}"]
+        lines += self.line(f"gen double {target} = real(substr({detail}, 1, 2))",
+                           self.atom(f'regexm({detail}, "^[0-9][0-9][0-9][0-9]$")'))
+        groups = operations.INDUSTRYCAT10[version]
+        sections = operations.ISIC_SECTIONS[version]
+        rules = []
+        for group in sorted(set(groups.values())):
+            divisions = sorted({code for letter, value in groups.items() if value == group
+                                for code in range(sections[letter][0],
+                                                  sections[letter][1] + 1)})
+            rules.append(f"({_number_runs(divisions)} = {group})")
+        lines += _continued(f"recode {target}", [*rules, "(else = .)"])
+        for group in sorted(set(groups.values())):
+            letters = [letter for letter, value in groups.items() if value == group]
+            lines += self.line(f"replace {target} = {group}",
+                               self.readable.inlist(detail, letters, "string", False))
+        return lines + self.universe_clear()
+
     def isco_group(self, name: str) -> list[str]:
         """Write isco_major_group (constructions._isco_lines).
 
@@ -2870,8 +3155,12 @@ class _Plain:
         Owner, 2026-10-28: "Avoid ai sounding comments or prose."
         """
         detail = _name(self.construction["detail_variable"])
+        # CHANGED (2026-11-14, plain do-file): no type guard in the do-file
+        # form when the column type is a trusted text.
+        guard = [] if (self.compiler.do_file and self.compiler.types.get(detail)
+                       == "string") else [f"confirm string variable {detail}"]
         return ["* Major group from the first digit of the ISCO code",
-                f"confirm string variable {detail}", *self.start(),
+                *guard, *self.start(),
                 *self.line(f"gen double {self.target} = real(substr({detail}, 1, 1))",
                               self.atom(f'regexm({detail}, "^[1-9][0-9][0-9][0-9]$")')),
                 *self.line(f"replace {self.target} = 10",
@@ -2885,6 +3174,9 @@ class _Plain:
         that it does not know."""
         source = _name(self.construction["source_id"])
         period = _name(self.construction["period_id"])
+        kind = self.compiler.types.get(period)
+        if self.compiler.do_file and kind in ("string", "numeric"):
+            return self.period_lines(source, period, kind)
         value = self.helper("_period_value")
         tag = self.helper("_period_tag")
         count = self.helper("_periods")
@@ -2907,6 +3199,23 @@ class _Plain:
                 "}",
                 *self.line(f"gen double {self.target} = {source} / {count}",
                               self.known(source)),
+                *self.universe_clear()]
+
+    def period_lines(self, source: str, period: str, kind: str) -> list[str]:
+        """The do-file form of divide_by_periods (added 2026-11-14, plain
+        do-file). A blank period value gets no tag. The assert stops the
+        do-file when the period column has no value, because Python stops
+        there too."""
+        tag = self.helper("_period_tag")
+        count = self.helper("_periods")
+        whom = "the weight" if self.variable == "weight" else self.variable
+        blank = self.atom(f'strtrim({period}) != ""') if kind == "string" else None
+        return [*self.comments(f"Divide {whom} by the number of values of {period}"),
+                *self.line(f"egen byte {tag} = tag({period})", blank),
+                f"egen double {count} = total({tag})",
+                f"assert {count} > 0",
+                *self.line(f"gen double {self.target} = {source} / {count}",
+                           self.known(source)),
                 *self.universe_clear()]
 
     def bands(self, name: str) -> list[str]:
@@ -2975,6 +3284,12 @@ class _Plain:
             columns = [column for column, _width in self.compiler.household_period]
             comment += " and " + " and ".join(columns)
             period, key = self.period_key(key)
+        if self.compiler.do_file and not period:
+            # CHANGED (2026-11-14, plain do-file): one egen line counts the
+            # people and keeps the order of the rows.
+            return [comment, *_wrap(f"egen double {self.target} = count(1) if "
+                                    f"!missing({key}), by({key})"),
+                    *self.universe_clear()]
         return [comment, *self.start(), *period, *self.row_lines(),
                 *self.line(f"bysort {key}: gen double {self.target} = _N",
                               self.atom(f"!missing({key})")),
@@ -3241,7 +3556,10 @@ def record_key_lines(compiler: "_Compiler") -> list[str]:
     the rule counts as one value. Each time part is read by the name that
     holds its raw values. CHANGED (2026-11-04, check round 1 of the build):
     that is the raw name. The export restores the raw column around the
-    block when an earlier block replaced it (export_do._raw_sources)."""
+    block when an earlier block replaced it. CHANGED (2026-11-14, plain
+    do-file): export_do._raw_sources is gone. The export renames each raw
+    column with a GLD name after the assembly (export_do.raw_renames), and
+    the block reads the new name."""
     parts = compiler.household_period
     proposal = compiler.proposal
     if compiler.variable != "pid" or not parts or proposal.get("status") == "unresolved" \
@@ -3277,6 +3595,10 @@ def _plain_lines(compiler: "_Compiler") -> list[str] | None:
     # compiled form with the flag, so a fault never stops a run. Before, five
     # kinds of error did, and another error stopped the render.
     except Exception as error:  # noqa: BLE001
+        # CHANGED (2026-11-14, plain do-file): a refused block keeps no
+        # helper of a condition.
+        compiler.do_file_pre, compiler.do_file_helpers = [], []
+        compiler.do_file_lists = {}
         reason = error.args[0] if isinstance(error, _NotReadable) and error.args \
             else None
         compiler.plain_flag = _FLAG_HEAD + _FLAG_WORDS.get(reason, _FLAG_OTHER)
@@ -3395,6 +3717,103 @@ def _note_lines(proposal: Mapping[str, Any]) -> list[str]:
                       for limitation in proposal.get("limitations") or [])
 
 
+# Added (2026-11-14, text weight): the number step of a text weight source.
+# Owner, 2026-11-13: a separate number step that the block drops at its end.
+STATA_NAME_LIMIT = 32
+# The read rule of a text weight. proposal_executor and checker_layer hold
+# the same rule in Python. real() alone also reads texts such as "1d3".
+NUMBER_TEXT_STATA = "^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$"
+_NUMBER_TEXT = re.compile(r"[+-]?(?:[0-9]+[.]?[0-9]*|[.][0-9]+)(?:[eE][+-]?[0-9]+)?",
+                          re.ASCII)
+
+
+def number_step_name(raw: str, taken: Iterable[str]) -> str:
+    """The name of the number step of the raw text column ``raw``:
+    <raw>_str_<k>, with k from 0. The raw part is cut so that the name has
+    at most 32 characters. A name in ``taken`` (case-sensitive, as in
+    Stata) moves k up by one. ``taken`` is finite, so the loop ends.
+    A raw name that Stata cannot use raises ValueError."""
+    if not isinstance(raw, str) or not _NAME.fullmatch(raw):
+        raise ValueError("The raw column name is not a Stata name")
+    taken = frozenset(taken)
+    k = 0
+    while True:
+        suffix = f"_str_{k}"
+        name = raw[:STATA_NAME_LIMIT - len(suffix)] + suffix
+        if name not in taken:
+            return name
+        k += 1
+
+
+def _number_code(code: Any) -> Any:
+    """A missing code of a text weight source as a number, or None when the
+    code is not a number. The code then compares with the number step."""
+    if isinstance(code, bool):
+        return None
+    if isinstance(code, (int, float)):
+        return code
+    text = str(code).strip(" ")
+    if not _NUMBER_TEXT.fullmatch(text):
+        return None
+    number = float(text)
+    if not math.isfinite(number):
+        return None
+    return int(number) if number.is_integer() else number
+
+
+def _rename_sources(node: Any, names: Mapping[str, str]) -> Any:
+    """A copy of one construction node, with each source_id in ``names``
+    replaced by its number step."""
+    if isinstance(node, list):
+        return [_rename_sources(item, names) for item in node]
+    if not isinstance(node, Mapping):
+        return node
+    return {key: (names.get(value, value) if key == "source_id"
+                  and isinstance(value, str) else _rename_sources(value, names))
+            for key, value in node.items()}
+
+
+def _number_steps(proposal: dict, available_columns: frozenset[str],
+                  column_types: Mapping[str, str] | None,
+                  taken: Iterable[str]) -> tuple:
+    """The number steps of a weight proposal: each text source with the key
+    conversion "text_to_number" gets a number column <raw>_str_<k>.
+
+    The return value is (proposal, available columns, column types, the
+    lines that make the steps, the step names). The proposal is a copy in
+    which the construction reads the steps. A missing code of a step is a
+    number (_number_code). A source with a number type gets no step, as in
+    the executor. Another proposal comes back unchanged."""
+    types = dict(column_types or {})
+    if proposal.get("variable") not in schema_catalog.WEIGHT_VARIABLES:
+        return proposal, available_columns, column_types, [], []
+    names: dict[str, str] = {}
+    records = []
+    used = set(taken)
+    for source in proposal.get("sources") or []:
+        raw = source.get("id")
+        if source.get("conversion") != "text_to_number" or types.get(raw) != "string":
+            continue
+        step = number_step_name(raw, used)
+        used.add(step)
+        names[raw] = step
+        codes = [_number_code(code) for code in source.get("missing_codes") or []]
+        records.append({"id": step, "kind": source["kind"],
+                        "missing_codes": list(dict.fromkeys(
+                            code for code in codes if code is not None))})
+    if not names:
+        return proposal, available_columns, column_types, [], []
+    result = copy.deepcopy(proposal)
+    result["sources"] = [*result["sources"], *records]
+    result["construction"] = _rename_sources(result["construction"], names)
+    lines = [f"gen double {step} = real(strtrim({raw})) if "
+             f'regexm(strtrim({raw}), "{NUMBER_TEXT_STATA}")'
+             for raw, step in names.items()]
+    types.update({step: "numeric" for step in names.values()})
+    return (result, frozenset(available_columns) | set(names.values()), types,
+            lines, list(names.values()))
+
+
 def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
                           proposal_schema: Mapping[str, Any],
                           official_template: Template,
@@ -3402,21 +3821,35 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
                           column_types: Mapping[str, str] | None,
                           crosswalks: Mapping[str, list[dict]] | None,
                           labor_age_rule: bool = False,
-                          household_period: Iterable[Any] | None = None) -> str:
+                          household_period: Iterable[Any] | None = None,
+                          do_file: bool = False) -> str:
     if not isinstance(proposal_schema, Mapping):
         raise ValueError("proposal_schema must be the trusted task output schema")
+    # CHANGED (2026-11-15, the column types): a text weight source gets the
+    # key conversion, and a code gets the type of its column, as in the
+    # stored proposal (schema_catalog.match_column_types). A saved proposal
+    # of before gets them here too.
+    proposal = schema_catalog.match_column_types(proposal, dict(column_types or {}))[0]
     schema_catalog.validate_proposal(
         proposal,
         available_columns=available_columns,
         output_schema=proposal_schema,
     )
     order = {name: index for index, name in enumerate(official_template.blocks)}
+    # CHANGED (2026-11-14, text weight): a text weight source with the key
+    # conversion gets a number step. The construction reads the step, and
+    # the block drops the step at its end (_number_steps).
+    proposal, available_columns, column_types, step_lines, steps = _number_steps(
+        proposal, available_columns, column_types,
+        {*available_columns, *(s["id"] for s in proposal["sources"]),
+         *official_template.blocks})
     compiler = _Compiler(proposal, available_columns=available_columns,
                          template_order=order,
                          approved_dependency_revisions=approved_dependency_revisions,
                          column_types=column_types,
                          crosswalks=crosswalks,
                          household_period=household_period)
+    compiler.do_file = do_file
     # CHANGED (2026-09-29, card): the compiler runs first, so every
     # validation and every UnsupportedConstruction stays as before. Then a
     # decidable labor-status proposal gets the readable form.
@@ -3428,13 +3861,25 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
     # the other kinds. Owner, 2026-10-26: "why we cannot automatically
     # create readable version of the code". A block that keeps the compiled
     # form gets its flag line first, after the notes.
-    plain = _plain_lines(compiler)
+    # CHANGED (2026-11-14, plain do-file): HELPER_ONLY skips the plain
+    # writer, for the second try after a failed Stata check.
+    plain = None if do_file == HELPER_ONLY else _plain_lines(compiler)
     if plain is not None:
         body = list(plain)
+    elif do_file and any(re.match(r"tempvar\b", line) for line in lines):
+        # CHANGED (2026-11-14, plain do-file): the do-file gets the plain
+        # helper form in place of the tempvars.
+        reason = (HELPER_ONLY_WORDS if do_file == HELPER_ONLY
+                  else _flag_reason(compiler.plain_flag))
+        body = plain_helper_lines(lines, reason, _taken_names(compiler))
     else:
         body = list(lines)
         if compiler.plain_flag:
             body.insert(0, compiler.plain_flag)
+    if do_file:
+        body = _do_file_body(compiler, body)
+    if steps:
+        body = [*step_lines, *body, *_wrap("drop " + " ".join(steps))]
     if labor_age_rule:
         # CHANGED (2026-09-30, B1 run loop): decision D1, "lstatus is missing
         # when age is below minlaborage or blank". The fixed line of the
@@ -3443,6 +3888,10 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
         # slot ends with the line for a blank age.
         if proposal.get("variable") != "lstatus":
             raise ValueError("The labor-age rule belongs to lstatus only")
+        # CHANGED (2026-11-14, lstatus residual): the residual line comes
+        # before the line for a blank age. "!missing(age)" is necessary,
+        # because Stata sorts a missing age above every number.
+        body.append(RESIDUAL_LINE)
         body.append("replace lstatus = . if missing(age)")
     # CHANGED (2026-10-09, the lstatus group): the slot of a variable of an
     # lstatus group whose block has no line "lstatus != k" (industry_orig,
@@ -3452,6 +3901,11 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
     group = group_line(compiler.variable, compiler.kind)
     if group is not None:
         body.append(group)
+    # CHANGED (2026-11-14, text weight): a weight of 0 or less becomes
+    # missing (not_positive_rules). The executor and the replay apply the
+    # same rule.
+    if not_positive_rules(compiler.variable):
+        body.append(NOT_POSITIVE_LINE.format(variable=compiler.variable))
     # CHANGED (2026-11-04, rotation panel): the pid block of a rotation panel
     # ends with the check of the record key. It prints the result and never
     # stops the do-file (the lead's decision 7). missok accepts a blank time
@@ -3467,6 +3921,109 @@ def _compile_construction(proposal: dict, *, available_columns: frozenset[str],
     return "\n".join(body) + "\n"
 
 
+# Added (2026-11-14, plain do-file). The do-file form of a block has no
+# tempvar and no confirm new variable line. A block that the plain writer
+# refuses gets the plain helper form: the compiled lines, with a plain
+# helper name for each tempvar and one drop line at the end. Owner,
+# 2026-11-13: the session code and the do-file are "two separate
+# processes", so the card and its saved block keep their bytes.
+PLAIN_HELPER_HEAD = "* Plain helper form: "
+# The value of do_file that gives the plain helper form of every block.
+HELPER_ONLY = "helper"
+HELPER_ONLY_WORDS = "Stata did not pass the plain form"
+
+
+def _flag_reason(flag: str | None) -> str:
+    """The words of the reason of a flag line, or the words of a failed
+    readable form when the block has no flag."""
+    if flag and flag.startswith(_FLAG_HEAD):
+        return flag[len(_FLAG_HEAD):]
+    return _FLAG_OTHER
+
+
+def _taken_names(compiler: "_Compiler") -> set[str]:
+    return {*compiler.available_columns, *compiler.sources,
+            *compiler.template_order, *compiler.do_file_helpers}
+
+
+def _free_helper(stem: str, taken: set[str]) -> str:
+    """A free helper name: ``stem``, or ``stem`` with a number. The name
+    goes into ``taken``."""
+    stem = stem[:_STATA_NAME_SIZE]
+    found, number = stem, 1
+    while found in taken:
+        number += 1
+        found = stem[:_STATA_NAME_SIZE - len(str(number))] + str(number)
+    taken.add(found)
+    return found
+
+
+def plain_helper_lines(lines: Iterable[str], reason: str,
+                       taken: set[str]) -> list[str]:
+    """The plain helper form of compiled lines. Each tempvar gets a free
+    plain name: gld_scope1 becomes _scope1. The last line drops each helper
+    that the lines did not rename or drop. ``reason`` gives the words of
+    the comment line."""
+    taken = set(taken)
+    names: dict[str, str] = {}
+    macros: dict[str, str] = {}
+    body: list[str] = []
+    for line in lines:
+        declared = re.match(r"\s*tempvar\s+(.+)$", line)
+        if declared:
+            for local in declared.group(1).split():
+                stem = "_" + (local[4:] if local.startswith("gld_") else local)
+                names[local] = _free_helper(stem, taken)
+            continue
+        # A local with a value, such as "local gld_k5 = r(N)", becomes a
+        # helper column. A local of a macro function, such as "local
+        # gld_fmt3 : format x", keeps its form with a plain name.
+        local = re.match(r"(\s*)local\s+(gld_\w+)\s*(=|:)\s*(.*)$", line)
+        if local:
+            indent, name, sign, value = local.groups()
+            if sign == "=":
+                names[name] = _free_helper("_" + name[4:], taken)
+                body.append(f"{indent}gen double {names[name]} = {value}")
+            else:
+                macros[name] = _free_helper("_" + name[4:], taken)
+                body.append(f"{indent}local {macros[name]} : {value}")
+            continue
+        body.append(line)
+    if names:
+        pattern = re.compile("`(" + "|".join(map(re.escape, names)) + ")'")
+        body = [pattern.sub(lambda match: names[match.group(1)], line)
+                for line in body]
+    if macros:
+        pattern = re.compile("`(" + "|".join(map(re.escape, macros)) + ")'")
+        body = [pattern.sub(lambda match: f"`{macros[match.group(1)]}'", line)
+                for line in body]
+    gone: set[str] = set()
+    for line in body:
+        words = line.split()
+        if len(words) >= 2 and words[0] == "rename":
+            gone.add(words[1])
+        if words and words[0] == "drop":
+            gone.update(words[1:])
+    left = [name for name in names.values() if name not in gone]
+    head = PLAIN_HELPER_HEAD + reason
+    if len(head) > _READABLE_WIDTH or not _comment_safe(head):
+        head = PLAIN_HELPER_HEAD + _FLAG_OTHER
+    return [head, *body, *(_wrap("drop " + " ".join(left)) if left else [])]
+
+
+def _do_file_body(compiler: "_Compiler", body: list[str]) -> list[str]:
+    """The do-file form of the lines of a block. The line "confirm new
+    variable" goes, because no column has a GLD name after the rename of
+    the export. The lines of the helpers of a condition come first, and
+    the last line drops them."""
+    guard = f"confirm new variable {compiler.variable}"
+    body = [line for line in body if line.strip() != guard]
+    if compiler.do_file_helpers:
+        body = [*compiler.do_file_pre, *body,
+                *_wrap("drop " + " ".join(compiler.do_file_helpers))]
+    return body
+
+
 def render_construction(proposal: dict, *, available_columns: Iterable[str],
                         proposal_schema: Mapping[str, Any],
                         expected_survey_id: str,
@@ -3475,7 +4032,8 @@ def render_construction(proposal: dict, *, available_columns: Iterable[str],
                         approved_dependencies: Mapping[str, Mapping[str, Any]],
                         template: Template | None = None,
                         column_types: Mapping[str, str] | None = None,
-                        crosswalks: Mapping[str, list[dict]] | None = None) -> str:
+                        crosswalks: Mapping[str, list[dict]] | None = None,
+                        do_file: bool = False) -> str:
     """Validate and emit construction commands, without template labels.
 
     Trusted survey identity, input revision and approved assembly columns are
@@ -3501,7 +4059,7 @@ def render_construction(proposal: dict, *, available_columns: Iterable[str],
         proposal, available_columns=columns, proposal_schema=proposal_schema,
         official_template=official_template,
         approved_dependency_revisions=approved,
-        column_types=column_types, crosswalks=crosswalks)
+        column_types=column_types, crosswalks=crosswalks, do_file=do_file)
 
 
 def render_template(proposals: Iterable[dict], *, available_columns: Iterable[str],
@@ -3514,7 +4072,8 @@ def render_template(proposals: Iterable[dict], *, available_columns: Iterable[st
                     column_types: Mapping[str, str] | None = None,
                     crosswalks: Mapping[str, list[dict]] | None = None,
                     labor_age_rule: bool = False,
-                    household_period: Iterable[Any] | None = None) -> str:
+                    household_period: Iterable[Any] | None = None,
+                    do_file: bool = False) -> str:
     """Render proposals into a fresh template; omitted/deferred blocks stay exact.
 
     This returns a template draft, not a runnable completed survey do-file:
@@ -3525,6 +4084,8 @@ def render_template(proposals: Iterable[dict], *, available_columns: Iterable[st
     ``replace lstatus = . if missing(age)`` at the end of the lstatus slot.
     The run sets it when it applies the labor-age rule (decision D1). The
     default keeps every block of before.
+    CHANGED (2026-11-14, plain do-file): ``do_file`` gives the do-file form
+    of each block. Only the export sets it, so the card keeps its bytes.
     """
     official_template = Template.from_path()
     template = template or official_template
@@ -3567,7 +4128,7 @@ def render_template(proposals: Iterable[dict], *, available_columns: Iterable[st
             column_types=column_types,
             crosswalks=crosswalks,
             labor_age_rule=labor_age_rule and variable == "lstatus",
-            household_period=household_period)
+            household_period=household_period, do_file=do_file)
         block = template.blocks[variable]
         newline = "\r\n" if "\r\n" in template.text else "\n"
         rendered = "".join(block.indent + line + newline for line in construction.splitlines())
@@ -3588,7 +4149,8 @@ def render_proposal(proposal: dict, *, available_columns: Iterable[str],
                     column_types: Mapping[str, str] | None = None,
                     crosswalks: Mapping[str, list[dict]] | None = None,
                     labor_age_rule: bool = False,
-                    household_period: Iterable[Any] | None = None) -> str:
+                    household_period: Iterable[Any] | None = None,
+                    do_file: bool = False) -> str:
     """Return only the target's tagged template block for a validated proposal.
 
     CHANGED (2026-09-30, B1 run loop): ``labor_age_rule`` as in
@@ -3607,7 +4169,8 @@ def render_proposal(proposal: dict, *, available_columns: Iterable[str],
         expected_shared_payload_sha256=expected_shared_payload_sha256,
         approved_dependencies=approved_dependencies,
         column_types=column_types, crosswalks=crosswalks,
-        labor_age_rule=labor_age_rule, household_period=household_period)
+        labor_age_rule=labor_age_rule, household_period=household_period,
+        do_file=do_file)
     block = template.blocks[variable]
     delta = len(rendered) - len(template.text)
     return rendered[block.start:block.end + delta]
