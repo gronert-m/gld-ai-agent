@@ -25,7 +25,7 @@ written for a person, not for a programmer. The rules:
 These entries are for the release after 0.1.0-rc24. The release has no
 number yet. Each entry names the merge commit of its work.
 
-### Card text is never cut (commit: 793307f4)
+### Card text is never cut (commits: 807b6e05, 9ee1ccdf, 22811986, c0e5f18c, 77e2ed6d)
 
 A card now shows each reason, note and error message in full. The card
 wraps a long text at the card width, between words. Before, the card of an
@@ -40,6 +40,15 @@ flag of the rotation panel at 240 characters. The COMPARE block cut the
 error of a failed "ours" at 120 characters, and it now shows a known error
 whole.
 
+A second check found more cuts, and they are removed. The WHAT line of a
+card cut a printed question id at 40 characters. A reused block named only
+4 later lines, and a find error list named only 5 errors. The crosswalk card
+listed 12 codes, and the pad-direction flag named 20 codes. The calculation
+line of the talk cut the first code line at 80 characters. The override
+question cut its rule text at 600 characters. A refusal of the proposal
+check named only the first 12 or 40 places of its faults. Each of these now
+shows in full.
+
 Why: the owner rule of 2026-11-14 says that card text is never cut.
 
 What you will see: a long reason fills as many lines as it needs, and no
@@ -49,7 +58,8 @@ line, and its figures follow on the next line. Some limits stay. The rule of
 first rows and a line with the number of the other rows. A long list of codes
 in a flag still names its first codes and gives the total count. The label
 check still shortens a stored code to 12 characters, because a code can hold
-a value of a person. An error of an unknown type shows only its type name, for
+a value of a person. The calculation line of the talk shows only the first
+line of the code. An error of an unknown type shows only its type name, for
 example (ValueError), on the COMPARE block and in the reply to the model. Such
 a message can hold a value of a person.
 
