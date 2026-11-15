@@ -54,31 +54,6 @@ Why: the answer on one card often depends on another card, for example on
 the coding of a parent variable. Before, the agent could answer only from
 memory.
 
-### The card agent checks the result of its change (commit: cbddcf57)
-
-After the agent changes a card in [s], it now reads the result of its
-change. The card loop first runs the new attempt and refreshes the COMPARE
-rows. Then the agent gets one more request with the new numbers. These are
-the counts, the checks and the COMPARE rows with the gap to the published
-figures. The agent says in 2 to 4 lines what changed and how the numbers
-moved. That request cannot change the proposal, the map or the do-file
-notes. The reply shows after the talk and before the new card, and the
-card log records it. This request is the **change result**.
-
-The request counts in the 10 requests of the message. When the message has
-no request left, one line says so and the card sends nothing. Each accepted
-change costs one more request, about the size of one talk request.
-An accepted change on an automatic card or a group card, or an accepted
-code map, gets no request that reads the new result.
-
-Why: before, the talk ended when the runtime accepted the change. So the
-agent never read the new numbers and could not tell you what changed
-(Issue 58).
-
-Open question: Issue 58 does not yet say which case the owner meant. If he
-meant another case, this change can leave the release as one group of
-commits.
-
 ### [s] spawn agent shows on every card (commit: cbddcf57)
 
 "[s] spawn agent (billable)" now shows on every card of a run. A card that

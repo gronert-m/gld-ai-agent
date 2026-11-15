@@ -175,17 +175,8 @@ class ThePatchTests(PatchCase):
                     for event in events if event["event"] != "revision_submitted"]
 
         self.assertEqual(kept(theirs), kept(mine))
-        # CHANGED (2026-11-14, the result of a change): after the accepted
-        # change, the agent gets one more request that reads the new result,
-        # and the card log records its reply after revision_accepted. So the
-        # log has two agent_reply events. The first names the tool of the
-        # change. The second names no tool that changes the proposal.
-        # Before, the log had one agent_reply.
-        reply, check = [event for event in mine if event["event"] == "agent_reply"]
+        (reply,) = [event for event in mine if event["event"] == "agent_reply"]
         self.assertEqual([agent.REPAIR], reply["payload"]["tools"])
-        self.assertEqual([], check["payload"]["tools"])
-        names = [event["event"] for event in mine]
-        self.assertLess(names.index("revision_accepted"), mine.index(check))
         (submitted,) = [event for event in mine if event["event"] == "revision_submitted"]
         self.assertEqual({"tool": agent.REPAIR, "operations": 1,
                           card_log.PATCH_FIELD: card_log.PATCH_OF_CARD},
