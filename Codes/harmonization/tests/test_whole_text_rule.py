@@ -60,7 +60,6 @@ class TheRuleText(unittest.TestCase):
         self.assertTrue(written, "the talk log refused the event")
         self.assertFalse(log.failed)
         lines, flags = card_log.history_lines(self.survey, "educat7")
-        print("flags:", flags)
         self.assertEqual([], flags)
         return lines
 
@@ -79,7 +78,6 @@ class TheRuleText(unittest.TestCase):
     def test_a_long_rule_shows_whole_in_the_record_and_the_history(self):
         self.assertEqual(1171, len(LONG_RULE))
         record = record_of(LONG_RULE)
-        print("record text:", len(record["blocks"][0]["text"]), "chars")
         self.assertEqual(LONG_RULE, record["blocks"][0]["text"])
         self.assertEqual([], override_rules.validate_record(record))
         event = card_log.make_event(
@@ -90,7 +88,6 @@ class TheRuleText(unittest.TestCase):
         lines = self.history(record)
         self.assertEqual(1, sum("Rule: " in line for line in lines))
         shown = self.rule_shown(lines)
-        print("history rule entry:", len(shown), "chars")
         self.assertEqual("Rule: " + LONG_RULE, shown)
 
     def test_a_long_rule_with_a_plan_label_still_fails_the_schema(self):
