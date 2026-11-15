@@ -42,11 +42,13 @@ Why: the owner rule of 2026-11-14 says that card text is never cut.
 
 What you will see: a long reason fills as many lines as it needs, and no
 word is cut. A long source name in the COMPARE block shows whole on its own
-line, and its figures follow on the next line. Some limits stay. The rule of 30 people still hides small
-counts. A long table of codes still shows its first rows and a line with
-the number of the other rows. The label check still shortens a stored code
-to 12 characters, because a code can hold a value of a person. An error of
-an unknown type still gives the short safe line.
+line, and its figures follow on the next line. Some limits stay. The rule of
+30 people still hides small counts. A long table of codes still shows its
+first rows and a line with the number of the other rows. A long list of codes
+in a flag still names its first codes and gives the total count. The label
+check still shortens a stored code to 12 characters, because a code can hold
+a value of a person. An error of an unknown type still gives the short safe
+line.
 
 ### The card talk can go back to an earlier card (commit: e8efaa4a)
 
