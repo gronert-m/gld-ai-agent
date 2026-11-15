@@ -1726,15 +1726,15 @@ def _unresolved_attempt(
     model_attempt: str | None = None,
     sources: list[Mapping[str, Any]] | None = None,
     logic: str | None = None,
-    issue_limit: int | None = 300,
 ) -> Path:
     """Write an unresolved proposal from code in a new attempt, with its
     task.json and the moved current.json, as a model attempt has them.
 
-    CHANGED (2026-10-30, card issue): ``issue_limit`` is the most characters
-    of the reason, 300 as before. None keeps the whole reason: the issue
-    card (ISSUE_REASON) keeps the whole safe message, which holds at most
-    500 characters, so [s] gives the card agent all of it.
+    CHANGED (2026-11-14, card text has no limit): the proposal keeps the
+    whole reason, and the card wraps it at the card width. The reason was
+    cut at 300 characters, sometimes inside a word. Owner, 2026-11-14: "No
+    text cut please, no interruptions, none of these rules of this nature.
+    Card text should flow to no limit."
 
     The execute step writes acceptance.json through the recovery path. The
     checker gives ``blocked`` for the mapping of an unresolved proposal, so
@@ -1761,7 +1761,7 @@ def _unresolved_attempt(
     version = ((schema.get("properties") or {}).get("schema_version") or {}).get(
         "const", schema_catalog.PROPOSAL_SCHEMA_VERSION)
     issue = " ".join(str(reason or "").split())
-    issue = (issue[:issue_limit] if issue_limit is not None else issue) or _FAILED_FILL
+    issue = issue or _FAILED_FILL
     proposal = {
         "schema_version": version,
         "variable": variable,
@@ -4503,7 +4503,7 @@ def run_agent(
             try:
                 written = unresolved(variable, "fill_failed",
                                      ISSUE_REASON.format(message=message),
-                                     logic=ISSUE_LOGIC, issue_limit=None,
+                                     logic=ISSUE_LOGIC,
                                      model_attempt=linked.name if linked else None)
             except Exception:  # noqa: BLE001 - the agent then stops as before
                 return None

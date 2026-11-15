@@ -4559,7 +4559,9 @@ class VariableAgentSession:
         count = getattr(error, "error_count", 1)
         self._error_counts.append(count if isinstance(count, int) else 1)
         message = " ".join(str(error).split())
-        self.last_check_message = message[:300] if message else None
+        # CHANGED (2026-11-14, card text has no limit): the whole message.
+        # The card shows it, and it was cut at 300 characters.
+        self.last_check_message = message or None
         errors = self._error_counts[-1]
         self._tell(action=f"repairing {errors:,} error{'' if errors == 1 else 's'}")
 
@@ -7047,7 +7049,9 @@ def run_variable_agent(
             "error_type": _safe_error_type(error),
             "proposal_saved": proposal_saved,
             # A plain reason. A SectionSessionError holds runtime text only.
-            **({"reason": " ".join(str(error).split())[:500]}
+            # CHANGED (2026-11-14, card text has no limit): the whole reason,
+            # because the card shows it. It was cut at 500 characters.
+            **({"reason": " ".join(str(error).split())}
                if isinstance(error, SectionSessionError) else {}),
             "failed_at_utc": datetime.now(timezone.utc).isoformat(),
             "task": {"ref": "task.json", "sha256": _sha256(attempt_root / "task.json")},
@@ -7153,7 +7157,9 @@ def _section_failure(attempt_root: Path, harmonization_root: Path, *,
         "status": status,
         "error_type": error_type,
         "proposal_saved": proposal_saved,
-        **({"reason": " ".join(reason.split())[:500]} if reason else {}),
+        # CHANGED (2026-11-14, card text has no limit): the whole reason,
+        # because the card shows it. It was cut at 500 characters.
+        **({"reason": " ".join(reason.split())} if reason else {}),
         **({"stop": stop, "looked_at": bool(looked_at)} if stop else {}),
         **({"interruption": interruption, "gateway_status": gateway_status}
            if interruption else {}),

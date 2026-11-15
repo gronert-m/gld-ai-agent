@@ -339,8 +339,10 @@ class IssueCardTests(WeightRunCase):
             self.assertNotIn(VALUE, path.read_text(encoding="utf-8"), path.name)
 
     def test_s_on_the_issue_card_gives_the_card_agent_the_whole_message(self):
-        # A message longer than the 300 characters that other unresolved
-        # cards keep. The words are invented.
+        # A message longer than 300 characters. The words are invented.
+        # CHANGED (2026-11-14, card text has no limit): the comment said that
+        # other unresolved cards keep 300 characters. Now every card keeps
+        # the whole reason. The asserts do not change.
         message = "The invented check could not finish. " * 12
         message = " ".join(message.split())
         self.assertGreater(len(message), 400)

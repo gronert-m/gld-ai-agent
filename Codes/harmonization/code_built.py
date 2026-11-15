@@ -78,7 +78,6 @@ import section_session  # noqa: E402
 
 CODE_BUILT = proposal_review.CODE_BUILT
 AGENT = "section-run"
-BASIS_LIMIT = 200
 # The evidence kinds of a code-built proposal (B2 plan, C17): the folder
 # name or the prep findings (metadata), or a rule of the contract (gld_rule).
 EVIDENCE_KINDS = ("metadata", "gld_rule")
@@ -202,7 +201,9 @@ def _basis_text(basis: str) -> str:
     text = " ".join(str(basis).split())
     if not text:
         raise CodeBuiltError("A code-built attempt needs a one-line basis.")
-    return text[:BASIS_LIMIT]
+    # CHANGED (2026-11-14, card text has no limit): the whole basis. The card
+    # shows it in NOTES, and it was cut at 200 characters.
+    return text
 
 
 def write_code_attempt(

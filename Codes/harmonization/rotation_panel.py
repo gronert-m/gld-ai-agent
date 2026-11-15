@@ -372,6 +372,9 @@ def assess(master: Mapping[str, Any], before: Mapping[str, Sequence[Any]], *,
     roles = found["roles"]
     key = found["key"]
     in_key = list(found["in_key_time"])
+    # CHANGED (2026-11-14): the keys card shows each flag text, so the record
+    # keeps it whole. Before, a flag text stopped at 240 characters. Owner,
+    # 2026-11-14: "No text cut please".
     flags: list[dict[str, Any]] = []
 
     # The widths, with the value check of a key part (code_built._part_width).
@@ -577,19 +580,19 @@ def assess(master: Mapping[str, Any], before: Mapping[str, Sequence[Any]], *,
                      f"{'adds' if len(unchosen) == 1 else 'add'} nothing to the record "
                      f"key, so code leaves {'it' if len(unchosen) == 1 else 'them'} out.")
         flags.append({"code": "time_part_outside_key", "columns": list(added),
-                      "text": text[:240]})
+                      "text": text})
     # CHANGED (2026-11-04, check round 1 of the build): the flag shows only
     # when the record key holds the time parts. After [t] keep, the record
     # key is pid alone.
     if len(time_parts) > 1 and panel:
         flags.append({"code": "two_time_parts", "columns": list(time_parts),
                       "text": (f"The record key holds more than one time part: {period_text}. "
-                               "Code reads all of them as the time parts.")[:240]})
+                               "Code reads all of them as the time parts.")})
     visits = [column for column in time_parts if roles[column] == VISIT_ROLE]
     if visits and verdict == ROTATION_PANEL:
         flags.append({"code": "time_part_role_visit", "columns": visits,
                       "text": (f"Prep gave {names_text(visits)} the role visit. Code "
-                               "reads a visit as a time part.")[:240]})
+                               "reads a visit as a time part.")})
     if panel:
         for entry in time_columns:
             with_it = entry["key_duplicate_rows_with_it"]
@@ -599,12 +602,12 @@ def assess(master: Mapping[str, Any], before: Mapping[str, Sequence[Any]], *,
                               "text": (f"{unit} repeats inside one value of "
                                        f"{entry['column']} in {_rows_text(with_it)}. A "
                                        f"wave made from {entry['column']} alone does not "
-                                       f"keep {unit} unique.")[:240]})
+                                       f"keep {unit} unique.")})
     if record_dups:
         flags.append({"code": "record_key_not_unique", "count": record_dups,
                       "columns": list(record_key),
                       "text": (f"The record key {', '.join(record_key)} repeats in "
-                               f"{_rows_text(record_dups)}.")[:240]})
+                               f"{_rows_text(record_dups)}.")})
     if not household:
         flags.append({"code": "no_household_part",
                       "text": "The key has no household part. Code cannot build hhid from the key."})
@@ -616,7 +619,7 @@ def assess(master: Mapping[str, Any], before: Mapping[str, Sequence[Any]], *,
                       "text": (f"The key has {len(person_lines)} person-line parts: "
                                f"{names_text(person_lines)}. Code builds hhid, and pid gets "
                                "its own card, as before. The counts read all of these "
-                               "parts.")[:240]})
+                               "parts.")})
     if blank_key_rows:
         # CHANGED (2026-11-04, check round 1 of the build): the verb agrees
         # with the count ("1 row ... has", "2 rows ... have").
@@ -625,7 +628,7 @@ def assess(master: Mapping[str, Any], before: Mapping[str, Sequence[Any]], *,
                       "text": (f"{_rows_text(blank_key_rows)} with a blank household part "
                                f"or person line {'has' if one else 'have'} no {unit}. "
                                f"Code leaves {'it' if one else 'them'} out of the counts "
-                               "of the person keys.")[:240]})
+                               "of the person keys.")})
     if blank_time_rows:
         # CHANGED (2026-11-04, check round 2 of the build): the flag names
         # only the time parts with a blank, and the verb agrees with them.
@@ -640,7 +643,7 @@ def assess(master: Mapping[str, Any], before: Mapping[str, Sequence[Any]], *,
         flags.append({"code": "blank_time_part", "count": blank_time_rows,
                       "columns": list(blank_time_columns),
                       "text": (f"{first} Code counts a blank as one value, as prep does "
-                               "when it confirms the key.")[:240]})
+                               "when it confirms the key.")})
 
     # The reason in one sentence, from the counts that the rule used.
     unit_words = "person keys" if person_lines else "households"
