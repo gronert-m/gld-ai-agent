@@ -5082,14 +5082,9 @@ no report at all in that time is stalled too. The agent then gets the
 answer "stalled" with the last step and the last stack dump, and it stops
 the calculation or sends new code (`calc.Calculator._watch`).
 
-**Output check.** The check of the text that a calculation prints. It
-looks for rows of the data and for values that fewer than 5 rows have.
-
-**Held output.** The output of a calculation that the output check keeps
-from the agent until the person types yes.
-
 **Small cell.** A group or a value that fewer than 5 rows have. It can
-point to one person.
+point to one person. The helper `fold_small` puts each such group into
+one other line.
 
 ## Conversion
 

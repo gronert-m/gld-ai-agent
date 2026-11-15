@@ -171,62 +171,24 @@ Why: a questionnaire can support more than one defensible coding of
 lstatus. Code now compares them with numbers, and you see each one on the
 card.
 
-### The calculation tool checks what it prints (commits: 9f9620bc, db6d6a27, 3a0c5325)
+### The calculation tool has helpers for classification codes (commits: 9f9620bc, db6d6a27, 3a0c5325)
 
 The code of a calculation gets six helpers for classification codes:
 valid_codes, cut_code, section_of, version_fit, crosswalk and fold_small.
 They read the ISIC and ISCO lists and the concordance tables of
-Codes/tools/resources before the output check starts. So a calculation
-reaches them with no typed yes. The card agent can now audit ISIC codes.
-An example is the 4-digit prefix of a national code of 5 or 6 digits that
-is no valid ISIC class.
+Codes/tools/resources before the guard is armed. So a calculation reaches
+them with no typed yes. The card agent can now audit ISIC codes. An
+example is the 4-digit prefix of a national code of 5 or 6 digits that is
+no valid ISIC class. fold_small puts each group of fewer than 5 rows into
+one other line.
 
-The **output check** reads what a calculation prints. It holds output that
-shows rows of the data until you type yes. This is a **held output**. A
-table with the row index of the data counts as rows. A text that to_csv,
-to_json, to_markdown, to_html, to_dict, to_records or to_string makes from
-such rows also counts. One row of the data counts when it holds a value
-that fewer than 5 rows have, a **small cell**. An example is a decimal
-wage. The check reads text values, and numbers with a decimal part or with
-5 digits or more. It never checks a whole number of 4 digits or less, for
-example an age or a short code. In a column with a decimal part, it holds
-a value only in a tail of the column. The check counts the values of each column one time per run, so a
-loop over many rows ends in seconds.
-
-A held output asks "Type yes to send this output to the agent: ". Flagged
-code still asks "Type yes to run this calculation: ". The card talk, the
-readiness chat and the wba ask in the same way. Without a yes, the agent
-gets the reason and the column names, never the value. The answer
-"stalled" holds no output printed so far. A run that ends before the
-check (a stop, Escape, or the time limit of the wba and the readiness chat)
-sends no output to the agent.
-
-The output check has known limits. The value scan still holds a rare value
-or a tail value in each of these outputs:
-
-- A row prints when 5 rows or more hold each of its values, or when its
-  values are blank. An example is the codes, the age and the sex of one person with
-  no wage.
-- A median, a mode, a maximum or a mean of one group prints with no
-  question. It prints only when it shows no checked value that fewer than
-  5 rows hold. This is also true when the figure is blank for the whole group.
-- A row whose values the code changes prints when no shown value matches
-  the row. Examples are round(-1) and a wage in thousands.
-- Rows printed through values, to_numpy(), tolist(), itertuples() or a
-  loop of f-strings get past the row check.
-- A table or a row that lost the row index gets past the row check. This
-  happens with reset_index(drop=True), melt() and one row by to_frame().
-- A text that the code changes gets past the row check, for example
-  json.dumps of to_dict or text[:30].
-- One value of one person in the middle of its column prints, for example
-  df.loc[30, 'wage']. A mean by group with a group of one row prints the
-  value of that person.
-- A to_html of rows that the code makes and does not print counts when the
-  code prints another to_html. The check then holds the output with no need.
+The calculation tool prints exactly what the program prints, as in release
+24. An earlier build of this release held some output until you typed yes.
+The owner stopped that check on 14 November. Flagged code still asks "Type
+yes to run this calculation: ".
 
 Why: no helper gave the valid ISIC or ISCO codes, so the card agent could
-not check them. Nothing checked the printed output, so rows and values of
-one person could reach the model.
+not check them.
 
 ### Two fixes after the first full test run (commits: 1443662f, a28e6577)
 
