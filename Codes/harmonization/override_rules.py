@@ -955,8 +955,11 @@ def declined_reply(texts: Iterable[str]) -> dict[str, Any]:
 
 def _blocks(faults: Iterable[Mapping[str, Any]], texts: Iterable[str],
             notes: Iterable[str]) -> list[dict[str, Any]]:
+    # CHANGED (2026-11-14, card text is never cut): the record keeps the
+    # whole rule text, and the card history prints it after "Rule:". It
+    # kept only the first 600 characters.
     return [{"rule_id": str(fault["rule_id"]), "group": "contract_limit",
-             "text": str(text)[:600], "pointers": list(fault.get("pointers") or []),
+             "text": str(text), "pointers": list(fault.get("pointers") or []),
              "note": str(note)[:600]}
             for fault, text, note in zip(faults, texts, notes)]
 

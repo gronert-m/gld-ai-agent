@@ -599,8 +599,10 @@ def screen_line(rel: str, status: str, seconds: float, code: str,
                   if line.strip()), "")
     # CHANGED (2026-11-14, the line of a stopped run names its last step)
     last = f", last step: {step}" if step else ""
+    # CHANGED (2026-11-14, card text is never cut): the line shows the
+    # first code line whole. It showed only its first 80 characters.
     return _shown(f"calculation: {LANGUAGE} on {rel}, {status}, "
-                  f"{seconds:.1f} s{last}: {first[:80]}")
+                  f"{seconds:.1f} s{last}: {first}")
 
 
 # --------------------------------------------------------------------------
