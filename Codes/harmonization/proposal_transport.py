@@ -1972,7 +1972,7 @@ def _operation_errors(
                            trusted_names)
         if pointer not in locations:
             locations.append(pointer)
-    return len(errors), locations[:MAX_REPORTED_LOCATIONS]
+    return len(errors), locations
 
 
 def _validate_candidate(
@@ -2021,7 +2021,7 @@ def _validate_candidate(
             f"The submitted proposal failed its local schema check in "
             f"{count} places (ValidationError at proposal:"
             + ",".join(narrowed) + ")",
-            locations=narrowed,
+            locations=narrowed[:MAX_REPORTED_LOCATIONS],
             error_count=count,
         )
     # CHANGED (2026-09-29, lstatus MVP): one answer reports every schema
@@ -2034,12 +2034,11 @@ def _validate_candidate(
             for location in _safe_proposal_locations(error, variable):
                 if location not in locations:
                     locations.append(location)
-        locations = locations[:MAX_REPORTED_LOCATIONS]
         raise _CandidateValidationError(
             f"The submitted proposal failed its local schema check in "
             f"{len(schema_errors)} places (ValidationError at proposal:"
             + ",".join(locations) + ")",
-            locations=locations,
+            locations=locations[:MAX_REPORTED_LOCATIONS],
             error_count=len(schema_errors),
         )
     # CHANGED (2026-09-29, check cleanup): a dependency without an approved

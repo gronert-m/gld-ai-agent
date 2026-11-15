@@ -189,6 +189,86 @@ class SchemaErrorTests(unittest.TestCase):
                          error.locations)
 
 
+def local_check_refusal(count: int, kind: str):
+    """The refusal of the local schema check of an INVENTED arithmetic
+    proposal. ``operation``: ``count`` evidence references of the wrong type.
+    ``schema``: ``count`` evidence items with a page of the wrong type."""
+    from test_arithmetic import arithmetic_proposal, col, num, output_schema
+    proposal = arithmetic_proposal("whours", {"add": [col("h1"), num(1)]})
+    if kind == "operation":
+        proposal["construction"]["evidence_refs"] = list(range(count))
+    else:
+        item = dict(proposal["evidence"][0])
+        proposal["evidence"] = [{**item, "id": f"e{index}", "page": "p"}
+                                for index in range(count)]
+    try:
+        transport._validate_candidate(proposal, available_columns={"h1", "h2"},
+                                      proposal_schema=output_schema("whours"))
+    except transport._CandidateValidationError as error:
+        return error
+    raise AssertionError("the check accepted the INVENTED proposal")
+
+
+LOCAL_POINTERS = {"operation": "/construction/evidence_refs/{}",
+                  "schema": "/evidence/{}/page"}
+
+
+class LocalSchemaCheckTests(unittest.TestCase):
+    def test_45_errors_show_45_pointers_on_the_card(self):
+        for kind, form in LOCAL_POINTERS.items():
+            with self.subTest(kind=kind):
+                error = local_check_refusal(45, kind)
+                pointers = [form.format(index) for index in range(45)]
+                listed = str(error).split("ValidationError at proposal:", 1)[1]
+                self.assertEqual(sorted(pointers), sorted(listed[:-1].split(",")))
+                self.assertTrue(all(p in history_lines(error)[1] for p in pointers))
+                reason = fill_reason(error)
+                self.assertTrue(all(p + "," in reason or p + ")" in reason
+                                    for p in pointers))
+                # The locations field keeps its bound.
+                self.assertEqual(transport.MAX_REPORTED_LOCATIONS,
+                                 len(error.locations))
+                self.assertEqual(45, error.error_count)
+
+    def test_one_operation_error_gives_the_message_of_before(self):
+        error = local_check_refusal(1, "operation")
+        self.assertEqual(
+            "The submitted proposal failed its local schema check in 1 places "
+            "(ValidationError at proposal:/construction/evidence_refs/0)", str(error))
+        self.assertEqual(["/construction/evidence_refs/0"], list(error.locations))
+
+    def test_three_schema_errors_give_the_message_of_before(self):
+        error = local_check_refusal(3, "schema")
+        self.assertEqual(
+            "The submitted proposal failed its local schema check in 3 places "
+            "(ValidationError at proposal:/evidence/0/page,/evidence/1/page,"
+            "/evidence/2/page)", str(error))
+        self.assertEqual(["/evidence/0/page", "/evidence/1/page", "/evidence/2/page"],
+                         list(error.locations))
+
+    def test_the_card_log_writes_the_45_pointers(self):
+        for kind, form in LOCAL_POINTERS.items():
+            with self.subTest(kind=kind):
+                error = local_check_refusal(45, kind)
+                reply = section_session.VariableAgentSession._repair_reply(error)
+                payload = card_log.refused_payload(transport.REPAIR_TOOL_NAME, reply)
+                with tempfile.TemporaryDirectory() as folder:
+                    survey = Path(folder) / "INV_2030_LFS"
+                    root = (survey / "INV_2030_LFS_V01_M_V01_A_GLD" / "Work"
+                            / "harmonization")
+                    root.mkdir(parents=True)
+                    log = card_log.TalkLog(survey, variable="whours",
+                                           section="labor", card_attempt=root / "a1")
+                    self.assertTrue(log.write("revision_refused", "code", payload,
+                                              attempt_id="a2", parent="a1"))
+                    self.assertFalse(log.failed)
+                    stored = json.loads(card_log.log_path(survey)
+                                        .read_text(encoding="utf-8").splitlines()[0])
+                self.assertEqual(str(error), stored["payload"]["message"])
+                self.assertEqual(45, stored["payload"]["message"]
+                                 .count(form.split("{}")[0]))
+
+
 class CardLogWriteTests(unittest.TestCase):
     def test_the_card_log_writes_a_long_refusal(self):
         error = person_refusal(300)

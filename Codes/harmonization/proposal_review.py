@@ -1518,7 +1518,7 @@ def _check_crosswalk(diagnostics: Mapping[str, Any],
                      proposal: Mapping[str, Any]) -> None:
     """The crosswalk record exists only for a crosswalk proposal, and it
     names the table of the proposal. It holds 4-digit codes and whole counts
-    only, at most 12 codes of a list.
+    only.
 
     Added (2026-10-04, build D2b). Owner, 2026-10-04: "1 2 6 7 ... I think
     pretty much they are all important"."""
@@ -6162,8 +6162,7 @@ def _crosswalk_lines(screen: plan_page.Screen, held: Mapping[str, Any],
     """The counts of a crosswalk result, one fact a line: the codes and the
     people with one target, the split codes (two or more targets) with the
     split rule, the codes that are not in the table, and the values that are
-    not codes. Under each of the middle two, at most 12 codes with their
-    people.
+    not codes. Under each of the middle two, every code with its people.
 
     Added (2026-10-04, build D2b). Owner, 2026-10-04: "1 2 6 7 ... I think
     pretty much they are all important". The brief: the card shows "how many
