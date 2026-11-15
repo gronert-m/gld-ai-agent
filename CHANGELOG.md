@@ -175,7 +175,7 @@ Why: a questionnaire can support more than one defensible coding of
 lstatus. Code now compares them with numbers, and you see each one on the
 card.
 
-### The calculation tool has helpers for classification codes (commits: 9f9620bc, db6d6a27, 3a0c5325)
+### The calculation tool has helpers for classification codes (commits: 9f9620bc, 3a0c5325)
 
 The code of a calculation gets six helpers for classification codes:
 valid_codes, cut_code, section_of, version_fit, crosswalk and fold_small.
@@ -433,7 +433,7 @@ classified" row of ILOSTAT stays in the ILO total, and no GLD code gets it.
 Why: three broad shares cannot show which code differs from ILOSTAT. The
 owner asked for the detailed ILOSTAT counts by industry.
 
-### A calculation of the card talk runs until it has an answer (commit: 1aa5586d)
+### A calculation of the card talk runs until it has an answer (commit: 8d9d06da)
 
 What changed: a calculation of the card talk has no time limit. It gives
 its answer as soon as the result is ready. Every 40 seconds that it still
@@ -441,8 +441,8 @@ runs, one line shows what runs, its **last step**, the seconds and the
 state of the code. This line costs no model request. At each line, code
 compares the processor time of the calculation process. The agent gets an
 answer only at the result, at an error, at Escape or at a **stall**. A
-stall is no processor time in two checks in a row (80 seconds). A process
-that gave no report at all in that time is stalled too. The stall answer
+stall is no processor time in two checks in a row (at least 80 seconds). A
+process that gave no report at all in that time is stalled too. The stall answer
 names the last step and holds the last stack dump of the process.
 The agent then stops the calculation or sends new code. New code ends the
 stalled calculation first.
@@ -467,15 +467,19 @@ hang is not known yet. The steps, the dumps and the probe show where it is.
 What you will see: a line such as "calculation: running for 40 s, python
 on assembled.dta. Last step: data loaded (... rows, 2.1 s). The code is
 working." After 60 seconds the line also names the place in the code. A
-stall shows "calculation: stalled after 80 s" with the last step. Run
+stall shows a line such as "calculation: stalled after 120 s" with the last
+step. The time is 80 seconds or more, because the check needs two checks in
+a row with no processor time. Run
 `python Codes/tools/calc_probe.py "<path to assembled.dta>"` to see each
 step on your computer.
 
 Limits: a library call can hold the process, and then it gives no report.
 Code counts such a check as work, and the line says "The code gave no
 report since the last check." A hang inside such a call does not end by
-itself, and it gives no new stack dump. Press Escape to stop it. The wba workspace and the readiness chat
-keep their time limit of 360 seconds.
+itself, and it gives no new stack dump. Press Escape to stop it.
+
+The wba workspace, the readiness chat and the general agent before the
+export keep their time limit of 360 seconds, as in release 24.
 
 ---
 

@@ -1,9 +1,11 @@
 """run_calculation: a short read-only Python calculation on one dataset.
 
 The agent writes the code. The tool checks it, runs it in a child process
-(calc_child.py) for at most 360 seconds, and gives back what it prints, at
-most 6,000 UTF-8 bytes. The owner, 2026-10-07: "We need that for sure and
-maybe we should prioritize that before the others".
+(calc_child.py), and gives back what it prints, at most 6,000 UTF-8 bytes.
+A run that waits for the result (the wba, the readiness chat and the
+general agent) ends after 360 seconds. The card talk sets no time limit.
+The owner, 2026-10-07: "We need that for sure and maybe we should
+prioritize that before the others".
 
 The gate (the owner's answer "Reads free, writes ask"):
 

@@ -74,9 +74,11 @@ Work do not count, but the dataset file does. At a normal end or after a
 Ctrl-C, the program kills a calculation that still runs and reads the files
 once more. When a signal ends the program with no clean-up (a closed
 terminal window, a kill), the child ends by itself because its stdin pipe
-closes, and nothing reads the files once more. The child also keeps its own
-limit, `CHILD_GRACE_SECONDS` (10) after the time limit. One long step in C
-code delays both ends until that limit. For each file
+closes, and nothing reads the files once more. A run that has a time limit
+also keeps a limit of its own for the child, `CHILD_GRACE_SECONDS` (10)
+after the time limit. A calculation of the card talk has no time limit. With
+a time limit, one long step in C code delays both ends until that limit.
+For each file
 it compares the size, the modification time, the mode, the inode and (on
 macOS and Linux) the change time. A change shows a WARNING, goes into the
 log, and turns the tool off for the session. In a harmonization run the

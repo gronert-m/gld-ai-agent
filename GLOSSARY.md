@@ -5030,10 +5030,11 @@ while a calculation runs (a normal end, or a Ctrl-C), it kills the
 calculation and reads the files once more. It also waits for a report that a
 worker thread already writes. A signal can end the program with no clean-up
 (a closed terminal window, a kill). Then the calculation ends by itself,
-because its pipe from the program closes. The calculation also ends by
-itself 10 seconds after its time limit, for example when the program is
-stopped. One long step in C code delays both ends, up to the time limit plus
-10 seconds. The check has these limits. It does not undo a change. It does
+because its pipe from the program closes. A calculation that has a time
+limit also ends by itself 10 seconds after the limit, for example when the
+program is stopped. A calculation of the card talk has no time limit. One
+long step in C code delays both ends, up to the time limit plus 10 seconds.
+The check has these limits. It does not undo a change. It does
 not see a change outside that folder. Above 100,000 entries in the folder,
 it reads only the folder of the dataset, and a large wba workspace can pass
 this limit. It reads the files when the run ends, so it does not see a later
@@ -5073,10 +5074,10 @@ password, a token or a key.
 loaded". The update line of a calculation and the stalled answer name it.
 
 **Stall.** A calculation of the card conversation that used no processor
-time in two checks in a row, 80 seconds. A calculation process that gave
-no report at all in that time is stalled too. The agent then gets the
-answer "stalled" with the last step and the last stack dump, and it stops
-the calculation or sends new code (`calc.Calculator._watch`).
+time in two checks in a row, at least 80 seconds. A calculation process
+that gave no report at all in that time is stalled too. The agent then gets
+the answer "stalled" with the last step and the last stack dump. The agent
+stops the calculation or sends new code (`calc.Calculator._watch`).
 
 **Small cell.** A group or a value that fewer than 5 rows have. It can
 point to one person. The helper `fold_small` puts each such group into
