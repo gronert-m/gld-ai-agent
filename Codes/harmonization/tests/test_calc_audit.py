@@ -1,5 +1,8 @@
-"""The calculation tool of the card talk runs any aggregate calculation, and
-its output check keeps rows and one-person values from the agent.
+"""The calculation tool of the card talk runs any aggregate calculation.
+
+CHANGED (2026-11-14, owner decision): the output check is gone, with its
+tests. The helpers, the typical calculations and the ISIC mismatch lists
+stay.
 
 Added (2026-11-14, any calculation the person asks, Issue 59). The tests
 use the real tool and a small dataset. Every value in this file is
@@ -28,10 +31,8 @@ import pandas as pd  # noqa: E402
 
 import calc  # noqa: E402
 import calc_helpers  # noqa: E402
-import calc_output_guard  # noqa: E402
 import classifications  # noqa: E402
 
-SENTINELS = ("ZQX-4471", "31337.25")
 VERSIONS = ("isic_4", "isic_3.1", "isic_3", "isic_2")
 # INVENTED 6-digit national codes. 1234 and 5600 have fewer than 5 rows.
 NATIONAL = (["011101"] * 18 + ["471101"] * 15 + ["851002"] * 12
@@ -89,9 +90,9 @@ def _expected_bad(version: str) -> tuple[dict, int, int]:
              if len(code) == 4}
     counts = pd.Series([code[:4] for code in NATIONAL]).value_counts()
     bad = counts[~counts.index.isin(valid)]
-    small = bad[bad < calc_output_guard.SMALL_CELL]
+    small = bad[bad < calc_helpers.SMALL_CELL]
     return ({code: int(rows) for code, rows in bad.items()
-             if rows >= calc_output_guard.SMALL_CELL},
+             if rows >= calc_helpers.SMALL_CELL},
             len(small), int(small.sum()))
 
 
@@ -115,10 +116,6 @@ class _Tool(unittest.TestCase):
                                dataset=self.dataset, mask=["hhid"],
                                person=False, **options)
         return tool.call({"code": code})
-
-    def no_sentinel(self, text: str) -> None:
-        for sentinel in SENTINELS:
-            self.assertNotIn(sentinel, text)
 
 
 class TheHelpers(unittest.TestCase):
@@ -145,31 +142,6 @@ class TheHelpers(unittest.TestCase):
         self.assertIn("0111", helpers["crosswalk"]("isic31_isic4"))
         folded = helpers["fold_small"](pd.Series([18, 3, 1], index=["a", "b", "c"]))
         self.assertEqual({"a": 18, "other (2 groups)": 4}, folded.to_dict())
-        self.assertEqual(calc_output_guard.SMALL_CELL, calc_helpers.SMALL_CELL)
-
-
-class TheOutputCheck(unittest.TestCase):
-    """The check in both directions, with no child."""
-
-    def test_leaks_are_found_and_aggregates_are_not(self):
-        frame = _frame()
-        columns = calc_output_guard.snapshot(frame, skip=["hhid"])
-        scan = calc_output_guard.scan
-        for leak in (frame[["respondent_name", "weight"]].head(3).to_string(),
-                     f"{frame.weight.max()} {frame.respondent_name.iloc[0]}",
-                     frame.respondent_name.value_counts().to_string(),
-                     str(frame.wage.max()),
-                     "ValueError: ZQX-4471",
-                     # CHANGED (2026-11-14): a rare code stored as a number.
-                     frame.ind_number.value_counts().to_string()):
-            self.assertTrue(scan(leak, columns), leak)
-        for fine in (frame.q_work.value_counts().to_string(),
-                     frame.groupby("q_work").age.mean().round(2).to_string(),
-                     frame.groupby("region").wage.median().to_string(),
-                     frame.wage.quantile([0.25, 0.5, 0.75]).to_string(),
-                     str(round((frame.weight * frame.q_work).sum()
-                               / frame.weight.sum(), 3))):
-            self.assertEqual([], scan(fine, columns), fine)
 
 
 class TheRealTool(_Tool):
@@ -248,110 +220,6 @@ class TheRealTool(_Tool):
                     self.assertNotIn("other (", part)
         for raw in ("123401", "560001", "1234 ", "5600 "):
             self.assertNotIn(raw, answer.text)
-
-    def test_rows_and_one_person_values_are_held(self):
-        for code in (
-                "print(df[['respondent_name', 'weight', 'hhid', 'age']].head(3))",
-                "print(df['weight'].max(), df['respondent_name'].iloc[0])",
-                "print(df['respondent_name'].value_counts())",
-                "df.loc[df.weight.idxmax()]",
-                "raise ValueError(df.respondent_name.iloc[0])",
-                "df.sample(5, random_state=1)",
-                "df.wage.max()",
-                # CHANGED (2026-11-14): rows as text, one row, a rare code.
-                "print(df.iloc[10:13].to_string())",
-                "print(df.iloc[10:13].to_markdown())",
-                "df.loc[7]",
-                "df.ind_number.value_counts()",
-                # Added (2026-11-14): rows as CSV, a dict or a text with no
-                # index. The weight of these rows repeats.
-                "print(df[['age', 'q_work', 'region']].head(3)"
-                ".to_csv(index=False))",
-                "print(df[['age', 'wage']].iloc[20:23].to_csv(index=False))",
-                "print(df[['weight', 'age']].iloc[20:23].to_csv(index=False))",
-                "print(df[['age', 'q_work', 'region']].head(3)"
-                ".to_dict('records'))",
-                "print(df[['age', 'q_work', 'region']].head(3)"
-                ".to_string(index=False))",
-                "text = df[['age', 'wage']].iloc[20:23].to_csv(index=False)\n"
-                "print('rows:', text)",
-                # Added (2026-11-14): one row rounded, and a text with no
-                # index that the code strips.
-                "df[['age', 'wage']].loc[7].round(1)",
-                "df[['age', 'wage']].loc[7].round(0)",
-                "print(df[['age', 'wage']].iloc[20:23]"
-                ".to_string(index=False).strip())"):
-            with self.subTest(code=code):
-                answer = self.run_code(code)
-                self.assertEqual("held", answer.status, answer.text)
-                self.assertIn("held the output back", answer.text)
-                self.no_sentinel(answer.text)
-        self.assertIn("(1 row)", self.run_code("df.loc[7]").text)
-        # Added (2026-11-14): codes of one row with a pay that one row has.
-        # The scan leaves this pay alone, because it is in no tail.
-        answer = self.run_code("df[['urban', 'educ', 'pay']].loc[25]")
-        self.assertEqual("held", answer.status, answer.text)
-        self.assertIn("(1 row)", answer.text)
-        # Added (2026-11-14): a dict of three rows counts three rows.
-        self.assertIn("(3 rows)", self.run_code(
-            "print(df[['age', 'wage']].iloc[20:23].to_dict())").text)
-        # The other direction: a text method whose text is not printed.
-        answer = self.run_code(
-            "text = df[['age', 'wage']].iloc[20:23].to_csv(index=False)\n"
-            "print(len(text) > 0)")
-        self.assertEqual("ok", answer.status, answer.text)
-
-    def test_a_loop_of_text_methods_over_many_rows_ends_in_time(self):
-        """Added (2026-11-14). The check of each row reads the counts of a
-        column one time per run. 30,000 INVENTED rows."""
-        n = 30_000
-        frame = pd.DataFrame({"code": [float(i % 7) for i in range(n)],
-                              "age": [float(15 + i % 60) for i in range(n)],
-                              "pay": [100.0 + i * 0.25 for i in range(n)]})
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder) / "survey"
-            dataset = root / "data" / "assembled.dta"
-            dataset.parent.mkdir(parents=True)
-            frame.to_stata(dataset, write_index=False, version=118)
-            tool = calc.Calculator(root, scratch=root / "scratch",
-                                   log_dir=root / "log", dataset=dataset,
-                                   person=False, time_limit=30)
-            answer = tool.call({"code": (
-                "n = 0\nfor _, r in df.iterrows():\n"
-                "    n += len(r.to_dict()) + len(str(r))\nprint(n > 0)")})
-        self.assertEqual("ok", answer.status, answer.text)
-        self.assertIn("True", answer.text)
-
-    def test_a_typed_yes_sends_a_held_output(self):
-        code = "print(df['respondent_name'].iloc[0])"
-        asked = []
-        answer = self.run_code(code, ask=lambda lines: asked.append(lines) or True)
-        self.assertEqual("ok", answer.status, answer.text)
-        self.assertIn("ZQX-4471", answer.text)
-        self.assertTrue(asked[0][0].startswith("SEND "))
-        self.no_sentinel("\n".join(asked[0]))
-        for ask in (lambda lines: False, lambda lines: None, None):
-            answer = self.run_code(code, ask=ask)
-            self.assertEqual("held", answer.status, answer.text)
-            self.no_sentinel(answer.text)
-
-    def test_a_run_with_no_check_sends_no_output(self):
-        code = ("print(df.respondent_name.iloc[0], flush=True)\n"
-                "while True:\n    pass")
-        tool = calc.Calculator(self.root, scratch=self.root / "scratch",
-                               log_dir=self.root / "log",
-                               dataset=self.dataset, mask=["hhid"],
-                               person=False, wait_seconds=1, time_limit=4)
-        first = tool.call({"code": code})
-        self.assertEqual("running", first.status, first.text)
-        self.no_sentinel(first.text)
-        final = first
-        for _ in range(30):
-            if final.status != "running":
-                break
-            final = tool.call({"action": "wait"})
-        self.assertEqual("timed_out", final.status, final.text)
-        self.no_sentinel(final.text)
 
 
 @unittest.skipUnless(os.environ.get("GLD_STATA_EXE"),

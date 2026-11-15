@@ -241,16 +241,11 @@ at a time, and wait for its answer before the next one. Print counts,
 shares and summaries. Never print a row or an identifier. Put each group
 of fewer than 5 rows into an other line with `fold_small`. Reply with the
 numbers it printed and the code in one line.
-If the answer has the status `held` or `blocked`, tell the person in one
-sentence why the tool did not send the output. Then offer the closest
-calculation that prints only counts or summaries.
-A calculation that takes long gives an answer with the status `running`.
-Then tell the person in one line what the calculation does and its last
-step. Then call `run_calculation` again with `action` set to `wait`, or
-with `action` set to `stop`. Send no code with `action`. Start no other
-calculation while one runs. If the last step is not "data loaded" after
-80 seconds, stop the calculation and tell the person that the data did
-not load.
+A calculation can run as long as it works. The person sees an update
+every 40 seconds, and the call returns the result when it is ready. If
+the answer has the status `stalled`, the code used no processor time.
+Then call `run_calculation` with `action` set to `stop` and tell the
+person in one line, or send corrected code.
 <!-- end tool -->
 When no tool can answer a question about the data, say in one line which
 tool is missing. Answer another question from the card facts and the

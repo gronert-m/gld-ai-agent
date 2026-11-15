@@ -1,10 +1,14 @@
 """The child process of run_calculation. calc.py starts it:
 
-    python -B calc_child.py <job.json>
+    python -B calc_child.py <job.json> [<report seconds> <dump seconds>]
 
 The parent writes the job file into the calculation scratch folder. The
 child:
 
+0. arms its diagnosis as its first action, before the large imports
+   (arm_diagnosis): a stack dump of every thread into a file next to the
+   job file at each <dump seconds>, and with <report seconds> above 0 a
+   thread that writes the processor seconds of the child on stderr;
 1. stops the libraries of NATIVE_LIBRARIES (pyarrow, lxml and others) from
    loading, so pandas reads them as not installed. They open a file in
    their own native code, where the audit hook sees nothing, and code
@@ -568,16 +572,13 @@ def stub_fork_exec(state: dict) -> None:
 
 class CappedWriter:
     """Writes through to the real stdout until ``cap`` characters, then
-    counts the rest and drops it. It keeps the written text for the check
-    of the output."""
+    counts the rest and drops it."""
 
     def __init__(self, real, cap: int) -> None:
         self.real = real
         self.cap = cap
         self.written = 0
         self.total = 0
-        # CHANGED (2026-11-14, the output check reads the printed text).
-        self.kept: list[str] = []
 
     def write(self, text) -> int:
         text = str(text)
@@ -585,7 +586,6 @@ class CappedWriter:
         room = self.cap - self.written
         if room > 0:
             piece = text[:room]
-            self.kept.append(piece)
             self.real.write(piece)
             self.real.flush()
             self.written += len(piece)
@@ -596,10 +596,6 @@ class CappedWriter:
 
     def isatty(self) -> bool:
         return False
-
-    def text(self) -> str:
-        """The text that went to the real stdout."""
-        return "".join(self.kept)
 
 
 READERS = {".dta": "stata", ".sav": "spss", ".csv": "csv", ".txt": "csv",
@@ -687,9 +683,8 @@ def mask(df, labels: dict, names: list[str]) -> None:
         labels.pop(name, None)
 
 
-def run_code(code: str, namespace: dict, note=None) -> None:
-    """Run the code. A last bare expression prints, as in a notebook.
-    ``note`` gets that value before it prints."""
+def run_code(code: str, namespace: dict) -> None:
+    """Run the code. A last bare expression prints, as in a notebook."""
     import linecache
     linecache.cache["<calculation>"] = (len(code), None,
                                         code.splitlines(True), "<calculation>")
@@ -702,9 +697,6 @@ def run_code(code: str, namespace: dict, note=None) -> None:
         value = eval(compile(ast.Expression(last.value), "<calculation>",
                              "eval"), namespace)
         if value is not None:
-            # CHANGED (2026-11-14, the output check counts printed rows).
-            if note is not None:
-                note(value)
             print(value if hasattr(value, "to_string") else repr(value))
 
 
@@ -719,8 +711,9 @@ def user_traceback(exc: BaseException) -> str:
 
 
 def _status(status: dict) -> None:
-    sys.__stderr__.write("CALC_STATUS " + json.dumps(status) + "\n")
-    sys.__stderr__.flush()
+    with _ERR_LOCK:
+        sys.__stderr__.write("CALC_STATUS " + json.dumps(status) + "\n")
+        sys.__stderr__.flush()
 
 
 # CHANGED (2026-11-14, phase lines): the child writes one line at each step,
@@ -729,8 +722,85 @@ def _status(status: dict) -> None:
 def _phase(name: str, began: float, **counts: int) -> None:
     line = {"phase": name, "seconds": round(time.monotonic() - began, 3),
             **counts}
-    sys.__stderr__.write("CALC_PHASE " + json.dumps(line) + "\n")
-    sys.__stderr__.flush()
+    with _ERR_LOCK:
+        sys.__stderr__.write("CALC_PHASE " + json.dumps(line) + "\n")
+        sys.__stderr__.flush()
+
+
+# Added (2026-11-14, no hard limit in the card talk). One lock for the
+# lines of the child on stderr, so that the report thread and the main
+# thread never mix two lines.
+_ERR_LOCK = threading.Lock()
+# The open file of the stack dumps. It stays open for the whole run.
+_STACK = None
+
+
+def stack_file(job_path: str) -> str:
+    """The file of the stack dumps of a job, next to the job file."""
+    return os.path.splitext(job_path)[0] + "_stack.txt"
+
+
+def _seconds(text: str | None) -> float:
+    try:
+        value = float(text or 0)
+    except ValueError:
+        return 0.0
+    return value if math.isfinite(value) and value > 0 else 0.0
+
+
+def arm_diagnosis(argv: list[str]) -> None:
+    """The first action of the child, before numpy and pandas load.
+
+    A thread writes the Python stack of every thread into the stack file
+    at each dump interval. Each dump starts with the line "Stack dump at
+    N s:". A dump holds file names, line numbers and function names, and
+    no value of the data. With a report interval above 0, the same thread
+    writes one CALC_CPU line with the processor seconds of the child at
+    each interval. The parent compares these values (the stall check).
+
+    The thread dumps while it holds the interpreter lock. A timer of
+    faulthandler (dump_traceback_later) dumps without the lock. On Python
+    3.12 such a dump during an import of numpy or pandas often never ended
+    and used a full processor (probe of 2026-11-14)."""
+    global _STACK
+    import faulthandler
+    dump = faulthandler.dump_traceback
+    every = _seconds(argv[3] if len(argv) > 3 else "60")
+    if len(argv) > 1 and every:
+        try:
+            _STACK = open(stack_file(argv[1]), "w", encoding="utf-8")
+        except OSError:
+            _STACK = None
+    # Code that imports faulthandler then gets the import event and the
+    # refusal of the guard. The thread keeps its own reference.
+    sys.modules.pop("faulthandler", None)
+    report = _seconds(argv[2] if len(argv) > 2 else None)
+    if not report and _STACK is None:
+        return
+    began = time.monotonic()
+    tick = min(value for value in (report, every) if value)
+
+    def loop() -> None:
+        next_dump = began + every
+        while True:
+            if report:
+                with _ERR_LOCK:
+                    sys.__stderr__.write(
+                        f"CALC_CPU {time.process_time():.3f}\n")
+                    sys.__stderr__.flush()
+            if _STACK is not None and time.monotonic() >= next_dump:
+                next_dump += every
+                try:
+                    _STACK.write(f"Stack dump at "
+                                 f"{time.monotonic() - began:.0f} s:\n")
+                    _STACK.flush()
+                    dump(_STACK, all_threads=True)
+                    _STACK.flush()
+                except (OSError, ValueError):
+                    pass
+            time.sleep(tick)
+
+    threading.Thread(target=loop, daemon=True).start()
 
 
 # The exit code of a child that ended itself (watch_parent).
@@ -780,6 +850,7 @@ def watch_parent(job: dict) -> None:
 
 def main() -> None:
     began = time.monotonic()
+    arm_diagnosis(sys.argv)
     _phase("started", began)
     native = block_native_libraries()
     with open(sys.argv[1], encoding="utf-8") as handle:
@@ -795,9 +866,17 @@ def main() -> None:
     real_out = sys.stdout
     started = time.monotonic()
     try:
+        # CHANGED (2026-11-14, a hang on a laptop): one step for each
+        # large import, so a slow import shows by its name.
         import numpy as np
+        _phase("numpy", began)
         import pandas as pd
-        _phase("imports", began)
+        _phase("pandas", began)
+        if READERS.get(os.path.splitext(job["dataset"])[1].lower()) in (
+                "stata", "spss"):
+            import pyreadstat  # noqa: F401 - the reader of load()
+            _phase("pyreadstat", began)
+        read_began = time.monotonic()
         pd.set_option("display.max_rows", 60)
         pd.set_option("display.max_columns", 30)
         pd.set_option("display.width", 200)
@@ -819,43 +898,27 @@ def main() -> None:
         return
     status.update(rows=int(df.shape[0]), columns=int(df.shape[1]),
                   load_seconds=round(time.monotonic() - started, 3))
-    _phase("loaded", began, rows=int(df.shape[0]), columns=int(df.shape[1]))
-    # CHANGED (2026-11-14, the output check and the code helpers). The
-    # snapshot and the helpers come before the guard is armed: the helpers
-    # read the code lists of resources/, and such a read after arming is a
-    # flagged read. A helper failure leaves the helpers out. The start of
-    # the script took the script folder out of sys.path, so it goes back in
-    # for these two imports only.
+    _phase("loaded", began, rows=int(df.shape[0]), columns=int(df.shape[1]),
+           read=round(time.monotonic() - read_began, 3))
+    # CHANGED (2026-11-14, the code helpers). The helpers come before the
+    # guard is armed: they read the code lists of resources/, and such a
+    # read after arming is a flagged read. A helper failure leaves the
+    # helpers out. The start of the script took the script folder out of
+    # sys.path, so it goes back in for this import only.
+    # CHANGED (2026-11-14, owner decision): the output check is gone. The
+    # calculation prints what the program prints.
     here = os.path.dirname(os.path.abspath(__file__))
     sys.path.insert(0, here)
     try:
-        import calc_output_guard
-        try:
-            import calc_helpers
-            helpers = calc_helpers.build()
-        except Exception:  # noqa: BLE001 - the code then gets a NameError
-            helpers = {}
+        import calc_helpers
+        helpers = calc_helpers.build()
+    except Exception:  # noqa: BLE001 - the code then gets a NameError
+        helpers = {}
     finally:
         sys.path.remove(here)
-    df.index.name = calc_output_guard.ROW
-    columns = calc_output_guard.snapshot(df, skip=masked_names)
-    printed_rows: list[int] = []
-    made_rows: dict = {}
-
-    def note(value) -> None:
-        try:
-            printed_rows.append(calc_output_guard.row_count(value, columns))
-        except Exception:  # noqa: BLE001 - the scan still runs
-            pass
-
-    def guarded_print(*values, **options) -> None:
-        for value in values:
-            note(value)
-        print(*values, **options)
-
     namespace = {"__name__": "__calculation__", "df": df, "pd": pd,
                  "np": np, "labels": labels, "varlabels": varlabels,
-                 **helpers, "print": guarded_print}
+                 **helpers}
     hook, blocked, state = make_guard(job["scratch"],
                                       job.get("read_roots") or [],
                                       job["dataset"], household_guard,
@@ -866,37 +929,6 @@ def main() -> None:
     stub_fork_exec(state)
     guard_native(state)
 
-    # Added (2026-11-14, rows printed as CSV, a dict or a text with no
-    # index). A text method notes the rows of df in the text that it makes.
-    # The rows count only if the output holds that text. A call inside
-    # another text method notes nothing: to_dict of a table calls to_dict
-    # of each column, and the rows count one time.
-    inside = [0]
-
-    def note_text(original):
-        def wrapped(self, *args, **kwargs):
-            inside[0] += 1
-            try:
-                made = original(self, *args, **kwargs)
-            finally:
-                inside[0] -= 1
-            if state.get("armed") and made is not None and not inside[0]:
-                try:
-                    rows = calc_output_guard.row_count(self, columns)
-                    if rows:
-                        start = calc_output_guard.probe(made)
-                        made_rows[start] = max(rows, made_rows.get(start, 0))
-                except Exception:  # noqa: BLE001 - the scan still runs
-                    pass
-            return made
-        wrapped.__name__ = getattr(original, "__name__", "wrapped")
-        wrapped.__doc__ = getattr(original, "__doc__", None)
-        return wrapped
-
-    for kind in (pd.DataFrame, pd.Series):
-        for method in calc_output_guard.TEXT_METHODS:
-            if callable(getattr(kind, method, None)):
-                setattr(kind, method, note_text(getattr(kind, method)))
     sys.addaudithook(hook)
     _phase("armed", began)
     writer = CappedWriter(real_out, int(job.get("output_cap", 64_000)))
@@ -905,7 +937,7 @@ def main() -> None:
     sys.stdout = writer
     sys.stderr = writer
     try:
-        run_code(job["code"], namespace, note=note)
+        run_code(job["code"], namespace)
     except BaseException as exc:  # noqa: BLE001 - SystemExit included
         # Disarm first: the traceback module reads source files, and those
         # reads belong to the runner, not to the calculation.
@@ -916,21 +948,6 @@ def main() -> None:
         state["armed"] = False
         sys.stdout = real_out
         sys.stderr = sys.__stderr__
-    # CHANGED (2026-11-14, the output check). The scan runs disarmed. With
-    # "scanned" False the parent holds the output.
-    try:
-        found = calc_output_guard.scan(writer.text(), columns)
-        # CHANGED (2026-11-14, rows printed as text): the text of the output
-        # also counts, for a table that reaches it by another way than print.
-        output = writer.text()
-        rows = max(int(sum(printed_rows)),
-                   calc_output_guard.text_rows(output),
-                   sum(count for start, count in made_rows.items()
-                       if calc_output_guard.printed(start, output)))
-        status.update(scanned=True, held_rows=rows,
-                      held_values=found)
-    except Exception:  # noqa: BLE001 - the parent holds the output
-        status["scanned"] = False
     if blocked:
         status["status"] = "blocked"
     status.update(blocked=blocked,

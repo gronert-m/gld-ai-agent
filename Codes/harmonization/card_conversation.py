@@ -337,11 +337,10 @@ LSTATUS_STRATEGIES = ("verified_gld_variable_retained", "direct_copy",
                       "recode_or_standardize", "multi_question_construction")
 TALK_AGENT_NAME = proposal_review.CONVERSATION_AGENT
 MAX_TALK_REQUESTS = session_limits.MAX_TALK_REQUESTS
-# CHANGED (2026-11-14, a run that waits): one call of run_calculation waits
-# at most CALC_WAIT_SECONDS. A calculation stops after
-# CALC_HARD_LIMIT_SECONDS in all.
-CALC_WAIT_SECONDS = 40
-CALC_HARD_LIMIT_SECONDS = 120
+# CHANGED (2026-11-14, no hard limit): a calculation of the talk has no
+# time limit. Every CALC_CHECK_SECONDS the person gets an update line, and
+# code checks the child for a stall.
+CALC_CHECK_SECONDS = 40
 # CHANGED (2026-10-27, the card agent): the talk has no length cap.
 # CHANGED (2026-10-27, check audit): MAX_MESSAGE_CHARS (4,000) is gone. It
 # stayed only for benchmark_compare.CompareSession, which is gone with
@@ -1238,13 +1237,12 @@ class CardConversation(section_session.SectionFillSession):
         tool goes and request_change does not come."""
         # CHANGED (2026-11-12, patch of the card proposal): the repair tool
         # takes a patch of the proposal of the card too (with_card_patch).
-        # CHANGED (2026-11-14, a run that waits): a calculation of the talk
-        # waits at most 40 seconds for each answer and stops after 120
-        # seconds in all. Its schema then takes the property action.
+        # CHANGED (2026-11-14, no hard limit): a calculation of the talk
+        # runs with no time limit and a check every 40 seconds. Its schema
+        # then takes the property action ("stop").
         calc_schema = None
         if self.calc is not None:
-            self.calc.wait_seconds = CALC_WAIT_SECONDS
-            self.calc.time_limit = CALC_HARD_LIMIT_SECONDS
+            self.calc.check_seconds = CALC_CHECK_SECONDS
             calc_schema = self.calc.schema()
         # CHANGED (2026-11-14, [s] on every card): an automatic card has no
         # submit tool and no repair tool. It has the map tool.
@@ -1532,20 +1530,18 @@ class CardConversation(section_session.SectionFillSession):
                 if self._fenced or self.should_stop():
                     return self._stopped_reply()
             self._tell(action="running a calculation")
-            # CHANGED (2026-11-14, a run that waits): the live line shows
-            # the seconds and the last step. An answer "running" is no
-            # progress and no stall, so wait calls do not stop the message.
+            # CHANGED (2026-11-14, no hard limit): the live line shows the
+            # seconds and the last step.
             answer = self.calc.call(
                 arguments, ask=self._person_calc_ask,
                 cancelled=lambda: self._fenced,
-                progress=lambda seconds, limit, step: self._tell(
-                    action=f"running a calculation, {seconds:.0f} s of "
-                           f"{limit:.0f} s, {step}"))
+                progress=lambda seconds, step: self._tell(
+                    action=f"running a calculation, {seconds:.0f} s, "
+                           f"{step}"))
             with self._lock:
                 if self._fenced:
                     return self._stopped_reply()
-                if answer.status != "running":
-                    self._calc_progress(answer)
+                self._calc_progress(answer)
             return section_session._canonical_json({
                 "tool": section_session.CALC_TOOL, "status": answer.status,
                 "result": answer.text})
@@ -2448,11 +2444,10 @@ def calc_asker(screen: Any, *,
                pause: Callable[[], None] | None = None,
                resume: Callable[[], None] | None = None
                ) -> Callable[[list[str]], bool | None]:
-    """The typed yes of a calculation with a calculation flag, or of a
-    held output.
+    """The typed yes of a calculation with a calculation flag.
 
     Added (2026-10-07, calculation tool). The panel shows the code and its
-    flags, or the reason of the hold, with the real characters (control characters as escapes, as
+    flags with the real characters (control characters as escapes, as
     ui.gate_confirm shows them). ``pause`` stops the live line before the
     panel and ``resume`` starts it again. The answer is True for a yes,
     False for another answer, and None at the end of input (no person)."""
@@ -2469,12 +2464,8 @@ def calc_asker(screen: Any, *,
             screen.blank()
             for line in lines:
                 screen.line(shown(line), 4)
-            # CHANGED (2026-11-14, the output check): a held output asks to send
-            # the output, and flagged code asks to run the code.
-            prompt = ("Type yes to send this output to the agent: "
-                      if lines and str(lines[0]).startswith("SEND ")
-                      else "Type yes to run this calculation: ")
-            answer = screen.ask(prompt, color=QUESTION_COLOR)
+            answer = screen.ask("Type yes to run this calculation: ",
+                                color=QUESTION_COLOR)
             if answer is None:
                 screen.end_prompt_line()
                 return None

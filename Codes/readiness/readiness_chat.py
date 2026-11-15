@@ -571,18 +571,12 @@ def _pack_gate(name: str, args: dict) -> bool:
 
 
 def _calc_ask(lines: list[str]) -> bool | None:
-    """The typed yes of a calculation with a calculation flag, or of a held
-    output: the red box shows the code and its flags, or the reason of the
-    hold. Added (2026-10-07, calculation tool). With no keyboard, input()
-    raises EOFError, and None says that no person is here, so the code does
-    not run and the output stays held."""
-    # CHANGED (2026-11-14, the output check): a held output asks to send
-    # the output, and flagged code asks to run the code.
-    action = ("send this output to the agent"
-              if lines and str(lines[0]).startswith("SEND ")
-              else "run this calculation")
+    """The typed yes of a calculation with a calculation flag: the red box
+    shows the code and its flags. Added (2026-10-07, calculation tool).
+    With no keyboard, input() raises EOFError, and None says that no person
+    is here, so the code does not run."""
     try:
-        return ui.gate_confirm(action, lines, ui.ask)
+        return ui.gate_confirm("run this calculation", lines, ui.ask)
     except EOFError:
         return None
 

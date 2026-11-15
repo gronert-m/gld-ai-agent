@@ -147,61 +147,24 @@ Why: a questionnaire can support more than one defensible coding of
 lstatus. Code now compares them with numbers, and you see each one on the
 card.
 
-### The calculation tool checks what it prints (commits: 9f9620bc, db6d6a27, 3a0c5325)
+### The calculation tool has helpers for classification codes (commits: 9f9620bc, db6d6a27, 3a0c5325)
 
 The code of a calculation gets six helpers for classification codes:
 valid_codes, cut_code, section_of, version_fit, crosswalk and fold_small.
 They read the ISIC and ISCO lists and the concordance tables of
-Codes/tools/resources before the output check starts. So a calculation
-reaches them with no typed yes. The card agent can now audit ISIC codes.
-An example is the 4-digit prefix of a national code of 5 or 6 digits that
-is no valid ISIC class.
+Codes/tools/resources before the guard is armed. So a calculation reaches
+them with no typed yes. The card agent can now audit ISIC codes. An
+example is the 4-digit prefix of a national code of 5 or 6 digits that is
+no valid ISIC class. fold_small puts each group of fewer than 5 rows into
+one other line.
 
-The **output check** reads what a calculation prints. It holds output that
-shows rows of the data until you type yes. This is a **held output**. A
-table with the row index of the data counts as rows. A text that to_csv,
-to_json, to_markdown, to_html, to_dict, to_records or to_string makes from
-such rows also counts. One row of the data counts when it holds a value
-that fewer than 5 rows have, a **small cell**. An example is a decimal
-wage. The check reads text values, and numbers with a decimal part or with
-5 digits or more. It never checks a whole number of 4 digits or less, for
-example an age or a short code. In a column with a decimal part, it holds
-a value only in a tail of the column. The check counts the values of each column one time per run, so a
-loop over many rows ends in seconds.
-
-A held output asks "Type yes to send this output to the agent: ". Flagged
-code still asks "Type yes to run this calculation: ". The card talk, the
-readiness chat and the wba ask in the same way. Without a yes, the agent
-gets the reason and the column names, never the value. The answer
-"running" no longer holds the output printed so far. A run that ends
-before the check (time limit, stop) sends no output to the agent.
-
-The output check has known limits. The value scan still holds a rare value
-or a tail value in each of these outputs:
-
-- A row prints when 5 rows or more hold each of its values, or when its
-  values are blank. An example is the codes, the age and the sex of one person with
-  no wage.
-- A median, a mode, a maximum or a mean of one group prints with no
-  question. It prints only when it shows no checked value that fewer than
-  5 rows hold. This is also true when the figure is blank for the whole group.
-- A row whose values the code changes prints when no shown value matches
-  the row. Examples are round(-1) and a wage in thousands.
-- Rows printed through values, to_numpy(), tolist(), itertuples() or a
-  loop of f-strings get past the row check.
-- A table or a row that lost the row index gets past the row check. This
-  happens with reset_index(drop=True), melt() and one row by to_frame().
-- A text that the code changes gets past the row check, for example
-  json.dumps of to_dict or text[:30].
-- One value of one person in the middle of its column prints, for example
-  df.loc[30, 'wage']. A mean by group with a group of one row prints the
-  value of that person.
-- A to_html of rows that the code makes and does not print counts when the
-  code prints another to_html. The check then holds the output with no need.
+The calculation tool prints exactly what the program prints, as in release
+24. An earlier build of this release held some output until you typed yes.
+The owner stopped that check on 14 November. Flagged code still asks "Type
+yes to run this calculation: ".
 
 Why: no helper gave the valid ISIC or ISCO codes, so the card agent could
-not check them. Nothing checked the printed output, so rows and values of
-one person could reach the model.
+not check them.
 
 ### Two fixes after the first full test run (commits: 1443662f, a28e6577)
 
@@ -444,21 +407,49 @@ classified" row of ILOSTAT stays in the ILO total, and no GLD code gets it.
 Why: three broad shares cannot show which code differs from ILOSTAT. The
 owner asked for the detailed ILOSTAT counts by industry.
 
-### A calculation of the card talk answers when it is ready (commit: 1aa5586d)
+### A calculation of the card talk runs until it has an answer (commit: 1aa5586d)
 
-A calculation of the card talk gives its answer as soon as the result is
-ready. If a calculation runs for more than 40 seconds, one line shows that
-it still runs and its **last step**. The agent then waits for it or stops it.
-A calculation ends after 120 seconds in all, and then no other calculation
-runs in that message. Each calculation line shows when the calculation
-ends. The line of a calculation that hit the time limit, was cancelled or
-was stopped also shows its last step. A refused calculation shows the
-reason on its line. The prompt asks for a short list of columns and one
-calculation at a time.
+What changed: a calculation of the card talk has no time limit. It gives
+its answer as soon as the result is ready. Every 40 seconds that it still
+runs, one line shows what runs, its **last step**, the seconds and the
+state of the code. This line costs no model request. At each line, code
+compares the processor time of the calculation process. The agent gets an
+answer only at the result, at an error, at Escape or at a **stall**. A
+stall is no processor time in two checks in a row (80 seconds). A process
+that gave no report at all in that time is stalled too. The stall answer
+names the last step and holds the last stack dump of the process.
+The agent then stops the calculation or sends new code. New code ends the
+stalled calculation first.
 
-Why: in one talk, two calculations ran to the old limit of 360 seconds, and
-the message took 12 minutes 45 seconds. The owner approved four fixes for
-this on 13 November.
+The calculation process now reports each step with its seconds: Python
+started, numpy, pandas and pyreadstat imported, data read, calculation
+started and calculation done. Every 60 seconds it writes a stack dump of
+its threads into a file. A thread of the process writes the dump. A timer
+of Python's faulthandler often hung during the imports in a probe, so the
+process does not use it. A dump holds file names, line numbers and function
+names, and no data value. The run log keeps the last dump. A free probe,
+`Codes/tools/calc_probe.py`, runs one small calculation on a dataset and
+prints each step with its seconds. The prompt asks for a short list of
+columns and one calculation at a time.
+
+Why: on the owner laptop, calculations stopped at the time limit and
+printed nothing. A trivial count of three columns ran for 360 seconds, so
+a time limit gave no answer. The owner decided on 14 November: no hard
+limit, a line every 40 seconds, and a check for a stall. The cause of the
+hang is not known yet. The steps, the dumps and the probe show where it is.
+
+What you will see: a line such as "calculation: running for 40 s, python
+on assembled.dta. Last step: data loaded (... rows, 2.1 s). The code is
+working." After 60 seconds the line also names the place in the code. A
+stall shows "calculation: stalled after 80 s" with the last step. Run
+`python Codes/tools/calc_probe.py "<path to assembled.dta>"` to see each
+step on your computer.
+
+Limits: a library call can hold the process, and then it gives no report.
+Code counts such a check as work, and the line says "The code gave no
+report since the last check." A hang inside such a call does not end by
+itself, and it gives no new stack dump. Press Escape to stop it. The wba workspace and the readiness chat
+keep their time limit of 360 seconds.
 
 ---
 

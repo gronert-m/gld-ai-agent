@@ -1,7 +1,7 @@
-"""The steps of a calculation and the run that waits (2026-11-14).
+"""The steps of a calculation and the watched run (2026-11-14).
 
 Every dataset and value in this file is INVENTED. A fake child replaces
-calc_child.py in four tests. It reads two numbers from the code of the
+calc_child.py in two tests. It reads two numbers from the code of the
 call: ``before`` (seconds before the result) and ``after`` (seconds after
 the status line).
 """
@@ -27,6 +27,10 @@ FAKE_CHILD = textwrap.dedent('''
     job = json.load(open(sys.argv[1], encoding="utf-8"))
     names = {}
     exec(job["code"], names)
+    if names.get("report", True):
+        # One processor report at the start, as the real child gives.
+        sys.stderr.write("CALC_CPU 0.050\\n")
+        sys.stderr.flush()
     def phase(name, **counts):
         line = dict(phase=name, seconds=0.1, **counts)
         sys.stderr.write("CALC_PHASE " + json.dumps(line) + "\\n")
@@ -40,6 +44,18 @@ FAKE_CHILD = textwrap.dedent('''
         {"status": "ok", "rows": 5, "columns": 2, "printed_chars": 9}) + "\\n")
     sys.stderr.flush()
     time.sleep(names.get("after", 0))
+''')
+# A child whose import of numpy never ends: the real child behind a finder
+# that sleeps. It shows a hang at an import, as on a laptop. INVENTED.
+SLOW_IMPORT_CHILD = textwrap.dedent('''
+    import runpy, sys, time
+    class SlowNumpy:
+        def find_spec(self, name, path=None, target=None):
+            if name == "numpy":
+                time.sleep(600)
+            return None
+    sys.meta_path.insert(0, SlowNumpy())
+    runpy.run_path(REAL, run_name="__main__")
 ''')
 
 
@@ -63,14 +79,6 @@ class _Base(unittest.TestCase):
                                dataset=self.dataset, show=self.lines.append,
                                **kwargs)
 
-    def follow(self, tool, answer, progress=None):
-        """Send wait calls until the run gives its final answer."""
-        for _ in range(20):
-            if answer.status != "running":
-                return answer
-            answer = tool.call({"action": "wait"}, progress=progress)
-        self.fail("the run never ended")
-
 
 class TheSteps(_Base):
 
@@ -88,7 +96,7 @@ class TheSteps(_Base):
         self.assertTrue(phase.endswith("calculation done"), phase)
 
     def test_the_answer_comes_when_the_result_is_ready(self):
-        # No wait_seconds: the run of the wba workspace.
+        # No check_seconds: the run of the wba workspace.
         tool = self.tool()
         started = time.monotonic()
         with mock.patch.object(calc, "CHILD", self.fake):
@@ -100,65 +108,144 @@ class TheSteps(_Base):
         self.assertLess(took, 10)
 
 
-class TheRunThatWaits(_Base):
+class TheWatchedRun(_Base):
+    """CHANGED (2026-11-14, no hard limit). The owner decided that the card
+    talk sets no time limit. Every check prints an update line, and the
+    call returns at the result, an error, a stall or Escape. Short scaled
+    times: a check every second, a processor report every 0.1 s."""
 
-    def test_still_running_then_the_result_and_waits_do_not_count(self):
-        tool = self.tool(wait_seconds=1, time_limit=20)
+    BUSY = ("import time\nend = time.monotonic() + {seconds}\nn = 0\n"
+            "while time.monotonic() < end:\n    n += 1\n"
+            "print(int(df['age'].sum()))")
+
+    def setUp(self):
+        super().setUp()
+        for name, value in (("CPU_REPORT_SECONDS", 0.1),
+                            ("STACK_DUMP_SECONDS", 0.5)):
+            patch = mock.patch.object(calc, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def watched(self, **kwargs) -> calc.Calculator:
+        # time_limit=1 shows that the watched run keeps no time limit. The
+        # person types yes to the flagged imports of time and threading.
+        return self.tool(check_seconds=1, time_limit=1,
+                         ask=lambda lines: True, **kwargs)
+
+    def test_work_longer_than_any_limit_returns_its_result(self):
+        tool = self.watched()
         seen = []
-        with mock.patch.object(calc, "CHILD", self.fake):
-            first = tool.run(None, "before = 3")
-            self.assertEqual("running", first.status, first.text)
-            self.assertIn("Status: running.", first.text)
-            self.assertIn("still running after", self.lines[-1])
-            self.assertIn("Last step: data loaded (5 rows, 0.1 s)",
-                          self.lines[-1])
-            final = self.follow(tool, first,
-                                lambda *args: seen.append(args))
-        print("line:", self.lines[0])
-        self.assertEqual("ok", final.status, final.text)
-        self.assertIn("count: 7", final.text)
+        answer = tool.call({"code": self.BUSY.format(seconds=3.5)},
+                           progress=lambda *args: seen.append(args))
+        updates = [line for line in self.lines if "running for" in line]
+        print("status:", answer.status, "| updates:", updates)
+        self.assertEqual("ok", answer.status, answer.text)
+        self.assertIn("212", answer.text)
+        self.assertGreaterEqual(len(updates), 2, self.lines)
+        for line in updates:
+            self.assertRegex(line, r"^calculation: running for \d+ s, python "
+                                   r"on .+\. Last step: .+\. The code ")
+        self.assertTrue(any("The code is working." in line
+                            for line in updates[1:]), updates)
+        self.assertTrue(seen, "no live progress")
         self.assertEqual(1, tool.calls)
-        self.assertTrue(seen and seen[-1][1] == 20, seen)
         self.assertIsNone(tool._pending)
 
-    def test_the_hard_limit_blocks_the_message_until_new_turn(self):
-        tool = self.tool(wait_seconds=1, time_limit=3)
+    def test_no_report_counts_as_work(self):
+        # After its first report the fake child writes no processor report,
+        # as a library call that holds the interpreter. It sleeps 3 s,
+        # longer than two checks.
+        tool = self.watched()
         with mock.patch.object(calc, "CHILD", self.fake):
-            final = self.follow(tool, tool.run(None, "before = 1000"))
-            self.assertEqual("timed_out", final.status, final.text)
-            self.assertIn("time limit of 3 seconds", final.text)
-            self.assertIn("Last step: data loaded", final.text)
-            blocked = tool.run(None, "before = 0")
-            self.assertEqual("refused", blocked.status)
-            self.assertIn("stopped at the time limit (last step: data "
-                          "loaded", blocked.text)
-            # CHANGED (2026-11-14, the line of the person names the step)
-            print("lines:", self.lines)
-            self.assertTrue(any("timed_out" in line and "last step: data "
-                                "loaded" in line for line in self.lines))
-            self.assertIn("refused (time limit earlier in this message)",
-                          self.lines[-1])
-            tool.new_turn()
-            again = self.follow(tool, tool.run(None, "before = 0"))
-        print("after new_turn:", again.status)
-        self.assertEqual("ok", again.status, again.text)
+            answer = tool.run(None, "before = 3")
+            print("status:", answer.status)
+            self.assertEqual("ok", answer.status, answer.text)
+            self.assertIn("count: 7", answer.text)
+            # A child with no report at all did not start its Python code.
+            # It is stalled after two checks.
+            answer = tool.run(None, "before = 30\nreport = False")
+            print("no report at all:", answer.status)
+            self.assertEqual("stalled", answer.status, answer.text)
+            self.assertEqual("stopped",
+                             tool.call({"action": "stop"}).status)
 
-    def test_stop_and_escape_end_the_child(self):
-        tool = self.tool(wait_seconds=1, time_limit=60)
-        with mock.patch.object(calc, "CHILD", self.fake):
-            self.assertEqual("running",
-                             tool.run(None, "before = 1000").status)
+    def test_sleep_and_a_lock_are_stalled_after_two_checks(self):
+        for name, code, line in (
+                ("sleep", "import time\ntime.sleep(600)", 2),
+                ("lock", "import threading\nlock = threading.Lock()\n"
+                         "lock.acquire()\nlock.acquire()", 4)):
+            tool = self.watched()
+            started = time.monotonic()
+            answer = tool.call({"code": code})
+            took = time.monotonic() - started
+            print(f"{name}: {answer.status} after {took:.1f} s:",
+                  answer.text)
+            self.assertEqual("stalled", answer.status, answer.text)
+            self.assertIn("Status: stalled.", answer.text)
+            self.assertIn("Last step: data loaded (5 rows", answer.text)
+            self.assertNotIn("still running", answer.text)
+            self.assertLess(took, 20)
+            self.assertIn("calculation: stalled after", self.lines[-1])
+            # The last stack dump names the place in the code, in the
+            # answer and on the screen of the person.
+            place = f'"<calculation>", line {line} in <module>'
+            self.assertIn(calc.TEXTS["stack"], answer.text)
+            self.assertIn(place, answer.text)
+            self.assertIn(f"Place: <calculation>, line {line} in <module>",
+                          self.lines[-1])
+            idle = [line for line in self.lines
+                    if "no processor time since the last check" in line]
+            self.assertTrue(idle, self.lines)
+            # The child waits for the decision of the agent.
+            self.assertIsNotNone(tool._pending)
             stopped = tool.call({"action": "stop"})
             self.assertEqual("stopped", stopped.status, stopped.text)
-            self.assertIn("The agent stopped", stopped.text)
-            self.assertEqual("running",
-                             tool.run(None, "before = 1000").status)
-            escaped = tool.stop()
-        print("stop:", stopped.status, "escape:", escaped.status)
+            self.assertEqual(set(), calc._LIVE_PROCS)
+            self.lines.clear()
+
+    def test_a_hang_at_an_import_is_stalled_and_named(self):
+        slow = self.dir / "slow_import_child.py"
+        slow.write_text(f"REAL = {str(calc.CHILD)!r}\n" + SLOW_IMPORT_CHILD,
+                        encoding="utf-8")
+        tool = self.watched()
+        with mock.patch.object(calc, "CHILD", slow):
+            answer = tool.call({"code": "print(len(df))"})
+            print("import hang:", answer.status, "|", self.lines[-1])
+            self.assertEqual("stalled", answer.status, answer.text)
+            self.assertIn("Last step: Python started (", answer.text)
+            self.assertIn("in find_spec", answer.text)
+            self.assertIn('calc_child.py", line', answer.text)
+            stopped = tool.call({"action": "stop"})
+        self.assertEqual("stopped", stopped.status, stopped.text)
+        # The run log keeps the last dump too.
+        logged = "".join(path.read_text(encoding="utf-8")
+                         for path in (self.dir / "logs").rglob("*")
+                         if path.is_file())
+        self.assertIn("in find_spec", logged)
+        # The stack file goes with the run.
+        self.assertEqual([], list((self.dir / "scratch").rglob("*_stack*")))
+
+    def test_stop_escape_and_new_code_end_the_child(self):
+        tool = self.watched()
+        sleep = "import time\ntime.sleep(600)"
+        self.assertEqual("stalled", tool.call({"code": sleep}).status)
+        # New code ends the stalled child first.
+        again = tool.call({"code": self.BUSY.format(seconds=0)})
+        self.assertEqual("ok", again.status, again.text)
+        self.assertEqual("stalled", tool.call({"code": sleep}).status)
+        escaped = tool.stop()
         self.assertEqual("cancelled", escaped.status, escaped.text)
+        # Escape during the run.
+        began = time.monotonic()
+        cut = tool.call({"code": self.BUSY.format(seconds=600)},
+                        cancelled=lambda: time.monotonic() - began > 2)
+        print("escape during the run:", cut.status)
+        self.assertEqual("cancelled", cut.status, cut.text)
         self.assertIsNone(tool._pending)
         self.assertEqual(set(), calc._LIVE_PROCS)
-        self.assertEqual("refused", tool.call({"action": "wait"}).status)
+        self.assertEqual("refused", tool.call({"action": "stop"}).status)
+        self.assertEqual(["stop"], tool.schema()["input_schema"][
+            "properties"]["action"]["enum"])
 
 
 if __name__ == "__main__":

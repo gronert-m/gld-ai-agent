@@ -17,7 +17,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 HARMONIZATION = HERE.parent / "harmonization"
 # A group with fewer rows than this prints inside the "other" line of
-# fold_small. It is the small-cell limit of the output check too.
+# fold_small.
 SMALL_CELL = 5
 CROSSWALKS = ("isic31_isic4", "nace2_isic4", "isco88_isco08")
 NAMES = ("valid_codes", "cut_code", "section_of", "version_fit", "crosswalk",
