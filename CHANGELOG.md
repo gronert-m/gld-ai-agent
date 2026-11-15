@@ -20,10 +20,10 @@ written for a person, not for a programmer. The rules:
 
 ---
 
-## Release 25 (unreleased)
+## Release 25: 0.1.0-rc25
 
-These entries are for the release after 0.1.0-rc24. The release has no
-number yet. Each entry names the merge commit of its work.
+These entries are for 0.1.0-rc25. Each entry names the merge commit of its
+work.
 
 ### Card text is never cut (commits: 807b6e05, 9ee1ccdf, 22811986, c0e5f18c, 77e2ed6d, 2944eeef)
 
@@ -141,25 +141,46 @@ Why: the owner said that a change through the card agent must not block
 him. It must show a flag. Before, a rule asked a question first, and a join
 of two columns in educat_orig could not pass.
 
-### A text weight becomes a number (commit: bf8d6a6c)
+### A text weight becomes a number (commits: bf8d6a6c, 768cd30d)
 
 A weight or weight_q column that stores text now becomes a number in a copy
-or in a formula. This happens when its source record has "conversion":
-"text_to_number". A text that is not a number becomes missing. A weight or
-weight_q value of 0 or less becomes missing on every weight card. The card
-counts the rows of each reason. The do-file writes the number value in a
-**number step** column and drops that column at the end of the block.
+or in a formula. Code adds the key "conversion": "text_to_number" to its
+source record by itself, so the agent does not need to write it. A text that
+is not a number becomes missing. A weight or weight_q value of 0 or less
+becomes missing on every weight card. The card counts the rows of each
+reason, and it says that the column stores text. The do-file writes the
+number value in a **number step** column and drops that column at the end of
+the block.
 
-The Fill agent and the [s] agent now get a formula fault on a text column
-at submit, with its reason. They correct it in the same turn. A failure
-card and local-failure.json now show the reason of a refusal of a text
-column. On a resume, a saved weight approval with a value of 0 or less
-opens again. The weight block of each saved weight card gets the line
-`replace weight = . if weight <= 0`.
+A formula on a text column of another variable still gets a refusal at
+submit, with its reason. The Fill agent and the [s] agent correct it in the
+same turn. A failure card and local-failure.json show the reason of a
+refusal of a text column. On a resume, a saved weight approval with a value
+of 0 or less opens again. The weight block of each saved weight card gets
+the line `replace weight = . if weight <= 0`.
 
 Why: a copy of a text weight stopped on a text that is not a number. A text
-column in a formula passed the Fill and failed later on the card. A weight
-of 0 or less is no valid weight.
+weight with no key failed on the card with "the restricted local runtime
+cannot execute". A weight of 0 or less is no valid weight.
+
+### A code takes the type of its column (commit: 768cd30d)
+
+What changed: when a proposal writes a code with the other type than its
+column, code gives the code the type of the column. A number for a text
+column becomes text: 1 becomes "1". A text for a number column becomes a
+number only when the text is a plain number. Any other code keeps the
+refusal of before. This holds for the codes of a binding, a condition, a
+recode, a band and a missing code. It runs at submit, at a repair, in the
+card talk and when a saved proposal runs again.
+
+Why: a text column with the codes "1", "2" and "3" matched no row, or failed
+on the card with "the restricted local runtime cannot execute", when the
+agent wrote the codes as numbers.
+
+What you will see: no error for this case. The NOTES of the card say what
+code did, for example "The code made 3 codes of q_1 text, because the column
+is text." A text keeps its exact form: a text such as " 1" or "01" does not
+equal "1", and its rows stay missing.
 
 ### The second look tests the codings of lstatus (commit: 4eb758e4)
 
