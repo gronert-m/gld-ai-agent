@@ -40,6 +40,8 @@ import proposal_review as review  # noqa: E402
 import proposal_runtime as runtime  # noqa: E402
 import schema_catalog  # noqa: E402
 import section_run  # noqa: E402
+import run_common  # noqa: E402
+import test_draft_results as draft_tests  # noqa: E402
 import test_proposal_review as lstatus_review  # noqa: E402
 import test_section_run as run_tests  # noqa: E402
 from test_schema_catalog import unresolved  # noqa: E402
@@ -343,6 +345,70 @@ class UnresolvedCardRunTests(unittest.TestCase):
         self.assertIn(review.UNRESOLVED_FLAG, text)
         self.assertNotIn(review.CODES_FLAG, text)
         self.assertFalse(any(line.startswith("SOURCE") for line in card_of(lines, "urban")))
+
+    def test_a_long_reason_shows_whole_and_wrapped_on_the_card(self):
+        # Added (2026-11-14, card text has no limit). Owner, 2026-11-14: "No
+        # text cut please, no interruptions, none of these rules of this
+        # nature. Card text should flow to no limit." The reason of 900
+        # characters and more is INVENTED.
+        words = [f"invented{index:03d}" for index in range(75)] + ["end."]
+        reason = " ".join(words)
+        self.assertGreaterEqual(len(reason), 900)
+        code, _lines = self.case.front_door(run_tests.Script(), "yes", "a", None)
+        self.assertEqual(2, code)
+        attempt = section_run._unresolved_attempt(
+            self.case.survey, self.case.payload(), "urban", section="GEO",
+            origin="fill_failed", reason=reason)
+        with without_saved_find(self.case.survey, self.case.payload(), "GEO",
+                                "fill_failed"):
+            code, lines = self.case.run_section(None, "k")
+        self.assertEqual(0, code, "\n".join(lines))
+        proposal = json.loads((attempt / "proposal.json").read_text())
+        self.assertEqual(reason, proposal["limitations"][0]["issue"])
+        card = card_of(lines, "urban")
+        # The card shows the whole reason, in order, on more than one line.
+        self.assertIn("* limit " + reason, " ".join(" ".join(card).split()))
+        held = [line for line in card if "invented" in line]
+        self.assertGreater(len(held), 5)
+        # Each line wraps at the card width, and no word is cut.
+        self.assertTrue(all(len(line) <= review.LINE_LIMIT for line in card))
+        tokens = [token for line in held for token in line.split()]
+        self.assertEqual(words, [token for token in tokens if token in words])
+        self.assertEqual(len(words), len([token for token in tokens
+                                          if token.startswith("invented") or token == "end."]))
+
+    def test_the_stored_reasons_keep_the_whole_text_and_small_counts_stay_hidden(self):
+        # Added (2026-11-14, card text has no limit). The texts are INVENTED.
+        reason = " ".join(f"invented{index:03d}" for index in range(80))
+        self.assertGreater(len(reason), 900)
+        # (W) failure.json keeps the whole reason, because the card shows it.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "task.json").write_text("{}", encoding="utf-8")
+            section_session._section_failure(
+                root, root, attempt_id="a1", variable="urban", status="failed",
+                error_type="SectionSessionError", reason=reason)
+            stored = json.loads((root / "failure.json").read_text(encoding="utf-8"))
+        self.assertEqual(reason, stored["reason"])
+        # (W) The last check message of a session keeps the whole text.
+        slot = mock.Mock(_error_counts=[], last_check_message=None)
+        section_session.VariableAgentSession._note_check_failure(
+            slot, section_session.SectionSessionError(reason))
+        self.assertEqual(reason, slot.last_check_message)
+        # (W) A known error with a long message gives its whole message.
+        self.assertEqual(reason, run_common._safe_error(
+            section_session.SectionSessionError(reason)))
+        # (C) An error of another type still gives the safe line, with no text.
+        self.assertEqual("The labor-status run failed safely (TypeError).",
+                         run_common._safe_error(TypeError(reason)))
+        # (C) The rule of 30 people still hides a small count: 3 INVENTED
+        # people with code 2 give no count of code 2.
+        drafts = draft_tests.drafts_of(weight=[1.0] * 63, age=[30] * 63,
+                                       minlaborage=[15] * 63)
+        record = draft_tests.dr.summary("lstatus", [1] * 30 + [2] * 3 + [3] * 30,
+                                        drafts)
+        self.assertNotIn(2, [row["code"] for row in record["codes"]])
+        self.assertNotIn(3, [row["count"] for row in record["codes"]])
 
 
 class UnresolvedLstatusCardTests(unittest.TestCase):

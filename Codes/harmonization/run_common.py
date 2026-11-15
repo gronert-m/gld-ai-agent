@@ -82,7 +82,12 @@ def _label(variable: str) -> str:
 
 
 def _safe_error(error: BaseException, *, run: str = "labor-status") -> str:
-    """Return a bounded failure line without model text or data values."""
+    """Return a failure line without model text or data values.
+
+    CHANGED (2026-11-14, card text has no limit): a message of a known type
+    stays whole at any length. A message of more than 500 characters gave
+    the safe line, so the issue card lost its reason. An error of another
+    type still gives the safe line."""
     known = (
         RunError,
         payload_builder.PayloadBuildError,
@@ -94,7 +99,7 @@ def _safe_error(error: BaseException, *, run: str = "labor-status") -> str:
     )
     if isinstance(error, known):
         message = " ".join(str(error).split())
-        if message and len(message) <= 500:
+        if message:
             return _durable(message)
     name = type(error).__name__
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", name):

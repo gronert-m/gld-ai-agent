@@ -4835,8 +4835,8 @@ def _answer_names(proposal: Mapping[str, Any]) -> str:
                  and isinstance(item.get("id"), str) and item["id"] not in read]
     names = [_terminal_text(name).strip() for name in names]
     names = [name for name in names if name]
-    if len(names) > 3:
-        return f"{', '.join(names[:3])} or {len(names) - 3} more columns"
+    # CHANGED (2026-11-14, card text has no limit): every column. More than
+    # three columns gave "a, b, c or 2 more columns".
     return names[0] if len(names) == 1 else \
         (", ".join(names[:-1]) + " or " + names[-1] if names else "")
 
