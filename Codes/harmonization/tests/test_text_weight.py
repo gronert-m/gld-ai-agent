@@ -21,6 +21,7 @@ import os
 from pathlib import Path
 import sys
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 for _folder in (HERE, HERE.parent, HERE.parents[1] / "readiness",
@@ -43,6 +44,7 @@ from test_run_stata_parity import run_stata  # noqa: E402
 from test_schema_catalog import base  # noqa: E402
 from test_template_adapter import render  # noqa: E402
 from test_weight_card import WeightRunCase  # noqa: E402
+import test_approved_columns as job  # noqa: E402
 
 TEXT_REASON = "The formula column raw_weight is not a number column. It is a text column."
 
@@ -277,11 +279,13 @@ class TheOtherVariablesTests(unittest.TestCase):
 class TheCheckAtSubmitTests(WeightRunCase):
     """Test 5: the Fill session and the card talk accept a formula on a
     text column with no key, because code adds the key (CHANGED
-    2026-11-15, the column types). Before, they refused it with the reason."""
+    2026-11-15, the column types). Before, they refused it with the reason.
+    The names of the two tests changed too, so that they say what the tests
+    assert. Test 6 keeps the refusal direction."""
 
     extra = {"raw_weight": ["1.25", "NA", "-99", "2"]}
 
-    def test_the_fill_gets_the_reason_and_the_corrected_proposal_passes(self):
+    def test_the_fill_accepts_a_text_weight_formula_with_no_key(self):
         script = rf.RunScript()
         script.find_columns["weight"] = ["raw_weight"]
         fill = script.fill
@@ -321,7 +325,7 @@ class TheCheckAtSubmitTests(WeightRunCase):
         self.assertIn("flag not a number, set to missing: 1 row", text)
         self.assertIn("weight approved", text)
 
-    def test_the_card_talk_gets_the_reason_too(self):
+    def test_the_card_talk_accepts_a_text_weight_formula_with_no_key(self):
         script = rf.RunScript()
         script.find_columns["weight"] = ["raw_weight"]
         script.proposals["weight"] = lambda opening: text_weight(True)
@@ -346,6 +350,61 @@ class TheCheckAtSubmitTests(WeightRunCase):
         self.assertEqual(["accepted", "stopped"],
                          [reply.get("status") for reply in talk], talk)
         self.assertIn("weight approved", text)
+
+
+class TheCheckAtSubmitRefusesTests(job.JobRunCase):
+    """Test 6: the check at submit still refuses a formula on a text column
+    for a variable that is not a weight. The Fill session of JOB gets the
+    reason in the same turn and accepts the corrected proposal.
+
+    Added (2026-11-15, the column types). Test 5 now accepts a text weight,
+    so this test keeps the refusal direction of the check at submit."""
+
+    def setUp(self):
+        # One more INVENTED column: the hours of the fixture, stored as text.
+        real = rf.payload_fixtures.PayloadBuilderTests.plant
+
+        def plant(case, *, extra_columns=None, **options):
+            return real(case, extra_columns={**(extra_columns or {}),
+                                             "hours_text": ["40", "20", "35", "10"]},
+                        **options)
+
+        with mock.patch.object(rf.payload_fixtures.PayloadBuilderTests, "plant", plant):
+            super().setUp()
+
+    def test_the_fill_gets_the_reason_for_whours_and_the_corrected_proposal_passes(self):
+        # The JOB cards wait for lstatus, so the whole invented run goes.
+        script = self.script(whours=lambda opening: arithmetic_proposal(
+            "whours", {"multiply": [col("hours_text", "hours"), num(1)]}))
+        script.find_columns["whours"] = ["hours_text", "hours"]
+        fill = script.fill
+
+        def fill_with_whours(opening):
+            calls = fill(opening)
+            if any(task["variable"] == "whours" for task in opening["tasks"]["variables"]):
+                calls.append(("submit_variable_proposal", {
+                    "variable": "whours",
+                    "proposal": job.job_copy("whours", "hours", scope_lstatus=True)}))
+            return calls
+
+        script.fill = fill_with_whours
+        code, lines, _held = self.run_all(script, *job.run_answers())
+        text = "\n".join(lines)
+        self.assertEqual(0, code, text)
+        self.assertIn("whours approved", text)
+        replies = [reply for record in script.sessions
+                   if record.get("kind") == "section_fill_task"
+                   for reply in record["replies"]
+                   if reply.get("status") == "repair_required"
+                   or reply.get("variable") == "whours"]
+        self.assertEqual(["repair_required", "accepted"],
+                         [reply["status"] for reply in replies], replies)
+        self.assertEqual(
+            "The formula column hours_text is not a number column. It is a text column.",
+            replies[0]["detail"])
+        self.assertEqual(["/construction"], replies[0]["locations"])
+        self.assertEqual(["hours"], [item["id"] for item in
+                                     self.record("whours", "proposal.json")["sources"]])
 
 
 if __name__ == "__main__":
