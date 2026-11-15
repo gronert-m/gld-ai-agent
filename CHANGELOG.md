@@ -49,8 +49,9 @@ line, and its figures follow on the next line. Some limits stay. The rule of
 first rows and a line with the number of the other rows. A long list of codes
 in a flag still names its first codes and gives the total count. The label
 check still shortens a stored code to 12 characters, because a code can hold
-a value of a person. An error of an unknown type still gives the short safe
-line.
+a value of a person. An error of an unknown type shows only its type name, for
+example (ValueError), on the COMPARE block and in the reply to the model. Such
+a message can hold a value of a person.
 
 ### The card talk can go back to an earlier card (commit: e8efaa4a)
 
