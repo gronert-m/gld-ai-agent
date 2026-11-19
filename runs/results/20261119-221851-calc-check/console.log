@@ -42,3 +42,5 @@ C freq, survey: load_error in 5.97 s, first step after 0.49 s, last step: pyread
 start: A freq, survey
 A freq, survey: timed_out in 361.59 s, first step after 0.38 s, last step: started, exit 1, waiting at <frozen importlib._bootstrap>, line 488 in _call_with_frames_removed
 start: C freq, copy
+C freq, copy: load_error in 6.18 s, first step after 0.47 s, last step: pyreadstat, exit 0
+start: B freq, copy
