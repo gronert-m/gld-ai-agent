@@ -1,0 +1,475 @@
+{
+ "command": "calc-check",
+ "version": 1,
+ "started_at": "2026-11-19T22:19:37.456053+00:00",
+ "machine": {
+  "platform": "Windows-11-10.0.26200-SP0",
+  "watcher_python": "3.13.7"
+ },
+ "limits": {
+  "call_seconds": 400.0,
+  "total_seconds": 1800.0
+ },
+ "temp_folder": "C:\\Users\\wb510859\\AppData\\Local\\Temp\\gld-calc-check",
+ "release": {
+  "root": "C:\\Users\\wb510859\\AppData\\Local\\GLD",
+  "candidates": [
+   {
+    "name": "0.1.0-rc1-26dc5782",
+    "version": "0.1.0-rc1",
+    "complete": true,
+    "missing": []
+   },
+   {
+    "name": "0.1.0-rc10-73b46b3f",
+    "version": "0.1.0-rc10",
+    "complete": true,
+    "missing": []
+   },
+   {
+    "name": "0.1.0-rc11-d398f133",
+    "version": "0.1.0-rc11",
+    "complete": true,
+    "missing": []
+   },
+   {
+    "name": "0.1.0-rc13-562ae365",
+    "version": "0.1.0-rc13",
+    "complete": true,
+    "missing": []
+   },
+   {
+    "name": "0.1.0-rc14-d9a54430",
+    "version": "0.1.0-rc14",
+    "complete": true,
+    "missing": []
+   },
+   {
+    "name": "0.1.0-rc16-565a6731",
+    "version": "0.1.0-rc16",
+    "complete": true,
+    "missing": []
+   },
+   {
+    "name": "0.1.0-rc21-ed5606db",
+    "version": "0.1.0-rc21",
+    "complete": true,
+    "missing": []
+   },
+   {
+    "name": "0.1.0-rc23-4110d1ac",
+    "version": "0.1.0-rc23",
+    "complete": true,
+    "missing": []
+   },
+   {
+    "name": "0.1.0-rc24-7abc9760",
+    "version": "0.1.0-rc24",
+    "complete": true,
+    "missing": []
+   },
+   {
+    "name": "0.1.0-rc25-d14227a3",
+    "version": "0.1.0-rc25",
+    "complete": true,
+    "missing": []
+   },
+   {
+    "name": "0.1.0-rc8-93438b56",
+    "version": "0.1.0-rc8",
+    "complete": true,
+    "missing": []
+   },
+   {
+    "name": "0.1.0-rc9-c58dcff9",
+    "version": "0.1.0-rc9",
+    "complete": true,
+    "missing": []
+   }
+  ],
+  "chosen": {
+   "folder": "C:\\Users\\wb510859\\AppData\\Local\\GLD\\releases\\0.1.0-rc25-d14227a3",
+   "name": "0.1.0-rc25-d14227a3",
+   "version": "0.1.0-rc25",
+   "python": "C:\\Users\\wb510859\\AppData\\Local\\GLD\\releases\\0.1.0-rc25-d14227a3\\env\\Scripts\\python.exe",
+   "tools": "C:\\Users\\wb510859\\AppData\\Local\\GLD\\releases\\0.1.0-rc25-d14227a3\\code\\Codes\\tools",
+   "is_active": true,
+   "calc_py_sha256_16": "8869414044487588",
+   "calc_child_py_sha256_16": "0d20135bd34ed378"
+  },
+  "active": "0.1.0-rc25-d14227a3"
+ },
+ "dataset": {
+  "usual_place": true,
+  "searched": false,
+  "search_complete": null,
+  "search_seconds": null,
+  "matches": 0,
+  "place": "GHA_2025_QLFS_V01_M_V01_A_GLD/Work/harmonization-prep/assembly/assembled.dta",
+  "bytes": 141725138
+ },
+ "steps": [
+  {
+   "step": "starts",
+   "way": "starts",
+   "file": null,
+   "calc": null,
+   "worker_seconds": 2.942,
+   "worker_start_seconds": 0.87,
+   "worker_exit": 0,
+   "status": "ok",
+   "python_version": "3.13.7",
+   "import_calc_seconds": 0.2364,
+   "import_calc_loaded": [],
+   "empty_children": {
+    "executable": {
+     "path": "C:\\Users\\wb510859\\AppData\\Local\\GLD\\releases\\0.1.0-rc25-d14227a3\\env\\Scripts\\python.exe",
+     "seconds": [
+      0.492,
+      0.3141,
+      0.3388
+     ],
+     "env": "calc"
+    },
+    "base_executable": {
+     "path": "C:\\WBG\\Python313\\python.exe",
+     "seconds": [
+      0.2219,
+      0.2159,
+      0.1909
+     ],
+     "env": "calc"
+    }
+   }
+  },
+  {
+   "step": "imports",
+   "way": "imports",
+   "file": null,
+   "calc": null,
+   "worker_seconds": 17.862,
+   "worker_start_seconds": 0.731,
+   "worker_exit": 0,
+   "status": "ok",
+   "imports": {
+    "numpy": {
+     "seconds": 1.1109,
+     "version": "2.2.6",
+     "already_loaded": false
+    },
+    "pandas": {
+     "seconds": 13.4782,
+     "version": "2.2.3",
+     "already_loaded": false
+    },
+    "pyreadstat": {
+     "seconds": 1.9236,
+     "version": "1.3.3",
+     "already_loaded": false
+    }
+   }
+  },
+  {
+   "step": "A sum, survey",
+   "way": "A",
+   "file": "survey",
+   "calc": "sum",
+   "worker_seconds": 362.658,
+   "worker_start_seconds": 0.743,
+   "worker_exit": 0,
+   "status": "timed_out",
+   "import_calc_seconds": 0.1785,
+   "calculation_limit_seconds": 360,
+   "popen_at": 0.934,
+   "phases": [
+    {
+     "phase": "started",
+     "child_seconds": 0.006,
+     "seconds": 0.461
+    }
+   ],
+   "first_phase_seconds": 0.461,
+   "last_step": "started",
+   "seconds": 361.63,
+   "exit": 1,
+   "stack_place": "<frozen importlib._bootstrap>, line 488 in _call_with_frames_removed"
+  },
+  {
+   "step": "C sum, survey",
+   "way": "C",
+   "file": "survey",
+   "calc": "sum",
+   "worker_seconds": 7.341,
+   "worker_start_seconds": 0.73,
+   "worker_exit": 0,
+   "status": "load_error",
+   "import_calc_seconds": 0.2216,
+   "calculation_limit_seconds": 360,
+   "popen_at": 0.955,
+   "phases": [
+    {
+     "phase": "started",
+     "child_seconds": 0.004,
+     "seconds": 0.453
+    },
+    {
+     "phase": "numpy",
+     "child_seconds": 0.868,
+     "seconds": 1.316
+    },
+    {
+     "phase": "pandas",
+     "child_seconds": 4.469,
+     "seconds": 4.917
+    },
+    {
+     "phase": "pyreadstat",
+     "child_seconds": 5.411,
+     "seconds": 5.859
+    }
+   ],
+   "first_phase_seconds": 0.453,
+   "last_step": "pyreadstat",
+   "seconds": 6.29,
+   "exit": 0
+  },
+  {
+   "step": "D read, survey",
+   "way": "read",
+   "file": "survey",
+   "calc": null,
+   "worker_seconds": 5.392,
+   "worker_start_seconds": 0.61,
+   "worker_exit": 1,
+   "error_type": "UnicodeDecodeError",
+   "status": "failed",
+   "note": "UnicodeDecodeError",
+   "import_pyreadstat_seconds": 1.2781,
+   "read_header": null,
+   "read_columns": null
+  },
+  {
+   "step": "copy",
+   "way": "copy",
+   "file": null,
+   "calc": null,
+   "worker_seconds": 1.066,
+   "worker_start_seconds": 0.71,
+   "worker_exit": 0,
+   "status": "ok",
+   "seconds": 0.3176,
+   "bytes": 141725138
+  },
+  {
+   "step": "B sum, copy",
+   "way": "B",
+   "file": "copy",
+   "calc": "sum",
+   "worker_seconds": 362.301,
+   "worker_start_seconds": 0.606,
+   "worker_exit": 0,
+   "status": "timed_out",
+   "import_calc_seconds": 0.1744,
+   "calculation_limit_seconds": 360,
+   "popen_at": 0.791,
+   "phases": [
+    {
+     "phase": "started",
+     "child_seconds": 0.015,
+     "seconds": 0.44
+    }
+   ],
+   "first_phase_seconds": 0.44,
+   "last_step": "started",
+   "seconds": 361.41,
+   "exit": 1,
+   "stack_place": "<frozen importlib._bootstrap>, line 488 in _call_with_frames_removed"
+  },
+  {
+   "step": "C sum, copy",
+   "way": "C",
+   "file": "copy",
+   "calc": "sum",
+   "worker_seconds": 7.094,
+   "worker_start_seconds": 0.935,
+   "worker_exit": 0,
+   "status": "load_error",
+   "import_calc_seconds": 0.2195,
+   "calculation_limit_seconds": 360,
+   "popen_at": 1.162,
+   "phases": [
+    {
+     "phase": "started",
+     "child_seconds": 0.014,
+     "seconds": 0.601
+    },
+    {
+     "phase": "numpy",
+     "child_seconds": 0.982,
+     "seconds": 1.569
+    },
+    {
+     "phase": "pandas",
+     "child_seconds": 4.053,
+     "seconds": 4.64
+    },
+    {
+     "phase": "pyreadstat",
+     "child_seconds": 4.805,
+     "seconds": 5.392
+    }
+   ],
+   "first_phase_seconds": 0.601,
+   "last_step": "pyreadstat",
+   "seconds": 5.81,
+   "exit": 0
+  },
+  {
+   "step": "D read, copy",
+   "way": "read",
+   "file": "copy",
+   "calc": null,
+   "worker_seconds": 5.679,
+   "worker_start_seconds": 0.813,
+   "worker_exit": 1,
+   "error_type": "UnicodeDecodeError",
+   "status": "failed",
+   "note": "UnicodeDecodeError",
+   "import_pyreadstat_seconds": 1.2351,
+   "read_header": null,
+   "read_columns": null
+  },
+  {
+   "step": "C freq, survey",
+   "way": "C",
+   "file": "survey",
+   "calc": "freq",
+   "worker_seconds": 7.105,
+   "worker_start_seconds": 0.822,
+   "worker_exit": 0,
+   "status": "load_error",
+   "import_calc_seconds": 0.2117,
+   "calculation_limit_seconds": 360,
+   "popen_at": 1.036,
+   "phases": [
+    {
+     "phase": "started",
+     "child_seconds": 0.006,
+     "seconds": 0.495
+    },
+    {
+     "phase": "numpy",
+     "child_seconds": 0.906,
+     "seconds": 1.395
+    },
+    {
+     "phase": "pandas",
+     "child_seconds": 4.322,
+     "seconds": 4.812
+    },
+    {
+     "phase": "pyreadstat",
+     "child_seconds": 5.108,
+     "seconds": 5.597
+    }
+   ],
+   "first_phase_seconds": 0.495,
+   "last_step": "pyreadstat",
+   "seconds": 5.97,
+   "exit": 0
+  },
+  {
+   "step": "A freq, survey",
+   "way": "A",
+   "file": "survey",
+   "calc": "freq",
+   "worker_seconds": 362.581,
+   "worker_start_seconds": 0.671,
+   "worker_exit": 0,
+   "status": "timed_out",
+   "import_calc_seconds": 0.2059,
+   "calculation_limit_seconds": 360,
+   "popen_at": 0.883,
+   "phases": [
+    {
+     "phase": "started",
+     "child_seconds": 0.005,
+     "seconds": 0.376
+    }
+   ],
+   "first_phase_seconds": 0.376,
+   "last_step": "started",
+   "seconds": 361.59,
+   "exit": 1,
+   "stack_place": "<frozen importlib._bootstrap>, line 488 in _call_with_frames_removed"
+  },
+  {
+   "step": "C freq, copy",
+   "way": "C",
+   "file": "copy",
+   "calc": "freq",
+   "worker_seconds": 7.251,
+   "worker_start_seconds": 0.711,
+   "worker_exit": 0,
+   "status": "load_error",
+   "import_calc_seconds": 0.2616,
+   "calculation_limit_seconds": 360,
+   "popen_at": 0.977,
+   "phases": [
+    {
+     "phase": "started",
+     "child_seconds": 0.009,
+     "seconds": 0.467
+    },
+    {
+     "phase": "numpy",
+     "child_seconds": 1.076,
+     "seconds": 1.533
+    },
+    {
+     "phase": "pandas",
+     "child_seconds": 4.462,
+     "seconds": 4.92
+    },
+    {
+     "phase": "pyreadstat",
+     "child_seconds": 5.32,
+     "seconds": 5.777
+    }
+   ],
+   "first_phase_seconds": 0.467,
+   "last_step": "pyreadstat",
+   "seconds": 6.18,
+   "exit": 0
+  },
+  {
+   "step": "B freq, copy",
+   "way": "B",
+   "file": "copy",
+   "calc": "freq",
+   "worker_seconds": 362.696,
+   "worker_start_seconds": 0.67,
+   "worker_exit": 0,
+   "status": "timed_out",
+   "import_calc_seconds": 0.187,
+   "calculation_limit_seconds": 360,
+   "popen_at": 0.864,
+   "phases": [
+    {
+     "phase": "started",
+     "child_seconds": 0.005,
+     "seconds": 0.393
+    }
+   ],
+   "first_phase_seconds": 0.393,
+   "last_step": "started",
+   "seconds": 361.67,
+   "exit": 1,
+   "stack_place": "<frozen importlib._bootstrap>, line 488 in _call_with_frames_removed"
+  }
+ ],
+ "total_limit_hit": false,
+ "seconds": 1513.958,
+ "temp_deleted": true,
+ "exit": 0
+}

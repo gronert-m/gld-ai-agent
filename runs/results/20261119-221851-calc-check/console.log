@@ -44,3 +44,36 @@ A freq, survey: timed_out in 361.59 s, first step after 0.38 s, last step: start
 start: C freq, copy
 C freq, copy: load_error in 6.18 s, first step after 0.47 s, last step: pyreadstat, exit 0
 start: B freq, copy
+B freq, copy: timed_out in 361.67 s, first step after 0.39 s, last step: started, exit 1, waiting at <frozen importlib._bootstrap>, line 488 in _call_with_frames_removed
+
+The calls (seconds; a step column is the parent clock at the arrival of the step line, counted from the line before Popen):
++----------------+------------+--------+-------+-------+--------+------------+--------+------+-------+----------+------+------+
+| step           | status     | total  | first | numpy | pandas | pyreadstat | loaded | read | armed | finished | exit | note |
++----------------+------------+--------+-------+-------+--------+------------+--------+------+-------+----------+------+------+
+| A sum, survey  | timed_out  | 361.63 | 0.46  | -     | -      | -          | -      | -    | -     | -        | 1    |      |
+| C sum, survey  | load_error | 6.29   | 0.45  | 1.32  | 4.92   | 5.86       | -      | -    | -     | -        | 0    |      |
+| B sum, copy    | timed_out  | 361.41 | 0.44  | -     | -      | -          | -      | -    | -     | -        | 1    |      |
+| C sum, copy    | load_error | 5.81   | 0.60  | 1.57  | 4.64   | 5.39       | -      | -    | -     | -        | 0    |      |
+| C freq, survey | load_error | 5.97   | 0.49  | 1.40  | 4.81   | 5.60       | -      | -    | -     | -        | 0    |      |
+| A freq, survey | timed_out  | 361.59 | 0.38  | -     | -      | -          | -      | -    | -     | -        | 1    |      |
+| C freq, copy   | load_error | 6.18   | 0.47  | 1.53  | 4.92   | 5.78       | -      | -    | -     | -        | 0    |      |
+| B freq, copy   | timed_out  | 361.67 | 0.39  | -     | -      | -          | -      | -    | -     | -        | 1    |      |
++----------------+------------+--------+-------+-------+--------+------------+--------+------+-------+----------+------+------+
+
+The starts, the imports, the reads and the copy (seconds):
++------------------------------------------------+----------------------------+
+| what                                           | seconds                    |
++------------------------------------------------+----------------------------+
+| import calc (worker)                           | 0.236                      |
+| empty python (executable)                      | 0.492, 0.314, 0.339        |
+| empty python (base_executable)                 | 0.222, 0.216, 0.191        |
+| first import numpy                             | 1.111                      |
+| first import pandas                            | 13.478                     |
+| first import pyreadstat                        | 1.924                      |
+| D read, survey                                 | failed: UnicodeDecodeError |
+| copy (141,725,138 bytes)                       | 0.318                      |
+| D read, copy                                   | failed: UnicodeDecodeError |
+| start of a worker to its first line (min, max) | 0.606, 0.935               |
++------------------------------------------------+----------------------------+
+The temporary folder is deleted: C:\Users\wb510859\AppData\Local\Temp\gld-calc-check
+The JSON is in C:\Users\wb510859\GitHub\gld-ai-agent\runs\results\20261119-221851-calc-check\calc-check\calc_check.json
