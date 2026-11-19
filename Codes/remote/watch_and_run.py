@@ -158,6 +158,10 @@ def _launchers() -> dict[str, list[str]]:
         # the free dry run of kb_change.py in the harmonization-2 checkout.
         "kb-dry-run":
             [sys.executable, str(codes / "remote" / "kb_dry_run.py")],
+        # Added (2026-11-19): the timings of the installed release's
+        # calculation. The watcher adds --out, so calc_check.json rides back.
+        "calc-check":
+            [sys.executable, str(codes / "remote" / "calc_check.py")],
     }
 
 
@@ -165,7 +169,7 @@ def _launchers() -> dict[str, list[str]]:
 # survey: no --no-chat, and no survey reports to carry back.
 MAINTENANCE_COMMANDS = frozenset({"setup-shortcuts", "set-watch-interval", "setup-diagnostics", "setup-quiet-tasks",
                                   "setup-harmonization-2", "fastapi-check",
-                                  "kb-dry-run"})
+                                  "kb-dry-run", "calc-check"})
 
 # These commands have no chat, so --no-chat would be an unknown
 # argument and an instant error.
@@ -176,7 +180,7 @@ NO_CHAT_EXEMPT = frozenset({"survey-board", "verify-folder-alias",
 
 # These commands get an --out folder inside the result, so their own
 # reports ride back with the console.
-OUT_SUBDIR = {"survey-board": "board"}
+OUT_SUBDIR = {"survey-board": "board", "calc-check": "calc-check"}
 
 # Under --status-only the --out folder goes under this name inside the
 # result. The .gitignore line runs/results/**/local_reports/ keeps it
@@ -229,6 +233,9 @@ ALLOWED_REQUEST_FLAGS = {
     "fastapi-check": frozenset({"--install", "--server"}),
     # The dry run takes no flag: it always drafts the same INVENTED change.
     "kb-dry-run": frozenset(),
+    # The calc check takes no flag. It reads the survey file and writes
+    # only a temporary copy, which it deletes at the end.
+    "calc-check": frozenset(),
 }
 
 

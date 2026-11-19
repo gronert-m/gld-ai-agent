@@ -41,6 +41,13 @@ knowledge-base change tool (kb_change.py --dry-run) in the harmonization-2
 checkout: one INVENTED change, the whole chain of checks, no push and no
 pull request. The survey slot must be a folder that exists, but the dry
 run does not read it.
+
+calc-check is free and changes no survey file. It times the calculation of
+the newest installed release (run_calculation) on the assembled.dta of the
+survey, in four ways, and returns only timings, statuses and step names.
+It writes only a temporary copy of the file, which it deletes at the end:
+
+    python3 request_run.py "C:/path/to/GHA_2025_QLFS" --command calc-check
 """
 from __future__ import annotations
 
@@ -63,7 +70,7 @@ COMMANDS = ("harmonization-readiness", "harmonization-prep",
             "setup-shortcuts", "set-watch-interval", "setup-diagnostics", "setup-quiet-tasks",
             "setup-harmonization-2",
             "verify-folder-alias", "profile-identity-check",
-            "fastapi-check", "kb-dry-run")
+            "fastapi-check", "kb-dry-run", "calc-check")
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -17,6 +17,31 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-11-19: a mailbox check that times the calculation of the installed release (hash pending)
+
+What changed: the mailbox has a new command, `calc-check`. It finds the
+newest installed release under %LOCALAPPDATA%\GLD and the assembled.dta of
+the survey. Then it times one weighted sum and one frequency table in four
+ways: run_calculation as a chat runs it on the survey file, the same on a
+local copy in %TEMP%, the calculation process with no stdin pipe on both
+files, and a plain read of the 3 columns with the start and import times
+of Python. Each call has a limit of 400 seconds. After 30 minutes the
+check starts no new call.
+
+Why: on the work laptop a calculation of release 25 takes minutes or
+stops at the 360 second limit. On a Mac the same calculation takes less
+than one second. The four ways show which part is slow: the stdin pipe,
+the OneDrive file, or the start of Python and its imports.
+
+What you will see: one result folder with the console and
+calc-check/calc_check.json. Both hold only times, statuses, step names,
+file sizes, row and column counts, versions and the paths of the tool.
+They hold no data value, no calculation result and no value label. The
+check changes no survey file and installs nothing. It deletes the
+temporary copy at the end, also after an error. If Windows denies a write
+of calc_check.json, the check goes on. If the last write also fails, the
+console shows the JSON.
+
 ## 2026-10-10: kb-dry-run waits up to 3300 seconds (hash pending)
 
 What changed: the time limit of `kb-dry-run` is now 3300 seconds. It was
