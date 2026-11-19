@@ -1,0 +1,11 @@
+{
+  "id": "20261119-221851-calc-check",
+  "command": "calc-check",
+  "survey": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\GHA\\GHA_2025_QLFS",
+  "args": [],
+  "note": "Time the release 25 calculation four ways on GHA_2025_QLFS",
+  "billable_ok": [],
+  "file_changes_ok": [],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-11-19T22:18:51.817836+00:00"
+}
