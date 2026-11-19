@@ -32,3 +32,11 @@ D read, survey: failed, UnicodeDecodeError
 start: copy
 copy: 0.32 s, 141,725,138 bytes
 start: B sum, copy
+B sum, copy: timed_out in 361.41 s, first step after 0.44 s, last step: started, exit 1, waiting at <frozen importlib._bootstrap>, line 488 in _call_with_frames_removed
+start: C sum, copy
+C sum, copy: load_error in 5.81 s, first step after 0.60 s, last step: pyreadstat, exit 0
+start: D read, copy
+D read, copy: failed, UnicodeDecodeError
+start: C freq, survey
+C freq, survey: load_error in 5.97 s, first step after 0.49 s, last step: pyreadstat, exit 0
+start: A freq, survey
