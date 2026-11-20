@@ -30,6 +30,15 @@ unreadable data log, a crash or a timeout). The courtesy check keeps them
 with hold_found_copies. A record that can tell two copies wins over them.
 Before, the rule then had no record, and two copies gave only a flag.
 
+CHANGED (2026-11-20, identical files): decide_readiness has the keyword
+copies_stop, True by default. With copies_stop=False, a group that stays
+is a flag and not a stop. This holds for a group of identical files, for a
+group of possible alternate representations, and for the held counts of
+the courtesy check. The flag has the same words as the stop, and the
+next steps stay. A missing .dta still stops prep with both values. The
+owner said on 2026-11-15, about identical files: "Then flag to the
+person". The readiness chat gives False. Each other caller keeps True.
+
 The flags are the items that stopped prep before: a data-check run that
 is not OK for another reason, a doc check that is not PROCEED or never
 ran, documents that the doc check left unfiled, waivers that changed after
@@ -108,7 +117,8 @@ READY, NEEDS_HUMAN, NOT_READY = "ready", "needs_human", "not_ready"
 # Added 2026-10-27 (check audit): the data-check counts that still stop
 # harmonization-prep. Two copies of one dataset can reach the assembly
 # twice. This stop waits for the owner's decision. Every other count is a
-# flag.
+# flag. CHANGED (2026-11-20, identical files): decide_readiness turns these
+# counts into a flag when the caller gives copies_stop=False.
 STOP_KEYS = ("duplicate_file_groups", "possible_variant_groups")
 # Added 2026-10-28 (the stop for two copies): the counts of STOP_KEYS that
 # the courtesy check of prep found in this process, by the metadata folder
@@ -288,6 +298,7 @@ class Readiness:
     # copies of one dataset), and ``flags`` holds the sentence of each
     # other item. prep and the run go on with flags. Each flag goes into
     # the readiness record, for the plan page of the harmonization run.
+    # With copies_stop=False, two copies of one dataset are a flag.
     flags: list[str] = field(default_factory=list)
     stops: list[str] = field(default_factory=list)
     # True when the doc check should run again before a decision, for
@@ -538,13 +549,17 @@ def _doc_detail(entry: dict[str, Any]) -> str:
 
 
 def _decide_data(result: Readiness, entry: dict[str, Any] | None,
-                 master: Path | None = None) -> None:
+                 master: Path | None = None,
+                 copies_stop: bool = True) -> None:
     # CHANGED (2026-10-27, check audit): a data record that is not OK gave
     # needs_human, and no record gave not_ready. Now only two items stop
     # prep: no .dta (the guard of a Stata fault) and the counts of
     # STOP_KEYS, two copies of one dataset, which wait for the owner. Each
     # other item is a flag. With no record, the rule looks for a .dta
     # itself. The owner: "checks flag, never block".
+    # CHANGED (2026-11-20, identical files): with copies_stop=False, the
+    # counts of STOP_KEYS are a flag too. The sentence stays the same. A
+    # missing .dta stops with both values.
     if entry is None:
         reason = _state_sentence("data", None)
         result.unclean.append("data")
@@ -568,7 +583,7 @@ def _decide_data(result: Readiness, entry: dict[str, Any] | None,
         result.state_reasons.append(reason)
         if no_dta:
             result._stop(reason, NOT_READY)
-        elif any(key in keys for key in STOP_KEYS):
+        elif copies_stop and any(key in keys for key in STOP_KEYS):
             result._stop(reason, NEEDS_HUMAN)
         else:
             result._flag(reason)
@@ -644,14 +659,18 @@ def record_answers(entry: dict[str, Any] | None, unreadable: bool) -> bool:
 
 def _decide_found_copies(result: Readiness, metadata_dir: Path,
                          entry: dict[str, Any] | None,
-                         unreadable: bool) -> None:
+                         unreadable: bool,
+                         copies_stop: bool = True) -> None:
     """The stop of the held counts, when the data record cannot tell two
     copies of one dataset (added 2026-10-28, the stop for two copies).
 
     A record that can tell them wins over the held counts, because it is
     the newest result of data-check. The stop waits for the owner's
     decision, as the stop of a record does. A data disagreement is not
-    held here: it clears only on a person's decision in data-check."""
+    held here: it clears only on a person's decision in data-check.
+
+    CHANGED (2026-11-20, identical files): with copies_stop=False, the
+    held counts are a flag with the same sentence, and the steps stay."""
     if record_answers(entry, unreadable):
         return
     counts = found_copies(metadata_dir)
@@ -661,7 +680,10 @@ def _decide_found_copies(result: Readiness, metadata_dir: Path,
                        for key in STOP_KEYS if key in counts)
     reason = FOUND_COPIES_REASON.format(detail=detail)
     result.other_reasons.append(reason)
-    result._stop(reason, NEEDS_HUMAN)
+    if copies_stop:
+        result._stop(reason, NEEDS_HUMAN)
+    else:
+        result._flag(reason)
     for key in _STEP_ORDER:
         if key in counts:
             result._step(STEP_BY_STOP[key])
@@ -977,7 +999,8 @@ def _doc_file(doc_dir: Path, target: str) -> Path:
 
 def decide_readiness(metadata_dir: Path | str, survey: Path | str,
                      doc_dir: Path | str | None = None, *,
-                     record: bool = False) -> Readiness:
+                     record: bool = False,
+                     copies_stop: bool = True) -> Readiness:
     """The one decision: ready, needs_human or not_ready, with the reasons.
 
     ``metadata_dir`` is Work/harmonization-readiness/metadata, where the
@@ -989,6 +1012,13 @@ def decide_readiness(metadata_dir: Path | str, survey: Path | str,
     the metadata folder exists. The chat and harmonization-readiness give
     record=True. harmonization-prep and the courtesy check use the
     default, so they write nothing into the metadata folder.
+
+    Added 2026-11-20 (identical files): ``copies_stop`` says what a group
+    of copies does. With True, the default, a group of identical files or
+    of possible alternate representations stops prep (needs_human), as
+    before. With False, the same group is a flag with the same sentence,
+    and the verdict can be ready. A missing .dta stops prep with both
+    values.
     """
     metadata_dir = Path(metadata_dir)
     result = Readiness()
@@ -1004,14 +1034,14 @@ def decide_readiness(metadata_dir: Path | str, survey: Path | str,
     data_entry, data_error = _read_last_run(metadata_dir, "data")
     doc_entry, doc_error = _read_last_run(metadata_dir, "doc")
     if data_error is None:
-        _decide_data(result, data_entry, master)
+        _decide_data(result, data_entry, master, copies_stop)
     else:
         _decide_unreadable(result, "data", data_error, master)
     # Added 2026-10-28 (the stop for two copies): the counts that the
     # courtesy check found in this process when data-check left no record
     # that the rule can read.
     _decide_found_copies(result, metadata_dir, data_entry,
-                         data_error is not None)
+                         data_error is not None, copies_stop)
     if doc_error is None:
         rerun_doc = _decide_doc(result, doc_entry)
     else:
