@@ -293,8 +293,8 @@ TEXTS = {
     "step": " Last step: {step}.",
     "stalled": ("Status: stalled. The calculation used no processor time in "
                 "{checks} checks in a row, {seconds:.0f} s after its start. "
-                "Last step: {step}. It waits for you. Call run_calculation "
-                "with action \"stop\" to end it, or send new code. New code "
+                "Last step: {step}. It waits for you. Call stop_calculation "
+                "to end it, or call run_calculation with new code. New code "
                 "ends it first."),
     "stopped": "The agent stopped the calculation. The run stopped there.",
     "idle": "No calculation runs now. Nothing to stop.",
@@ -322,6 +322,12 @@ TEXTS = {
     "off": ("Not run. The calculation tool is off for this session, because "
             "an earlier calculation changed files of the {place}."),
 }
+# Added (2026-11-19, a .dta that is not UTF-8): the dim line of a dataset
+# that the child read with a fallback encoding (calc_child.read_stata). It
+# shows one time for each dataset in a program (_ENCODING_SHOWN).
+ENCODING_LINE = ("calculation: {path} is not in UTF-8. The tool read its "
+                 "text as {encoding}. A label can show a wrong character.")
+_ENCODING_SHOWN: set[str] = set()
 # The run log outcome of each status.
 OUTCOMES = {"ok": "done", "declined": "declined", "blocked": "blocked",
             "refused": "skipped", "refused_no_person": "skipped",
@@ -640,9 +646,22 @@ def _read_capped(stream, cap: int, sink: bytearray) -> None:
             sink.extend(chunk[: cap - len(sink)])
 
 
+# The form of an encoding name in a step line: a short name, no data value.
+_ENCODING_NAME = re.compile(r"[A-Za-z0-9_-]{1,20}")
+
+
+def _encoding_of(result: Mapping[str, Any]) -> str | None:
+    """The encoding name of a run result, or None. Code can write its own
+    status line, so only a short name stays."""
+    value = result.get("encoding")
+    return value if isinstance(value, str) and _ENCODING_NAME.fullmatch(
+        value) else None
+
+
 def _phase_info(line: bytes) -> dict | None:
-    """One CALC_PHASE line as {phase, seconds, rows, columns}, or None.
-    Code can write such a line too, so only names and numbers stay."""
+    """One CALC_PHASE line as {phase, seconds, rows, columns, read,
+    encoding}, or None. Code can write such a line too, so only names and
+    numbers stay. The encoding is a short name such as cp1252."""
     try:
         info = json.loads(line[len(b"CALC_PHASE "):].decode("utf-8",
                                                              "replace"))
@@ -655,6 +674,9 @@ def _phase_info(line: bytes) -> dict | None:
         value = info.get(name)
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             kept[name] = value
+    encoding = info.get("encoding")
+    if isinstance(encoding, str) and _ENCODING_NAME.fullmatch(encoding):
+        kept["encoding"] = encoding
     return kept
 
 
@@ -795,7 +817,10 @@ def run_python(dataset: Path, code: str, scratch: Path, *,
            "readiness": str(READINESS), "output_cap": CHILD_OUTPUT_CAP,
            "child_limit": (None if time_limit is None
                            else time_limit + CHILD_GRACE_SECONDS),
-           "watch_parent": True}
+           # CHANGED (2026-11-19, a frozen start on Windows): the child
+           # watches this process by its id. It got a stdin pipe before,
+           # and its pending read of the pipe froze it in an import.
+           "parent_pid": os.getpid()}
     # Added (2026-11-14, a hang on a laptop): the stack dumps of the child.
     stack_path = job_path.with_name(job_path.stem + "_stack.txt")
     live["stack_path"] = stack_path
@@ -817,13 +842,13 @@ def run_python(dataset: Path, code: str, scratch: Path, *,
     readers: list[threading.Thread] = []
     started = time.monotonic()
     try:
-        # The parent never writes to stdin. When a signal ends the parent
-        # with no clean-up, the operating system closes the pipe, and the
-        # child ends itself (calc_child.watch_parent).
+        # The child gets no stdin pipe. When a signal ends this program
+        # with no clean-up, the child sees that its parent is gone and ends
+        # itself (calc_child.own_end).
         proc = subprocess.Popen(
             [sys.executable, "-B", str(CHILD), str(job_path),
              str(float(cpu_every or 0)), str(float(STACK_DUMP_SECONDS))],
-            cwd=str(scratch), env=env, stdin=subprocess.PIPE,
+            cwd=str(scratch), env=env, stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs)
         with _LIVE_LOCK:
             _LIVE_PROCS.add(proc)
@@ -866,10 +891,6 @@ def run_python(dataset: Path, code: str, scratch: Path, *,
                 proc.wait(timeout=10)
             except Exception:  # noqa: BLE001
                 pass
-            try:
-                proc.stdin.close()
-            except Exception:  # noqa: BLE001
-                pass
         try:
             os.remove(job_path)
         except OSError:
@@ -904,6 +925,10 @@ def run_python(dataset: Path, code: str, scratch: Path, *,
                             f"(exit {proc.returncode if proc else '?'})"
                             + (f": {tail}" if tail else ""))}
         output = (output + "\n" + status["error"]).strip("\n")
+    # A run that did not end keeps the encoding of its load step.
+    loaded = live.get("loaded") or {}
+    if "encoding" not in status and loaded.get("encoding"):
+        status["encoding"] = loaded["encoding"]
     status.update(output=output, seconds=seconds,
                   exit=proc.returncode if proc is not None else None,
                   cut_child=bool(status.get("cut")),
@@ -947,6 +972,14 @@ CODE_PROPERTY = {"type": "string",
                  "description": "Python; the last expression prints"}
 COLUMNS_PROPERTY = {"type": "array", "items": {"type": "string"},
                     "description": "load only these columns"}
+# CHANGED (2026-11-18, the stop tool): a stalled run of the talk mode stops
+# with its own tool. The schema of run_calculation has no action property,
+# and code is required again. With action in that schema, a call with code
+# and action "stop" ran no code.
+STOP_TOOL_NAME = "stop_calculation"
+STOP_DESCRIPTION = ("Stop the run_calculation run that stalled. It takes no "
+                    "input. Use it only after a run_calculation answer with "
+                    "status stalled.")
 
 
 @dataclass(frozen=True)
@@ -1015,7 +1048,8 @@ class Calculator:
         # check_seconds the run has no time limit. Every check_seconds the
         # person gets an update line, and code checks the processor time of
         # the child. The call returns at the result, an error, a stall or
-        # Escape. A stalled child waits for action "stop" or new code.
+        # Escape. A stalled child waits for stop_calculation (stop_call) or
+        # new code.
         # None keeps one run per call with time_limit (the wba).
         self.check_seconds = check_seconds
         self._pending: dict | None = None
@@ -1064,13 +1098,17 @@ class Calculator:
                                      "columns": dict(COLUMNS_PROPERTY)},
                       "required": ["code"],
                       "additionalProperties": False}}
-        if self.check_seconds is not None:
-            # A stop call sends no code.
-            schema["input_schema"]["properties"]["action"] = {
-                "type": "string", "enum": ["stop"],
-                "description": "stop the calculation that stalled"}
-            schema["input_schema"]["required"] = []
         return schema
+
+    def stop_schema(self) -> dict | None:
+        """The schema of stop_calculation in the talk mode, else None. A
+        chat form with no fixed dataset gets it too, because a run of a
+        chat can stall as well."""
+        if self.check_seconds is None:
+            return None
+        return {"name": STOP_TOOL_NAME, "description": STOP_DESCRIPTION,
+                "input_schema": {"type": "object", "properties": {},
+                                 "additionalProperties": False}}
 
     # -- the calls -------------------------------------------------------
 
@@ -1089,8 +1127,14 @@ class Calculator:
         arguments = arguments if isinstance(arguments, Mapping) else {}
         return self.run(arguments.get("path"), arguments.get("code"),
                         arguments.get("columns"), ask=ask,
-                        cancelled=cancelled, action=arguments.get("action"),
-                        progress=progress)
+                        cancelled=cancelled, progress=progress)
+
+    def stop_call(self) -> Answer:
+        """The call of stop_calculation. It does not count against the
+        cap of the turn."""
+        if self._pending is None:
+            return Answer(TEXTS["idle"], "refused")
+        return self.stop("agent") or Answer(TEXTS["stopped"], "cancelled")
 
     def stop(self, by: str = "person") -> Answer | None:
         """End the run that goes on after its call, if there is one, and
@@ -1201,15 +1245,9 @@ class Calculator:
     def run(self, path: Any = None, code: Any = None, columns: Any = None, *,
             ask: Any = _ASK,
             cancelled: Callable[[], bool] | None = None,
-            action: Any = None, progress: Any = None) -> Answer:
+            progress: Any = None) -> Answer:
         """One call, from the turn cap to the record."""
         if self.check_seconds is not None:
-            # A stop call does not count against the cap.
-            if action == "stop":
-                if self._pending is None:
-                    return Answer(TEXTS["idle"], "refused")
-                return self.stop("agent") or Answer(TEXTS["stopped"],
-                                                    "cancelled")
             # A call with code ends a stalled run first.
             self.stop("agent")
         asker = self.ask if ask is _ASK else ask
@@ -1428,10 +1466,28 @@ class Calculator:
                   "network and native code."]
         return lines
 
+    def _encoding_line(self, call: dict, result: dict) -> None:
+        """The dim line of a dataset that is not UTF-8, one time for each
+        dataset in a program. A Calculator with no screen shows nothing,
+        and a later one with a screen still shows the line."""
+        encoding = _encoding_of(result)
+        target = call.get("target")
+        if encoding in (None, "default") or self.show is None \
+                or not isinstance(target, Path):
+            return
+        key = os.path.normcase(str(target.resolve()))
+        with _LIVE_LOCK:
+            if key in _ENCODING_SHOWN:
+                return
+            _ENCODING_SHOWN.add(key)
+        self._say(ENCODING_LINE.format(path=call["rel"] or target.name,
+                                       encoding=encoding))
+
     def _ran(self, call: dict, result: dict) -> Answer:
         changes = result.get("changed") or []
         if changes:
             return self._changed(call, result, changes)
+        self._encoding_line(call, result)
         status = result.get("status", "error")
         if status == "load_error":
             return self._done(call, "load_error", TEXTS["load_error"].format(
@@ -1548,6 +1604,7 @@ class Calculator:
             "changed": (result.get("changed") or [])[:50] or None,
             "phase": result.get("phase"),
             "stack": result.get("stack") or None,
+            "encoding": _encoding_of(result),
         }
         runlog.RunLog(self.log_dir, "calc", self.survey_id,
                       run_id=self.run_id).record(

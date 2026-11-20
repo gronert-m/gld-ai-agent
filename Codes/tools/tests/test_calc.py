@@ -1402,7 +1402,8 @@ class TheExitRaceAndTheSignalEnd(_Base):
                 self.assertTrue(_gone(child), "the child still runs")
 
     def test_code_that_reads_stdin_still_stops_at_once(self):
-        # The pipe is for the parent watch. The code reads an empty stdin.
+        # CHANGED (2026-11-19): the child has no stdin pipe. The code still
+        # reads an empty stdin.
         tool = self.tool(ask=lambda lines: True, time_limit=30)
         started = time.monotonic()
         answer = tool.run(DATASET, "input()")
@@ -1420,40 +1421,43 @@ class TheExitRaceAndTheSignalEnd(_Base):
             "masked": False, "root": str(ROOT),
             "readiness": str(calc.READINESS),
             "output_cap": calc.CHILD_OUTPUT_CAP,
-            "child_limit": child_limit, "watch_parent": True}),
+            "child_limit": child_limit, "parent_pid": os.getpid()}),
             encoding="utf-8")
         return job
 
     def test_the_child_keeps_its_own_time_limit(self):
-        # The parent lives and keeps the pipe open, but it does not kill
-        # the child, as a stopped program (Ctrl-Z) does not.
+        # The parent lives, but it does not kill the child, as a stopped
+        # program (Ctrl-Z) does not.
+        # CHANGED (2026-11-19): the job names the parent by its process id,
+        # and the child gets no stdin pipe. It had the pipe before.
         job = self.own_limit_job("while True:\n    pass", 2)
         started = time.monotonic()
         proc = subprocess.Popen(
             [sys.executable, "-B", str(calc.CHILD), str(job)],
             cwd=str(self.scratch), env=calc._child_env(),
-            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, start_new_session=os.name != "nt")
         self.addCleanup(proc.kill)
         code = proc.wait(timeout=30)
         self.assertLess(time.monotonic() - started, 20)
         if os.name != "nt":
             self.assertEqual(-signal.SIGALRM, code)
-        proc.stdin.close()
 
-    def test_a_short_run_ends_as_before_with_the_pipe_open(self):
+    def test_a_short_run_ends_as_before_with_the_parent_watch(self):
+        # CHANGED (2026-11-19): the name said "with the pipe open". The
+        # child now watches the parent by its process id, with no pipe.
         job = self.own_limit_job("df.age.max()", 60)
         proc = subprocess.Popen(
             [sys.executable, "-B", str(calc.CHILD), str(job)],
             cwd=str(self.scratch), env=calc._child_env(),
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, start_new_session=os.name != "nt")
         self.addCleanup(proc.kill)
         self.assertEqual(0, proc.wait(timeout=60))
         err = proc.stderr.read().decode("utf-8", "replace")
         self.assertIn('CALC_STATUS {"status": "ok"', err)
         self.assertTrue(proc.stdout.read().decode().strip().isdigit())
-        for stream in (proc.stdin, proc.stdout, proc.stderr):
+        for stream in (proc.stdout, proc.stderr):
             stream.close()
 
 
