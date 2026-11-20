@@ -114,6 +114,15 @@ class ReleaseContentsTests(unittest.TestCase):
             with self.subTest(resource=name):
                 self.assert_committed_resource(name)
 
+    def test_the_language_list_ships_as_yaml_and_the_workbook_stays_in_the_source(self):
+        # The doc check reads languages.yaml at run time. The workbook
+        # language_schema.xlsx is its source, and make_languages.py converts
+        # it, so the release needs the yaml and not the workbook.
+        self.assert_committed_resource("Environment Prepping/languages.yaml")
+        self.assert_committed_resource("Codes/docreview/make_languages.py")
+        self.assertIn("Environment Prepping/language_schema.xlsx", self.blobs)
+        self.assertNotIn("Environment Prepping/language_schema.xlsx", self.manifest["files"])
+
     def test_staged_profiler_helpers_are_complete(self):
         # build_profiles.stage_profiler copies both trees; Stata helpers call
         # the Python scripts by relative path when this bundled profiler is used.

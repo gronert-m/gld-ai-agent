@@ -150,8 +150,10 @@ def build_name(
     prefix = _prefix_for(type_code, classification_version, contracts)
     descriptor = _get(parts, "descriptor") or ""
 
+    # A code that is not on the language list gives no suffix. The caller
+    # decides when a suffix is due; this only spells it.
     language_suffix = ""
-    language = _get(parts, "language")
+    language = contracts.language_code(_get(parts, "language"))
     if apply_language and language:
         language_suffix = contracts.language_suffix(language)
 
@@ -266,6 +268,47 @@ def highest_existing_other_index(existing_names: Any) -> int:
     return highest
 
 
+def _split_language_suffix(name: str, contracts: Contracts) -> tuple[str, str | None]:
+    """(name without its language suffix, the code) or (name, None).
+
+    ``GEO_2024_LFS_Q-Main-MON.pdf`` gives ``(GEO_2024_LFS_Q-Main.pdf, "mon")``
+    when mon is on the language list.
+    """
+    stem, dot, ext = name.rpartition(".")
+    if not dot:
+        stem, ext = name, ""
+    head, hyphen, tail = stem.rpartition("-")
+    if not hyphen or len(tail) != 3 or tail != tail.upper():
+        return name, None
+    code = contracts.language_code(tail)
+    if code is None:
+        return name, None
+    return f"{head}{dot}{ext}", code
+
+
+def _without_own_suffix(name: str, language: Any, contracts: Contracts) -> str:
+    """A kept name without the suffix of its own language, else the name."""
+    base, code = _split_language_suffix(name, contracts)
+    if code is not None and code == contracts.language_code(language):
+        return base
+    return name
+
+
+def _filed_language_versions(existing_names: Any, contracts: Contracts) -> dict[str, set[str]]:
+    """Base name -> the languages of the versions already filed under it."""
+    if not existing_names:
+        return {}
+    values = (existing_names.values() if isinstance(existing_names, Mapping)
+              else [existing_names])
+    found: dict[str, set[str]] = {}
+    for value in values:
+        for name in value or []:
+            base, code = _split_language_suffix(str(name), contracts)
+            if code is not None:
+                found.setdefault(base, set()).add(code)
+    return found
+
+
 def resolve_batch(
     proposed: list[dict[str, Any]],
     contracts: Contracts | None = None,
@@ -296,14 +339,18 @@ def resolve_batch(
     ``target_filename_exists`` and halts the whole batch - safe, but a dead end
     the operator cannot get past. Pass ``manifest.subfolder_files``.
 
-    Language disambiguation: when ``contracts`` is supplied and two or more
-    auto-file entries would produce the SAME final name but carry DIFFERENT
-    (non-null) languages, each colliding entry's name is rebuilt with its
-    language suffix (via ``build_name(..., apply_language=True)``) so the names
-    become distinct, instead of being reported as a ``duplicate_proposed_filename``
-    collision. Entries that still collide after that (same language = a genuine
-    duplicate) remain a real collision. Without ``contracts`` the old behaviour
-    is preserved and every same-name group is reported as a collision.
+    Language versions: when ``contracts`` is supplied, entries that share one
+    base name are versions of one document. When the versions carry two or
+    more different languages from the language list, each version with a
+    language gets its suffix (via ``build_name(..., apply_language=True)``),
+    for example ``-ENG`` and ``-MON``. A document with one language version
+    gets no suffix. Versions count across the batch, a kept name that already
+    ends in the suffix of its own language, and the names already filed in
+    ``existing_names`` that end in a language suffix. Entries that still
+    collide after that (same language = a genuine duplicate) remain a real
+    collision. The provenance ReadMe never gets a suffix. Without
+    ``contracts`` the old behaviour is preserved and every same-name group is
+    reported as a collision.
     """
     entries = sorted(proposed, key=lambda e: e["file_name"])
     entry_by_file: dict[str, dict[str, Any]] = {e["file_name"]: e for e in entries}
@@ -321,26 +368,34 @@ def resolve_batch(
         else:
             final_names[entry["file_name"]] = entry["name"]
 
-    # Language disambiguation on same-name groups (only when we can rebuild).
+    # Language versions (only when we can rebuild). The naming convention
+    # puts the suffix on each version of a document that exists in two or
+    # more languages, and on no document that exists in one language.
     if contracts is not None:
+        readme = contracts.readme_filename()
+        filed_languages = _filed_language_versions(existing_names, contracts)
         groups: dict[str, list[str]] = {}
         for file_name, final in final_names.items():
-            groups.setdefault(final, []).append(file_name)
-        for files in groups.values():
-            if len(files) < 2:
-                continue
+            entry = entry_by_file[file_name]
+            base = final
+            if entry.get("name_already_aligned"):
+                base = _without_own_suffix(final, entry.get("language"), contracts)
+            groups.setdefault(base, []).append(file_name)
+        for base, files in groups.items():
             group = [entry_by_file[f] for f in files]
-            distinct_langs = {e.get("language") for e in group if e.get("language")}
-            # Only disambiguate when the colliding files differ by language.
-            if len(distinct_langs) < 2:
+            languages = {contracts.language_code(e.get("language")) for e in group}
+            languages |= filed_languages.get(base, set())
+            languages.discard(None)
+            if len(languages) < 2:
                 continue
             for entry in group:
                 # An aligned entry's name is the KEPT original name. A
                 # language rebuild would discard the keep, so the suffix goes
                 # onto the other entries in the group only.
-                if entry.get("name_already_aligned"):
+                if entry.get("name_already_aligned") or entry["file_name"] == readme:
                     continue
-                if entry.get("language") and entry.get("parts") is not None:
+                if (contracts.language_code(entry.get("language"))
+                        and entry.get("parts") is not None):
                     final_names[entry["file_name"]] = build_name(
                         entry["survey_id"],
                         entry["parts"],

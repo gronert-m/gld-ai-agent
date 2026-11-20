@@ -1,14 +1,21 @@
-"""Tests for the language-suffix behaviours.
+"""Tests for the language suffix.
 
-Covers both halves of the fix for the "language suffix is dead code" gap:
+The Doc folder naming convention sets the rule. A document that exists in two
+or more languages gets the uppercase ISO 639-2 code before the extension, on
+each version: -ENG and -MON. A document with one language version gets no
+suffix. The provenance ReadMe never gets one.
 
-1. HONOUR the model hint: a classify result with is_language_suffix_required
-   true AND a non-null language builds a filename that carries the suffix.
-2. DETERMINISTIC disambiguation: when two auto-file files would get the SAME
-   final name but differ by language, resolve_batch appends each file's
-   language suffix so the names become distinct, instead of raising a
-   duplicate_proposed_filename collision (which halts the batch). Two files
-   that still collide after that (same language) stay a genuine duplicate.
+1. TWO VERSIONS: when two files would get the SAME final name but differ by
+   language, resolve_batch appends each file's language suffix so the names
+   become distinct, instead of raising a duplicate_proposed_filename
+   collision. Two files that still collide after that (same language) stay a
+   genuine duplicate.
+2. ONE VERSION: a single file gets no suffix, also when the model sets the
+   hint is_language_suffix_required. The hint alone adds nothing.
+3. THE LIST: the model names the code, and code checks it against
+   languages.yaml. A code that is not on the list is no language.
+
+Every survey, file name and answer in this file is INVENTED.
 """
 from __future__ import annotations
 
@@ -81,39 +88,139 @@ def _run(doc: Path, responses_path: Path):
     )
 
 
-class TestModelHintHonoured(unittest.TestCase):
-    def test_single_file_with_hint_gets_suffix(self):
+class TestOneVersionGetsNoSuffix(unittest.TestCase):
+    def test_single_file_with_hint_gets_no_suffix(self):
+        # CHANGED (2026-11-20, naming convention of the Doc folder): this was
+        # test_single_file_with_hint_gets_suffix, and it asserted that the
+        # name ends in "-FR.pdf". The convention now says that a document with
+        # one language version needs no suffix, so the hint of the model alone
+        # adds none. The new assert is an equal assert on the full name.
         with tempfile.TemporaryDirectory() as tmp:
             doc, responses = _build_survey(Path(tmp), {
                 "questionnaire_fr.pdf": _response(
-                    language="fr", is_language_suffix_required=True
+                    language="fre", is_language_suffix_required=True
                 ),
             })
             result = _run(doc, responses)
             row = next(r for r in result.rows if r["original_filename"] == "questionnaire_fr.pdf")
-            self.assertTrue(
-                row["proposed_filename"].endswith("-FR.pdf"),
-                row["proposed_filename"],
-            )
+            self.assertEqual(row["proposed_filename"], f"{SURVEY}_Q-Household.pdf")
             self.assertFalse(result.summary["halted"])
+
+    def test_single_file_without_hint_gets_no_suffix(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            doc, responses = _build_survey(Path(tmp), {
+                "questionnaire_mn.pdf": _response(language="mon"),
+            })
+            result = _run(doc, responses)
+            row = next(r for r in result.rows if r["original_filename"] == "questionnaire_mn.pdf")
+            self.assertEqual(row["proposed_filename"], f"{SURVEY}_Q-Household.pdf")
+
+
+class TestTheReadmeNeverGetsASuffix(unittest.TestCase):
+    def test_the_readme_keeps_its_name_beside_two_language_versions(self):
+        contracts = load_contracts()
+        readme = contracts.readme_filename()
+        with tempfile.TemporaryDirectory() as tmp:
+            doc, responses = _build_survey(Path(tmp), {
+                "q_en.pdf": _response(language="eng"),
+                "q_mn.pdf": _response(language="mon"),
+            })
+            # A ReadMe at the top of Doc, with a language and the hint. It
+            # still keeps its fixed name.
+            (doc / readme).write_text("provenance\n", encoding="utf-8")
+            data = json.loads(responses.read_text(encoding="utf-8"))
+            data[readme] = _response(
+                current_file_name=readme, type_code="other",
+                destination="Technical", descriptor=None,
+                language="eng", is_language_suffix_required=True)
+            responses.write_text(json.dumps(data), encoding="utf-8")
+            result = _run(doc, responses)
+            names = {r["original_filename"]: r["proposed_filename"] for r in result.rows}
+            self.assertEqual(names[readme], readme)
+            self.assertEqual(names["q_en.pdf"], f"{SURVEY}_Q-Household-ENG.pdf")
+            self.assertEqual(names["q_mn.pdf"], f"{SURVEY}_Q-Household-MON.pdf")
+
+    def test_resolve_batch_gives_the_readme_no_suffix(self):
+        # The read path never sends the ReadMe to resolve_batch. This guard
+        # holds the rule also for a caller that does.
+        contracts = load_contracts()
+        readme = contracts.readme_filename()
+        base = f"{SURVEY}_Q-Household.txt"
+        parts = {"type_code": "questionnaire", "descriptor": "Household"}
+        entries = [
+            {"file_name": readme, "type_code": "questionnaire", "name": base,
+             "survey_id": SURVEY, "ext": ".txt", "language": "eng",
+             "parts": dict(parts, language="eng")},
+            {"file_name": "q_mn.txt", "type_code": "questionnaire", "name": base,
+             "survey_id": SURVEY, "ext": ".txt", "language": "mon",
+             "parts": dict(parts, language="mon")},
+        ]
+        out = assemble.resolve_batch(entries, contracts)
+        self.assertEqual(out["final_names"][readme], base)
+        self.assertEqual(out["final_names"]["q_mn.txt"], f"{SURVEY}_Q-Household-MON.txt")
+
+
+class TestTheCodeMustBeOnTheList(unittest.TestCase):
+    def test_a_code_outside_the_list_gives_no_suffix_and_a_finding(self):
+        # "en" is the ISO 639-1 code. It is not an ISO 639-2 code, so it is
+        # not on the list, and the English version counts as no language.
+        with tempfile.TemporaryDirectory() as tmp:
+            doc, responses = _build_survey(Path(tmp), {
+                "q_en.pdf": _response(language="en"),
+                "q_mn.pdf": _response(language="mon"),
+            })
+            result = _run(doc, responses)
+            rows = {r["original_filename"]: r for r in result.rows}
+            for row in rows.values():
+                self.assertNotRegex(row["proposed_filename"], r"-[A-Z]{2,3}\.pdf$")
+            self.assertIn("'en'", rows["q_en.pdf"]["evidence_summary"])
+            self.assertIn("not on the language list",
+                          rows["q_en.pdf"]["evidence_summary"])
+            self.assertNotIn("not on the language list",
+                             rows["q_mn.pdf"]["evidence_summary"])
+
+    def test_the_check_keeps_a_code_in_any_case(self):
+        contracts = load_contracts()
+        self.assertEqual(contracts.language_code(" ENG "), "eng")
+        self.assertEqual(contracts.language_code("Mon"), "mon")
+        self.assertIsNone(contracts.language_code("en"))
+        self.assertIsNone(contracts.language_code("fas"))  # second code of per/fas
+        self.assertIsNone(contracts.language_code(None))
+        self.assertIsNone(contracts.language_code(7))
+
+    def test_build_name_gives_no_suffix_for_a_code_outside_the_list(self):
+        parts = {"type_code": "questionnaire", "descriptor": "Main", "language": "xx"}
+        self.assertEqual(
+            assemble.build_name(SURVEY, parts, load_contracts(), ext=".pdf",
+                                apply_language=True),
+            f"{SURVEY}_Q-Main.pdf")
+
+    def test_a_shared_code_is_one_valid_suffix(self):
+        contracts = load_contracts()
+        self.assertEqual(contracts.language_suffix("bin"), "-BIN")
+        self.assertEqual(contracts.language_names("bin"), ("Bini", "Edo"))
 
 
 class TestDeterministicDisambiguation(unittest.TestCase):
     def test_two_languages_disambiguate_instead_of_halting(self):
-        # Two same-type/same-descriptor files, one EN one FR, no model hint.
+        # Two same-type/same-descriptor files, one English, one Mongolian,
+        # no model hint.
+        # CHANGED (2026-11-20, naming convention of the Doc folder): the codes
+        # were "en" and "fr" and the asserts were endswith "-EN.pdf" and
+        # "-FR.pdf". The suffix is the uppercase ISO 639-2 code now. The new
+        # asserts are equal asserts on the full names, so they are stricter.
         with tempfile.TemporaryDirectory() as tmp:
             doc, responses = _build_survey(Path(tmp), {
-                "q_en.pdf": _response(language="en"),
-                "q_fr.pdf": _response(language="fr"),
+                "q_en.pdf": _response(language="eng"),
+                "q_mn.pdf": _response(language="mon"),
             })
             result = _run(doc, responses)
 
             names = {
                 r["original_filename"]: r["proposed_filename"] for r in result.rows
             }
-            self.assertTrue(names["q_en.pdf"].endswith("-EN.pdf"), names)
-            self.assertTrue(names["q_fr.pdf"].endswith("-FR.pdf"), names)
-            self.assertNotEqual(names["q_en.pdf"], names["q_fr.pdf"])
+            self.assertEqual(names["q_en.pdf"], f"{SURVEY}_Q-Household-ENG.pdf")
+            self.assertEqual(names["q_mn.pdf"], f"{SURVEY}_Q-Household-MON.pdf")
 
             # No duplicate collision reported, and the batch does NOT halt.
             self.assertNotIn(
@@ -319,20 +426,67 @@ class TestResolveBatchLanguage(unittest.TestCase):
             "parts": parts,
         }
 
+    # CHANGED (2026-11-20, naming convention of the Doc folder): the three
+    # tests below used the codes "en" and "fr" and the suffixes "-EN" and
+    # "-FR". The list holds ISO 639-2 codes now, so they use eng and fre and
+    # expect -ENG and -FRE. What each test asserts is the same.
     def test_different_languages_disambiguated(self):
         proposed = [
-            self._entry("a.pdf", "en", f"{SURVEY}_Q-Household.pdf"),
-            self._entry("b.pdf", "fr", f"{SURVEY}_Q-Household.pdf"),
+            self._entry("a.pdf", "eng", f"{SURVEY}_Q-Household.pdf"),
+            self._entry("b.pdf", "fre", f"{SURVEY}_Q-Household.pdf"),
         ]
         out = assemble.resolve_batch(proposed, self.c)
         self.assertEqual(out["collisions"], [])
-        self.assertEqual(out["final_names"]["a.pdf"], f"{SURVEY}_Q-Household-EN.pdf")
-        self.assertEqual(out["final_names"]["b.pdf"], f"{SURVEY}_Q-Household-FR.pdf")
+        self.assertEqual(out["final_names"]["a.pdf"], f"{SURVEY}_Q-Household-ENG.pdf")
+        self.assertEqual(out["final_names"]["b.pdf"], f"{SURVEY}_Q-Household-FRE.pdf")
+
+    def test_three_versions_each_get_a_suffix(self):
+        proposed = [
+            self._entry("a.pdf", "eng", f"{SURVEY}_Q-Household.pdf"),
+            self._entry("b.pdf", "mon", f"{SURVEY}_Q-Household.pdf"),
+            self._entry("c.pdf", "rus", f"{SURVEY}_Q-Household.pdf"),
+        ]
+        out = assemble.resolve_batch(proposed, self.c)
+        self.assertEqual(out["collisions"], [])
+        self.assertEqual(
+            sorted(out["final_names"].values()),
+            [f"{SURVEY}_Q-Household-ENG.pdf", f"{SURVEY}_Q-Household-MON.pdf",
+             f"{SURVEY}_Q-Household-RUS.pdf"])
+
+    def test_one_language_with_a_code_outside_the_list_gets_no_suffix(self):
+        proposed = [
+            self._entry("a.pdf", "eng", f"{SURVEY}_Q-Household.pdf"),
+            self._entry("b.pdf", "zz", f"{SURVEY}_Q-Household.pdf"),
+        ]
+        out = assemble.resolve_batch(proposed, self.c)
+        self.assertEqual(out["final_names"]["a.pdf"], f"{SURVEY}_Q-Household.pdf")
+        self.assertEqual(len(out["collisions"]), 1)
+
+    def test_a_kept_name_with_its_suffix_counts_as_a_version(self):
+        kept = f"{SURVEY}_Q-Household-ENG.pdf"
+        aligned = self._entry(kept, "eng", kept)
+        aligned["name_already_aligned"] = True
+        proposed = [aligned, self._entry("b.pdf", "mon", f"{SURVEY}_Q-Household.pdf")]
+        out = assemble.resolve_batch(proposed, self.c)
+        self.assertEqual(out["final_names"][kept], kept)
+        self.assertEqual(out["final_names"]["b.pdf"], f"{SURVEY}_Q-Household-MON.pdf")
+
+    def test_a_filed_version_counts_as_a_version(self):
+        filed = {"Questionnaires": [f"{SURVEY}_Q-Household-ENG.pdf"], "Technical": []}
+        proposed = [self._entry("b.pdf", "mon", f"{SURVEY}_Q-Household.pdf")]
+        out = assemble.resolve_batch(proposed, self.c, existing_names=filed)
+        self.assertEqual(out["final_names"]["b.pdf"], f"{SURVEY}_Q-Household-MON.pdf")
+
+    def test_a_filed_name_of_another_document_adds_no_suffix(self):
+        filed = {"Questionnaires": [f"{SURVEY}_Q-Individual-ENG.pdf"], "Technical": []}
+        proposed = [self._entry("b.pdf", "mon", f"{SURVEY}_Q-Household.pdf")]
+        out = assemble.resolve_batch(proposed, self.c, existing_names=filed)
+        self.assertEqual(out["final_names"]["b.pdf"], f"{SURVEY}_Q-Household.pdf")
 
     def test_same_language_stays_collision(self):
         proposed = [
-            self._entry("a.pdf", "en", f"{SURVEY}_Q-Household.pdf"),
-            self._entry("b.pdf", "en", f"{SURVEY}_Q-Household.pdf"),
+            self._entry("a.pdf", "eng", f"{SURVEY}_Q-Household.pdf"),
+            self._entry("b.pdf", "eng", f"{SURVEY}_Q-Household.pdf"),
         ]
         out = assemble.resolve_batch(proposed, self.c)
         self.assertEqual(len(out["collisions"]), 1)
@@ -342,8 +496,8 @@ class TestResolveBatchLanguage(unittest.TestCase):
         # No contracts => no disambiguation, so a differing-language pair still
         # reports as a collision (backward compatible).
         proposed = [
-            self._entry("a.pdf", "en", f"{SURVEY}_Q-Household.pdf"),
-            self._entry("b.pdf", "fr", f"{SURVEY}_Q-Household.pdf"),
+            self._entry("a.pdf", "eng", f"{SURVEY}_Q-Household.pdf"),
+            self._entry("b.pdf", "fre", f"{SURVEY}_Q-Household.pdf"),
         ]
         out = assemble.resolve_batch(proposed)
         self.assertEqual(len(out["collisions"]), 1)
