@@ -341,6 +341,9 @@ MAX_TALK_REQUESTS = session_limits.MAX_TALK_REQUESTS
 # time limit. Every CALC_CHECK_SECONDS the person gets an update line, and
 # code checks the child for a stall.
 CALC_CHECK_SECONDS = 40
+# Added (2026-11-18, the stop tool): the tool that stops a stalled run
+# (calc.STOP_TOOL_NAME).
+_STOP_CALC_TOOL = "stop_calculation"
 # CHANGED (2026-10-27, the card agent): the talk has no length cap.
 # CHANGED (2026-10-27, check audit): MAX_MESSAGE_CHARS (4,000) is gone. It
 # stayed only for benchmark_compare.CompareSession, which is gone with
@@ -1238,12 +1241,19 @@ class CardConversation(section_session.SectionFillSession):
         # CHANGED (2026-11-12, patch of the card proposal): the repair tool
         # takes a patch of the proposal of the card too (with_card_patch).
         # CHANGED (2026-11-14, no hard limit): a calculation of the talk
-        # runs with no time limit and a check every 40 seconds. Its schema
-        # then takes the property action ("stop").
-        calc_schema = None
+        # runs with no time limit and a check every 40 seconds.
+        # CHANGED (2026-11-18, the stop tool): the stop of a stalled run is
+        # the separate tool stop_calculation. run_calculation requires code.
+        calc_schema = stop_schema = None
         if self.calc is not None:
             self.calc.check_seconds = CALC_CHECK_SECONDS
             calc_schema = self.calc.schema()
+            stop_schema = getattr(self.calc, "stop_schema", lambda: None)()
+        if stop_schema is not None and any(
+                tool.get("name") == section_session.CALC_TOOL for tool in tools) \
+                and not any(tool.get("name") == stop_schema["name"]
+                            for tool in tools):
+            tools = [*tools, stop_schema]
         # CHANGED (2026-11-14, [s] on every card): an automatic card has no
         # submit tool and no repair tool. It has the map tool.
         if self._kind() == "automatic":
@@ -1389,6 +1399,8 @@ class CardConversation(section_session.SectionFillSession):
             return f"Reading {document(arguments.get('document_id'))}"
         if name == section_session.CALC_TOOL:
             return "Running a calculation"
+        if name == _STOP_CALC_TOOL:
+            return "Stopping the calculation"
         if name == EARLIER_TOOL:
             return "Reading an earlier GLD year"
         if name == README_TOOL:
@@ -1544,6 +1556,17 @@ class CardConversation(section_session.SectionFillSession):
                 self._calc_progress(answer)
             return section_session._canonical_json({
                 "tool": section_session.CALC_TOOL, "status": answer.status,
+                "result": answer.text})
+        # Added (2026-11-18, the stop tool): the stop of a stalled run.
+        if name == _STOP_CALC_TOOL and self.calc is not None \
+                and hasattr(self.calc, "stop_call"):
+            with self._lock:
+                if self._fenced or self.should_stop():
+                    return self._stopped_reply()
+            self._tell(action="stopping the calculation")
+            answer = self.calc.stop_call()
+            return section_session._canonical_json({
+                "tool": _STOP_CALC_TOOL, "status": answer.status,
                 "result": answer.text})
         # CHANGED (2026-10-08, no word triggers): the token question of a
         # comparison comes at the first comparison tool that the session

@@ -360,6 +360,61 @@ class TheConversationTests(unittest.TestCase):
         self.assertEqual("declined", reply["status"])
         self.assertFalse(self.scratch.exists())
 
+    def test_a_stalled_run_stops_with_stop_calculation(self):
+        # Added (2026-11-18, the stop tool): the talk offers stop_calculation
+        # next to run_calculation, and run_calculation requires code. An
+        # INVENTED fake child stalls at once: it gives no processor report.
+        tools = section_session._calc_module()
+        folder = Path(tempfile.mkdtemp(prefix="calc_stall_"))
+        fake = folder / "stall_child.py"
+        fake.write_text(
+            "import json, sys, time\n"
+            "sys.stderr.write('CALC_PHASE ' + json.dumps({'phase': 'started', "
+            "'seconds': 0.1}) + '\\n')\n"
+            "sys.stderr.flush()\n"
+            "time.sleep(600)\n", encoding="utf-8")
+        script = run_tests.Script()
+        script.talk_with = lambda opening, first: [
+            (CALC, {"code": "print(len(df))"}), (tools.STOP_TOOL_NAME, {})]
+        script.talk_reply = "The calculation stalled, and I stopped it."
+        offered, systems = [], []
+        factory = script.factory
+
+        def spy(provider, system, given, dispatch, *, observer=None):
+            offered.append({tool["name"]: tool for tool in given})
+            systems.append(str(system))
+            return factory(provider, system, given, dispatch, observer=observer)
+
+        script.factory = spy
+        with mock.patch.object(card_conversation, "KEYS", lambda: None), \
+                mock.patch.object(card_conversation, "CALC_CHECK_SECONDS", 1), \
+                mock.patch.object(tools, "CPU_REPORT_SECONDS", 0.1), \
+                mock.patch.object(tools, "CHILD", fake):
+            code, lines = self.case.front_door(script, "yes", "s", QUESTION,
+                                               "", "a", "a")
+        self.assertEqual(0, code, "\n".join(lines))
+        talk = next(item for item in offered if CALC in item)
+        # Added (2026-11-19): the prompt of the talk names the stop tool
+        # and tells the agent to run a needed calculation at once.
+        system = systems[offered.index(talk)]
+        self.assertIn("Run a calculation that the question needs at once. "
+                      "Do not ask the person first.",
+                      " ".join(system.split()))
+        self.assertIn("`stop_calculation`", system)
+        self.assertNotIn("`action` set to `stop`", system)
+        self.assertEqual(["code"], talk[CALC]["input_schema"]["required"])
+        self.assertNotIn("action", talk[CALC]["input_schema"]["properties"])
+        self.assertEqual({}, talk[tools.STOP_TOOL_NAME]["input_schema"][
+            "properties"])
+        replies = [item for item in script.sessions
+                   if item.get("kind") == "card_conversation_task"][0]["replies"]
+        self.assertEqual(["stalled", "stopped"],
+                         [reply["status"] for reply in replies], replies)
+        self.assertIn("Call stop_calculation", replies[0]["result"])
+        self.assertEqual(tools.STOP_TOOL_NAME, replies[1]["tool"])
+        self.assertIn("The agent stopped", replies[1]["result"])
+        self.assertEqual(set(), tools._LIVE_PROCS)
+
 
 class TheChangeCheckOfARun(unittest.TestCase):
     """Added (2026-10-07, final guard check, B4). Through the front door

@@ -167,7 +167,7 @@ class TheWatchedRun(_Base):
             print("no report at all:", answer.status)
             self.assertEqual("stalled", answer.status, answer.text)
             self.assertEqual("stopped",
-                             tool.call({"action": "stop"}).status)
+                             tool.stop_call().status)
 
     def test_sleep_and_a_lock_are_stalled_after_two_checks(self):
         for name, code, line in (
@@ -198,7 +198,7 @@ class TheWatchedRun(_Base):
             self.assertTrue(idle, self.lines)
             # The child waits for the decision of the agent.
             self.assertIsNotNone(tool._pending)
-            stopped = tool.call({"action": "stop"})
+            stopped = tool.stop_call()
             self.assertEqual("stopped", stopped.status, stopped.text)
             # CHANGED (2026-11-14): the assert on the text of the stop
             # answer is restored. The rewrite for the watched run dropped it.
@@ -218,7 +218,7 @@ class TheWatchedRun(_Base):
             self.assertIn("Last step: Python started (", answer.text)
             self.assertIn("in find_spec", answer.text)
             self.assertIn('calc_child.py", line', answer.text)
-            stopped = tool.call({"action": "stop"})
+            stopped = tool.stop_call()
         self.assertEqual("stopped", stopped.status, stopped.text)
         # CHANGED (2026-11-14): the assert on the text of the stop answer is
         # restored. The rewrite for the watched run dropped it.
@@ -249,9 +249,15 @@ class TheWatchedRun(_Base):
         self.assertEqual("cancelled", cut.status, cut.text)
         self.assertIsNone(tool._pending)
         self.assertEqual(set(), calc._LIVE_PROCS)
-        self.assertEqual("refused", tool.call({"action": "stop"}).status)
-        self.assertEqual(["stop"], tool.schema()["input_schema"][
-            "properties"]["action"]["enum"])
+        self.assertEqual("refused", tool.stop_call().status)
+        # CHANGED (2026-11-18, the stop tool): the stop is the separate tool
+        # stop_calculation. run_calculation requires code and has no action.
+        # Before, this assert read the enum ["stop"] of the action property.
+        schema = tool.schema()["input_schema"]
+        self.assertEqual(["code"], schema["required"])
+        self.assertNotIn("action", schema["properties"])
+        self.assertEqual(calc.STOP_TOOL_NAME, tool.stop_schema()["name"])
+        self.assertEqual({}, tool.stop_schema()["input_schema"]["properties"])
 
 
 if __name__ == "__main__":

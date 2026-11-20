@@ -14,12 +14,15 @@ child:
    their own native code, where the audit hook sees nothing, and code
    reaches them with no import statement through
    import_optional_dependency. Then it reads the job, before the guard is
-   armed, and starts its own end (watch_parent): at its own time limit,
-   and when its stdin pipe from the parent closes;
+   armed, and starts its own end (own_end): at its own time limit, and
+   when the program that started it is gone. The child has no stdin pipe
+   and never reads stdin;
 2. imports pandas, numpy and pyreadstat and loads one dataset into memory:
    ``df`` holds the codes, ``labels`` the value labels and ``varlabels`` the
    variable labels. With ``mask`` in the job, each named column (a row key
-   or an identifier) gets the numbers 1 to N in place of its values;
+   or an identifier) gets the numbers 1 to N in place of its values. A
+   .dta whose text is not UTF-8 reads again with the next encoding of
+   DTA_ENCODINGS (read_stata);
 3. replaces ``_posixsubprocess.fork_exec`` with a refusal, because a direct
    call of it raises no audit event;
 4. arms the audit hook (sys.addaudithook);
@@ -100,6 +103,7 @@ import sys
 import threading
 import time
 import traceback
+from typing import Any, Callable
 
 # The script folder is the first entry of sys.path. The calculation never
 # imports a module of Codes/tools, so the entry goes.
@@ -619,13 +623,62 @@ def _text_options(path: str) -> dict:
     return {"sep": sep, "decimal": name_lineage.decimal_mark(path, sep)[0]}
 
 
-def _names(path: str, kind: str, text: dict | None = None) -> list[str]:
-    """The column names of the file, read from its header only."""
+# The encodings of a .dta read, in order. None is the default of pyreadstat
+# (UTF-8 for a file of Stata 14 or later). Many survey files hold labels in
+# a Windows code page, and the default read of such a file stops with
+# UnicodeDecodeError. pyreadstat takes the names of iconv. A check on a
+# laptop can change the order, so the list stays in one place.
+DTA_ENCODINGS = (None, "WINDOWS-1252", "LATIN1")
+# The short name of each encoding in the log, the step line and the screen.
+ENCODING_NAMES = {None: "default", "WINDOWS-1252": "cp1252",
+                  "LATIN1": "latin1"}
+
+
+def read_stata(path: str, prefer: str | None = None, **options) -> tuple:
+    """(df, meta, encoding) of pyreadstat.read_dta. The read tries the
+    encodings of DTA_ENCODINGS in order, and ``prefer`` (a short name of
+    ENCODING_NAMES) first. A try with the default encoding goes on to the
+    next one only at a UnicodeDecodeError. A later try goes on at any
+    error, because iconv reports a byte that the code page does not have
+    with its own error. When each try fails, the error of the first try
+    goes up. ``encoding`` is the short name of the encoding that worked."""
+    import pyreadstat
+    order = list(DTA_ENCODINGS)
+    chosen = next((name for name, short in ENCODING_NAMES.items()
+                   if short == prefer), None)
+    if chosen in order and chosen != order[0]:
+        order.remove(chosen)
+        order.insert(0, chosen)
+    first: BaseException | None = None
+    for encoding in order:
+        extra = {"encoding": encoding} if encoding else {}
+        try:
+            df, meta = pyreadstat.read_dta(path, **options, **extra)
+        except UnicodeDecodeError as exc:
+            first = first or exc
+            continue
+        except Exception as exc:  # noqa: BLE001 - see the docstring
+            if encoding is None:
+                raise
+            first = first or exc
+            continue
+        return df, meta, ENCODING_NAMES.get(encoding, str(encoding))
+    raise first if first is not None else ValueError("no encoding to try")
+
+
+def _names(path: str, kind: str, text: dict | None = None,
+           found: dict | None = None) -> list[str]:
+    """The column names of the file, read from its header only. For a
+    .dta, ``found`` gets the encoding of the read."""
     import pandas as pd
-    if kind in ("stata", "spss"):
+    if kind == "stata":
+        _, meta, encoding = read_stata(path, metadataonly=True)
+        if found is not None:
+            found["encoding"] = encoding
+        return list(meta.column_names)
+    if kind == "spss":
         import pyreadstat
-        reader = pyreadstat.read_dta if kind == "stata" else pyreadstat.read_sav
-        _, meta = reader(path, metadataonly=True)
+        _, meta = pyreadstat.read_sav(path, metadataonly=True)
         return list(meta.column_names)
     if kind == "excel":
         return [str(c) for c in pd.read_excel(path, nrows=0).columns]
@@ -633,17 +686,19 @@ def _names(path: str, kind: str, text: dict | None = None) -> list[str]:
     return [str(c) for c in pd.read_csv(path, sep=sep, nrows=0).columns]
 
 
-def load(job: dict):
-    """(df, labels, varlabels). Codes, not label text, in df."""
+def load(job: dict, found: dict | None = None):
+    """(df, labels, varlabels). Codes, not label text, in df. For a .dta,
+    ``found`` gets the short name of the encoding of the read."""
     import pandas as pd
     path = job["dataset"]
     kind = READERS.get(os.path.splitext(path)[1].lower())
     if kind is None:
         raise ValueError("no reader for this file type")
+    found = {} if found is None else found
     columns = job.get("columns") or None
     text = _text_options(path) if kind == "csv" else None
     if columns:
-        names = _names(path, kind, text)
+        names = _names(path, kind, text, found)
         missing = [c for c in columns if c not in names]
         if missing:
             shown = ", ".join(names[:40])
@@ -653,9 +708,16 @@ def load(job: dict):
     labels: dict = {}
     varlabels: dict = {}
     if kind in ("stata", "spss"):
-        import pyreadstat
-        reader = pyreadstat.read_dta if kind == "stata" else pyreadstat.read_sav
-        df, meta = reader(path, usecols=columns, apply_value_formats=False)
+        if kind == "stata":
+            # The header read found the encoding already, so the data read
+            # tries it first and does not read the file twice for nothing.
+            df, meta, found["encoding"] = read_stata(
+                path, prefer=found.get("encoding"), usecols=columns,
+                apply_value_formats=False)
+        else:
+            import pyreadstat
+            df, meta = pyreadstat.read_sav(path, usecols=columns,
+                                           apply_value_formats=False)
         labels = {k: dict(v) for k, v in meta.variable_value_labels.items()}
         varlabels = dict(zip(meta.column_names, meta.column_labels))
     elif kind == "excel":
@@ -719,7 +781,7 @@ def _status(status: dict) -> None:
 # CHANGED (2026-11-14, phase lines): the child writes one line at each step,
 # so the parent can show where a slow calculation is. A line holds names,
 # counts and seconds only, never a value of the data.
-def _phase(name: str, began: float, **counts: int) -> None:
+def _phase(name: str, began: float, **counts) -> None:
     line = {"phase": name, "seconds": round(time.monotonic() - began, 3),
             **counts}
     with _ERR_LOCK:
@@ -803,24 +865,113 @@ def arm_diagnosis(argv: list[str]) -> None:
     threading.Thread(target=loop, daemon=True).start()
 
 
-# The exit code of a child that ended itself (watch_parent).
+# The exit code of a child that ended itself (own_end).
 OWN_END_EXIT = 3
+# The parent watch off Windows reads the parent process id this often.
+PARENT_POLL_SECONDS = 2.0
+# The Windows names of the parent watch (OpenProcess, WaitForSingleObject).
+SYNCHRONIZE = 0x00100000
+INFINITE = 0xFFFFFFFF
+WAIT_OBJECT_0 = 0
 
 
-def watch_parent(job: dict) -> None:
-    """End the child at its own time limit and when the parent is gone.
+def _kernel32():
+    """kernel32 with the two functions of the Windows parent watch."""
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL,
+                                   wintypes.DWORD)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    return kernel
+
+
+def watch_windows_parent(pid: int, kernel=None,
+                         end: Callable[[int], Any] = os._exit
+                         ) -> threading.Thread | None:
+    """End the child when the process ``pid`` ends, on Windows.
+
+    The child opens the process with the right SYNCHRONIZE, and a daemon
+    thread waits on the handle with no time limit. When the wait returns,
+    the program is gone, and the thread calls ``end(OWN_END_EXIT)``. The
+    watch reads no pipe. A pending read of stdin froze the child in an
+    import on a laptop, so the child never reads stdin.
+
+    Call this before the guard is armed. The hook refuses each ctypes
+    event after that, and the wait raises its event when it starts. This
+    function returns after the thread started its wait. When the handle
+    cannot be opened, the child runs with no watch, and the result is
+    None. ``kernel`` and ``end`` are for a test."""
+    try:
+        kernel = kernel if kernel is not None else _kernel32()
+        handle = kernel.OpenProcess(SYNCHRONIZE, False, int(pid))
+    except Exception:  # noqa: BLE001 - the run goes on with no watch
+        return None
+    if not handle:
+        return None
+    waiting = threading.Event()
+
+    def wait() -> None:
+        waiting.set()
+        if kernel.WaitForSingleObject(handle, INFINITE) == WAIT_OBJECT_0:
+            end(OWN_END_EXIT)
+
+    thread = threading.Thread(target=wait, name="calc-parent-watch",
+                              daemon=True)
+    thread.start()
+    waiting.wait(5)
+    return thread
+
+
+def watch_posix_parent(pid: int, every: float = PARENT_POLL_SECONDS,
+                       end: Callable[[int], Any] = os._exit,
+                       parent: Callable[[], int] = os.getppid
+                       ) -> threading.Thread:
+    """End the child when its parent process is gone, on macOS and Linux.
+
+    A daemon thread reads the parent process id every ``every`` seconds.
+    When the parent ends, the system gives the child a new parent, so the
+    value changes, and the thread calls ``end(OWN_END_EXIT)``. os.getppid
+    raises no audit event, so the guard does not see the watch. A child
+    whose parent ``pid`` ended before this start already has the parent 1,
+    and it ends at once. ``end`` and ``parent`` are for a test."""
+    first = parent()
+    if first == 1 and int(pid) != 1:
+        end(OWN_END_EXIT)
+
+    def loop() -> None:
+        while True:
+            time.sleep(every)
+            if parent() != first:
+                end(OWN_END_EXIT)
+                return
+
+    thread = threading.Thread(target=loop, name="calc-parent-watch",
+                              daemon=True)
+    thread.start()
+    return thread
+
+
+def own_end(job: dict) -> None:
+    """End the child at its own time limit and when the program is gone.
 
     The parent kills the child at the time limit, and at its normal end.
-    A signal can end the parent with no clean-up (a closed terminal window,
-    a kill), and the child runs in its own session, so that signal does not
-    reach it. So the child ends itself:
+    A signal can end the program with no clean-up (a closed terminal
+    window, a kill), and the child runs in its own session, so that signal
+    does not reach it. So the child ends itself:
 
     * at ``child_limit`` seconds. On macOS and Linux this is SIGALRM with
       its default action, so the system ends the child also while the code
       holds the interpreter lock. On Windows a timer thread ends it;
-    * with ``watch_parent``, when its stdin pipe closes. The parent never
-      writes to the pipe. When the parent ends, the system closes the pipe,
-      the read returns, and a thread ends the child."""
+    * with ``parent_pid`` (the process id of the program), when that
+      process is gone: watch_windows_parent on Windows, and
+      watch_posix_parent elsewhere. A job with no parent_pid starts no
+      watch.
+
+    The code reads an empty stdin, so input() stops at once with EOFError.
+    """
     limit = job.get("child_limit")
     if isinstance(limit, (int, float)) and not isinstance(limit, bool) \
             and limit > 0:
@@ -831,21 +982,14 @@ def watch_parent(job: dict) -> None:
             timer = threading.Timer(limit, os._exit, args=(OWN_END_EXIT,))
             timer.daemon = True
             timer.start()
-    if not job.get("watch_parent"):
-        return
-    # The code still reads an empty stdin, as with no pipe: input() stops
-    # at once with EOFError.
     sys.stdin = io.StringIO()
-
-    def wait_for_the_parent() -> None:
-        try:
-            while os.read(0, 4096):
-                pass
-        except OSError:
-            pass
-        os._exit(OWN_END_EXIT)
-
-    threading.Thread(target=wait_for_the_parent, daemon=True).start()
+    pid = job.get("parent_pid")
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return
+    if os.name == "nt":
+        watch_windows_parent(pid)
+    else:
+        watch_posix_parent(pid)
 
 
 def main() -> None:
@@ -855,7 +999,7 @@ def main() -> None:
     native = block_native_libraries()
     with open(sys.argv[1], encoding="utf-8") as handle:
         job = json.load(handle)
-    watch_parent(job)
+    own_end(job)
     readiness = job.get("readiness")
     if readiness and readiness not in sys.path:
         sys.path.append(readiness)
@@ -881,7 +1025,8 @@ def main() -> None:
         pd.set_option("display.max_columns", 30)
         pd.set_option("display.width", 200)
         pd.set_option("display.max_colwidth", 40)
-        df, labels, varlabels = load(job)
+        found: dict = {}
+        df, labels, varlabels = load(job, found)
         masked_names = list(job.get("mask") or [])
         mask(df, labels, masked_names)
         if masked_names:
@@ -898,8 +1043,12 @@ def main() -> None:
         return
     status.update(rows=int(df.shape[0]), columns=int(df.shape[1]),
                   load_seconds=round(time.monotonic() - started, 3))
+    # The encoding is a name of ENCODING_NAMES, never a value of the data.
+    encoding = {"encoding": found["encoding"]} if found.get("encoding") \
+        else {}
+    status.update(encoding)
     _phase("loaded", began, rows=int(df.shape[0]), columns=int(df.shape[1]),
-           read=round(time.monotonic() - read_began, 3))
+           read=round(time.monotonic() - read_began, 3), **encoding)
     # CHANGED (2026-11-14, the code helpers). The helpers come before the
     # guard is armed: they read the code lists of resources/, and such a
     # read after arming is a flagged read. A helper failure leaves the

@@ -226,6 +226,8 @@ member?", "how big are the households?" and "does each household have one
 head?". Reply with the counts of its answer, never a household id.
 <!-- end tool -->
 <!-- tool: run_calculation -->
+Run a calculation that the question needs at once. Do not ask the person
+first.
 When no other data tool answers a question about the data, write a short
 Python calculation with `run_calculation`. Any aggregate calculation is
 possible: counts, weighted counts and shares, cross-tabs of two or three
@@ -244,8 +246,8 @@ numbers it printed and the code in one line.
 A calculation can run as long as it works. The person sees an update
 every 40 seconds, and the call returns the result when it is ready. If
 the answer has the status `stalled`, the code used no processor time.
-Then call `run_calculation` with `action` set to `stop` and tell the
-person in one line, or send corrected code.
+Then call `stop_calculation`, which takes no input, and tell the person
+in one line, or send corrected code with `run_calculation`.
 <!-- end tool -->
 When no tool can answer a question about the data, say in one line which
 tool is missing. Answer another question from the card facts and the
