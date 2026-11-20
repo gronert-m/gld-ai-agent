@@ -119,7 +119,9 @@ class TestTheMessySurvey(unittest.TestCase):
         screen, script, _, _ = run(self, "messy+readme", self.ANSWERS,
                                    "--docs-live", "--no-convert")
         shown = sf.visible(screen)
-        self.assertIn("data agent", shown)
+        # CHANGED (2026-11-20): the owner named the chat of the data block
+        # the data prep agent on 2026-11-19. The assert held "data agent".
+        self.assertIn("data prep agent", shown)
         # Option B3: the tool list stays in SECURITY.md only.
         for tool in TOOLS:
             self.assertNotIn(tool, shown)
@@ -169,6 +171,34 @@ class TestTheMessySurvey(unittest.TestCase):
         self.assertNotIn("annual report.pdf", closing)
         self.assertIn("details  MSY_2024_LFS_V01_M_V01_A_GLD/Work/"
                       "harmonization-readiness/", closing)
+
+    def test_the_screen_ends_with_the_verdict_and_opens_no_chat(self):
+        # Added 2026-11-20. The owner asked on 2026-11-19 to remove the
+        # CHAT block after the verdict. The person said no to the data
+        # prep agent, so the run opens no chat at all.
+        screen, script, _, _ = run(self, "messy+readme", self.ANSWERS,
+                                   "--docs-live", "--no-convert")
+        shown = sf.visible(screen)
+        self.assertNotIn("CHAT", shown)
+        self.assertNotIn("readiness chat", shown)
+        self.assertNotIn("Type exit", shown)
+        self.assertEqual([], script.refused)
+        self.assertTrue(shown.rstrip().endswith(
+            "details  MSY_2024_LFS_V01_M_V01_A_GLD/Work/"
+            "harmonization-readiness/"), shown[-300:])
+
+    def test_a_yes_opens_only_the_data_prep_agent(self):
+        # Added 2026-11-20. A yes opens the data prep agent one time, with
+        # --stage readiness. No second chat opens after the verdict.
+        screen, script, _, _ = run(self, "messy+readme",
+                                   ["yes", "no", "y", "y"],
+                                   "--docs-live", "--no-convert")
+        self.assertEqual(1, len(script.refused), script.refused)
+        command = script.refused[0]
+        self.assertTrue(command[1].endswith("readiness_chat.py"), command)
+        self.assertEqual("readiness",
+                         command[command.index("--stage") + 1])
+        self.assertNotIn("CHAT", sf.visible(screen))
 
     def test_one_fact_a_line_and_no_dot_join_in_the_blocks(self):
         screen, _, _, _ = run(self, "messy+readme", self.ANSWERS,
@@ -234,8 +264,10 @@ class TestBackInDocReview(unittest.TestCase):
             self, "messy+readme", ["no", "back", "no", "no", "y", "y"],
             "--docs-live", "--no-convert")
         shown = sf.visible(screen)
-        self.assertIn("back to the data agent question", shown)
-        self.assertEqual(2, shown.count("data agent\n"))
+        # CHANGED (2026-11-20): the agent has the name "data prep agent"
+        # (owner, 2026-11-19). The two asserts held "data agent".
+        self.assertIn("back to the data prep agent question", shown)
+        self.assertEqual(2, shown.count("data prep agent\n"))
         self.assertEqual("File 2? (y/n):", script.prompts[-1])
 
     def test_back_at_the_doc_agent_after_the_box_asks_the_box_again(self):
@@ -257,8 +289,11 @@ class TestTheCleanSurvey(unittest.TestCase):
         self.assertIn("READY for harmonization-prep", shown)
         self.assertNotIn("NOT READY", shown)
         self.assertIn('next     harmonization-prep "CLN_2024_LFS"', shown)
-        # Option B2: no finding, so no data agent question.
+        # Option B2: no finding, so no data agent question. CHANGED
+        # (2026-11-20): the question has the name "data prep agent" now,
+        # so the test also asserts that the new name is absent.
         self.assertNotIn("data agent", shown)
+        self.assertNotIn("data prep agent", shown)
         self.assertEqual(["Type yes to copy (Enter skips):"], script.prompts)
         self.assertTrue((survey / "CLN_2024_LFS_V01_M_V01_A_GLD" / "Doc"
                          / "Questionnaires"
@@ -532,7 +567,9 @@ class TestTheConversionFlowAndBack(unittest.TestCase):
                       ".dta.", shown)
         self.assertIn("moved to Data/Original/Archive/income.csv", shown)
         self.assertIn("undone: income.csv is back in Data/Original", shown)
-        self.assertIn("data agent about income.csv", shown)
+        # CHANGED (2026-11-20): the new name of the agent (owner,
+        # 2026-11-19). The assert held "data agent about income.csv".
+        self.assertIn("data prep agent about income.csv", shown)
         original = master(survey) / "Data" / "Original"
         self.assertTrue((original / "income.csv").is_file())
         self.assertFalse((original / "Archive" / "income.csv").exists())

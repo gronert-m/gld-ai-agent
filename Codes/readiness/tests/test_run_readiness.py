@@ -702,16 +702,26 @@ class TestTheAgentBoxSaysHowToLeave(unittest.TestCase):
     a prompt wondering whether closing the window loses the run.
     """
 
-    def test_exit_is_what_the_chat_actually_accepts(self) -> None:
-        """The box tells people to type exit. This checks the chat still
-        takes that word, so the instruction cannot rot."""
-        source = (Path(run_readiness.__file__).resolve().parent
-                  / "readiness_chat.py").read_text(encoding="utf-8")
-        self.assertIn('if user.lower() in {"exit", "quit"}', source)
+    # CHANGED (2026-11-20): the box tells people to press Enter in the
+    # empty chat box. The owner asked on 2026-11-19 that every chat ends
+    # the same way. These two tests asserted the word exit before.
 
-    def test_the_run_tells_people_to_type_it(self) -> None:
+    def test_enter_is_what_the_chat_actually_accepts(self) -> None:
+        """The box tells people to press Enter in the empty box. This
+        checks that the chat ends on an empty message, so the instruction
+        cannot rot. The words exit and quit still end it."""
+        import readiness_chat
+        self.assertTrue(readiness_chat.is_chat_end(""))
+        for word in ("exit", "quit", "EXIT", "Quit"):
+            self.assertTrue(readiness_chat.is_chat_end(word), word)
+        for text in ("usage", "tokens", "exit now", "which file?"):
+            self.assertFalse(readiness_chat.is_chat_end(text), text)
+
+    def test_the_run_tells_people_to_press_enter(self) -> None:
         source = Path(run_readiness.__file__).read_text(encoding="utf-8")
-        self.assertIn("Type exit in the agent when you are done", source)
+        self.assertIn('"Press Enter in the empty chat box when you are '
+                      'done. When "', source)
+        self.assertNotIn("Type exit in the agent", source)
 
 
 class TestTheBoardAgreesWithDataCheck(unittest.TestCase):

@@ -28,7 +28,7 @@ DATA        REVIEW
             ok moved to Data/Original/Archive/income.csv
             REVIEW data-check ran again
 
-            data agent
+            data prep agent
             Type yes to open it (Enter skips): back
 
             <- undone: income.csv is back in Data/Original
@@ -38,7 +38,7 @@ DATA        REVIEW
             Type yes to move it (Enter skips): no
             REVIEW data-check ran again
 
-            data agent about income.csv
+            data prep agent about income.csv
             Type yes to open it (Enter skips): no
 ------------------------------------------------------------------
 DOCUMENTS   3 documents to classify
@@ -60,8 +60,3 @@ NOT READY for harmonization-prep
   3  documents   Classify the documents. You said no to doc-review this run.
 
   details  MSY_2024_LFS_V01_M_V01_A_GLD/Work/harmonization-readiness/
-
-------------------------------------------------------------------
-CHAT        readiness chat
-            Type exit to leave.
-            The chat changed nothing, so no check runs again.
