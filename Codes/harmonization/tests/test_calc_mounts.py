@@ -369,9 +369,14 @@ class TheConversationTests(unittest.TestCase):
         folder = Path(tempfile.mkdtemp(prefix="calc_stall_"))
         self.addCleanup(shutil.rmtree, folder, True)
         fake = folder / "stall_child.py"
+        # CHANGED (2026-11-20, a load is not a stall): the fake child also
+        # writes the step "armed", the step where the real child starts the
+        # code. A run before that step is still loading and never stalls.
+        # Before, the fake wrote only "started".
         fake.write_text(
             "import json, sys, time\n"
-            "sys.stderr.write('CALC_PHASE ' + json.dumps({'phase': 'started', "
+            "for name in ('started', 'armed'):\n"
+            "    sys.stderr.write('CALC_PHASE ' + json.dumps({'phase': name, "
             "'seconds': 0.1}) + '\\n')\n"
             "sys.stderr.flush()\n"
             "time.sleep(600)\n", encoding="utf-8")

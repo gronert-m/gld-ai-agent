@@ -1084,3 +1084,43 @@ def test_the_real_windows_calls():
     assert calc_local.pid_alive(ended_child_pid()) is False
     # INVENTED id that no process has.
     assert calc_local.pid_alive(0x7FFFFFF0) is False
+
+
+# --------------------------------------------- the folder of a process
+# Added (2026-11-20, one process for each dataset): the calculation process
+# keeps its job files in a folder of the session.
+
+def test_a_work_folder_lies_in_the_session_folder(session, source):
+    folder = session.work_folder("process-1")
+    assert folder == session.folder / "process-1"
+    assert folder.is_dir()
+    owner = json.loads((session.folder / "owner.json").read_text())
+    assert owner["pid"] == 4242
+    # A copy goes into the same session folder.
+    assert session.copy_of(source).parent == session.folder
+    session.close()
+    assert not session.folder.exists()
+
+
+def test_a_work_folder_is_new_each_time(session):
+    assert session.work_folder("process-1") is not None
+    # The name is taken: the caller then uses another folder.
+    assert session.work_folder("process-1") is None
+    assert session.work_folder("process-2") is not None
+
+
+def test_a_work_folder_with_a_base_inside_the_root_is_none(root):
+    inside = root / "tmp" / "gld-calc"
+    made = calc_local.Session("TST", root=root, base=inside, pid=4242)
+    assert made.work_folder("process-1") is None
+    assert not (root / "tmp").exists()
+
+
+@posix_only
+def test_sweep_deletes_the_work_folder_of_a_dead_owner(base, root):
+    made = calc_local.Session("TST", root=root, base=base,
+                              pid=ended_child_pid())
+    folder = made.work_folder("process-1")
+    (folder / "job.json").write_text("{}", encoding="utf-8")
+    assert calc_local.sweep(base) == [made.folder]
+    assert not made.folder.exists()
