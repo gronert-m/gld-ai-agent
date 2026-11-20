@@ -725,7 +725,7 @@
           "$ref": "#/$defs/flag_id"
         },
         "kind": {
-          "description": "overlap: equal rows in appended files (R2). duplicate_files: two files with the same content and the same coverage (R7). not_unique: the final file repeats people (R8). repeated_inside_file: a file repeats people inside itself and the duplicate step did not fix it. shared_columns_disagree: a 1:1 merge brings a column that the master holds with other values. no_master: no node can be the master (R8, S20).",
+          "description": "overlap: equal rows in appended files (R2). duplicate_files: two files with the same content and the same coverage (R7). not_unique: the final file repeats people (R8). repeated_inside_file: a file repeats people inside itself and the duplicate step did not fix it. shared_columns_disagree: a merge brings a column that the master also holds, and a row by row check finds rows that differ. The plan keeps both copies, <name>_1 and <name>_2. no_master: no node can be the master (R8, S20).",
           "enum": [
             "overlap",
             "duplicate_files",
@@ -820,12 +820,11 @@
           "$ref": "#/$defs/note_id"
         },
         "kind": {
-          "description": "missing_columns: append partners differ in their variable lists, and the append leaves the columns empty. file_left_out: a person or the plan left a file out, with the reason. subset_left_out: a file is a perfect subset of another file, and the plan uses the larger one (S28, decided 2026-11-20). kept_both_copies: a shared column differs between two files, so the plan keeps <name>_1 and <name>_2 with their own labels (S31, S32).",
+          "description": "missing_columns: append partners differ in their variable lists, and the append leaves the columns empty. file_left_out: a person or the plan left a file out, with the reason. subset_left_out: a file is a perfect subset of another file, and the plan uses the larger one (S28, decided 2026-11-20).",
           "enum": [
             "missing_columns",
             "file_left_out",
             "subset_left_out",
-            "kept_both_copies",
             "other"
           ]
         },
@@ -1383,7 +1382,7 @@
           "type": "boolean"
         },
         "kept_copies": {
-          "description": "Shared columns that are not keys and differ between the two nodes: another variable label, or other values on the shared rows (owner, 2026-11-20). The plan keeps both copies. The master's copy is <name>_1 and the using copy is <name>_2 (a third node gives _3). Each copy keeps its own variable label and value labels; the value label set of the using copy gets its own name. A shared column that is equal in both nodes stays one column, as the do-file does today.",
+          "description": "Shared columns that are not keys and differ between the two nodes. The plan compares the two copies row by row on the rows that both nodes hold (owner, 2026-11-20). If every row is the same, the final file keeps one copy, and the column is not listed here. If any row differs, the plan keeps both copies: the master's copy is <name>_1 and the using copy is <name>_2 (a third node gives _3). Each copy keeps its own variable label and value labels, and the merge has the flag shared_columns_disagree.",
           "type": "array",
           "items": {
             "type": "object",
@@ -1392,7 +1391,9 @@
               "column",
               "master_copy",
               "using_copy",
-              "why"
+              "why",
+              "rows_compared",
+              "rows_differ"
             ],
             "properties": {
               "column": {
@@ -1409,13 +1410,18 @@
                 "maxLength": 32
               },
               "why": {
-                "enum": [
-                  "different_label",
-                  "different_values"
-                ]
+                "const": "different_values"
               },
               "labels_kept": {
                 "const": true
+              },
+              "rows_compared": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "rows_differ": {
+                "type": "integer",
+                "minimum": 1
               }
             }
           }
@@ -1505,6 +1511,29 @@
                     "const": "unsure"
                   }
                 }
+              }
+            }
+          }
+        },
+        {
+          "description": "A merge that keeps two copies of a column has a flag for a person (owner, 2026-11-20).",
+          "if": {
+            "properties": {
+              "kept_copies": {
+                "minItems": 1
+              }
+            },
+            "required": [
+              "kept_copies"
+            ]
+          },
+          "then": {
+            "required": [
+              "flags"
+            ],
+            "properties": {
+              "flags": {
+                "minItems": 1
               }
             }
           }
