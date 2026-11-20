@@ -37,6 +37,9 @@ FAKE_CHILD = textwrap.dedent('''
         sys.stderr.flush()
     phase("started")
     phase("loaded", rows=5, columns=2)
+    # CHANGED (2026-11-20, a load is not a stall): the real child writes
+    # this step when the code starts. A run before it is still loading.
+    phase("armed")
     time.sleep(names.get("before", 0))
     print("count: 7", flush=True)
     phase("finished")
@@ -206,28 +209,39 @@ class TheWatchedRun(_Base):
             self.assertEqual(set(), calc._LIVE_PROCS)
             self.lines.clear()
 
-    def test_a_hang_at_an_import_is_stalled_and_named(self):
+    def test_a_hang_at_an_import_is_loading_and_named(self):
+        # CHANGED (2026-11-20, a load is not a stall): the owner decided
+        # that a run that still loads is not a stall. Before, this test
+        # asserted a stalled answer with the stack dump in its text. Now
+        # the run gives no stalled answer, each update line says that the
+        # data is loading and names the place of the hang, and Escape ends
+        # the run. The log keeps the last dump, as before.
         slow = self.dir / "slow_import_child.py"
         slow.write_text(f"REAL = {str(calc.CHILD)!r}\n" + SLOW_IMPORT_CHILD,
                         encoding="utf-8")
         tool = self.watched()
+        began = time.monotonic()
         with mock.patch.object(calc, "CHILD", slow):
-            answer = tool.call({"code": "print(len(df))"})
-            print("import hang:", answer.status, "|", self.lines[-1])
-            self.assertEqual("stalled", answer.status, answer.text)
-            self.assertIn("Last step: Python started (", answer.text)
-            self.assertIn("in find_spec", answer.text)
-            self.assertIn('calc_child.py", line', answer.text)
-            stopped = tool.stop_call()
-        self.assertEqual("stopped", stopped.status, stopped.text)
-        # CHANGED (2026-11-14): the assert on the text of the stop answer is
-        # restored. The rewrite for the watched run dropped it.
-        self.assertIn("The agent stopped", stopped.text)
+            answer = tool.call({"code": "print(len(df))"},
+                               cancelled=lambda: time.monotonic() - began > 5)
+        updates = [line for line in self.lines if "running for" in line]
+        print("import hang:", answer.status, "|", updates[-1:])
+        self.assertEqual("cancelled", answer.status, answer.text)
+        self.assertFalse(any("stalled" in line for line in self.lines),
+                         self.lines)
+        self.assertGreaterEqual(len(updates), 2, self.lines)
+        for line in updates:
+            self.assertTrue(line.endswith("The data is loading."), line)
+        self.assertIn("Last step: Python started (", answer.text)
+        self.assertTrue(any("in find_spec" in line for line in updates),
+                        updates)
+        self.assertIsNone(tool._pending)
         # The run log keeps the last dump too.
         logged = "".join(path.read_text(encoding="utf-8")
                          for path in (self.dir / "logs").rglob("*")
                          if path.is_file())
         self.assertIn("in find_spec", logged)
+        self.assertIn('calc_child.py\\", line', logged)
         # The stack file goes with the run.
         self.assertEqual([], list((self.dir / "scratch").rglob("*_stack*")))
 

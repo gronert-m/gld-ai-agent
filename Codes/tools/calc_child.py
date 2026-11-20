@@ -31,6 +31,18 @@ child:
    so a killed run keeps what it printed;
 6. writes one line, ``CALC_STATUS {json}``, on the real stderr.
 
+The serve form (``serve`` in the first job, written by calc.run_python):
+the process deletes each job file when it reads it, loads every column of
+the data one time, and adds the audit hook one time. Each job then gets a
+deep copy of its columns and of the labels, a new namespace, the display
+options again and the scratch folder as its working folder, and the guard
+reads the folders of that job (make_guard configure). After the output the
+process writes ``CALC_END <token>`` on stdout, then its status line. Then
+it looks for the next job file about 20 times each second. A job with a
+column that the data does not have gets a load_error, and the process
+waits for the next job. The parent ends the process at a time limit, a
+stop and the end of the program.
+
 The hook raises PermissionError and records the reason for:
 - a write outside the scratch folder;
 - a delete, a rename, a link, a mode change, a new folder or a change of
@@ -277,7 +289,7 @@ def block_native_libraries() -> list[tuple[str, str]]:
 def make_guard(scratch: str, read_roots: list[str], dataset: str,
                household, root: str = "", masked: bool = False,
                native: list[tuple[str, str]] | tuple = (),
-               values=None) -> tuple:
+               values=None, also: list[str] | tuple = ()) -> tuple:
     """The audit hook, the list of what it blocked, and its state.
 
     A path in a refusal is shown relative to ``root`` (the survey folder or
@@ -293,22 +305,40 @@ def make_guard(scratch: str, read_roots: list[str], dataset: str,
     (``read_roots``). The scratch folder is not a read root there, because
     the readiness chat writes in it too. ``native`` is the (name, folder)
     list of block_native_libraries. ``values`` is row_values_guard: a read
-    of a file that holds row values is refused (added 2026-11-12)."""
-    scratch_n = _norm(scratch)
+    of a file that holds row values is refused (added 2026-11-12).
+
+    ``also`` names more files that hold the same data as ``dataset``. The
+    calculation process loads a local copy of the survey file, so the copy
+    is ``dataset`` and the survey file is in ``also``. The rule of the
+    dataset holds for each of them: a masked mount reads none of them.
+
+    The state holds ``configure(scratch, read_roots, root)``. The process
+    of the serve form adds the hook one time and calls configure before
+    each job, so the rules read the folders of the current job. configure
+    also empties the list of what the hook blocked."""
     library = _library_roots()
     importable = importable_modules()
-    places = list(read_roots) if masked else [scratch, *read_roots]
-    roots = [r for r in (_norm(p) for p in places) if r]
     outside = ("the masked data" if masked
                else "the data and the scratch folder")
-    dataset_n = _norm(dataset)
-    root_n = _norm(root) if root else None
+    datasets = [d for d in (_norm(p) for p in (dataset, *also)) if d]
+    conf: dict = {}
     blocked: list[dict] = []
     local = threading.local()
     state = {"armed": False}
 
+    def configure(scratch: str, read_roots: list[str],
+                  root: str = "") -> None:
+        places = list(read_roots) if masked else [scratch, *read_roots]
+        conf["scratch"] = _norm(scratch)
+        conf["roots"] = [r for r in (_norm(p) for p in places) if r]
+        conf["root"] = _norm(root) if root else None
+        del blocked[:]
+
+    configure(scratch, read_roots, root)
+
     def display(detail: str) -> str:
         text = str(detail)
+        root_n = conf["root"]
         if not os.path.isabs(text):
             return text[:200]
         if root_n and _inside(text, root_n):
@@ -325,16 +355,20 @@ def make_guard(scratch: str, read_roots: list[str], dataset: str,
     def same_file(path: str) -> bool:
         """True when ``path`` names the dataset file by another spelling,
         for example other capitals on a file system that ignores case."""
-        try:
-            return bool(dataset_n) and os.path.samefile(path, dataset_n)
-        except OSError:
-            return False
+        for name in datasets:
+            try:
+                if os.path.samefile(path, name):
+                    return True
+            except OSError:
+                continue
+        return False
 
     def in_library(path: str) -> bool:
         return any(_inside(path, root) for root in library)
 
     def readable(path: str) -> bool:
-        return path == dataset_n or any(_inside(path, r) for r in roots)
+        return path in datasets or any(_inside(path, r)
+                                       for r in conf["roots"])
 
     def household_named(raw, target) -> bool:
         return household.named(raw) or household.named(target)
@@ -348,10 +382,10 @@ def make_guard(scratch: str, read_roots: list[str], dataset: str,
         if household_named(raw, target):
             refuse("the household list", target)
         if writing:
-            if not _inside(target, scratch_n):
+            if not _inside(target, conf["scratch"]):
                 refuse("a write outside the scratch folder", target)
             return
-        if masked and (target == dataset_n or same_file(target)):
+        if masked and (target in datasets or same_file(target)):
             refuse("a reread of the masked dataset", target)
         for name, folder in native:
             if _inside(target, folder):
@@ -426,7 +460,7 @@ def make_guard(scratch: str, read_roots: list[str], dataset: str,
                             continue
                         if household_named(args[index], target):
                             refuse("the household list", target)
-                        if not _inside(target, scratch_n):
+                        if not _inside(target, conf["scratch"]):
                             refuse(f"{event} outside the scratch folder",
                                    target)
             elif event in LISTING_EVENTS:
@@ -453,6 +487,7 @@ def make_guard(scratch: str, read_roots: list[str], dataset: str,
 
     state["refuse"] = refuse
     state["check"] = checked
+    state["configure"] = configure
     return hook, blocked, state
 
 
@@ -795,6 +830,9 @@ def _phase(name: str, began: float, **counts) -> None:
 _ERR_LOCK = threading.Lock()
 # The open file of the stack dumps. It stays open for the whole run.
 _STACK = None
+# The dump thread writes the file and a new job empties it. One lock keeps
+# the two apart.
+_STACK_LOCK = threading.Lock()
 
 
 def stack_file(job_path: str) -> str:
@@ -852,17 +890,31 @@ def arm_diagnosis(argv: list[str]) -> None:
                     sys.__stderr__.flush()
             if _STACK is not None and time.monotonic() >= next_dump:
                 next_dump += every
-                try:
-                    _STACK.write(f"Stack dump at "
-                                 f"{time.monotonic() - began:.0f} s:\n")
-                    _STACK.flush()
-                    dump(_STACK, all_threads=True)
-                    _STACK.flush()
-                except (OSError, ValueError):
-                    pass
+                with _STACK_LOCK:
+                    try:
+                        _STACK.write(f"Stack dump at "
+                                     f"{time.monotonic() - began:.0f} s:\n")
+                        _STACK.flush()
+                        dump(_STACK, all_threads=True)
+                        _STACK.flush()
+                    except (OSError, ValueError):
+                        pass
             time.sleep(tick)
 
     threading.Thread(target=loop, daemon=True).start()
+
+
+def restart_stack() -> None:
+    """Empty the stack file at the start of a job. The process serves many
+    jobs, and a stalled answer must show a dump of the current job only."""
+    with _STACK_LOCK:
+        if _STACK is None:
+            return
+        try:
+            _STACK.seek(0)
+            _STACK.truncate()
+        except (OSError, ValueError):
+            pass
 
 
 # The exit code of a child that ended itself (own_end).
@@ -956,7 +1008,26 @@ def watch_posix_parent(pid: int, every: float = PARENT_POLL_SECONDS,
     return thread
 
 
-def own_end(job: dict) -> None:
+def job_limit(job: dict) -> Callable[[], Any]:
+    """Arm the time limit ``child_limit`` of one job, and return the
+    function that disarms it. On macOS and Linux this is SIGALRM with its
+    default action, so the system ends the process also while the code
+    holds the interpreter lock. On Windows a timer thread ends it."""
+    limit = job.get("child_limit")
+    if not isinstance(limit, (int, float)) or isinstance(limit, bool) \
+            or limit <= 0:
+        return lambda: None
+    if hasattr(signal, "alarm"):
+        signal.signal(signal.SIGALRM, signal.SIG_DFL)
+        signal.alarm(max(1, math.ceil(limit)))
+        return lambda: signal.alarm(0)
+    timer = threading.Timer(limit, os._exit, args=(OWN_END_EXIT,))
+    timer.daemon = True
+    timer.start()
+    return timer.cancel
+
+
+def own_end(job: dict, limit: bool = True) -> None:
     """End the child at its own time limit and when the program is gone.
 
     The parent kills the child at the time limit, and at its normal end.
@@ -973,17 +1044,12 @@ def own_end(job: dict) -> None:
       watch.
 
     The code reads an empty stdin, so input() stops at once with EOFError.
+
+    With ``limit`` False the time limit is left out. The serve form arms
+    the limit of each job with job_limit.
     """
-    limit = job.get("child_limit")
-    if isinstance(limit, (int, float)) and not isinstance(limit, bool) \
-            and limit > 0:
-        if hasattr(signal, "alarm"):
-            signal.signal(signal.SIGALRM, signal.SIG_DFL)
-            signal.alarm(max(1, math.ceil(limit)))
-        else:
-            timer = threading.Timer(limit, os._exit, args=(OWN_END_EXIT,))
-            timer.daemon = True
-            timer.start()
+    if limit:
+        job_limit(job)
     sys.stdin = io.StringIO()
     pid = job.get("parent_pid")
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
@@ -994,23 +1060,100 @@ def own_end(job: dict) -> None:
         watch_posix_parent(pid)
 
 
+# The serve form looks for the next job file this often (about 20 times
+# each second).
+JOB_POLL_SECONDS = 0.05
+
+
+def _drop(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def wait_for_job(path: str, every: float = JOB_POLL_SECONDS) -> dict | None:
+    """The next job of the serve form. The parent writes the job file with
+    a rename, so the file is whole when it shows. The file goes at once,
+    before the guard is armed, because it holds the folders of the run.
+    None for a file that is not a job."""
+    while True:
+        try:
+            with open(path, encoding="utf-8") as handle:
+                job = json.load(handle)
+        except FileNotFoundError:
+            time.sleep(every)
+            continue
+        except (OSError, ValueError):
+            _drop(path)
+            return None
+        _drop(path)
+        return job if isinstance(job, dict) else None
+
+
+def job_frame(data, labels: dict, varlabels: dict, columns) -> tuple:
+    """(df, labels, varlabels) of one job: a deep copy of the named columns,
+    or of the whole frame, and copies of the labels. So a run cannot change
+    the data of a later run. The columns keep the order of the file, as a
+    read with usecols gives them. A missing column gives the LookupError
+    of the load."""
+    if columns:
+        names = [str(c) for c in data.columns]
+        missing = [c for c in columns if c not in names]
+        if missing:
+            shown = ", ".join(names[:40])
+            more = f" and {len(names) - 40} more" if len(names) > 40 else ""
+            raise LookupError(f"no column named {missing[0]}. The columns "
+                              f"are: {shown}{more}")
+        wanted = set(columns)
+        keep = [c for c in data.columns if c in wanted]
+        df = data[keep].copy(deep=True)
+    else:
+        keep = list(data.columns)
+        df = data.copy(deep=True)
+    kept = set(keep)
+    return (df, {k: dict(v) for k, v in labels.items() if k in kept},
+            {k: v for k, v in varlabels.items() if k in kept})
+
+
+def _end_line(token) -> None:
+    """The end line of a served job on stdout: the parent reads the output
+    up to this line. The random token of the job keeps the output of two
+    jobs apart."""
+    if isinstance(token, str) and token:
+        sys.__stdout__.write(f"CALC_END {token}\n")
+        sys.__stdout__.flush()
+
+
+def _load_error(exc: BaseException) -> dict:
+    text = str(exc) if isinstance(exc, LookupError) and exc.args else (
+        f"{type(exc).__name__}: {str(exc)[:500]}")
+    return {"status": "load_error", "error": text.strip("'\"")}
+
+
 def main() -> None:
     began = time.monotonic()
     arm_diagnosis(sys.argv)
     _phase("started", began)
     native = block_native_libraries()
-    with open(sys.argv[1], encoding="utf-8") as handle:
+    job_path = sys.argv[1]
+    with open(job_path, encoding="utf-8") as handle:
         job = json.load(handle)
-    own_end(job)
+    # CHANGED (2026-11-20, one process for each dataset): with "serve" the
+    # process loads the data one time and then runs one job after another.
+    # The job file goes before the guard is armed.
+    serve = bool(job.get("serve"))
+    if serve:
+        _drop(job_path)
+    own_end(job, limit=not serve)
     readiness = job.get("readiness")
     if readiness and readiness not in sys.path:
         sys.path.append(readiness)
     import household_guard
     import row_values_guard
 
-    status: dict = {"status": "ok"}
-    real_out = sys.stdout
     started = time.monotonic()
+    found: dict = {}
     try:
         # CHANGED (2026-11-14, a hang on a laptop): one step for each
         # large import, so a slow import shows by its name.
@@ -1023,34 +1166,28 @@ def main() -> None:
             import pyreadstat  # noqa: F401 - the reader of load()
             _phase("pyreadstat", began)
         read_began = time.monotonic()
-        pd.set_option("display.max_rows", 60)
-        pd.set_option("display.max_columns", 30)
-        pd.set_option("display.width", 200)
-        pd.set_option("display.max_colwidth", 40)
-        found: dict = {}
-        df, labels, varlabels = load(job, found)
+        # The serve form loads every column, because a later job can name
+        # other columns. Each job then takes its own columns (job_frame).
+        data, labels, varlabels = load(
+            dict(job, columns=None) if serve else job, found)
         masked_names = list(job.get("mask") or [])
-        mask(df, labels, masked_names)
+        mask(data, labels, masked_names)
         if masked_names:
             # mask() replaces the named columns, but the other columns of the
             # loaded block stay views on the array that holds the real
             # identifiers (df[c].to_numpy().base). A deep copy gives each
             # column a new array, and the old block goes.
-            df = df.copy(deep=True)
+            data = data.copy(deep=True)
             gc.collect()
     except Exception as exc:  # noqa: BLE001 - said to the parent
-        text = str(exc) if isinstance(exc, LookupError) and exc.args else (
-            f"{type(exc).__name__}: {str(exc)[:500]}")
-        _status({"status": "load_error", "error": text.strip("'\"")})
+        _end_line(job.get("token"))
+        _status(_load_error(exc))
         return
-    status.update(rows=int(df.shape[0]), columns=int(df.shape[1]),
-                  load_seconds=round(time.monotonic() - started, 3))
+    loaded = {"seconds": round(time.monotonic() - started, 3),
+              "read": round(time.monotonic() - read_began, 3)}
     # The encoding is a name of ENCODING_NAMES, never a value of the data.
     encoding = {"encoding": found["encoding"]} if found.get("encoding") \
         else {}
-    status.update(encoding)
-    _phase("loaded", began, rows=int(df.shape[0]), columns=int(df.shape[1]),
-           read=round(time.monotonic() - read_began, 3), **encoding)
     # CHANGED (2026-11-14, the code helpers). The helpers come before the
     # guard is armed: they read the code lists of resources/, and such a
     # read after arming is a flagged read. A helper failure leaves the
@@ -1067,20 +1204,91 @@ def main() -> None:
         helpers = {}
     finally:
         sys.path.remove(here)
-    namespace = {"__name__": "__calculation__", "df": df, "pd": pd,
-                 "np": np, "labels": labels, "varlabels": varlabels,
-                 **helpers}
     hook, blocked, state = make_guard(job["scratch"],
                                       job.get("read_roots") or [],
                                       job["dataset"], household_guard,
                                       job.get("root") or "",
                                       masked=bool(job.get("masked")),
                                       native=native,
-                                      values=row_values_guard)
+                                      values=row_values_guard,
+                                      also=[job["source"]]
+                                      if job.get("source") else [])
     stub_fork_exec(state)
     guard_native(state)
-
+    # The hook is added one time. Python cannot remove an audit hook, and
+    # its rules read the folders of the current job (configure).
     sys.addaudithook(hook)
+    context = {"np": np, "pd": pd, "data": data, "labels": labels,
+               "varlabels": varlabels, "helpers": helpers, "state": state,
+               "blocked": blocked, "encoding": encoding, "loaded": loaded,
+               "home": os.getcwd(), "real_out": sys.stdout,
+               "printing": np.get_printoptions()}
+    first = True
+    while True:
+        run_job(job, context, began if first else time.monotonic(), first,
+                limit=serve)
+        if not serve:
+            return
+        first = False
+        job = wait_for_job(job_path)
+        while job is None:
+            # A file that is not a job gets an error status, and the
+            # process waits for the next job.
+            _status({"status": "error",
+                     "error": "the job file could not be read"})
+            job = wait_for_job(job_path)
+        restart_stack()
+
+
+def run_job(job: dict, context: dict, began: float, first: bool,
+            limit: bool) -> None:
+    """Run the code of one job on its own frame and write its result: the
+    output on stdout, the end line, and the status line on stderr.
+
+    Before the run the four display options of pandas and the print
+    options of numpy are set again, the working folder is the scratch
+    folder, and the namespace is new. After the run the working folder is
+    the folder of the process again, and the frame of the run goes."""
+    np, pd = context["np"], context["pd"]
+    state, blocked = context["state"], context["blocked"]
+    real_out = context["real_out"]
+    token = job.get("token")
+    started = time.monotonic()
+    disarm = job_limit(job) if limit else (lambda: None)
+    try:
+        df, labels, varlabels = job_frame(context["data"], context["labels"],
+                                          context["varlabels"],
+                                          job.get("columns") or None)
+    except Exception as exc:  # noqa: BLE001 - said to the parent
+        disarm()
+        _end_line(token)
+        _status(_load_error(exc))
+        return
+    loaded = context["loaded"]
+    encoding = context["encoding"]
+    status: dict = {"status": "ok", "rows": int(df.shape[0]),
+                    "columns": int(df.shape[1]),
+                    "load_seconds": (loaded["seconds"] if first else round(
+                        time.monotonic() - started, 3)), **encoding}
+    _phase("loaded", began, rows=int(df.shape[0]), columns=int(df.shape[1]),
+           read=loaded["read"] if first else 0.0, **encoding)
+    pd.set_option("display.max_rows", 60)
+    pd.set_option("display.max_columns", 30)
+    pd.set_option("display.width", 200)
+    pd.set_option("display.max_colwidth", 40)
+    np.set_printoptions(**context["printing"])
+    namespace = {"__name__": "__calculation__", "df": df, "pd": pd,
+                 "np": np, "labels": labels, "varlabels": varlabels,
+                 **context["helpers"]}
+    scratch = job["scratch"]
+    state["configure"](scratch, job.get("read_roots") or [],
+                       job.get("root") or "")
+    try:
+        os.makedirs(scratch, exist_ok=True)
+        os.chdir(scratch)
+    except OSError:
+        pass
+    sys.stdin = io.StringIO()
     _phase("armed", began)
     writer = CappedWriter(real_out, int(job.get("output_cap", 64_000)))
     ran = time.monotonic()
@@ -1099,14 +1307,23 @@ def main() -> None:
         state["armed"] = False
         sys.stdout = real_out
         sys.stderr = sys.__stderr__
+    disarm()
+    try:
+        os.chdir(context["home"])
+    except OSError:
+        pass
     if blocked:
         status["status"] = "blocked"
-    status.update(blocked=blocked,
+    status.update(blocked=list(blocked),
                   run_seconds=round(time.monotonic() - ran, 3),
                   printed_chars=writer.total,
                   cut=writer.total > writer.written)
+    namespace.clear()
+    del namespace, df, labels, varlabels
+    gc.collect()
     real_out.flush()
     _phase("finished", began)
+    _end_line(token)
     _status(status)
 
 

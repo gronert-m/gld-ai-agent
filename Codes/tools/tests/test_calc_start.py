@@ -37,6 +37,7 @@ HELPER = """
 import sys, threading, time
 sys.path.insert(0, {tools!r})
 import calc
+calc.LOCAL_BASE = {base!r}
 tool = calc.Calculator({root!r}, scratch={scratch!r}, log_dir={log!r},
                        ask=lambda lines: True, time_limit=120)
 threading.Thread(target=lambda: tool.run("persons.dta",
@@ -193,7 +194,8 @@ class TheParentWatch(_Base):
         script = self.dir / "helper.py"
         script.write_text(HELPER.format(
             tools=str(Path(calc.__file__).parent), root=str(self.root),
-            scratch=str(self.scratch), log=str(self.log_dir)),
+            scratch=str(self.scratch), log=str(self.log_dir),
+            base=str(self.dir / "local")),
             encoding="utf-8")
         helper = subprocess.Popen(
             [sys.executable, "-B", str(script)], stdin=subprocess.DEVNULL,
@@ -202,11 +204,17 @@ class TheParentWatch(_Base):
         self.addCleanup(helper.kill)
         child = int(helper.stdout.readline())
         self.addCleanup(stop_group, child)
-        # The job file names the helper as the parent.
-        jobs = list(self.scratch.glob("calc_job_*.json"))
-        self.assertEqual(1, len(jobs))
+        # CHANGED (2026-11-20, one process for each dataset): the job file
+        # is in the folder of the process, outside the scratch folder, and
+        # the process deletes it when it reads it. Before, this test read
+        # the parent pid from the job file in the scratch folder.
+        # test_the_job_file_holds_the_parent_pid shows that pid now. Here
+        # the session folder of the copy names the helper as its owner.
+        self.assertEqual([], list(self.scratch.glob("*job*.json")))
+        owners = list((self.dir / "local").rglob("owner.json"))
+        self.assertEqual(1, len(owners))
         self.assertEqual(helper.pid, json.loads(
-            jobs[0].read_text(encoding="utf-8"))["parent_pid"])
+            owners[0].read_text(encoding="utf-8"))["pid"])
         time.sleep(1.5)
         self.assertFalse(gone(child), "the child ended too early")
         helper.send_signal(signal.SIGKILL)

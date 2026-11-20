@@ -206,6 +206,26 @@ class Session:
             except OSError:
                 return None
 
+    def work_folder(self, name) -> Optional[Path]:
+        """A new folder with this name inside the session folder, or None.
+
+        The calculation process keeps its job files and its stack file
+        there, outside the survey folder. close and sweep delete it with
+        the session. None means that the caller uses another folder: the
+        session folder could not be made, or the base folder is inside the
+        survey folder.
+        """
+        with self._lock:
+            if self.root is not None and _is_inside(self.base, self.root):
+                return None
+            try:
+                self._make_folder()
+                folder = self.folder / _clean_name(name)
+                folder.mkdir(mode=0o700)
+                return folder
+            except OSError:
+                return None
+
     def close(self) -> None:
         """Delete the folder of the session. A second call does nothing."""
         with self._lock:
