@@ -16,9 +16,9 @@ The screen of one run, in order:
   the time (2026-10-26). For each file that
   needs converting, the conversion flow of the owner (2026-10-02): convert
   it to Stata? If no, move it to Data/Original/Archive? If no, it stays an
-  open item, and the data agent question names it;
-* the data agent question, only when data-check has a finding (option
-  B2): "data agent" and "Type yes to open it (Enter skips):";
+  open item, and the data prep agent question names it;
+* the data prep agent question, only when data-check has a finding
+  (option B2): "data prep agent" and "Type yes to open it (Enter skips):";
 * DOCUMENTS: the billable box of the doc-review, with the count of every
   file it sends, the subfolder files included (option F2). doc-review runs
   with GLD_SCREEN=blocks, so its result, its numbered actions (before the
@@ -27,8 +27,10 @@ The screen of one run, in order:
   outline of each questionnaire, and one billable box asks a typed yes to
   map the documents that have no map (ask_map). It never blocks readiness;
 * one verdict over data and documents from the readiness rule (option
-  B4), the numbered open items, next and details;
-* the readiness chat, when it can open.
+  B4), the numbered open items, next and details.
+
+The screen ends with the verdict. It had a CHAT block after the verdict
+that opened the chat again. The owner asked on 2026-11-19 to remove it.
 
 The answer "back" at a question returns to the question before and undoes
 its answer when it can: a move to Data/Original/Archive goes back. A
@@ -156,8 +158,7 @@ def _run(cmd: list[str], *, quiet: bool, env: dict | None = None
 
 
 def _open_chat(command: list[str]) -> int:
-    """Open the readiness chat (the data agent or the chat after the
-    verdict) and return its exit code."""
+    """Open the data prep agent and return its exit code."""
     sys.stdout.flush()
     return subprocess.run(command).returncode
 
@@ -589,13 +590,15 @@ def rerun_hooks(view: blocks.Blocks, why_not: str
 
 
 def ask_agent(run: Run) -> None:
-    """The data agent question, when data-check has a finding (option
-    B2). The name and one prompt line; SECURITY.md keeps the facts."""
+    """The data prep agent question, when data-check has a finding
+    (option B2). The name and one prompt line; SECURITY.md keeps the
+    facts. The consent record keeps its old words, so the log reads the
+    same."""
     view = run.view
     left = _open_files(run)
     about = ", ".join(left[:3]) + (f" and {len(left) - 3} more"
                                    if len(left) > 3 else "")
-    opened = view.agent("data agent", about=about)
+    opened = view.agent("data prep agent", about=about)
     run.agent_asked = True
     _consent(run, "open the data check agent", opened)
     run.answered.append(Answered("agent", "", "yes" if opened else "no"))
@@ -836,7 +839,7 @@ def _doc_review(run: Run, doc_dir: Path, *, free: bool = False) -> int:
         run.stale_doc = False
     changes = fresh_checks.changes_since(run.metadata_dir, marks)
     if changes:
-        run.view.dim(fresh_checks.changes_line(changes, "The doc agent")
+        run.view.dim(fresh_checks.changes_line(changes, "The doc prep agent")
                      + " data-check runs again.")
         _data_check(run)
     return code
@@ -1244,8 +1247,8 @@ def _undo_last(run: Run) -> bool:
         view.undone(said or f"back to the archive question of {last.name}")
     elif last.kind == "agent":
         run.agent_asked = False
-        view.undone("back to the data agent question. What the agent "
-                    "changed stays.")
+        view.undone("back to the data prep agent question. What the "
+                    "agent changed stays.")
     elif last.kind == "docs":
         # A paid step: its model calls are spent, and its answers stay in
         # the cache of the classifier. The question asks again.
@@ -1276,8 +1279,7 @@ def next_question(run: Run) -> str:
 
 def run_blocks(args: argparse.Namespace, survey: Path, out_root: Path,
                metadata_dir: Path, docreview_dir: Path) -> int:
-    """harmonization-readiness on the vertical screen. Returns the exit
-    code of the chat, or 0."""
+    """harmonization-readiness on the vertical screen. Returns 0."""
     rr = _rr()
     screen = child_screen.Screen(sys.stdout)
     view = blocks.Blocks(screen)
@@ -1332,8 +1334,9 @@ def run_blocks(args: argparse.Namespace, survey: Path, out_root: Path,
             _undo_last(run)
 
     if run.stale_doc:
-        # The data agent changed something and doc-review did not read the
-        # documents after it. The doc check runs free from the cache.
+        # The data prep agent changed something and doc-review did not
+        # read the documents after it. The doc check runs free from the
+        # cache.
         panel, confirm = rerun_hooks(view, "the agent changed the survey")
         rerun = fresh_checks.rerun_doc_check(
             doc_dir=doc_dir, docs_dir=docreview_dir, metadata_dir=metadata_dir,
@@ -1347,43 +1350,4 @@ def run_blocks(args: argparse.Namespace, survey: Path, out_root: Path,
 
     ask_map(run, doc_dir, backend)
     verdict(run, doc_dir)
-    return _chat(run, doc_dir, backend)
-
-
-def _chat(run: Run, doc_dir: Path | None, backend: str | None) -> int:
-    """The readiness chat after the verdict, when it can open."""
-    args = run.args
-    view = run.view
-    if args.no_chat or backend is None:
-        return 0
-    view.blank()
-    view.label("CHAT", "readiness chat")
-    view.dim("Type exit to leave.")
-    command = [sys.executable, str(HERE / "readiness_chat.py"),
-               "--data", str(run.metadata_dir), "--survey", str(run.survey),
-               "--provider", "company", "--stage", "readiness"]
-    if doc_dir is not None and (run.ran_docs or (
-            run.docreview_dir / "live_config.yaml").is_file()):
-        command += ["--docs", str(run.docreview_dir), "--doc-dir",
-                    str(doc_dir)]
-    marks = fresh_checks.log_marks(run.metadata_dir)
-    returncode = _open_chat(command)
-    changes = fresh_checks.changes_since(run.metadata_dir, marks)
-    if not changes:
-        view.dim("The chat changed nothing, so no check runs again.")
-        return returncode
-    view.label("RECHECK", fresh_checks.changes_line(changes, "The chat"))
-    _data_check(run)
-    view.fact("data", view.state_text(_data_state(run)))
-    panel, confirm = rerun_hooks(view, "the chat changed the survey")
-    rerun = fresh_checks.rerun_doc_check(
-        doc_dir=doc_dir, docs_dir=run.docreview_dir,
-        metadata_dir=run.metadata_dir, survey_id=run.survey.name,
-        who="harmonization-readiness", confirm=confirm, panel=panel,
-        may_ask=args.docs_live is not False,
-        why_not_ask="--no-docs was given")
-    view.fact("documents", rerun.said)
-    run.ran_docs = False
-    run.docs_skip = "the chat changed the survey after the doc check"
-    verdict(run, doc_dir)
-    return returncode
+    return 0

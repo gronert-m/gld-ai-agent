@@ -16,11 +16,14 @@ folders, up to 40,000 characters per file, to the World Bank gateway.
 
 Either folder may be omitted; the chat covers whichever reports exist.
 
+An empty message ends the chat and prints the usage line. The words exit
+and quit also end it, and they send no request.
+
 A screen that opens the chat can give it the findings that it showed, with
 --context. The chat prints them, and the first message of the person
 carries them to the gateway. --context sends nothing by itself.
 
-doc-review opens the doc agent with --next-steps. The chat then prints the
+doc-review opens the doc prep agent with --next-steps. The chat then prints the
 next steps of proposed_actions.json before any request, and sends one first
 message with no typing: the agent starts with the first step. With no open
 step the chat prints one line and sends nothing.
@@ -3392,6 +3395,31 @@ def main() -> None:
     return _chat(args, stage, code_changes)
 
 
+# The words that end a chat with no request. An empty message ends it too.
+# No text names the words. A person who types them from habit then pays for
+# no request.
+END_WORDS = frozenset({"exit", "quit"})
+
+
+def is_chat_end(message: str) -> bool:
+    """True when the message ends the chat: an empty message, or one of
+    the end words in any case. The caller strips the message."""
+    return not message or message.lower() in END_WORDS
+
+
+def chat_name(stage_arg: str | None) -> str:
+    """The name of the chat that the banner shows.
+
+    The data block of the readiness run opens the chat with --stage
+    readiness, so that chat is the data prep agent. The doc check opens
+    it with no --stage, so that chat is the doc prep agent. --stage prep
+    and --stage plan keep their own names."""
+    return {"readiness": "Data prep agent",
+            "prep": "Harmonization-prep agent",
+            "plan": "Harmonization planning agent"}.get(
+                stage_arg or "", "Doc prep agent")
+
+
 def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
     """The chat loop, with the tools of the given folders."""
     tools, dispatch = build_tools(args.data, args.docs, survey_root=args.survey,
@@ -3417,11 +3445,9 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
         sys.exit(f"company access failed: {exc}")
     status.attach(runner)
 
-    stage_name = {"readiness": "Readiness chat",
-                  "plan": "Harmonization planning agent"}.get(
-                      stage, "Harmonization-prep agent")
-    ui.banner(f"{stage_name} (World Bank gateway, {runner.model}). "
-              "Ask a question, or 'exit'.")
+    ui.banner(f"{chat_name(getattr(args, 'stage', None))} (World Bank "
+              f"gateway, {runner.model}). Ask a question, or press Enter "
+              "to end the chat.")
     # CHANGED (2026-10-22, chat box): the banner has no hint line of the
     # keys. The hint line sits under the chat box (ui.message_hint).
     placeholder = CHAT_PLACEHOLDERS.get(stage, CHAT_PLACEHOLDERS["prep"])
@@ -3486,14 +3512,12 @@ def _chat(args: argparse.Namespace, stage: str, code_changes: bool) -> None:
         except (EOFError, KeyboardInterrupt):
             print()
             break
-        if user.lower() in {"exit", "quit"}:
+        if is_chat_end(user):
             print(usage_line())
             break
         if user.lower() in {"usage", "tokens"}:
             # Answered locally: costs nothing and sends nothing.
             print(f"\n{usage_line()}\n")
-            continue
-        if not user:
             continue
         turn(user)
 

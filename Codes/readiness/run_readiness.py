@@ -1759,7 +1759,7 @@ def main() -> None:
         if reason == "--no-chat was given":
             # Turned off for the whole run, so it does not announce itself.
             return
-        ui.step("data agent")
+        ui.step("data prep agent")
         if reason:
             # Asked nothing: it could not run on a yes, or has nothing to
             # read. The remedy is in the run header, said once for the run.
@@ -1790,9 +1790,9 @@ def main() -> None:
             "  of its own, and each one is written to the run log.",
             "  Nothing is deleted.",
             "",
-            "Type exit in the agent when you are done. When the agent "
-            "changed something, the run checks the data and the "
-            "documents again. Then it goes on to doc-review.",
+            "Press Enter in the empty chat box when you are done. When "
+            "the agent changed something, the run checks the data and "
+            "the documents again. Then it goes on to doc-review.",
             "",
             "This step is BILLABLE.",
         ]

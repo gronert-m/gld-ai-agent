@@ -17,7 +17,7 @@ DATA        REVIEW
             time            <t> s
             You gave --no-convert, so the run converts nothing.
 
-            data agent
+            data prep agent
             Type yes to open it (Enter skips): no
 ------------------------------------------------------------------
 DOCUMENTS   3 documents to classify
@@ -53,8 +53,3 @@ NOT READY for harmonization-prep
   3  documents   Decide what memo.pdf is.
 
   details  MSY_2024_LFS_V01_M_V01_A_GLD/Work/harmonization-readiness/
-
-------------------------------------------------------------------
-CHAT        readiness chat
-            Type exit to leave.
-            The chat changed nothing, so no check runs again.
