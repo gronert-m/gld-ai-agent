@@ -2592,6 +2592,10 @@ class CrossTabulator:
                 f"{MAX_CROSSTAB_CELLS}. Name fewer columns.")
         columns = self.loader()
         data: list[Sequence[Any]] = []
+        # CHANGED (2026-11-20, faster data tools): the code of a value comes
+        # from one call for each distinct value, and numpy counts the cells
+        # (_cell_counts). The table is the same.
+        groups: list[tuple[Any, Callable[[int], Any]]] = []
         shown_groupings: dict[str, Any] = {}
         for index, name in enumerate(names):
             if name in plans:
@@ -2599,21 +2603,25 @@ class CrossTabulator:
                 labels[index] = dict(variable.labels)
                 shown_groupings[name] = variable.described()
                 data.append(variable.codes)
+                groups.append((data_checks.code_groups(
+                    variable.codes, data_checks.same_code)[0],
+                    variable.codes.__getitem__))
             elif name in self.temporary:
-                data.append(self.temporary[name].codes)
+                codes = self.temporary[name].codes
+                data.append(codes)
+                groups.append((data_checks.code_groups(
+                    codes, data_checks.same_code)[0], codes.__getitem__))
             else:
-                data.append([self._code(value) for value in columns[name]])
+                values = data_checks.row_values(columns[name])
+                data.append(values)
+                groups.append((data_checks.code_groups(values, self._code)[0],
+                               lambda row, values=values: self._code(values[row])))
         total = len(data[0]) if data else 0
         if any(len(column) != total for column in data):
             raise CrossTabRefused("The columns of the table differ in length.")
-        counts: dict[tuple, int] = {}
-        for row in range(total):
-            key = tuple(column[row] for column in data)
-            counts[key] = counts.get(key, 0) + 1
         result = []
-        for key in sorted(counts, key=lambda item: [
-                (value is None, str(value)) for value in item]):
-            count = counts[key]
+        for key, count in sorted(_cell_counts(groups, total), key=lambda item: [
+                (value is None, str(value)) for value in item[0]]):
             result.append({
                 "codes": list(key),
                 "labels": [
@@ -2627,6 +2635,40 @@ class CrossTabulator:
         if shown_groupings:
             answer["groupings"] = shown_groupings
         return answer
+
+
+def _cell_counts(groups: Sequence[tuple[Any, Callable[[int], Any]]],
+                 total: int) -> list[tuple[tuple, int]]:
+    """The cells of a cross-tab and the rows of each, in the order of the
+    first row of each cell.
+
+    ``groups`` holds, for each column, the group number of each row
+    (data_checks.code_groups) and the code of one row. A cell keeps the
+    codes of its first row, as a dict of the code tuples of the rows
+    does."""
+    import numpy  # noqa: PLC0415
+
+    if total == 0:
+        return []
+    joint = numpy.zeros(total, dtype=numpy.int64)
+    span = 1
+    for group_of_row, _code_at in groups:
+        size = int(group_of_row.max()) + 1
+        if span * size >= 2 ** 62:
+            # Number the cells again, so the product of the sizes stays
+            # in an int64.
+            _found, joint = numpy.unique(joint, return_inverse=True)
+            joint = joint.reshape(-1)
+            span = int(joint.max()) + 1
+        joint = joint * size + group_of_row
+        span *= size
+    _found, first, counts = numpy.unique(joint, return_index=True, return_counts=True)
+    cells = []
+    for index in numpy.argsort(first, kind="stable").tolist():
+        row = int(first[index])
+        cells.append((tuple(code_at(row) for _group, code_at in groups),
+                      int(counts[index])))
+    return cells
 
 
 def _crosstab_schema(names: Sequence[str]) -> dict[str, Any]:
@@ -2718,19 +2760,27 @@ def _summary_number(value: float) -> int | float:
     return int(number) if number.is_integer() else number
 
 
-def summary_statistics(numbers: Sequence[float]) -> dict[str, int | float]:
+def summary_statistics(numbers: Sequence[float],
+                       squares: Callable[[float], Iterable[float]] | None = None
+                       ) -> dict[str, int | float]:
     """The mean, the sample SD (n - 1), the minimum, the percentiles and
     the maximum of at least one number, rounded to 2 decimals.
 
     CHANGED (2026-10-04, no 10-person rule): one number gives no SD,
     because the SD needs 2 numbers. One number is its own mean, minimum,
-    maximum and percentiles."""
+    maximum and percentiles.
+
+    CHANGED (2026-11-20, faster data tools): ``squares`` gives the values
+    (number - mean) ** 2 of all numbers for the mean, in any order. fsum
+    gives the exact sum of its values, so the order does not change the
+    SD."""
     ordered = sorted(numbers)
     count = len(ordered)
     mean = math.fsum(ordered) / count
     result: dict[str, int | float] = {"mean": _summary_number(mean)}
     if count > 1:
-        spread = math.fsum((number - mean) ** 2 for number in ordered)
+        spread = math.fsum(squares(mean) if squares is not None else
+                           ((number - mean) ** 2 for number in ordered))
         result["sd"] = _summary_number(math.sqrt(spread / (count - 1)))
     result.update(min=_summary_number(ordered[0]),
                   max=_summary_number(ordered[-1]))
@@ -2817,6 +2867,60 @@ class ColumnSummary:
         return numbers
 
     @staticmethod
+    def _number_array(name: str, values: Sequence[Any]) -> Any:
+        """_numbers as a numpy column, with NaN for None. _numbers reads
+        each distinct value one time. A number of _numbers is finite, so a
+        NaN here is always a missing value."""
+        import numpy  # noqa: PLC0415
+
+        found = data_checks.distinct_rows(values)
+        if found is None:
+            numbers = ColumnSummary._numbers(name, values)
+            return numpy.array([numpy.nan if number is None else number
+                                for number in numbers], dtype=numpy.float64)
+        inverse, first, rows = found
+        table = numpy.array(
+            [numpy.nan if number is None else number for number in
+             ColumnSummary._numbers(name, [rows[row] for row in first])],
+            dtype=numpy.float64)
+        return table[inverse]
+
+    @staticmethod
+    def _line_array(numbers: Any, cuts: Sequence[float]) -> dict[str, Any]:
+        """_line for a numpy column of _number_array."""
+        import numpy  # noqa: PLC0415
+
+        present = numbers[~numpy.isnan(numbers)]
+        line: dict[str, Any] = {"rows": int(len(numbers)),
+                                "missing": int(len(numbers) - len(present))}
+        if not len(present):
+            return line
+        ordered = numpy.sort(present, kind="stable")
+        # The rows of one number get one square of (number - mean). Two
+        # equal numbers give the same square, 0.0 and -0.0 too.
+        starts = numpy.empty(len(ordered), dtype=bool)
+        starts[0] = True
+        starts[1:] = ordered[1:] != ordered[:-1]
+        distinct = ordered[starts].tolist()
+        number_of_row = numpy.cumsum(starts) - 1
+
+        def squares(mean: float) -> list[float]:
+            table = numpy.array([(number - mean) ** 2 for number in distinct],
+                                dtype=numpy.float64)
+            return table[number_of_row].tolist()
+
+        line.update(summary_statistics(ordered.tolist(), squares))
+        if cuts:
+            counts = numpy.bincount(
+                numpy.searchsorted(numpy.array(cuts, dtype=numpy.float64), present,
+                                   side="right"),
+                minlength=len(cuts) + 1).tolist()
+            line["bands"] = [
+                {"band": band, "rows": count} for band, count in zip(
+                    summary_band_names(cuts), [*counts, line["missing"]])]
+        return line
+
+    @staticmethod
     def _line(numbers: Sequence[float | None],
               cuts: Sequence[float]) -> dict[str, Any]:
         """The line of one group: its counts, and its statistics and band
@@ -2867,25 +2971,36 @@ class ColumnSummary:
             # text and a column with more than 40 values are refused.
             labels = self.crosstab.labels(by)
         data = self.crosstab.loader()
-        numbers = self._numbers(column, data[column])
+        # CHANGED (2026-11-20, faster data tools): the numbers and the codes
+        # come from one call for each distinct value, and numpy splits the
+        # rows into the groups. The answer is the same.
+        numbers = self._number_array(column, data[column])
         result: dict[str, Any] = {
             "column": column, "by": by,
             "rule": ("A group with no number gets its row and missing counts "
                      "only. The SD needs 2 numbers. The statistics count "
                      "rows, with no weight."),
-            "all_rows": {"group": "all rows", **self._line(numbers, cuts)},
+            "all_rows": {"group": "all rows", **self._line_array(numbers, cuts)},
         }
         if by is None:
             return result
-        groups: dict[Any, list[float | None]] = {}
-        codes = temporary.codes if temporary is not None else (
-            self.crosstab._code(value) for value in data[by])
-        for code, number in zip(codes, numbers):
-            groups.setdefault(code, []).append(number)
-        if len(groups) > MAX_SUMMARY_GROUPS:
+        import numpy  # noqa: PLC0415
+
+        by_values = data_checks.row_values(
+            temporary.codes if temporary is not None else data[by])
+        # A zip of the codes and the numbers stops at the shorter column.
+        shared = min(len(by_values), len(numbers))
+        group_of_row, codes = data_checks.code_groups(
+            by_values[:shared],
+            data_checks.same_code if temporary is not None else self.crosstab._code)
+        if len(codes) > MAX_SUMMARY_GROUPS:
             raise SummaryRefused(
-                f"{by} gives {len(groups)} groups. The limit is "
+                f"{by} gives {len(codes)} groups. The limit is "
                 f"{MAX_SUMMARY_GROUPS}.")
+        order_of_rows = numpy.argsort(group_of_row, kind="stable")
+        sizes = numpy.bincount(group_of_row, minlength=len(codes))
+        parts = numpy.split(numbers[:shared][order_of_rows],
+                            numpy.cumsum(sizes)[:-1].tolist()) if len(codes) else []
 
         def order(code: Any) -> tuple:
             if code is None:
@@ -2895,10 +3010,11 @@ class ColumnSummary:
             return (0, 1, 0.0, str(code))
 
         result["groups"] = [
-            {"code": code,
-             "label": "missing" if code is None else labels.get(code, ""),
-             **self._line(groups[code], cuts)}
-            for code in sorted(groups, key=order)]
+            {"code": codes[number],
+             "label": "missing" if codes[number] is None
+             else labels.get(codes[number], ""),
+             **self._line_array(parts[number], cuts)}
+            for number in sorted(range(len(codes)), key=lambda item: order(codes[item]))]
         return result
 
 

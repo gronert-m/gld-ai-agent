@@ -1197,5 +1197,584 @@ class ThePromptTests(unittest.TestCase):
         self.assertIn("never a household id", household["description"])
 
 
+# ---------------------------------------------------------------------------
+# the old row-by-row tools, kept to compare the answers (2026-11-20)
+# ---------------------------------------------------------------------------
+#
+# count_where, summarize_by and the cross-tab now test each distinct value
+# one time and count with numpy. The three functions below are copies of
+# the code before that change, with "self" as an argument. Each test below
+# runs the old copy and the new tool on the same request and asserts the
+# same answer, or the same refusal. The data is INVENTED.
+
+
+def _old_count_line(indices, readings):
+    rows = list(indices)
+    scope, strict = readings["scope"], readings["strict"]
+    count = sum(1 for row in rows if scope[row] is True)
+    line = {
+        "rows": len(rows), "count": count,
+        "percent": data_checks._percent(count, len(rows)),
+        "unknown": sum(1 for row in rows if strict[row] is None)}
+    held = sum(1 for row in rows if scope[row] is True and strict[row] is None)
+    if held:
+        line["unknown_in_count"] = held
+    if "among" in readings:
+        among = [row for row in rows if readings["among"][row] is True]
+        meet = sum(1 for row in among if scope[row] is True)
+        line["among"] = {
+            "rows": len(among),
+            "unknown_rows": sum(1 for row in rows
+                                if readings["among_strict"][row] is None),
+            "count": meet, "percent": data_checks._percent(meet, len(among)),
+            "unknown": sum(1 for row in among if strict[row] is None)}
+    return line
+
+
+def old_count(self, arguments):
+    """DataChecks.count before the change."""
+    import collections.abc as abc
+    import proposal_executor
+
+    if not isinstance(arguments, abc.Mapping) or "condition" not in arguments \
+            or set(arguments) - {"condition", "among", "by"}:
+        raise data_checks.CheckRefused("Give a condition, and an among condition "
+                                       "and a by column when you need them.")
+    condition, columns = self._condition(arguments["condition"], "condition")
+    among = arguments.get("among")
+    if among is not None:
+        among, more = self._condition(among, "among condition")
+        columns += [column for column in more if column not in columns]
+    by_column, labels = (self._by(arguments["by"])
+                         if arguments.get("by") is not None else (None, {}))
+    data = self._loader()
+    values = {column.name if column.kind != "gld" else "gld:" + column.name:
+              self._values(column, data) for column in columns}
+    by_values = None
+    if by_column is not None:
+        by_values = [self.crosstab._code(value)
+                     for value in self._values(by_column, data)]
+    lengths = dict(values)
+    if by_values is not None:
+        lengths["by"] = by_values
+    rows = self._same_length(lengths)
+    before = {column.name: values[column.name] for column in columns
+              if column.kind != "gld"}
+    approved = {column.name: values["gld:" + column.name] for column in columns
+                if column.kind == "gld"}
+    proposal = {"sources": [{"id": name, "kind": "raw_answer",
+                             "missing_codes": []} for name in before]}
+    scope = proposal_executor._Interpreter(proposal, before, approved)
+    strict = data_checks._strict_class()(proposal, before, approved)
+    readings = {"scope": [scope.condition(condition, row) for row in range(rows)],
+                "strict": [strict.condition(condition, row) for row in range(rows)]}
+    if among is not None:
+        readings["among"] = [scope.condition(among, row) for row in range(rows)]
+        readings["among_strict"] = [strict.condition(among, row)
+                                    for row in range(rows)]
+    answer = {"rule": data_checks.COUNT_RULE,
+              "all_rows": _old_count_line(range(rows), readings)}
+    if by_column is not None:
+        groups = {}
+        for row, code in enumerate(by_values):
+            groups.setdefault(code, []).append(row)
+        if len(groups) > data_checks.MAX_BY_GROUPS:
+            raise data_checks.CheckRefused(
+                f"{by_column.name} gives {len(groups)} groups. "
+                f"The limit is {data_checks.MAX_BY_GROUPS}.")
+        answer["by"] = by_column.reference
+        answer["groups"] = [
+            {"code": code,
+             "label": "missing" if code is None else labels.get(code, ""),
+             **_old_count_line(groups[code], readings)}
+            for code in sorted(groups, key=data_checks._code_order)]
+    key = (data_checks.COUNT_TOOL, data_checks._canonical(dict(arguments)),
+           self._key([*columns, *([by_column] if by_column else [])]))
+    return answer, key
+
+
+def _old_summary_line(numbers, cuts):
+    present = [number for number in numbers if number is not None]
+    line = {"rows": len(numbers), "missing": len(numbers) - len(present)}
+    if not present:
+        return line
+    line.update(section_session.summary_statistics(present))
+    if cuts:
+        counts = [0] * (len(cuts) + 1)
+        for number in present:
+            counts[sum(1 for cut in cuts if number >= cut)] += 1
+        line["bands"] = [
+            {"band": band, "rows": count} for band, count in zip(
+                section_session.summary_band_names(cuts), [*counts, line["missing"]])]
+    return line
+
+
+def old_summarize(self, arguments):
+    """ColumnSummary.summarize before the change."""
+    import collections.abc as abc
+
+    refused = section_session.SummaryRefused
+    if not isinstance(arguments, abc.Mapping):
+        raise refused("Name one column of the assembled dataset.")
+    column = arguments.get("column")
+    by = arguments.get("by")
+    self._admit(column)
+    cuts = self._cuts(arguments.get("bands"))
+    labels = {}
+    temporary = self.crosstab.temporary.get(by) if isinstance(by, str) else None
+    if temporary is not None:
+        labels = dict(temporary.labels)
+    elif by is not None:
+        if not isinstance(by, str) or by not in self.profiles.names:
+            if isinstance(by, str) and section_session._TEMPORARY_NAME.fullmatch(by):
+                raise refused(f"{by} does not exist in this session. Make it with "
+                              "make_variable first.")
+            raise refused("Name one column of the assembled dataset.")
+        if by == column:
+            raise refused("Name a by column other than the column.")
+        labels = self.crosstab.labels(by)
+    data = self.crosstab.loader()
+    numbers = self._numbers(column, data[column])
+    result = {
+        "column": column, "by": by,
+        "rule": ("A group with no number gets its row and missing counts "
+                 "only. The SD needs 2 numbers. The statistics count "
+                 "rows, with no weight."),
+        "all_rows": {"group": "all rows", **_old_summary_line(numbers, cuts)},
+    }
+    if by is None:
+        return result
+    groups = {}
+    codes = temporary.codes if temporary is not None else (
+        self.crosstab._code(value) for value in data[by])
+    for code, number in zip(codes, numbers):
+        groups.setdefault(code, []).append(number)
+    if len(groups) > section_session.MAX_SUMMARY_GROUPS:
+        raise refused(f"{by} gives {len(groups)} groups. The limit is "
+                      f"{section_session.MAX_SUMMARY_GROUPS}.")
+
+    def order(code):
+        if code is None:
+            return (1, 0, 0.0, "")
+        if isinstance(code, (int, float)):
+            return (0, 0, float(code), "")
+        return (0, 1, 0.0, str(code))
+
+    result["groups"] = [
+        {"code": code,
+         "label": "missing" if code is None else labels.get(code, ""),
+         **_old_summary_line(groups[code], cuts)}
+        for code in sorted(groups, key=order)]
+    return result
+
+
+def old_table(self, names, groupings=None):
+    """CrossTabulator.table before the change."""
+    from collections.abc import Mapping as _Mapping, Sequence as _Sequence
+
+    s = section_session
+    if (not isinstance(names, _Sequence) or isinstance(names, (str, bytes))
+            or not 2 <= len(names) <= 4 or len(set(names)) != len(names)
+            or not all(isinstance(name, str) for name in names)):
+        raise s.CrossTabRefused("Name 2 to 4 different assembled columns.")
+    if groupings is None:
+        groupings = {}
+    if not isinstance(groupings, _Mapping) \
+            or any(key not in names for key in groupings):
+        raise s.GroupingRefused("Name each grouped column in columns.")
+    labels = []
+    plans = {}
+    cells = 1
+    for name in names:
+        if name in groupings:
+            if name in self.temporary:
+                raise s.GroupingRefused(
+                    f"{name} is a temporary variable. Group its source "
+                    "column instead.")
+            plans[name] = s.plan_grouping(self, name, groupings[name])
+            labels.append({})
+            cells *= plans[name].most + 1
+            continue
+        try:
+            held = self.labels(name)
+        except s.CrossTabRefused:
+            hint = None if name in self.temporary else self._many_values(name)
+            if hint is not None:
+                raise s.CrossTabRefused(hint) from None
+            if s._TEMPORARY_NAME.fullmatch(name) and name not in self.profiles.names:
+                raise s.CrossTabRefused(
+                    f"{name} does not exist in this session. Make it "
+                    "with make_variable first.") from None
+            raise
+        labels.append(held)
+        cells *= len(held) + 1
+    if cells > s.MAX_CROSSTAB_CELLS:
+        raise s.CrossTabRefused(
+            f"The table could have {cells} cells. The limit is "
+            f"{s.MAX_CROSSTAB_CELLS}. Name fewer columns.")
+    columns = self.loader()
+    data = []
+    shown_groupings = {}
+    for index, name in enumerate(names):
+        if name in plans:
+            variable = s.build_grouping(self, plans[name], columns[name])
+            labels[index] = dict(variable.labels)
+            shown_groupings[name] = variable.described()
+            data.append(variable.codes)
+        elif name in self.temporary:
+            data.append(self.temporary[name].codes)
+        else:
+            data.append([self._code(value) for value in columns[name]])
+    total = len(data[0]) if data else 0
+    if any(len(column) != total for column in data):
+        raise s.CrossTabRefused("The columns of the table differ in length.")
+    counts = {}
+    for row in range(total):
+        key = tuple(column[row] for column in data)
+        counts[key] = counts.get(key, 0) + 1
+    result = []
+    for key in sorted(counts, key=lambda item: [
+            (value is None, str(value)) for value in item]):
+        count = counts[key]
+        result.append({
+            "codes": list(key),
+            "labels": [
+                "missing" if code is None else held.get(code, "")
+                for code, held in zip(key, labels)
+            ],
+            "rows": count,
+            "percent": round(100.0 * count / total, 1) if total else 0.0,
+        })
+    answer = {"columns": list(names), "total_rows": total, "cells": result}
+    if shown_groupings:
+        answer["groupings"] = shown_groupings
+    return answer
+
+
+def _outcome(call):
+    """The answer of a call as exact JSON text, or its refusal."""
+    try:
+        answer = call()
+    except Exception as error:  # noqa: BLE001 - the refusal is the answer
+        return ("refused", type(error).__name__, str(error))
+    # repr keeps a numpy number apart from a Python number.
+    return ("answer", json.dumps(answer, default=repr))
+
+
+# INVENTED values with each kind of blank: None, NaN (two NaN objects and a
+# numpy NaN), an empty and a blank text, pandas NA, and codes as int, float,
+# numpy number, bool and text.
+_NP = __import__("numpy")
+_PD = __import__("pandas")
+_NAN_A, _NAN_B = float("nan"), float("nan")
+BLANKS_GLD = [1, 1.0, None, _NAN_A, _NAN_B, _NP.float64("nan"), 2, _NP.int64(1),
+              True, 3.5, "", "  ", "1", _PD.NA, 2.0, None, 1, _NAN_A, -0.0, 0]
+BLANKS_OTHER = [None, _NAN_B, 1, 2, "", 1, _NP.float64(2.0), 0.0, False, "x",
+                _NAN_A, 1, None, 7, -0.0, 15, 15.0, _PD.NA, " ", 3]
+BLANKS_AGE = [30, "12", " 7.5 ", None, _NAN_A, "", float("inf"), 14, 14.0,
+              _NP.float64(16), _NP.int64(16), "  ", 60, -0.0, 0, 8, _PD.NA,
+              _NAN_B, 1e3, 22]
+BLANKS_CODE = [1, 2, None, _NAN_A, 1.0, "", 2, _NP.float64(1), "2", 1, None,
+               " ", 2, True, _NP.nan, 1, 2, 2.0, _PD.NA, 1]
+BLANKS_TEXT = ["North", "", None, "South", " ", "North", _NAN_A, "South",
+               "North", "", "South", None, "North", "  ", "South", "North",
+               "South", _PD.NA, "North", "North"]
+
+
+class TheOldAndNewAnswersTests(_Case):
+    """The new tools give the answers of the old row-by-row code."""
+
+    def same(self, old, new):
+        self.assertEqual(_outcome(old), _outcome(new))
+
+    def blank_tools(self, *, numpy_columns=False):
+        """The tools on the blank and missing values above. With
+        ``numpy_columns`` the assembled columns are numpy columns, as the
+        loader of a run gives them."""
+        columns, profiles = labor_profiles()
+        data = {"q_work": list(BLANKS_CODE), "branch": list(BLANKS_OTHER),
+                "age_src": list(BLANKS_AGE), "line_no": list(range(1, 21)),
+                "person_code": list(range(101, 121)), "remark": list(REMARK),
+                "district": list(BLANKS_TEXT)}
+        if numpy_columns:
+            nan = _NP.nan
+            data.update(
+                q_work=_NP.array([1, 2, nan, nan, 1, nan, 2, 1, 2, 1, nan, nan, 2,
+                                  1, nan, 1, 2, 2, nan, 1], dtype=_NP.float64),
+                branch=_NP.array([nan, nan, 1, 2, nan, 1, 2, 0, 0, 9, nan, 1,
+                                  nan, 7, -0.0, 15, 15, nan, nan, 3],
+                                 dtype=_NP.float64),
+                age_src=_NP.array([30, 12, 7.5, nan, nan, nan, _NP.inf, 14, 14,
+                                   16, 16, nan, 60, -0.0, 0, 8, nan, nan, 1e3,
+                                   22], dtype=_NP.float64),
+                line_no=_NP.arange(1, 21, dtype=_NP.int64),
+                district=_NP.array(BLANKS_TEXT, dtype=object))
+        store = store_of({"lstatus": BLANKS_GLD, "industrycat10": BLANKS_OTHER,
+                          "whours": BLANKS_AGE, "age": BLANKS_AGE,
+                          "minlaborage": [15] * 19 + [None], "urban": BLANKS_CODE})
+        return self.tools(data, profiles, columns, store=store)
+
+    def requests(self):
+        ne_blank = {"input": gld("industrycat10"), "operator": "ne", "value": None}
+        listed = {"input": gld("lstatus"), "operator": "in", "value": [1, None, "1"]}
+        unlisted = {"input": gld("lstatus"), "operator": "not_in", "value": [2, 3.5]}
+        ranged = {"input": gld("whours"), "operator": "ge", "value": 14}
+        pair = {"left": gld("age"), "operator": "lt", "right": gld("minlaborage")}
+        mixed_pair = {"left": src("age_src"), "operator": "le", "right": gld("age")}
+        same_pair = {"left": gld("lstatus"), "operator": "eq", "right": gld("lstatus")}
+        return [
+            {"condition": EMPLOYED},
+            {"condition": NO_INDUSTRY, "among": EMPLOYED},
+            {"condition": BELOW_MINLABORAGE},
+            {"condition": UNEMPLOYED_WITH_HOURS, "by": src("district")},
+            {"condition": NO_INDUSTRY, "among": EMPLOYED, "by": gld("urban")},
+            {"condition": {"not": UNEMPLOYED_WITH_HOURS}, "by": src("q_work")},
+            {"condition": {"any": [EMPLOYED, eq(gld("whours"), None)]},
+             "among": {"not": ne_blank}},
+            {"condition": {"all": [listed, unlisted, {"not": ranged}]}},
+            {"condition": {"any": [pair, mixed_pair, same_pair]}, "by": gld("urban")},
+            {"condition": eq(gld("lstatus"), 1.0), "among": eq(gld("lstatus"), "1")},
+            {"condition": eq(gld("lstatus"), True)},
+            {"condition": eq(src("district"), "North"), "by": src("district")},
+            {"condition": eq(src("remark"), None)},
+            {"condition": {"input": src("branch"), "operator": "gt", "value": 0},
+             "among": ne_blank, "by": src("q_work")},
+        ]
+
+    def check_all(self, checks):
+        summary = section_session.ColumnSummary(self.tab)
+        for request in self.requests():
+            with self.subTest(request=json.dumps(request, default=repr)):
+                self.same(lambda: old_count(checks, request),
+                          lambda: checks.count(request))
+        for request in ({"column": "age_src"},
+                        {"column": "age_src", "bands": [10, 15, 30]},
+                        {"column": "age_src", "by": "q_work"},
+                        {"column": "age_src", "by": "district", "bands": [15]},
+                        {"column": "branch", "by": "q_work"},
+                        {"column": "q_work", "by": "district"}):
+            with self.subTest(request=request):
+                self.same(lambda: old_summarize(summary, request),
+                          lambda: summary.summarize(request))
+        for names, groupings in ((["q_work", "district"], None),
+                                 (["district", "q_work"], None),
+                                 (["q_work", "district", "age_src"],
+                                  {"age_src": {"bands": [15, 30]}})):
+            with self.subTest(names=names):
+                self.same(lambda: old_table(self.tab, names, groupings),
+                          lambda: self.tab.table(names, groupings))
+
+    def test_the_20_person_survey(self):
+        checks = self.labor()
+        self.check_all(checks)
+        section_session.make_temporary(
+            self.tab, {"name": "ageband", "from": "age_src", "bands": [15, 30]})
+        for request in ({"condition": NO_INDUSTRY, "by": src("tmp_ageband")},
+                        {"condition": eq(src("tmp_ageband"), 1), "among": EMPLOYED}):
+            with self.subTest(request=json.dumps(request)):
+                self.same(lambda: old_count(checks, request),
+                          lambda: checks.count(request))
+        summary = section_session.ColumnSummary(self.tab)
+        self.same(lambda: old_summarize(summary, {"column": "age_src",
+                                                  "by": "tmp_ageband"}),
+                  lambda: summary.summarize({"column": "age_src", "by": "tmp_ageband"}))
+        self.same(lambda: old_table(self.tab, ["q_work", "tmp_ageband"]),
+                  lambda: self.tab.table(["q_work", "tmp_ageband"]))
+        # The other direction: the comparison finds a changed answer.
+        answer, _key = checks.count({"condition": EMPLOYED})
+        answer["all_rows"]["count"] += 1
+        self.assertNotEqual(_outcome(lambda: old_count(checks, {"condition": EMPLOYED})),
+                            _outcome(lambda: answer))
+
+    def test_the_blank_and_missing_values(self):
+        self.check_all(self.blank_tools())
+
+    def test_the_blank_and_missing_values_in_numpy_columns(self):
+        self.check_all(self.blank_tools(numpy_columns=True))
+
+    def test_no_rows(self):
+        columns, profiles = labor_profiles()
+        data = {name: [] for name in ("q_work", "branch", "age_src", "line_no",
+                                      "person_code", "remark", "district")}
+        store = store_of({"lstatus": [], "industrycat10": [], "whours": [], "age": [],
+                          "minlaborage": [], "urban": []})
+        self.check_all(self.tools(data, profiles, columns, store=store))
+
+    def test_the_refusals_after_the_read_are_the_same(self):
+        checks = self.blank_tools()
+        summary = section_session.ColumnSummary(self.tab)
+        # Free text in the summarized column.
+        self.same(lambda: old_summarize(summary, {"column": "district"}),
+                  lambda: summary.summarize({"column": "district"}))
+        # Columns of a different length: 2 approved rows and 20 assembled rows.
+        store = store_of({"lstatus": [1, 2], "urban": [1, 2]})
+        data_checks.bind_run(self.survey, store)
+        request = {"condition": EMPLOYED, "by": src("district")}
+        self.same(lambda: old_count(checks, request), lambda: checks.count(request))
+        self.assertEqual("refused", _outcome(lambda: checks.count(request))[0])
+
+    def test_more_than_50_groups_are_refused_in_both(self):
+        columns, profiles = labor_profiles()
+        rows = 60
+        data = {"q_work": [1] * rows, "branch": list(range(rows)),
+                "age_src": list(range(rows)), "line_no": list(range(rows)),
+                "person_code": list(range(rows)), "remark": [""] * rows,
+                "district": [f"D{index}" for index in range(rows)]}
+        profiles._categories["district"] = {
+            "variable": "district", "kind": "string", "status": "enumerated",
+            "values": [{"raw_value": f"D{index}", "value_label": ""}
+                       for index in range(rows)]}
+        checks = self.tools(data, profiles, columns,
+                            store=store_of({"lstatus": [1] * rows}))
+        request = {"condition": EMPLOYED, "by": src("district")}
+        self.same(lambda: old_count(checks, request), lambda: checks.count(request))
+        self.assertEqual("refused", _outcome(lambda: checks.count(request))[0])
+        summary = section_session.ColumnSummary(self.tab)
+        self.same(lambda: old_summarize(summary, {"column": "age_src", "by": "district"}),
+                  lambda: summary.summarize({"column": "age_src", "by": "district"}))
+
+    def test_a_value_that_is_no_dict_key_keeps_the_row_loop(self):
+        columns, profiles = labor_profiles()
+        data = labor_data()
+        data["branch"] = [[1], None, [2]] + list(BRANCH[3:])
+        checks = self.tools(data, profiles, columns, store=labor_store())
+        self.assertIsNone(data_checks.distinct_rows(data["branch"]))
+        request = {"condition": eq(src("branch"), None), "among": EMPLOYED}
+        self.same(lambda: old_count(checks, request), lambda: checks.count(request))
+        self.assertEqual("answer", _outcome(lambda: checks.count(request))[0])
+
+    def test_random_conditions(self):
+        """300 INVENTED random conditions on random columns with blanks."""
+        import random
+
+        chooser = random.Random(20261120)
+        pool = [None, _NAN_A, float("nan"), _NP.nan, "", " ", "1", "a", 0, 1, 2,
+                1.0, 2.5, -0.0, True, False, _NP.int64(2), _NP.float64(1), _PD.NA]
+        numbers = [0, 1, 2, 2.5, -1, 15]
+        scalars = [None, 0, 1, 2, 1.0, 2.5, "1", "a", True, ""]
+        names = ["lstatus", "industrycat10", "whours", "age", "minlaborage", "urban"]
+        sources = ["q_work", "branch", "age_src", "district"]
+        rows = 40
+
+        def reference():
+            if chooser.random() < 0.6:
+                return gld(chooser.choice(names))
+            return src(chooser.choice(sources))
+
+        def test():
+            shape = chooser.random()
+            if shape < 0.2:
+                return {"left": reference(), "operator": chooser.choice(
+                    data_checks._PAIR_OPERATORS), "right": reference()}
+            if shape < 0.5:
+                return {"input": reference(), "operator": chooser.choice(
+                    data_checks._RANGE_OPERATORS), "value": chooser.choice(numbers)}
+            if shape < 0.75:
+                return {"input": reference(), "operator": chooser.choice(["eq", "ne"]),
+                        "value": chooser.choice(scalars)}
+            listed = list(dict.fromkeys(json.dumps(item) for item in
+                                        chooser.sample(scalars, chooser.randint(1, 3))))
+            return {"input": reference(), "operator": chooser.choice(["in", "not_in"]),
+                    "value": [json.loads(item) for item in listed]}
+
+        def condition(depth=0):
+            shape = chooser.random()
+            if depth >= 3 or shape < 0.4:
+                return test()
+            if shape < 0.55:
+                return {"not": condition(depth + 1)}
+            return {chooser.choice(["all", "any"]): [
+                condition(depth + 1) for _ in range(chooser.randint(1, 3))]}
+
+        columns, profiles = labor_profiles()
+        for trial in range(10):
+            column = lambda: [chooser.choice(pool) for _ in range(rows)]  # noqa: E731
+            data = {"q_work": [chooser.choice([1, 2, None, _NAN_A, 1.0, ""])
+                               for _ in range(rows)],
+                    "branch": column(), "age_src": column(),
+                    "line_no": list(range(rows)), "person_code": list(range(rows)),
+                    "remark": [""] * rows,
+                    "district": [chooser.choice(["North", "South", "", None])
+                                 for _ in range(rows)]}
+            if trial % 2:
+                data["branch"] = _NP.array([chooser.choice([1.0, 2.0, _NP.nan, -0.0])
+                                            for _ in range(rows)])
+            store = store_of({name: column() for name in names})
+            checks = self.tools(data, profiles, columns, store=store)
+            for _ in range(30):
+                request = {"condition": condition()}
+                if chooser.random() < 0.4:
+                    request["among"] = condition()
+                if chooser.random() < 0.4:
+                    request["by"] = chooser.choice([src("q_work"), src("district"),
+                                                    gld("urban"), gld("lstatus")])
+                with self.subTest(trial=trial, request=json.dumps(request, default=repr)):
+                    self.same(lambda: old_count(checks, request),
+                              lambda: checks.count(request))
+
+    def test_random_summaries_and_tables(self):
+        """INVENTED random columns: many distinct numbers, repeated numbers,
+        0.0 and -0.0, numbers as text and blanks."""
+        import random
+
+        chooser = random.Random(1120)
+        columns, profiles = labor_profiles()
+        for trial in range(12):
+            rows = chooser.choice([1, 2, 3, 57, 400])
+            spread = chooser.choice([3, 50, 10 ** 6])
+
+            def number():
+                pick = chooser.random()
+                if pick < 0.1:
+                    return chooser.choice([None, _NAN_A, "", " ", _PD.NA])
+                if pick < 0.2:
+                    return chooser.choice([0.0, -0.0, 0, "-0", " 12.5 "])
+                if pick < 0.3:
+                    return _NP.float64(chooser.randint(0, spread) / 7)
+                return chooser.randint(0, spread) / chooser.choice([1, 3, 10])
+
+            data = {"q_work": [chooser.choice([1, 2, None, 1.0, _NAN_A, "", 2])
+                               for _ in range(rows)],
+                    "branch": [number() for _ in range(rows)],
+                    "age_src": [number() for _ in range(rows)],
+                    "line_no": list(range(rows)), "person_code": list(range(rows)),
+                    "remark": [""] * rows,
+                    "district": [chooser.choice(["North", "South", "", None, " "])
+                                 for _ in range(rows)]}
+            if trial % 3 == 1:
+                data["age_src"] = _NP.array(
+                    [chooser.choice([_NP.nan, -0.0, 0.0, 1.5])
+                     if chooser.random() < 0.3 else chooser.randint(0, spread) / 3
+                     for _ in range(rows)], dtype=_NP.float64)
+            self.tools(data, profiles, columns, store=labor_store())
+            summary = section_session.ColumnSummary(self.tab)
+            for request in ({"column": "age_src"},
+                            {"column": "age_src", "bands": [0, 10, 1000]},
+                            {"column": "branch", "by": "q_work"},
+                            {"column": "age_src", "by": "district", "bands": [1]}):
+                with self.subTest(trial=trial, request=request):
+                    self.same(lambda: old_summarize(summary, request),
+                              lambda: summary.summarize(request))
+            for names, groupings in ((["q_work", "district"], None),
+                                     (["district", "q_work", "branch"],
+                                      {"branch": {"bands": [1, 100]}})):
+                with self.subTest(trial=trial, names=names):
+                    self.same(lambda: old_table(self.tab, names, groupings),
+                              lambda: self.tab.table(names, groupings))
+
+    def test_distinct_rows(self):
+        inverse, first, rows = data_checks.distinct_rows(
+            [2, 1, 2, 1.0, True, _NAN_A, _NAN_B, None, 2])
+        # 1, 1.0 and True stay apart; the two NaN objects join one value.
+        self.assertEqual([0, 1, 0, 2, 3, 4, 4, 5, 0], inverse.tolist())
+        self.assertEqual([0, 1, 3, 4, 5, 7], first)
+        inverse, first, _rows = data_checks.distinct_rows(
+            _NP.array([3.0, _NP.nan, 1.0, 3.0, _NP.nan]))
+        self.assertEqual([0, 1, 2, 0, 1], inverse.tolist())
+        self.assertEqual([0, 1, 2], first)
+        inverse, first, _rows = data_checks.distinct_rows([])
+        self.assertEqual(([], []), (inverse.tolist(), first))
+
+
 if __name__ == "__main__":
     unittest.main()
