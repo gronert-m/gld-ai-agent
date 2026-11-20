@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
-# One command for the readiness pipeline: checks, then the chat.
+# The old command. It is now a part of harmonization-prep.
+# It prints the new command with the same arguments and runs nothing.
 # Usage: harmonization-readiness /path/to/SURVEY_FOLDER
-exec python3 "$(dirname "$0")/run_readiness.py" "$@"
+exec python3 "$(dirname "$0")/readiness_notice.py" "$@"
