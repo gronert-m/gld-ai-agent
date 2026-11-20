@@ -11,12 +11,15 @@ flowchart TD
   classDef stop fill:#fdeedd,stroke:#c0262d,color:#1a1a1a
 
   NSO["National statistics office (NSO)<br/>sends the files by email"]
+  NSO2["National statistics office (NSO)<br/>sends the files to the World Bank country office"]
+  WBC(["World Bank country staff<br/>passes the files on to the GLD team"])
   WEB["NSO website<br/>the GLD team member downloads the files"]
   TM(["GLD team member<br/>gets the microdata, questionnaire,<br/>codebook and official reports"])
   FOLD["GLD folder of the survey<br/>Data/Original, Data/Stata<br/>Doc/Questionnaires, Doc/Technical"]
   GW["World Bank AI gateway<br/>all AI requests go through it"]
 
   NSO --> TM
+  NSO2 --> WBC --> TM
   WEB --> TM
   TM -->|"sorts the files"| FOLD
   FOLD -->|"runs harmonization-prep"| GW
@@ -68,8 +71,8 @@ flowchart TD
   class D1,D4,A3,A7,H1,H2,H3 model
   class D2,A1,A4 model
   class A5,A6,H4,H7 code
-  class TM,D3,A2,H5,H6 person
-  class NSO,WEB,FOLD,GW ext
+  class TM,WBC,D3,A2,H5,H6 person
+  class NSO,NSO2,WEB,FOLD,GW ext
   class MISS,REV stop
 ```
 
@@ -77,7 +80,7 @@ Purple boxes call an AI agent, green boxes are deterministic code, blue boxes wi
 
 ## 1. Get the files
 
-The files come by one of two routes. The national statistics office (NSO) sends them by email, or the GLD team member downloads them from the NSO website. The files are the microdata, the questionnaire, the codebook or data dictionary, and the official reports.
+The files come by one of three routes. The national statistics office (NSO) sends them by email to the GLD team. Or the NSO sends them to the World Bank country office, and a World Bank country staff member passes them on to the GLD team. Or the GLD team member downloads them from the NSO website. The files are the microdata, the questionnaire, the codebook or data dictionary, and the official reports.
 
 ## 2. Sort the files into the GLD folder
 
