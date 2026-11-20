@@ -6,7 +6,7 @@ The system is organized around two layers: a standing context that encodes the G
 
 ## Codes
 
-- `Codes/Summarized Data`: Stata and Python workflow for creating a
+- `Archives/Codes/Summarized Data`: Stata and Python workflow for creating a
   harmonizer-facing raw metadata and category workbook from Stata-ready survey
   files. The workbook is descriptive and supports intake/mapping review; it
   does not make final harmonization decisions.

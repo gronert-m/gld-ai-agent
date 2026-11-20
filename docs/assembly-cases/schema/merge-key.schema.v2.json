@@ -1,0 +1,2022 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Merge key",
+  "description": "Decides the merge key of one merge in the assembly. The using node merges onto the master node, m:1 or 1:1, and the merge keeps the rows of the master. The merge key is the unique key of the using node, with only the columns that the master also holds. Version 2 of 2026-11-20: it follows the owner decisions (a) to (i) and the answers of 2026-11-20 in gld-designs/append-first/OWNER-DECISIONS.md.",
+  "$comment": "Version 2 changes: the master moves from the file to the node; an append group can be a node; the merge key is the key of the using node, not the key with more distinct values; flags, notes, the reshape, the proposal of the agent and the confirmation of a person are new objects; the panel verdict has four values; the assembled data can be not unique when R8 flags it. relationship_plan holds one whole plan.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "node",
+    "cardinality",
+    "using_more_distinct",
+    "merge_key_source",
+    "merge_key"
+  ],
+  "properties": {
+    "node": {
+      "$ref": "#/$defs/merge_key_id"
+    },
+    "master_distinct_count": {
+      "description": "distinct_count of the chosen key of the master node.",
+      "type": "integer"
+    },
+    "using_distinct_count": {
+      "description": "distinct_count of the chosen key of the using node.",
+      "type": "integer"
+    },
+    "using_more_distinct": {
+      "description": "Yes when master_distinct_count is smaller than using_distinct_count. Set by a script. It must be no: a using node with more distinct key values than the master is finer than the master, so the plan reshapes it wide first (decision (b)) or leaves it out.",
+      "const": false
+    },
+    "cardinality": {
+      "description": "m:1 when many rows of the master match one row of the using node, for example persons onto households. 1:1 when each row matches one row, for example two person files or a reshaped activity file.",
+      "enum": [
+        "1:1",
+        "m:1"
+      ]
+    },
+    "merge_key_source": {
+      "description": "Which node's key is the merge key. For m:1 it is always the using node. For 1:1 the two keys hold the same columns, and the master is the default.",
+      "enum": [
+        "master",
+        "using"
+      ]
+    },
+    "master_merge_key": {
+      "description": "Key variables of the chosen key of the master node.",
+      "type": "string"
+    },
+    "using_merge_key": {
+      "description": "Key variables of the chosen key of the using node.",
+      "type": "string"
+    },
+    "merge_key": {
+      "description": "The merge key used in the assembly for this merge. It holds only columns that both nodes hold.",
+      "type": "string"
+    },
+    "time_in_merge_key": {
+      "description": "Yes when the merge key holds a time variable (quarter, month, wave, round or slice). It holds one only when both nodes hold it (rule R9, S23).",
+      "type": "boolean"
+    }
+  },
+  "allOf": [
+    {
+      "description": "When cardinality is m:1, merge_key_source must be using.",
+      "if": {
+        "properties": {
+          "cardinality": {
+            "const": "m:1"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "merge_key_source": {
+            "const": "using"
+          }
+        }
+      }
+    },
+    {
+      "description": "When merge_key_source is master, master_merge_key must be filled.",
+      "if": {
+        "properties": {
+          "merge_key_source": {
+            "const": "master"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "master_merge_key"
+        ]
+      }
+    },
+    {
+      "description": "When merge_key_source is using, using_merge_key must be filled.",
+      "if": {
+        "properties": {
+          "merge_key_source": {
+            "const": "using"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "using_merge_key"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "relationship_plan": {
+      "title": "Relationship plan",
+      "description": "One whole plan of the assembly: the appends, the reshapes, the master, the merges, the flags and the notes. The data prep agent proposes it, code checks that it runs, and a person confirms it in the block RELATIONS. Nothing is assembled before the yes of a person.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "nodes",
+        "merges",
+        "code_check",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "dataset_bundle": {
+          "$ref": "#/$defs/dataset_bundle_id"
+        },
+        "append_groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/append_group"
+          }
+        },
+        "nodes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/node"
+          }
+        },
+        "merges": {
+          "description": "The merges in their order. Coarser nodes merge before finer ones, and lookup tables go last (rule R5).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/assembly"
+          }
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/flag"
+          }
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/note"
+          }
+        },
+        "assembled_data": {
+          "$ref": "#/$defs/assembled_data"
+        },
+        "code_check": {
+          "description": "passed when code proved that the plan runs: each key is unique where the plan says so, each merge keeps the rows of the master, and the final file is unique at the person level or flagged. no_master when no node can be the master, and the assembly stops (S20).",
+          "enum": [
+            "passed",
+            "failed",
+            "no_master"
+          ]
+        },
+        "status": {
+          "description": "proposed: shown to a person. confirmed: a person typed yes. saved_no_person: a run with no person at the keyboard saved the plan and assembled nothing. stopped: the assembly stopped (no master, or Enter at the question).",
+          "enum": [
+            "proposed",
+            "confirmed",
+            "saved_no_person",
+            "stopped"
+          ]
+        },
+        "confirmed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "log": {
+          "description": "The path of relationship-log.md, next to assembled.dta. It holds each change of the plan: the time, the words of the person, what the agent did and the new plan. The next run reads it.",
+          "type": "string"
+        }
+      },
+      "allOf": [
+        {
+          "description": "A confirmed plan has passed the code check and has the time of the yes.",
+          "if": {
+            "properties": {
+              "status": {
+                "const": "confirmed"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "confirmed_at",
+              "assembled_data"
+            ],
+            "properties": {
+              "code_check": {
+                "const": "passed"
+              }
+            }
+          }
+        },
+        {
+          "description": "A plan with no master stops.",
+          "if": {
+            "properties": {
+              "code_check": {
+                "const": "no_master"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "status": {
+                "const": "stopped"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "proposal": {
+      "title": "Proposal",
+      "description": "Who proposed one relationship, how sure, why, and whether a person changed it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "proposed_by",
+        "certainty",
+        "reason"
+      ],
+      "properties": {
+        "proposed_by": {
+          "description": "agent: the data prep agent. code: a rule of code, for example the master by rule R4. person: a person changed it with a number or with the key s.",
+          "enum": [
+            "agent",
+            "code",
+            "person"
+          ]
+        },
+        "certainty": {
+          "description": "sure or unsure. The agent marks an item unsure when a flag touches it. rule_R4 marks the master that code picks.",
+          "enum": [
+            "sure",
+            "unsure",
+            "rule_R4"
+          ]
+        },
+        "reason": {
+          "description": "One plain sentence, for example: The two files hold the same questions for two areas.",
+          "type": "string"
+        },
+        "changed_by_person": {
+          "type": "boolean"
+        },
+        "log_entry": {
+          "description": "The time stamp of the entry in relationship-log.md when a person changed this item.",
+          "type": "string"
+        }
+      },
+      "allOf": [
+        {
+          "description": "The mark rule_R4 belongs to code only.",
+          "if": {
+            "properties": {
+              "certainty": {
+                "const": "rule_R4"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "proposed_by": {
+                "const": "code"
+              }
+            }
+          }
+        },
+        {
+          "description": "A change by a person has a log entry.",
+          "if": {
+            "properties": {
+              "changed_by_person": {
+                "const": true
+              }
+            },
+            "required": [
+              "changed_by_person"
+            ]
+          },
+          "then": {
+            "required": [
+              "log_entry"
+            ]
+          }
+        }
+      ]
+    },
+    "node": {
+      "title": "Node",
+      "description": "One file or one append group that takes part in the merges. Each node has one key search (rule R3).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "level",
+        "number_of_rows",
+        "unique_at_key",
+        "is_master"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/node_id"
+        },
+        "kind": {
+          "enum": [
+            "file",
+            "append_group"
+          ]
+        },
+        "file": {
+          "$ref": "#/$defs/file_id"
+        },
+        "append_group": {
+          "$ref": "#/$defs/append_group_id"
+        },
+        "level": {
+          "description": "The level of one row. It comes from the file description, and the key holds only id columns.",
+          "enum": [
+            "person",
+            "household",
+            "activity",
+            "cluster",
+            "lookup",
+            "other"
+          ]
+        },
+        "number_of_rows": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unique_key": {
+          "description": "The key variables of the node, for example hhid pid quarter. Empty when the node is not unique at any key, for example a stack with flagged overlaps (S17).",
+          "type": "string"
+        },
+        "unique_at_key": {
+          "type": "boolean"
+        },
+        "reshape": {
+          "$ref": "#/$defs/reshape"
+        },
+        "is_master": {
+          "description": "The master is the largest node that is unique at the person level (rule R4, decision (a)). Code picks it. A stack whose only repeats are overlaps that R2 flags can be the master too (decision (g)).",
+          "type": "boolean"
+        },
+        "master_reason": {
+          "enum": [
+            "largest_unique_person_node",
+            "tie_first_file_name",
+            "stack_with_flagged_overlap"
+          ]
+        },
+        "proposal": {
+          "$ref": "#/$defs/proposal"
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/flag_id"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "file"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "file"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "append_group"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "append_group"
+            ]
+          }
+        },
+        {
+          "description": "The master is a person node with a reason. It is unique at its key, or it is a stack with a flagged overlap (decision (g)). A file that repeats people inside itself is never the master, unless the duplicate step made it unique first.",
+          "if": {
+            "properties": {
+              "is_master": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "master_reason"
+            ],
+            "properties": {
+              "level": {
+                "const": "person"
+              }
+            },
+            "anyOf": [
+              {
+                "properties": {
+                  "unique_at_key": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "const": "append_group"
+                  },
+                  "master_reason": {
+                    "const": "stack_with_flagged_overlap"
+                  }
+                },
+                "required": [
+                  "flags"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "append_group": {
+      "title": "Append group",
+      "description": "Files with the same content and a different coverage, stacked into one node (rules R1 to R3). The plan keeps every row and drops no copy (decisions (d) and (i)).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "members",
+        "split_by",
+        "overlap",
+        "number_of_rows"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/append_group_id"
+        },
+        "members": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/file_id"
+          }
+        },
+        "split_by": {
+          "description": "What makes the coverage differ. time: quarter, month, wave or round. A split by area, sex, age, region or rotation group makes append partners too (decision (c)).",
+          "enum": [
+            "time",
+            "area",
+            "sex",
+            "age",
+            "region",
+            "rotation_group",
+            "other"
+          ]
+        },
+        "added_column": {
+          "description": "The column that the append adds when the ids collide and no column names the slice, for example slice with the values urban and rural, or q1 to q4 from the file names.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "role",
+            "values"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "role": {
+              "enum": [
+                "period",
+                "area",
+                "other"
+              ]
+            },
+            "values": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "overlap": {
+          "description": "What R2 found when it compared the members.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "shared_key_values",
+            "equal_rows",
+            "rows_that_differ"
+          ],
+          "properties": {
+            "shared_key_values": {
+              "description": "Key values that are in two or more members.",
+              "type": "integer",
+              "minimum": 0
+            },
+            "equal_rows": {
+              "description": "Rows that are equal in each column in two members.",
+              "type": "integer",
+              "minimum": 0
+            },
+            "rows_that_differ": {
+              "description": "Shared key values whose rows differ in a column. When all shared key values differ in two area or region files, they are an id collision and get no flag (question 7).",
+              "type": "integer",
+              "minimum": 0
+            },
+            "overlap_flagged": {
+              "description": "Yes when the plan flags equal rows of shared key values. Each equal row in an append that is not a rotation panel gets a flag (decisions (d) and (e)). A mixed case of equal rows and rows that differ keeps every row and gets a flag, with no added column (question 15).",
+              "type": "boolean"
+            }
+          }
+        },
+        "panel_assessment": {
+          "$ref": "#/$defs/panel_assessment"
+        },
+        "number_of_rows": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/note_id"
+          }
+        },
+        "proposal": {
+          "$ref": "#/$defs/proposal"
+        }
+      },
+      "allOf": [
+        {
+          "description": "A split by time runs the panel assessment before it reads an equal row (decision (e)).",
+          "if": {
+            "properties": {
+              "split_by": {
+                "const": "time"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "panel_assessment"
+            ]
+          }
+        },
+        {
+          "description": "Equal rows get a flag, unless the verdict is rotation_panel. Then the rows are the same people seen again.",
+          "if": {
+            "properties": {
+              "overlap": {
+                "properties": {
+                  "equal_rows": {
+                    "minimum": 1
+                  }
+                }
+              }
+            },
+            "not": {
+              "properties": {
+                "panel_assessment": {
+                  "properties": {
+                    "verdict": {
+                      "const": "rotation_panel"
+                    }
+                  },
+                  "required": [
+                    "verdict"
+                  ]
+                }
+              },
+              "required": [
+                "panel_assessment"
+              ]
+            }
+          },
+          "then": {
+            "properties": {
+              "overlap": {
+                "required": [
+                  "overlap_flagged"
+                ],
+                "properties": {
+                  "overlap_flagged": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "panel_assessment": {
+      "title": "Panel assessment",
+      "description": "The verdict of rotation_panel.assess on the appended file of time slices, or on a file with several periods. It reads the confirmed key and counts, and it tests no trait of people (owner rule of 2026-11-03).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verdict"
+      ],
+      "properties": {
+        "verdict": {
+          "description": "rotation_panel: the key without its time part is in two or more periods, or a household is in two or more values of the time part. time_part_not_needed: the time column has two or more values and nothing repeats. single_period: one value. no_time_part: no column has the role period or visit.",
+          "enum": [
+            "rotation_panel",
+            "time_part_not_needed",
+            "single_period",
+            "no_time_part"
+          ]
+        },
+        "time_columns": {
+          "description": "The time variables that the key can hold: quarter, month, wave, round, visit or the added slice. Any time variable that makes the key unique counts (question 17).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "keys_include_time_variable": {
+          "type": "boolean"
+        },
+        "age_tolerance_years": {
+          "description": "Evidence only. The verdict does not use it.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "share_age_varies": {
+          "description": "Evidence only. Percent of person ids (the id without the time variable) whose age varies beyond the tolerance. The verdict does not use it.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "share_sex_varies": {
+          "description": "Evidence only. Percent of person ids whose sex varies. The verdict does not use it.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        }
+      }
+    },
+    "reshape": {
+      "title": "Reshape",
+      "description": "A node finer than the person is reshaped wide with plain code before it merges (decision (b), option b1). For example 24 activity rows become 12 rows, one for each person.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id_column",
+        "rows_before",
+        "rows_after",
+        "new_columns"
+      ],
+      "properties": {
+        "id_column": {
+          "description": "The column that numbers the rows of one person, for example actno.",
+          "type": "string"
+        },
+        "rows_before": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rows_after": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "new_columns": {
+          "description": "For example industry1 to industry3 and hours1 to hours3.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "flag": {
+      "title": "Flag",
+      "description": "A point that a person must look at. The flag shows on the plan and again at the end of the run. The plan takes no other action and drops nothing.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "text"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/flag_id"
+        },
+        "kind": {
+          "description": "overlap: equal rows in appended files (R2). duplicate_files: two files with the same content and the same coverage (R7). not_unique: the final file repeats people (R8). repeated_inside_file: a file repeats people inside itself and the duplicate step did not fix it. shared_columns_disagree: a merge brings a column that the master also holds, and a row by row check finds rows that differ. The plan keeps both copies, <name>_1 and <name>_2. no_master: no node can be the master (R8, S20).",
+          "enum": [
+            "overlap",
+            "duplicate_files",
+            "not_unique",
+            "repeated_inside_file",
+            "shared_columns_disagree",
+            "no_master",
+            "other"
+          ]
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/file_id"
+          }
+        },
+        "persons": {
+          "description": "The key values of the people concerned, for example hhid 3 pid 1 to 5. These are ids, not data values.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rows_show": {
+          "description": "What the rows show. equal points to copies. differ points to a conflict, or to household numbers that restart in each area. mixed holds both.",
+          "enum": [
+            "equal",
+            "differ",
+            "mixed",
+            "not_applicable"
+          ]
+        },
+        "effect": {
+          "description": "The effect on the row count, for example 25 rows now and 20 rows if the rows are copies.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "rows_now"
+          ],
+          "properties": {
+            "rows_now": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "rows_if_copies": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "text": {
+          "description": "The flag as the person reads it, in plain sentences.",
+          "type": "string"
+        }
+      },
+      "allOf": [
+        {
+          "description": "An overlap flag and a duplicate flag hold the three facts of decision (h): the files and the people, what the rows show, and the effect on the row count (question 11).",
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "overlap",
+                  "duplicate_files"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "files",
+              "persons",
+              "rows_show",
+              "effect"
+            ]
+          }
+        }
+      ]
+    },
+    "note": {
+      "title": "Note",
+      "description": "Information for a person that needs no action, for example the columns that an append leaves empty (question 12).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "text"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/note_id"
+        },
+        "kind": {
+          "description": "missing_columns: append partners differ in their variable lists, and the append leaves the columns empty. file_left_out: a person or the plan left a file out, with the reason. subset_left_out: a file is a perfect subset of another file, and the plan uses the larger one (S28, decided 2026-11-20).",
+          "enum": [
+            "missing_columns",
+            "file_left_out",
+            "subset_left_out",
+            "other"
+          ]
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/file_id"
+          }
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    "file": {
+      "type": "object",
+      "required": [
+        "data_file_name",
+        "path",
+        "format",
+        "evidence",
+        "dataset_bundle",
+        "file_function",
+        "source_status",
+        "equivalence"
+      ],
+      "properties": {
+        "data_file_name": {
+          "description": "Extracted: the data file name, for example hhdata.dta.",
+          "$ref": "#/$defs/file_id"
+        },
+        "path": {
+          "description": "Extracted: the folder of the file, either Data/Stata or Data/Original.",
+          "enum": [
+            "Data/Stata",
+            "Data/Original"
+          ]
+        },
+        "format": {
+          "description": "Extracted: detected from the file extension or content.",
+          "enum": [
+            "dta",
+            "sav",
+            "sas7bdat",
+            "xpt",
+            "por",
+            "csv",
+            "tsv",
+            "xlsx",
+            "xls",
+            "txt",
+            "dat",
+            "fixed_width",
+            "dbf",
+            "sqlite",
+            "parquet",
+            "other",
+            "unknown"
+          ]
+        },
+        "evidence": {
+          "description": "Assigned: links to an Evidence object that supports the judgements.",
+          "type": "string"
+        },
+        "data_file": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/file_id"
+          },
+          "uniqueItems": true
+        },
+        "sha256": {
+          "description": "Extracted: computed from the file. SHA-256 hash of the file content, 64 hex characters.",
+          "type": "string",
+          "pattern": "^[A-Fa-f0-9]{64}$"
+        },
+        "dataset_bundle": {
+          "$ref": "#/$defs/survey_id"
+        },
+        "file_function": {
+          "description": "Assigned: the File function object for this file.",
+          "$ref": "#/$defs/file_function"
+        },
+        "source_status": {
+          "description": "Assigned: the Source status object for this file.",
+          "$ref": "#/$defs/source_status"
+        },
+        "size_mb": {
+          "description": "Extracted: read from the file system. File size in megabytes.",
+          "type": "number",
+          "minimum": 0
+        },
+        "number_of_rows": {
+          "description": "Extracted. Number of rows (observations) in the file.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "number_of_columns": {
+          "description": "Extracted. Number of columns (variables) in the file.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "unique_keys": {
+          "description": "The unique keys of this file.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "key_description": {
+              "enum": [
+                "person",
+                "household",
+                "industry",
+                "occupation",
+                "region",
+                "district",
+                "education_code",
+                "activity"
+              ]
+            },
+            "chosen_candidate": {
+              "description": "The candidate this unique key was determined from.",
+              "$ref": "#/$defs/key_candidate"
+            },
+            "distinct_count": {
+              "description": "Distinct number of values",
+              "type": "integer"
+            }
+          }
+        },
+        "duplicate_rules": {
+          "description": "The rules of the duplicate step (release 25, Codes/assembly/duplicate_agent.py) that made the best key of this file unique, before any join. Empty when the key was unique.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "rule"
+            ],
+            "properties": {
+              "rule": {
+                "enum": [
+                  "drop_exact",
+                  "add_to_key",
+                  "other"
+                ]
+              },
+              "columns": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "rows_dropped": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "variables": {
+          "description": "The variables inside this data file.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/variable"
+          }
+        },
+        "use_status": {
+          "description": "used: the file takes part in the plan. left_out: a person or the plan left the file out, for example a file of another survey (screen 4b) or a duplicate.",
+          "enum": [
+            "used",
+            "left_out"
+          ]
+        },
+        "left_out_reason": {
+          "description": "The reason, in the words of the person when a person left the file out. relationship-log.md holds the same entry.",
+          "type": "string"
+        },
+        "equivalence": {
+          "$ref": "#/$defs/file_pairs_id"
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "description": "When format is not dta, path must be Data/Original.",
+          "if": {
+            "properties": {
+              "format": {
+                "not": {
+                  "const": "dta"
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "path": {
+                "const": "Data/Original"
+              }
+            }
+          }
+        },
+        {
+          "description": "A file that is left out has a reason.",
+          "if": {
+            "properties": {
+              "use_status": {
+                "const": "left_out"
+              }
+            },
+            "required": [
+              "use_status"
+            ]
+          },
+          "then": {
+            "required": [
+              "left_out_reason"
+            ]
+          }
+        }
+      ]
+    },
+    "dataset_bundle": {
+      "title": "Dataset bundle",
+      "description": "The data files that make up one dataset in the incoming package.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "description": "Identifies the dataset bundle using the country-survey, date and time",
+          "$ref": "#/$defs/dataset_bundle_id"
+        },
+        "download_source": {
+          "description": "Where the bundle was downloaded or received from.",
+          "type": "string"
+        },
+        "date_received": {
+          "description": "Date the dataset bundle was received or downloaded",
+          "type": "string",
+          "format": "date"
+        },
+        "confidentiality": {
+          "description": "Confidentiality or official-use status of the bundle.",
+          "enum": [
+            "official_use_only",
+            "confidential"
+          ]
+        },
+        "data_files": {
+          "description": "The data files that make up this bundle.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/file"
+          }
+        },
+        "contact_persons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/contact_person"
+          }
+        },
+        "protocol": {
+          "description": "Location of the file containing the data sharing agreement and protocol",
+          "type": "string"
+        },
+        "use_status": {
+          "description": "Cases when we don't want to change version number but want to change the dataset",
+          "enum": [
+            "used",
+            "dropped"
+          ]
+        },
+        "survery_record": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "contact_person": {
+      "title": "Contact person",
+      "description": "A person to contact about a dataset bundle.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "position": {
+          "type": "string"
+        },
+        "affiliation": {
+          "type": "string"
+        },
+        "email_address": {
+          "type": "string"
+        }
+      }
+    },
+    "file_function": {
+      "title": "File function",
+      "description": "What a data file is for: its general function, period, sub-populations and module. Files that differ only in the period or in one sub-population are append partners (rule R1, decision (c)).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "general_function"
+      ],
+      "properties": {
+        "general_function": {
+          "description": "General function of the file, independent of whether it is raw or prepared.",
+          "enum": [
+            "survey_data",
+            "lookup",
+            "documentation",
+            "other",
+            "unknown"
+          ]
+        },
+        "period_type": {
+          "description": "The kind of period that the file covers. It replaces the field wave of version 1, which allowed only full_year and q1 to q4.",
+          "enum": [
+            "full_year",
+            "quarter",
+            "month",
+            "wave",
+            "round",
+            "other"
+          ]
+        },
+        "period_value": {
+          "description": "The period, for example q1, january, wave 2 or round 3.",
+          "type": "string"
+        },
+        "rotation_group": {
+          "description": "The rotation group of the file, when the files split by rotation group (S22).",
+          "type": "string"
+        },
+        "subpopulation_sex": {
+          "description": "Sub-population by sex.",
+          "enum": [
+            "all",
+            "male",
+            "female"
+          ]
+        },
+        "subpopulation_age": {
+          "description": "Sub-population by age, for example 15 and above, or all.",
+          "type": "string"
+        },
+        "subpopulation_area": {
+          "description": "Sub-population by urban or rural area.",
+          "enum": [
+            "national",
+            "urban",
+            "rural"
+          ]
+        },
+        "subpopulation_geographic": {
+          "description": "Sub-population by geography, for example National, Region 2 or Arkansas.",
+          "type": "string"
+        },
+        "module": {
+          "description": "Survey module, for example education or labor. Files of different modules for the same people merge 1:1; they do not append (S05, S07).",
+          "type": "string"
+        }
+      }
+    },
+    "source_status": {
+      "title": "Source status",
+      "description": "Where a data file comes from: raw, prepared or derived, and by whom.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "description": "Source lineage, assessed independently of file function. Receipt or folder location alone does not establish raw status.",
+          "enum": [
+            "raw",
+            "prepared",
+            "derived",
+            "not_applicable",
+            "unknown"
+          ]
+        },
+        "prepared_by": {
+          "description": "Who prepared or derived the file.",
+          "type": "string"
+        }
+      },
+      "allOf": [
+        {
+          "description": "When status is prepared or derived, prepared_by must be filled.",
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "prepared",
+                  "derived"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "prepared_by"
+            ]
+          }
+        }
+      ]
+    },
+    "key_candidate": {
+      "title": "Key candidate",
+      "description": "One candidate set of variables that might uniquely identify rows, with the number of duplicate rows it leaves.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "number_of_duplicates"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/key_candidate_id"
+        },
+        "number_of_duplicates": {
+          "description": "Number of duplicate rows when these variables are used as the key. 0 means the candidate is unique. More than 0 sends the file to the duplicate step before any join.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "variable": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/variable_id"
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "assembly": {
+      "title": "assembly",
+      "description": "One merge. The using node merges onto the master node. In merge 1 the master is the master node. In each later merge the master is the output of the merge before.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "using",
+        "merge_key",
+        "cardinality",
+        "keep",
+        "assembled_data",
+        "data_file",
+        "data_file_2",
+        "assembly",
+        "merge_key_2"
+      ],
+      "properties": {
+        "node": {
+          "$ref": "#/$defs/assembly_id"
+        },
+        "master": {
+          "description": "In merge 1, the master node. Empty in later merges, where the master is the output of the merge before.",
+          "$ref": "#/$defs/node_id"
+        },
+        "using": {
+          "description": "The node merged onto the master: one file, one append group, or one reshaped node.",
+          "$ref": "#/$defs/node_id"
+        },
+        "merge_key": {
+          "description": "The merge key variables used in this merge. It is decided by the merge key card linked through merge_key_2.",
+          "type": "string"
+        },
+        "cardinality": {
+          "enum": [
+            "1:1",
+            "m:1"
+          ]
+        },
+        "keep": {
+          "description": "The merge keeps the rows of the master (keep 1 3 in Stata, rule R6). A 1:m or m:m merge is not allowed.",
+          "const": "master_rows"
+        },
+        "columns_taken": {
+          "description": "For a merge with repeats_master_columns: the new columns only. The person sees this list before the yes. The shared columns keep the values of the master, and a disagreement gets the flag shared_columns_disagree.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "m1": {
+          "description": "Number of observations only in master.",
+          "type": "integer"
+        },
+        "m2": {
+          "description": "Number of observations only in using.",
+          "type": "integer"
+        },
+        "m3": {
+          "description": "Total merged observations.",
+          "type": "integer"
+        },
+        "assembled_data": {
+          "$ref": "#/$defs/assembled_data_id"
+        },
+        "data_file": {
+          "$ref": "#/$defs/new_card_2_id"
+        },
+        "data_file_2": {
+          "$ref": "#/$defs/new_card_2_id"
+        },
+        "assembly": {
+          "$ref": "#/$defs/assembly_id"
+        },
+        "merge_key_source": {
+          "description": "Which node's key is used as the merge key. Matches merge_key_source on the merge key card.",
+          "enum": [
+            "master",
+            "using"
+          ]
+        },
+        "master_merge_key": {
+          "description": "Key variables of the chosen key of the master node.",
+          "type": "string"
+        },
+        "using_merge_key": {
+          "description": "Key variables of the chosen key of the using node.",
+          "type": "string"
+        },
+        "merge_key_2": {
+          "$ref": "#/$defs/merge_key_id"
+        },
+        "proposal": {
+          "$ref": "#/$defs/proposal"
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/flag_id"
+          }
+        },
+        "repeats_master_columns": {
+          "description": "Yes when the using node holds columns that the master already holds, for example the same people with the same questions plus some new questions (S28). The merge then takes only the new columns. The item is unsure and lists the new columns, so a person sees them first and can leave the file out when the new columns are not needed (owner, 2026-11-20).",
+          "type": "boolean"
+        },
+        "kept_copies": {
+          "description": "Shared columns that are not keys and differ between the two nodes. The plan compares the two copies row by row on the rows that both nodes hold (owner, 2026-11-20). If every row is the same, the final file keeps one copy, and the column is not listed here. If any row differs, the plan keeps both copies: the master's copy is <name>_1 and the using copy is <name>_2 (a third node gives _3). Each copy keeps its own variable label and value labels, and the merge has the flag shared_columns_disagree.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "column",
+              "master_copy",
+              "using_copy",
+              "why",
+              "rows_compared",
+              "rows_differ"
+            ],
+            "properties": {
+              "column": {
+                "type": "string"
+              },
+              "master_copy": {
+                "type": "string",
+                "pattern": "^.+_1$",
+                "maxLength": 32
+              },
+              "using_copy": {
+                "type": "string",
+                "pattern": "^.+_([2-9]|[1-9][0-9]+)$",
+                "maxLength": 32
+              },
+              "why": {
+                "const": "different_values"
+              },
+              "labels_kept": {
+                "const": true
+              },
+              "rows_compared": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "rows_differ": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "description": "When cardinality is m:1, merge_key_source must be using.",
+          "if": {
+            "properties": {
+              "cardinality": {
+                "const": "m:1"
+              }
+            },
+            "required": [
+              "cardinality"
+            ]
+          },
+          "then": {
+            "properties": {
+              "merge_key_source": {
+                "const": "using"
+              }
+            }
+          }
+        },
+        {
+          "description": "When merge_key_source is master, master_merge_key must be filled.",
+          "if": {
+            "properties": {
+              "merge_key_source": {
+                "const": "master"
+              }
+            },
+            "required": [
+              "merge_key_source"
+            ]
+          },
+          "then": {
+            "required": [
+              "master_merge_key"
+            ]
+          }
+        },
+        {
+          "description": "When merge_key_source is using, using_merge_key must be filled.",
+          "if": {
+            "properties": {
+              "merge_key_source": {
+                "const": "using"
+              }
+            },
+            "required": [
+              "merge_key_source"
+            ]
+          },
+          "then": {
+            "required": [
+              "using_merge_key"
+            ]
+          }
+        },
+        {
+          "description": "A merge that repeats columns of the master lists the new columns and is marked unsure, so the person decides first (S28).",
+          "if": {
+            "properties": {
+              "repeats_master_columns": {
+                "const": true
+              }
+            },
+            "required": [
+              "repeats_master_columns"
+            ]
+          },
+          "then": {
+            "required": [
+              "columns_taken",
+              "proposal"
+            ],
+            "properties": {
+              "columns_taken": {
+                "minItems": 1
+              },
+              "proposal": {
+                "properties": {
+                  "certainty": {
+                    "const": "unsure"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "description": "A merge that keeps two copies of a column has a flag for a person (owner, 2026-11-20).",
+          "if": {
+            "properties": {
+              "kept_copies": {
+                "minItems": 1
+              }
+            },
+            "required": [
+              "kept_copies"
+            ]
+          },
+          "then": {
+            "required": [
+              "flags"
+            ],
+            "properties": {
+              "flags": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "assembled_data": {
+      "title": "assembled_data",
+      "description": "Output of the assembly. It has the properties of a data file. It is unique at the person level, or R8 flags the people that repeat and the file is kept (S17, S26).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "unique_keys",
+        "unique_at_person_level",
+        "data_dictionary"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/assembled_data_id"
+        },
+        "path": {
+          "description": "The folder of the assembled data file.",
+          "type": "string"
+        },
+        "format": {
+          "description": "The file format.",
+          "enum": [
+            "dta",
+            "sav",
+            "sas7bdat",
+            "xpt",
+            "por",
+            "csv",
+            "tsv",
+            "xlsx",
+            "xls",
+            "txt",
+            "dat",
+            "fixed_width",
+            "dbf",
+            "sqlite",
+            "other",
+            "unknown"
+          ]
+        },
+        "number_of_rows": {
+          "description": "Number of rows. Each row is one person, unless R8 flags people that repeat.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "number_of_persons": {
+          "description": "Number of distinct people. It is smaller than number_of_rows when R8 flags repeats, for example 25 rows for 20 people (S17).",
+          "type": "integer",
+          "minimum": 0
+        },
+        "number_of_columns": {
+          "description": "Number of columns (variables).",
+          "type": "integer",
+          "minimum": 0
+        },
+        "unique_keys": {
+          "description": "The person-level key, for example hhid pid, or hhid pid quarter for a rotation panel. When R8 flags repeats, it is the key of the files and is not unique (question 13).",
+          "type": "string"
+        },
+        "unique_at_person_level": {
+          "type": "boolean"
+        },
+        "not_unique_flag": {
+          "description": "The R8 flag when the file repeats people.",
+          "$ref": "#/$defs/flag_id"
+        },
+        "panel_verdict": {
+          "enum": [
+            "rotation_panel",
+            "time_part_not_needed",
+            "single_period",
+            "no_time_part"
+          ]
+        },
+        "keys_include_time_variable": {
+          "description": "Yes when the final key holds a time variable. It holds one when the verdict is rotation_panel (rule R9).",
+          "type": "boolean"
+        },
+        "data_dictionary": {
+          "$ref": "#/$defs/data_dictionary_id"
+        }
+      },
+      "allOf": [
+        {
+          "description": "A file that is not unique at the person level has the R8 flag.",
+          "if": {
+            "properties": {
+              "unique_at_person_level": {
+                "const": false
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "not_unique_flag"
+            ]
+          }
+        },
+        {
+          "description": "With the verdict rotation_panel, the final key holds the time variable.",
+          "if": {
+            "properties": {
+              "panel_verdict": {
+                "const": "rotation_panel"
+              }
+            },
+            "required": [
+              "panel_verdict"
+            ]
+          },
+          "then": {
+            "required": [
+              "keys_include_time_variable"
+            ],
+            "properties": {
+              "keys_include_time_variable": {
+                "const": true
+              }
+            }
+          }
+        },
+        {
+          "description": "With any other verdict, the final key holds no time variable (S25).",
+          "if": {
+            "properties": {
+              "panel_verdict": {
+                "enum": [
+                  "time_part_not_needed",
+                  "single_period",
+                  "no_time_part"
+                ]
+              }
+            },
+            "required": [
+              "panel_verdict"
+            ]
+          },
+          "then": {
+            "properties": {
+              "keys_include_time_variable": {
+                "const": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "survey": {
+      "title": "survey record",
+      "description": "A survey holds its data files. It is unique at countrycode, survey_name, year and version together.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "countrycode",
+        "year",
+        "survey_name",
+        "version",
+        "survey_record"
+      ],
+      "properties": {
+        "id": {
+          "description": "Identifies the survey record as CCC_YYYY_[SurveyName]_V01_M",
+          "$ref": "#/$defs/survey_id"
+        },
+        "countrycode": {
+          "type": "string"
+        },
+        "year": {
+          "type": "integer"
+        },
+        "survey_name": {
+          "type": "string"
+        },
+        "version": {
+          "description": "Version of the survey data release.",
+          "type": "string"
+        },
+        "survey_record": {
+          "$ref": "#/$defs/dataset_bundle_id"
+        }
+      }
+    },
+    "variable": {
+      "title": "variable",
+      "description": "A variable (column) inside a data file.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "type"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/variable_id"
+        },
+        "name": {
+          "description": "The variable name in the file.",
+          "type": "string"
+        },
+        "label": {
+          "description": "The description of the variable.",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "numeric",
+            "string",
+            "date",
+            "other"
+          ]
+        },
+        "value_labels": {
+          "description": "The coded values and their meanings.",
+          "type": "string"
+        },
+        "missing_values": {
+          "description": "How missing data is coded.",
+          "type": "string"
+        },
+        "is_time_variable": {
+          "description": "Yes if the variable measures time, such as quarter, month, wave, round or year.",
+          "type": "boolean"
+        },
+        "kind": {
+          "enum": [
+            "sampling_variable",
+            "time_variable"
+          ]
+        },
+        "identified_by": {
+          "description": "The agent (person or team) who identified this variable as a sampling variable.",
+          "type": "string"
+        }
+      },
+      "allOf": [
+        {
+          "description": "When kind is missing, identified_by is not allowed.",
+          "if": {
+            "not": {
+              "required": [
+                "kind"
+              ]
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "identified_by"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "new_card_2": {
+      "title": "Converted data file",
+      "description": "Data file that is converted from non-dta to dta",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "equivalence"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/new_card_2_id"
+        },
+        "equivalence": {
+          "$ref": "#/$defs/equivalence_id"
+        }
+      }
+    },
+    "equivalence": {
+      "title": "Equivalence",
+      "description": "Result of evaluating file equivalence. The pairwise data it is evaluated from is in Flagged file pairs.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "pair_id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/equivalence_id"
+        },
+        "vlist_1": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "vlist_2": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dimension_1": {
+          "type": "integer"
+        },
+        "dimension_2": {
+          "type": "integer"
+        },
+        "row_count_1": {
+          "type": "integer"
+        },
+        "row_count_2": {
+          "type": "integer"
+        },
+        "name_overlap": {
+          "description": "% of vlist names overlap between the two files",
+          "type": "number"
+        },
+        "minhash": {
+          "type": "string"
+        },
+        "equivalence_tag": {
+          "description": "This is to flag to human about potential similarity. In the assembly: equivalent gives the flag duplicate_files (R7). perfect_subset gives the note subset_left_out, and the plan uses the larger file (S28, decided 2026-11-20). substantial_overlap gives a flag for a person.",
+          "enum": [
+            "equivalent",
+            "perfect_subset",
+            "substantial_overlap",
+            "none"
+          ]
+        },
+        "pair_id": {
+          "description": "Identifier of the file pair.",
+          "type": "string"
+        }
+      }
+    },
+    "equivalence_flags": {
+      "title": "Equivalence flags",
+      "description": "Flag to human what datasets have perfect subset and substantial overlap. IN which case, human decides what files need to be converted",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "equivalence"
+      ],
+      "properties": {
+        "equivalence": {
+          "$ref": "#/$defs/equivalence_id"
+        }
+      }
+    },
+    "file_id": {
+      "title": "Data file id",
+      "description": "The id of one data file.",
+      "type": "string"
+    },
+    "node_id": {
+      "title": "Node id",
+      "description": "The id of one node: one file or one append group.",
+      "type": "string"
+    },
+    "append_group_id": {
+      "title": "Append group id",
+      "description": "The id of one append group.",
+      "type": "string"
+    },
+    "flag_id": {
+      "title": "Flag id",
+      "description": "The id of one flag.",
+      "type": "string"
+    },
+    "note_id": {
+      "title": "Note id",
+      "description": "The id of one note.",
+      "type": "string"
+    },
+    "dataset_bundle_id": {
+      "title": "Dataset bundle id",
+      "description": "The id of one dataset bundle.",
+      "type": "string"
+    },
+    "key_candidate_id": {
+      "title": "Key candidate id",
+      "description": "The id of one key candidate.",
+      "type": "string"
+    },
+    "assembly_id": {
+      "title": "assembly id",
+      "description": "The id of one assembly.",
+      "type": "integer"
+    },
+    "assembled_data_id": {
+      "title": "assembled_data id",
+      "description": "The id of one assembled_data.",
+      "type": "string"
+    },
+    "survey_id": {
+      "title": "survey record id",
+      "description": "The id of one survey record.",
+      "type": "string"
+    },
+    "merge_key_id": {
+      "title": "Merge key id",
+      "description": "The id of one merge key.",
+      "type": "string"
+    },
+    "variable_id": {
+      "title": "variable id",
+      "description": "The id of one variable.",
+      "type": "string"
+    },
+    "new_card_2_id": {
+      "title": "Converted data file id",
+      "description": "The id of one converted data file.",
+      "type": "string"
+    },
+    "equivalence_id": {
+      "title": "Equivalence id",
+      "description": "The id of one equivalence.",
+      "type": "string"
+    },
+    "file_pairs": {
+      "title": "File pairs",
+      "description": "Pairwise table for dataset pairs with (1) same name in Data/Orig and Data/Stata, and (2) Minhash signatures are close. The goal is to identify which datasets are \"equivalent\", \"perfect subset\", and have \"substantial overlap\"",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pair_id",
+        "pair_id_2"
+      ],
+      "properties": {
+        "pair_id": {
+          "description": "Identifier of the file pair.",
+          "$ref": "#/$defs/file_pairs_id"
+        },
+        "file_1": {
+          "type": "string"
+        },
+        "file_2": {
+          "type": "string"
+        },
+        "pair_id_2": {
+          "$ref": "#/$defs/equivalence_id"
+        }
+      }
+    },
+    "data_dictionary": {
+      "title": "data_dictionary",
+      "description": "Data dictionary describing the variables of the assembled data.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "dictionary_name"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/data_dictionary_id"
+        },
+        "dictionary_name": {
+          "description": "Name of the dictionary.",
+          "type": "string"
+        },
+        "variables": {
+          "description": "Variables described in the dictionary.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/variable"
+          }
+        }
+      }
+    },
+    "file_pairs_id": {
+      "title": "File pairs id",
+      "description": "The id of one file pairs.",
+      "type": "string"
+    },
+    "data_dictionary_id": {
+      "title": "data_dictionary id",
+      "description": "The id of one data_dictionary.",
+      "type": "string"
+    }
+  }
+}
