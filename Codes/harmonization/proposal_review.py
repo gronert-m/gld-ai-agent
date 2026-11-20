@@ -2767,9 +2767,19 @@ _DIAGNOSTIC_FLAGS = (
 )
 
 
+# The review key of a card. The run gives ``lister`` to the cards that it
+# shows in its card order. On such a card, [r] saves nothing and the card
+# returns LIST_OUTCOME, so the run can show the list of the cards. Owner,
+# 2026-11-15: "i want an option in each variable card to type [r] to show me
+# to main screen where i can see the previous variables harmonized".
+LIST_KEY_WORDS = "review the cards"
+LIST_ANSWERS = frozenset({"r", "review", LIST_KEY_WORDS})
+LIST_OUTCOME = "list"
+
+
 def _key_row(screen: plan_page.Screen, *, approvable: bool,
              code: bool = True, spawn: bool = True,
-             billable: bool = True) -> str:
+             billable: bool = True, lister: bool = False) -> str:
     """The keys that apply: [a] only when the result can be approved.
 
     CHANGED (2026-10-01, B2 new constructions): a card computed by code has
@@ -2783,7 +2793,12 @@ def _key_row(screen: plan_page.Screen, *, approvable: bool,
 
     CHANGED (2026-10-26, set to missing): [m] follows [k] on every card that
     shows [k]. Owner, 2026-10-26: "Please add the set to missing option for
-    every card… a s k c and m for missing… is what i mean"."""
+    every card… a s k c and m for missing… is what i mean".
+
+    CHANGED (2026-11-20, the review key): ``lister`` adds "[r] review the
+    cards" as the last key (list_key_lines). The four decision keys then
+    stay together, and the first line of the keys stays as it is today.
+    False adds nothing."""
     keys = [("a", "approve")] if approvable else []
     if spawn:
         keys.append(("s", "spawn agent" + (" " + screen.c("y", "(billable)")
@@ -2792,8 +2807,25 @@ def _key_row(screen: plan_page.Screen, *, approvable: bool,
     keys.append(("m", "set to missing"))
     if code:
         keys.append(("c", "show the harmonization code"))
-    return key_lines(screen, [screen.c("b", f"[{key}]") + " " + words
-                              for key, words in keys])
+    return list_key_lines(screen, [screen.c("b", f"[{key}]") + " " + words
+                                   for key, words in keys], lister)
+
+
+def list_key_lines(screen: plan_page.Screen, parts: Sequence[str],
+                   lister: bool) -> str:
+    """The keys of a card (key_lines), with "[r] review the cards" last when
+    ``lister`` is True.
+
+    The first line of the keys stays the line of before, so [r] never joins
+    it. It joins a later line when the line has room, else it starts a new
+    line. The mockup of the key, approved on 2026-11-16, shows this form."""
+    row = key_lines(screen, parts)
+    if not lister:
+        return row
+    key = screen.c("b", "[r]") + " " + LIST_KEY_WORDS
+    if "\n" not in row:
+        return row + "\n" + " " * (2 if screen.styled else 0) + key
+    return key_lines(screen, [*parts, key])
 
 
 _ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
@@ -10978,8 +11010,13 @@ def review_failed_attempt(
     billable: bool = True,
     converse: Callable[[Path], bool] | None = None,
     talk_first: bool = False,
+    lister: bool = False,
 ) -> ReviewDecision:
     """Review a local failure and durably request a retry or skip it for now.
+
+    CHANGED (2026-11-20, the review key): with ``lister``, the keys end with
+    "[r] review the cards". The answer r saves nothing and returns the
+    decision LIST_OUTCOME. False changes nothing.
 
     CHANGED (2026-10-20, the waiting cards): ``billable`` False shows [s]
     with no "(billable)", because the retry of this card makes no model
@@ -11020,7 +11057,8 @@ def review_failed_attempt(
         )
     render_failed_review(screen, root)
 
-    keys = _key_row(screen, approvable=False, code=False, billable=billable)
+    keys = _key_row(screen, approvable=False, code=False, billable=billable,
+                    lister=lister)
     prompt = _key_prompt(screen, _attempt_variable(root))
     # CHANGED (2026-11-02, the general agent): the talk opens first.
     pending = talk_first and converse is not None
@@ -11057,6 +11095,8 @@ def review_failed_attempt(
             screen.end_prompt_line()
             screen.dim("No failure review decision was saved.")
             return ReviewDecision("none", None, failed_attempt=True)
+        if lister and key in LIST_ANSWERS:
+            return ReviewDecision(LIST_OUTCOME, None, failed_attempt=True)
         if key in {"a", "approve"}:
             screen.mark(
                 "fail", "A failed local attempt cannot be approved.", whole=True
@@ -11129,8 +11169,14 @@ def review_attempt(
     pair: VersionPair | None = None,
     billable: bool = True,
     talk_first: bool = False,
+    lister: bool = False,
 ) -> ReviewDecision:
     """Show one checked lstatus routing result and save one typed decision.
+
+    CHANGED (2026-11-20, the review key): with ``lister``, the keys end with
+    "[r] review the cards". The answer r saves nothing, also for the version
+    of a pair, and returns the decision LIST_OUTCOME. The run then shows the
+    list of the cards. False changes nothing.
 
     CHANGED (2026-11-02, the general agent): with ``talk_first`` and a
     ``converse`` callback, the first pass of the keys acts as [s] with no
@@ -11234,7 +11280,8 @@ def review_attempt(
 
     keys = _key_row(screen, approvable=status in {"pass", "review"}
                     and not unresolved, code=not unresolved,
-                    spawn=not by_code or talks, billable=billable)
+                    spawn=not by_code or talks, billable=billable,
+                    lister=lister)
     # CHANGED (2026-11-02, the general agent): the talk opens first.
     pending = talk_first and talks
     while True:
@@ -11279,6 +11326,8 @@ def review_attempt(
             screen.dim("No review decision was saved.")
             return ReviewDecision("none", None)
         answer = answer.strip()
+        if lister and folded in LIST_ANSWERS:
+            return ReviewDecision(LIST_OUTCOME, None)
         if folded in {"c", "code"}:
             if not unresolved:
                 _show_code(screen, root)

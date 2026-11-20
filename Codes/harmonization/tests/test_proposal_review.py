@@ -1164,5 +1164,100 @@ class TheTalkFirstTests(unittest.TestCase):
         self.assertNotIn("TALK", lines)
 
 
+class TheReviewKeyTests(unittest.TestCase):
+    """Added (2026-11-20, the review key): ``lister`` of the two card
+    reviews. With it, the keys end with "[r] review the cards", and r saves
+    nothing and returns the decision "list". With no ``lister``, the keys and
+    the answers are those of before. Owner, 2026-11-15: "i want an option in
+    each variable card to type [r] to show me to main screen where i can see
+    the previous variables harmonized". Each attempt is the INVENTED lstatus
+    attempt of ProposalReviewTests."""
+
+    KEY = "[r] review the cards"
+
+    def setUp(self):
+        self.case = ProposalReviewTests(
+            methodName="test_end_of_input_leaves_the_review_resumable")
+        self.case.setUp()
+        self.addCleanup(self.case.tearDown)
+        self.root = self.case.root
+
+    def files(self):
+        return {path.name: path.read_bytes() for path in sorted(self.root.iterdir())}
+
+    def prompts(self, lines):
+        return [line for line in lines if line.startswith("lstatus > ")]
+
+    def test_27_r_on_the_card_returns_list_and_saves_nothing(self):
+        review.persist_checked_attempt(self.root, self.case.checked("pass"))
+        before = self.files()
+        screen, lines = self.case.screen("r")
+        decision = review.review_attempt(self.root, screen=screen, lister=True)
+        self.assertEqual((review.LIST_OUTCOME, None),
+                         (decision.decision, decision.path))
+        self.assertEqual(before, self.files())
+        self.assertEqual(("review", None),
+                         (review.inspect_attempt(self.root).next_action,
+                          review.inspect_attempt(self.root).decision))
+        text = "\n".join(lines)
+        self.assertIn("[a] approve   [s] spawn agent (billable)   [k] skip   "
+                      "[m] set to missing\n[c] show the harmonization code   "
+                      + self.KEY, text)
+        self.assertEqual(["lstatus > r"], self.prompts(lines))
+        # The card is still open, so the next pass decides it.
+        screen, lines = self.case.screen("a")
+        decision = review.review_attempt(self.root, screen=screen, lister=True)
+        self.assertEqual("approve", decision.decision)
+
+    def test_27_r_starts_no_talk_and_the_long_answer_works_too(self):
+        review.persist_checked_attempt(self.root, self.case.checked("review"))
+
+        def converse(_root):
+            raise AssertionError("r must start no talk")
+
+        for answer in ("R", " review the cards "):
+            with self.subTest(answer=answer):
+                screen, _lines = self.case.screen(answer)
+                decision = review.review_attempt(self.root, screen=screen,
+                                                 converse=converse, lister=True)
+                self.assertEqual(review.LIST_OUTCOME, decision.decision)
+        self.assertEqual("review", review.next_resume_action(self.root))
+
+    def test_27_the_failure_card_returns_list_and_saves_nothing(self):
+        review.persist_failed_attempt(self.root, stage="execution",
+                                      error=RuntimeError("an invented failure"))
+        before = self.files()
+        screen, lines = self.case.screen("r")
+        decision = review.review_failed_attempt(self.root, screen=screen, lister=True)
+        self.assertEqual((review.LIST_OUTCOME, None, True),
+                         (decision.decision, decision.path, decision.failed_attempt))
+        self.assertEqual(before, self.files())
+        self.assertEqual("failure_review", review.inspect_attempt(self.root).next_action)
+        self.assertIn("[s] spawn agent (billable)   [k] skip   [m] set to missing\n"
+                      + self.KEY, "\n".join(lines))
+
+    def test_27_no_option_keeps_the_keys_and_r_asks_again(self):
+        review.persist_checked_attempt(self.root, self.case.checked("pass"))
+        screen, lines = self.case.screen("r", "k")
+        decision = review.review_attempt(self.root, screen=screen)
+        self.assertEqual("skip", decision.decision)
+        self.assertEqual(["lstatus > r", "lstatus > k"], self.prompts(lines))
+        text = "\n".join(lines)
+        self.assertNotIn("[r]", text)
+        self.assertIn("[a] approve   [s] spawn agent (billable)   [k] skip   "
+                      "[m] set to missing\n[c] show the harmonization code\n", text)
+        failed = ProposalReviewTests(
+            methodName="test_end_of_input_leaves_the_review_resumable")
+        failed.setUp()
+        self.addCleanup(failed.tearDown)
+        review.persist_failed_attempt(failed.root, stage="execution",
+                                      error=RuntimeError("an invented failure"))
+        screen, lines = self.case.screen("r", "k")
+        decision = review.review_failed_attempt(failed.root, screen=screen)
+        self.assertEqual("skip", decision.decision)
+        self.assertEqual(["lstatus > r", "lstatus > k"], self.prompts(lines))
+        self.assertNotIn("[r]", "\n".join(lines))
+
+
 if __name__ == "__main__":
     unittest.main()
