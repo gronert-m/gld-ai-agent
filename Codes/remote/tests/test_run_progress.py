@@ -37,7 +37,7 @@ def workspace(tmp_path, monkeypatch):
     monkeypatch.setattr(watcher.platform, "node", lambda: "test-laptop")
     monkeypatch.setattr(watcher, "run_capture", lambda *args, **kwargs:
                         console_capture.run_capture(*args, **kwargs, poll_interval=.02))
-    request = {"id": "r1", "command": "harmonization-readiness", "survey": str(survey), "args": []}
+    request = {"id": "r1", "command": "harmonization-prep", "survey": str(survey), "args": []}
     (requests / "r1.json").write_text(json.dumps(request), encoding="utf-8")
     return SimpleNamespace(repo=tmp_path, runs=runs, results=results, request=request,
                            folder=results / "r1", survey=survey)
@@ -51,7 +51,7 @@ def launch_script(workspace, monkeypatch, code):
     script = workspace.repo / "short_child.py"
     script.write_text(code, encoding="utf-8")
     monkeypatch.setattr(watcher, "_launchers", lambda: {
-        "harmonization-readiness": [sys.executable, str(script)]})
+        "harmonization-prep": [sys.executable, str(script)]})
 
 
 @pytest.mark.parametrize("public", [True, False])

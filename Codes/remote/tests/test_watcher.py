@@ -35,7 +35,7 @@ class WatcherCase(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def write_request(self, run_id="r1", **over):
-        request = {"id": run_id, "command": "harmonization-readiness",
+        request = {"id": run_id, "command": "harmonization-prep",
                    "survey": str(self.survey), "args": []}
         request.update(over)
         (self.requests / f"{run_id}.json").write_text(json.dumps(request))
@@ -103,10 +103,21 @@ class WatcherCase(unittest.TestCase):
         self.assertIn("no folder at", status["refused"])
 
     def test_a_spending_flag_is_refused(self):
+        # The default command is harmonization-prep. It admits --force,
+        # because --force spends nothing, so --force is not in this list.
+        # The old name still refuses it (the next test).
+        for flag in ("--labels-live", "--live", "--labels-live=1"):
+            status = watcher.run_request(
+                self.write_request(args=[flag]),
+                runner=lambda *a, **k: self.fail("must not run"))
+            self.assertIn("look-and-report", status["refused"], flag)
+
+    def test_the_old_name_refuses_the_same_flags_and_force(self):
         for flag in ("--labels-live", "--live", "--force",
                      "--labels-live=1"):
             status = watcher.run_request(
-                self.write_request(args=[flag]),
+                self.write_request(command="harmonization-readiness",
+                                   args=[flag]),
                 runner=lambda *a, **k: self.fail("must not run"))
             self.assertIn("look-and-report", status["refused"], flag)
 
@@ -143,7 +154,22 @@ class WatcherCase(unittest.TestCase):
             return mock.Mock(returncode=0, stdout="", stderr="")
 
         status = watcher.run_request(
-            self.write_request(args=["--no-docs"]), runner=fake_run)
+            self.write_request(args=["--no-docs", "--no-convert"]),
+            runner=fake_run)
+        self.assertEqual(0, status["exit_code"])
+        self.assertIn("--no-docs", seen["command"])
+        self.assertIn("--no-convert", seen["command"])
+
+    def test_the_old_name_still_admits_no_docs(self):
+        seen = {}
+
+        def fake_run(command, **kwargs):
+            seen["command"] = command
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        status = watcher.run_request(
+            self.write_request(command="harmonization-readiness",
+                               args=["--no-docs"]), runner=fake_run)
         self.assertEqual(0, status["exit_code"])
         self.assertIn("--no-docs", seen["command"])
 
