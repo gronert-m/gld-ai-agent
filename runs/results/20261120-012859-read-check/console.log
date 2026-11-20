@@ -30,3 +30,9 @@ read 3: pyreadstat 3 columns, default encoding: failed in 17.007 s; UnicodeDecod
 start: read 3: pyreadstat 3 columns, latin1
 read 3: pyreadstat 3 columns, latin1: ok in 4.470 s; 121,665 rows x 3 columns
 start: read 3: pyreadstat 3 columns, cp1252
+read 3: pyreadstat 3 columns, cp1252: ok in 3.188 s; 121,665 rows x 3 columns
+start: read 4: pandas.read_stata 3 columns
+read 4: pandas.read_stata 3 columns: ok in 1.901 s; 121,665 rows x 3 columns; warnings UnicodeWarning
+start: read 4: pandas.read_stata 3 columns, convert_categoricals=False
+read 4: pandas.read_stata 3 columns, convert_categoricals=False: ok in 2.010 s; 121,665 rows x 3 columns
+start: read 5a: python_profiles.read_dta of the release, all columns
