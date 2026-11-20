@@ -291,11 +291,19 @@ class AutomaticRun(Fixture):
                 self.fail('No second confirmation should be asked.')
             return answer
         screen = plan_page.Screen(say=self.lines.append, ask=ask, plain=True)
+        # CHANGED (2026-11-20, harmonized data): a passed export also runs
+        # the do-file in Programs in Stata. This test has no Stata, so a
+        # fake run gives the data of INVENTED counts. The exit code 0 of a
+        # passed export stays. test_export_publish_run.py runs real Stata.
+        made = {'status': 'passed', 'replaced': [], 'rows': 3, 'columns': 2,
+                'data_path': str(self.survey / 'Data/Harmonized' / 'TST_2026_LFS_V01_M_V01_A_GLD_ALL.dta')}
         patches = [mock.patch.object(export_do, 'export_survey', return_value=self.result),
                    mock.patch.object(export_verify, 'verify_export', side_effect=reports),
-                   mock.patch.object(export_verify, 'publish_export', return_value=self.result.programs_path)]
-        with patches[0], patches[1], patches[2] as publish:
+                   mock.patch.object(export_verify, 'publish_export', return_value=self.result.programs_path),
+                   mock.patch.object(export_verify, 'make_harmonized', return_value=made)]
+        with patches[0], patches[1], patches[2] as publish, patches[3] as harmonized:
             status = export_run.run(self.survey, screen, runner_factory=factory)
+            self.assertEqual(publish.call_count, harmonized.call_count)
             return status, publish.call_count
 
     def test_success_is_automatic_and_opens_no_model(self):
@@ -303,6 +311,11 @@ class AutomaticRun(Fixture):
         self.assertEqual((0, 1), (status, published))
         self.assertIn('Saving in Programs folder…', self.lines)
         self.assertTrue((self.folder.parent / 'run.jsonl').is_file())
+        # Added (2026-11-20, harmonized data): the two result lines.
+        start = self.lines.index('Making the harmonized data in Data/Harmonized…')
+        self.assertTrue(self.lines[start - 1].startswith('Do-file ready: '))
+        self.assertTrue(self.lines[-1].startswith('Harmonized data ready: '))
+        self.assertTrue(self.lines[-1].endswith('_ALL.dta (3 rows, 2 columns)'))
 
     def test_missing_stata_or_pending_approval_does_not_call_model_or_publish(self):
         for report in ({'status': 'unavailable', 'repairable': False},):

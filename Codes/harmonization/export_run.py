@@ -161,6 +161,33 @@ def _repair_yes(screen, result, report, event, table=()) -> bool:
     return agreed
 
 
+def _amount(count, word: str) -> str:
+    """"1 row" or "61,412 rows"."""
+    return f"{count:,} {word}" if count == 1 else f"{count:,} {word}s"
+
+
+def _harmonized_data(screen, result, published: Path, stata_exe) -> int:
+    """Run the do-file in Programs, and show the harmonized data that it
+    made. Added (2026-11-20, harmonized data). It gives 0 when the data is
+    in Data/Harmonized, and 2 with one flag line when it is not. The
+    do-file stays in Programs in both cases. The run asks no question.
+    Owner, 2026-11-16: "the export should be automatic, yes." """
+    screen.line("Making the harmonized data in Data/Harmonized…")
+    made = export_verify.make_harmonized(
+        result, published, stata_exe=stata_exe,
+        before_stata=lambda info: screen.line(f"Stata log: {info['log_path']}"))
+    if made.get("status") != "passed":
+        _flag(screen, made.get("flag") or export_verify.NOT_STARTED_FLAG)
+        return 2
+    for name in made.get("replaced") or ():
+        _flag(screen, export_verify.DATA_REPLACED_FLAG.format(name=name))
+    rows, columns = made.get("rows"), made.get("columns")
+    counts = (f" ({_amount(rows, 'row')}, {_amount(columns, 'column')})"
+              if isinstance(rows, int) and isinstance(columns, int) else "")
+    screen.line(f"Harmonized data ready: {made['data_path']}{counts}")
+    return 0
+
+
 def run(survey: Path, screen, *, stata_exe: str | None = None,
         runner_factory=None, repair: bool = True) -> int:
     """Retain every attempt and publish only exact verified candidate bytes.
@@ -329,11 +356,17 @@ def run(survey: Path, screen, *, stata_exe: str | None = None,
             event("name_kept_in_work", candidate=str(result.path))
             return 2
         screen.line("Saving in Programs folder…")
-        published = export_verify.publish_export(result)
+        # CHANGED (2026-11-20, overwrite in Programs): a program of the same
+        # name is replaced with no question, and one flag line names it.
+        # Owner, 2026-11-16: "If it already holds a file, then just overwrite."
+        replaced: list[str] = []
+        published = export_verify.publish_export(result, replaced=replaced)
         event("published", path=str(published), label_flags=len(label_flags),
               repair_log_complete=log_complete)
+        for name in replaced:
+            _flag(screen, export_verify.PROGRAM_REPLACED_FLAG.format(name=name))
         screen.line(f"Do-file ready: {published}")
-        return 0
+        return _harmonized_data(screen, result, published, stata_exe)
     except KeyboardInterrupt:
         event("interrupted")
         screen.mark("flag", "Full test run interrupted. Saved drafts and logs were kept.", whole=True)
