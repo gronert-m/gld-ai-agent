@@ -591,7 +591,23 @@ class TheSameWordsTests(unittest.TestCase):
         ("GEO cards with the override question",
          "Esc stops this message. Ask the agent",
          "Esc stops this message. This talk uses the agent: about N tokens a "
-         "request. Ask the agent", 1))
+         "request. Ask the agent", 1),
+        # CHANGED (2026-11-20, the review key): each card of the card pass
+        # ends its keys with "[r] review the cards" (mockup of 16 November,
+        # screen 1). These three cards show in the card pass of a run. The
+        # other words of rc23 stay.
+        ("keys card", "show the harmonization code hhid and pid >",
+         "show the harmonization code [r] review the cards hhid and pid >", 2),
+        ("GEO cards with the override question",
+         "show the harmonization code subnatid1 >",
+         "show the harmonization code [r] review the cards subnatid1 >", 2),
+        ("GEO cards with the override question",
+         "show the harmonization code urban >",
+         "show the harmonization code [r] review the cards urban >", 1),
+        ("issue card",
+         "approval is unavailable [s] spawn agent (billable) [k] skip [m] set to missing",
+         "approval is unavailable [s] spawn agent (billable) [k] skip [m] set to missing "
+         "[r] review the cards", 1))
     TOKEN_FIGURE = re.compile(r"(?<=the agent: about )[\d,]+(?= tokens a request\.)")
 
     def test_each_card_has_the_words_of_rc23(self):
