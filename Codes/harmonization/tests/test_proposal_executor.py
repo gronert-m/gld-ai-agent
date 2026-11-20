@@ -5,9 +5,13 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+import random
 import sys
 import unittest
 from unittest import mock
+
+import numpy as np
+import pandas as pd
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -642,6 +646,210 @@ class LstatusExecutorTests(unittest.TestCase):
             executor.ProposalExecutionError, "failed local validation"
         ):
             executor.execute_lstatus(proposal, {"provided_status": [1]})
+
+
+def former_result_revision(values, variable="lstatus"):
+    """Return the digest that _result_revision gave before the chunked version.
+
+    This is a copy of the former function. It calls _json_scalar and
+    json.dumps once for each value. The tests use it as the reference.
+    """
+    digest = hashlib.sha256()
+    digest.update(b'{"values":[')
+    for index, value in enumerate(values):
+        if index:
+            digest.update(b",")
+        encoded = json.dumps(
+            executor._json_scalar(value, variable),
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        digest.update(encoded)
+    digest.update(b'],"variable":' + json.dumps(variable).encode("utf-8") + b'}')
+    return digest.hexdigest()
+
+
+def revision_outcome(function, values, variable="age"):
+    """Return the digest, or the error type and text that the call raises.
+
+    The test records any kind of error, because both functions must raise
+    the same kind of error with the same text.
+    """
+    try:
+        return function(values, variable)
+    except Exception as error:
+        return (type(error).__name__, str(error))
+
+
+# INVENTED strings. The set holds a blank, a text of spaces, two names and
+# one Georgian letter.
+TEXT_OPTIONS = ["a", "", "  ", "Tbilisi", "Kutaisi", "ქ"]
+
+
+def revision_cases(rows):
+    """Return the cases of the digest comparison.
+
+    Each case is a tuple of the label, the values, the set of the value
+    types, and a flag that says whether both functions raise an error.
+
+    The first nine cases come from the speed investigation. The tenth case
+    holds plain str values. The string case of the investigation did not
+    reach the plain str path, because numpy returns numpy.str_ objects and
+    the fast path accepts only an exact str. Each dataset is INVENTED.
+    """
+    rng = np.random.default_rng(5)  # INVENTED seed
+    mixed = [None, pd.NA, np.int64(3), np.float64(2.5), np.float64("nan"),
+             True, False, 7, 7.0, 2 ** 60 + 1, "x", -0.0]
+    return [
+        ("python ints",
+         [int(x) for x in rng.integers(0, 99, rows)],
+         {int}, False),
+        ("python floats with nan",
+         [float(x) if x < 90 else float("nan")
+          for x in rng.integers(0, 99, rows)],
+         {float}, False),
+        ("non-integer floats",
+         [float(x) for x in rng.uniform(0, 1e6, rows)],
+         {float}, False),
+        ("strings as numpy.str_",
+         list(rng.choice(TEXT_OPTIONS, size=rows)),
+         {np.str_}, False),
+        ("strings as plain str",
+         random.Random(5).choices(TEXT_OPTIONS, k=rows),
+         {str}, False),
+        ("mixed with None, pd.NA, numpy scalars and bools",
+         [mixed[i % len(mixed)] for i in range(rows)],
+         {type(None), type(pd.NA), np.int64, np.float64, bool, int, float, str},
+         False),
+        ("numpy bool, an error in both",
+         [1.0, np.bool_(True)],
+         {float, np.bool_}, True),
+        ("list from a pandas float column",
+         pd.Series(rng.choice([1.0, 2.0, 3.0, np.nan], rows)).tolist(),
+         {float}, False),
+        ("pandas Series of float64, not a list",
+         pd.Series(rng.choice([1.0, 2.0, np.nan], rows)),
+         {float}, False),
+        ("empty", [], set(), False),
+    ]
+
+
+class ResultRevisionTests(unittest.TestCase):
+    """The chunked _result_revision gives the digest of the former function.
+
+    Each dataset, name and number in this class is INVENTED.
+    """
+
+    # INVENTED size: four full chunks and a rest, at the chunk size of 65,536.
+    ROWS = 300_000
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cases = revision_cases(cls.ROWS)
+
+    def test_each_case_holds_the_value_types_that_it_claims(self):
+        for label, values, types, _raises in self.cases:
+            with self.subTest(case=label):
+                self.assertEqual(types, {type(value) for value in values})
+
+    def test_the_digest_matches_the_former_function_on_each_case(self):
+        for label, values, _types, raises in self.cases:
+            with self.subTest(case=label):
+                former = revision_outcome(former_result_revision, values)
+                current = revision_outcome(executor._result_revision, values)
+                self.assertEqual(former, current)
+                if raises:
+                    self.assertIsInstance(former, tuple)
+                else:
+                    self.assertRegex(former, r"^[0-9a-f]{64}$")
+
+    def test_the_same_errors_come_from_both_functions(self):
+        bad_inputs = {
+            "positive infinity": [1.0, float("inf")],
+            "negative infinity as a numpy float": [np.float64("-inf")],
+            "numpy bool": [1.0, np.bool_(True)],
+            "a list is not a scalar": [1, [2]],
+            "an int too large for a float": [1, 10 ** 400],
+        }
+        for label, values in bad_inputs.items():
+            with self.subTest(case=label):
+                former = revision_outcome(former_result_revision, values)
+                current = revision_outcome(executor._result_revision, values)
+                self.assertIsInstance(former, tuple)
+                self.assertEqual(former, current)
+
+    # INVENTED values. A value of the fast path sits next to a value of the
+    # slow path, so each chunk edge falls between mixed values.
+    EDGE_PATTERN = [1, None, 2.0, 2.5, "x", "", float("nan"), True,
+                    np.int64(4), "ქ", 0.0, 7]
+
+    def edge_rows(self, count):
+        pattern = self.EDGE_PATTERN
+        return [pattern[i % len(pattern)] for i in range(count)]
+
+    def test_small_chunks_give_the_digest_of_the_former_function(self):
+        for size in (1, 2, 3, 5):
+            counts = sorted({0, 1, size - 1, size, size + 1, 2 * size,
+                             2 * size + 1, 4 * size + 3})
+            with mock.patch.object(executor, "_REVISION_CHUNK", size):
+                for count in counts:
+                    with self.subTest(chunk=size, rows=count):
+                        self.assertEqual(
+                            former_result_revision(self.edge_rows(count), "age"),
+                            executor._result_revision(self.edge_rows(count), "age"),
+                        )
+
+    def test_the_real_chunk_size_gives_the_digest_at_its_edges(self):
+        chunk = executor._REVISION_CHUNK
+        for count in (chunk - 1, chunk, chunk + 1, 2 * chunk):
+            with self.subTest(chunk=chunk, rows=count):
+                self.assertEqual(
+                    former_result_revision(self.edge_rows(count), "age"),
+                    executor._result_revision(self.edge_rows(count), "age"),
+                )
+
+    def test_a_change_in_any_chunk_changes_the_digest(self):
+        chunk = executor._REVISION_CHUNK
+        values = [i % 5 for i in range(2 * chunk + 10)]  # INVENTED
+        base = executor._result_revision(values, "age")
+        for position in (0, chunk - 1, chunk, 2 * chunk, 2 * chunk + 9):
+            changed = list(values)
+            changed[position] += 1
+            with self.subTest(position=position):
+                self.assertNotEqual(
+                    base, executor._result_revision(changed, "age"))
+        self.assertNotEqual(base, executor._result_revision(values[:-1], "age"))
+        self.assertNotEqual(base, executor._result_revision(values, "other"))
+
+    def test_the_encoder_never_gets_more_than_one_chunk(self):
+        # The older fingerprint test, in the class above, patches json.dumps
+        # only. It cannot see a chunk that goes to JSONEncoder.encode. This
+        # test records both calls.
+        sizes = []
+        real_encoder = json.JSONEncoder
+        real_dumps = json.dumps
+
+        class RecordingEncoder(real_encoder):
+            def encode(self, value):
+                if isinstance(value, (list, tuple, dict)):
+                    sizes.append(len(value))
+                return super().encode(value)
+
+        def recording_dumps(value, *args, **kwargs):
+            if isinstance(value, (list, tuple, dict)):
+                sizes.append(len(value))
+            return real_dumps(value, *args, **kwargs)
+
+        values = [i % 7 for i in range(1_050)]  # INVENTED
+        with mock.patch.object(executor, "_REVISION_CHUNK", 100):
+            with mock.patch.object(executor.json, "JSONEncoder", RecordingEncoder):
+                with mock.patch.object(executor.json, "dumps", recording_dumps):
+                    digest = executor._result_revision(values, "age")
+
+        self.assertTrue(sizes, "the test saw no call of the JSON encoder")
+        self.assertLessEqual(max(sizes), 100)
+        self.assertEqual(former_result_revision(values, "age"), digest)
 
 
 if __name__ == "__main__":
