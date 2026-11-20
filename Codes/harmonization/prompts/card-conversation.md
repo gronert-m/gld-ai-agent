@@ -243,6 +243,9 @@ at a time, and wait for its answer before the next one. Print counts,
 shares and summaries. Never print a row or an identifier. Put each group
 of fewer than 5 rows into an other line with `fold_small`. Reply with the
 numbers it printed and the code in one line.
+When the data has more than about 100,000 rows, count groups with
+run_calculation and the columns that you need. It is faster than the count
+tools.
 A calculation can run as long as it works. The person sees an update
 every 40 seconds, and the call returns the result when it is ready. If
 the answer has the status `stalled`, the code used no processor time.
