@@ -115,26 +115,55 @@ def _result_revision(values: Sequence[Any], variable: str = "lstatus") -> str:
 
     The byte stream deliberately matches the former canonical JSON document,
     ``{"values":[...],"variable":"lstatus"}``.  Existing revisions therefore
-    keep their meaning while a large result now needs only one scalar-sized
-    temporary allocation at a time.
+    keep their meaning while a large result needs only one chunk of scalars
+    (at most ``_REVISION_CHUNK`` values) at a time.
 
     CHANGED (2026-09-30, GEO section run): the stream ends with the name of
     the result variable. For lstatus the bytes are the same as before.
     """
+    # CHANGED (2026-11-20, result fingerprint speed): a plain int, float or
+    # str skips _json_scalar, and one C encoder call writes a chunk of
+    # _REVISION_CHUNK values. The bytes are the same as one json.dumps call
+    # for each value. An int goes through float, as in _json_scalar. Every
+    # other type still goes through _json_scalar. The tests keep a copy of the
+    # former function and compare the two digests.
     digest = hashlib.sha256()
     digest.update(b'{"values":[')
-    for index, value in enumerate(values):
-        if index:
-            digest.update(b",")
-        encoded = json.dumps(
-            _json_scalar(value, variable),
-            ensure_ascii=False,
-            allow_nan=False,
-            separators=(",", ":"),
-        ).encode("utf-8")
-        digest.update(encoded)
+    encode = json.JSONEncoder(ensure_ascii=False, allow_nan=False,
+                              separators=(",", ":")).encode
+    chunk: list[Any] = []
+    first = True
+    for value in values:
+        kind = type(value)
+        if kind is int:
+            value = int(float(value))
+        elif kind is float:
+            if value != value:
+                value = None
+            elif not math.isfinite(value):
+                raise ProposalExecutionError(
+                    f"The {variable} result contains a non-finite number")
+            elif value.is_integer():
+                value = int(value)
+        elif kind is str:
+            if not value.strip():
+                value = None
+        elif value is not None:
+            value = _json_scalar(value, variable)
+        chunk.append(value)
+        if len(chunk) >= _REVISION_CHUNK:
+            text = encode(chunk)[1:-1]
+            digest.update((text if first else "," + text).encode("utf-8"))
+            first = False
+            chunk.clear()
+    if chunk:
+        text = encode(chunk)[1:-1]
+        digest.update((text if first else "," + text).encode("utf-8"))
     digest.update(b'],"variable":' + json.dumps(variable).encode("utf-8") + b'}')
     return digest.hexdigest()
+
+
+_REVISION_CHUNK = 65_536
 
 
 def _prepare_columns(
