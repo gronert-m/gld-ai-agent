@@ -690,6 +690,17 @@ NO_CARD = "{variable} has no card in this run."
 # Added (2026-11-14, go back to a card): the outcome of the_card when the
 # talk on the card queued an earlier card (RunState.go_to).
 GO_BACK = "go_back"
+# Added (2026-11-20, the review key): the outcome of a card after [r], and
+# the words of the list that [r] shows. Owner, 2026-11-15: "i want an option
+# in each variable card to type [r] to show me to main screen where i can see
+# the previous variables harmonized, the current variable card, then i can
+# jump back to the previous one from there". The mockup of 2026-11-16 has
+# these words.
+CARD_LIST = proposal_review.LIST_OUTCOME
+LIST_PROMPT = ("Type a name or a number to open an earlier card, or press Enter "
+               "to go back to {variable}: ")
+LIST_THIS = "this card"
+LIST_KEPT = "{variable} keeps its decision: {words}."
 # Added (2026-11-02, the general agent): the dim line of a card that the
 # general agent opens for a change when the card has no card agent. The
 # card opens with its keys, and no request goes to a model.
@@ -1017,6 +1028,71 @@ def benchmark_table(screen: plan_page.Screen, state: RunState) -> None:
     proposal_review._block(screen, "BENCHMARKS", lines)
 
 
+def card_lines(state: Any, names: Sequence[str], *,
+               current: Sequence[str] = ()) -> list[str]:
+    """The lines of a list of cards: the head with the count, then one line
+    for each name, in the order of ``names``, with its number and its
+    decision (Added 2026-11-20, the review key, from review_question).
+
+    The list at the end of the run and the list of the key [r] both use
+    it. A name in ``current`` is the card on the screen, so its words start
+    with LIST_THIS. A card that an earlier run decided says so after a
+    comma. A decision that cannot be read gives "no decision", and the line
+    stays."""
+    lines = [REVIEW_LIST.format(count=len(names))]
+    number_width, name_width = len(str(len(names))), max(map(len, names), default=0)
+    for number, name in enumerate(names, 1):
+        item = state.reviews[name]
+        try:
+            found = item.outcome()
+        except Exception:  # noqa: BLE001 - the list still shows the name
+            found = "open"
+        words = REVIEW_WORDS.get(found, str(found))
+        if name in current:
+            words = LIST_THIS + ", " + words
+        elif item.earlier:
+            words += ", " + REVIEW_EARLIER
+        lines.append(f"  {number:>{number_width}} {name:<{name_width}}   {words}")
+    return lines
+
+
+def card_list(screen: plan_page.Screen, state: Any, current: Sequence[str],
+              back: str) -> str | None:
+    """The list of the key [r] on a card of the run: the name of the earlier
+    card to open, or None to go back to the card (Added 2026-11-20, the
+    review key).
+
+    The list holds the cards that the card pass of this run ended
+    (RunState.passed) and then the card on the screen (``current``), in run
+    order. A number or a name of an earlier card gives that name. Enter, an
+    empty line, the name or the number of the card on the screen, and the
+    end of input give None. Another answer gives the line REVIEW_NAMES with
+    the names, and the list shows again. ``back`` is the name of the card
+    in the prompt. No request goes to a model."""
+    passed = getattr(state, "passed", set())
+    while True:
+        names = [name for name, item in state.reviews.items()
+                 if name in current or (name in passed and item.has_card())]
+        screen.blank()
+        for line in card_lines(state, names, current=current):
+            screen.line(line)
+        answer = ask_folded(screen, "", LIST_PROMPT.format(variable=back))
+        if answer is None:
+            screen.end_prompt_line()
+            return None
+        typed = proposal_review._terminal_text(answer).strip()
+        if not typed:
+            return None
+        if typed.isdigit() and 1 <= int(typed) <= len(names):
+            typed = names[int(typed) - 1]
+        match = next((name for name in names if name.casefold() == typed.casefold()),
+                     None)
+        if match is None:
+            _hanging(screen, REVIEW_NAMES, names)
+            continue
+        return None if match in current else match
+
+
 def review_question(screen: plan_page.Screen, state: RunState, *,
                     prompt: str = REVIEW_QUESTION) -> str:
     """The third part of the end of the run: the question of a review.
@@ -1033,7 +1109,11 @@ def review_question(screen: plan_page.Screen, state: RunState, *,
     end of input at a card, else "done".
 
     CHANGED (2026-10-28, the section run): ``prompt`` is the line that the
-    person answers, REVIEW_SECTION in a --section run."""
+    person answers, REVIEW_SECTION in a --section run.
+
+    CHANGED (2026-11-20, the review key): card_lines makes the lines of the
+    list. The list of the key [r] uses the same function, so both lists
+    have the same form and the same words. The lines do not change."""
     while True:
         names = [name for name, item in state.reviews.items() if item.has_card()]
         if not names:
@@ -1041,18 +1121,8 @@ def review_question(screen: plan_page.Screen, state: RunState, *,
         screen.blank()
         # Every card of the run, in run order, with its decision. A number
         # or a name opens the card.
-        screen.line(REVIEW_LIST.format(count=len(names)))
-        number_width, name_width = len(str(len(names))), max(map(len, names))
-        for number, name in enumerate(names, 1):
-            item = state.reviews[name]
-            try:
-                found = item.outcome()
-            except Exception:  # noqa: BLE001 - the list still shows the name
-                found = "open"
-            words = REVIEW_WORDS.get(found, str(found))
-            if item.earlier:
-                words += ", " + REVIEW_EARLIER
-            screen.line(f"  {number:>{number_width}} {name:<{name_width}}   {words}")
+        for line in card_lines(state, names):
+            screen.line(line)
         answer = ask_folded(screen, REVIEW_HEAD, prompt)
         if answer is None:
             screen.end_prompt_line()
@@ -1507,6 +1577,16 @@ class RunState:
         # The card that the card pass shows now. Only its talk gets
         # go_to_card, so a card that opens again offers no second go back.
         self.go_back_from: str | None = None
+        # Added (2026-11-20, the review key): the variable whose card shows
+        # the key [r] now, or None. The card pass sets it for the card that
+        # it shows, and the list of [r] sets it for the earlier card that it
+        # opens. Every other card keeps the keys of before, for example a
+        # card of the end of the run or a card that runs again after a
+        # change.
+        self.review_key: str | None = None
+        # The variables whose card the card pass of this run ended. The
+        # list of [r] shows them as the earlier cards.
+        self.passed: set[str] = set()
 
     @property
     def paid_step(self) -> tuple[str, str] | None:
@@ -3713,6 +3793,11 @@ def run_agent(
     # it shows NO_CARD_AGENT for a card that the general agent opened.
     review_talk_first = _takes(review_attempt, "talk_first")
     failure_talk_first = _takes(review_failed_attempt, "talk_first")
+    # CHANGED (2026-11-20, the review key): the reviews that show [r] (the
+    # cards of proposal_review do). A review of a test that does not take
+    # ``lister`` keeps the keys of before.
+    review_lists = _takes(review_attempt, "lister")
+    failure_lists = _takes(review_failed_attempt, "lister")
 
     def check(survey: Path, payload: Any, root: Path,
               pins: Mapping[str, str] | None = None) -> Any:
@@ -5490,8 +5575,15 @@ def run_agent(
         model call, so its card agent starts on the words of the person.
         When the card that shows gets no such talk (a card with no talk, a
         review that takes no ``talk_first``), one dim line NO_CARD_AGENT says so,
-        the request goes, and the card shows with its keys."""
+        the request goes, and the card shows with its keys.
+
+        CHANGED (2026-11-20, the review key): the card of the variable of
+        state.review_key gets ``lister``, when its review takes it, so its
+        keys end with [r]. Every other card keeps the keys of before."""
         options: dict[str, Any] = {}
+        listing = getattr(state, "review_key", None) == variable
+        if listing and review_lists:
+            options["lister"] = True
         if converse is not None:
             options["converse"] = converse
         if review_billable:
@@ -5509,6 +5601,8 @@ def run_agent(
         # CHANGED (2026-11-14, [s] on every card): a failed attempt of code
         # gets the talk too. Before, it kept the note.
         failure_options: dict[str, Any] = {}
+        if listing and failure_lists:
+            failure_options["lister"] = True
         if converse is not None and failure_converse:
             failure_options["converse"] = converse
         if failure_billable:
@@ -5551,7 +5645,10 @@ def run_agent(
         pending (a routing-only approval, or a result with no decision) gets
         a free copy (_copied_attempt) when age and minlaborage are approved,
         so that its approval can be complete. And [s] on its card that waits
-        for a parent says why no agent runs (waits_converse, F8)."""
+        for a parent says why no agent runs (waits_converse, F8).
+
+        CHANGED (2026-11-20, the review key): CARD_LIST after [r] on the
+        card. The card saved nothing."""
         copied: set[str] = set()
         while True:
             attempt, state_record = state_of(variable)
@@ -5765,6 +5862,10 @@ def run_agent(
             # of a variable that an agent fills (conversation_for). The
             # branch that gave it the line of waits_converse is gone.
             decision = show_card(variable, attempt, state_record, converse)
+            # Added (2026-11-20, the review key): [r] saved nothing. The
+            # caller shows the list of the cards.
+            if decision.decision == CARD_LIST:
+                return CARD_LIST
             # Added (2026-11-14, go back to a card): the talk queued an
             # earlier card (converse gives True). This card keeps no
             # decision, and the card pass shows it again after that card.
@@ -6476,12 +6577,17 @@ def run_agent(
             screen.dim(f"{section}: sources already assessed for {', '.join(fill_only)}. "
                        "Fill will prepare their cards; Find is not repeated.")
 
-    def group_step(members: Sequence[str]) -> str:
+    def group_step(members: Sequence[str], *, lister: bool = False,
+                   on_card: list[str] | None = None) -> str:
         """Step 7: the free local stages of each member with a code attempt
         and no decision, then one group card. "paused" at the end of input.
 
         A member whose execution fails, or that cannot run, leaves the group
-        and gets its own card in the_card."""
+        and gets its own card in the_card.
+
+        CHANGED (2026-11-20, the review key): with ``lister``, the group card
+        shows [r], and [r] gives CARD_LIST with no decision. ``on_card``
+        gets the names of the members on the card that showed last."""
         roots: list[Path] = []
         for name in members:
             if name not in variables:
@@ -6519,11 +6625,14 @@ def run_agent(
             return "done"
         live.done()
         state.attempt = roots[0]
+        if on_card is not None:
+            on_card[:] = [Path(root).parents[1].name for root in roots]
         # CHANGED (2026-11-14, [s] on every card): the group card gets its
         # talk. A member that the talk changed leaves the group, because its
         # new attempt is no code attempt, so the group card shows again.
         found = code_cards.review_group(roots, screen=screen,
-                                        converse=group_converse(members))
+                                        converse=group_converse(members),
+                                        **({"lister": True} if lister else {}))
         # CHANGED (2026-11-04, rotation panel): [t] of the keys card keeps or
         # leaves out the time part of hhid and pid. Code saves the choice,
         # builds new attempts of both keys, and shows the card again. The
@@ -6531,7 +6640,7 @@ def run_agent(
         if found in (code_cards.TIME_PART, code_cards.TALKED):
             if found == code_cards.TIME_PART:
                 toggle_time_part()
-            return group_step(members)
+            return group_step(members, lister=lister, on_card=on_card)
         return found
 
     def toggle_time_part() -> None:
@@ -6690,7 +6799,10 @@ def run_agent(
     def automatic(child: str, parent: str) -> str:
         """Step 8: the card of one automatic variable after its parent.
 
-        CHANGED (2026-11-14, [s] on every card): the card gets its talk."""
+        CHANGED (2026-11-14, [s] on every card): the card gets its talk.
+
+        CHANGED (2026-11-20, the review key): the card of the variable of
+        state.review_key shows [r], and [r] gives CARD_LIST."""
         found = parent_state(survey, state, parent)
         if found is None:
             raise SectionRunError(f"The {parent} card has no decision.")
@@ -6698,7 +6810,9 @@ def run_agent(
         state.attempt = None
         return code_cards.automatic_step(survey, child, found,
                                          inputs=automatic_inputs(), screen=screen,
-                                         converse=automatic_converse(child, parent, found))
+                                         converse=automatic_converse(child, parent, found),
+                                         **({"lister": True} if getattr(
+                                             state, "review_key", None) == child else {}))
 
     # CHANGED (2026-10-05, option B): route_review is gone. Every lstatus
     # card shows through show_card, with the stored comparison
@@ -7072,6 +7186,13 @@ def run_agent(
             outcome = the_card(variable)
             while outcome == "reordered":
                 outcome = the_card(variable)
+            # CHANGED (2026-11-20, the review key): [r] on a card that the
+            # list of [r] opened closes the card. The decision of before
+            # stays, with its column and its do-file notes.
+            if outcome == CARD_LIST:
+                keep_before(variable, attempt, kind)
+                kept_line(variable)
+                return "done"
             if outcome == "paused":
                 if restore:
                     keep_before(variable, attempt, kind)
@@ -7110,11 +7231,17 @@ def run_agent(
             return "done"
         store.discard(variable)
         try:
-            if card_loop(variable) == "paused":
+            found = card_loop(variable)
+            if found == "paused":
                 if restore and old is not None:
                     keep_before(variable, old, kind)
                     return "end"
                 return "paused"
+            # CHANGED (2026-11-20, the review key): [r] keeps the decision
+            # of before, as in reopen.
+            if found == CARD_LIST and old is not None:
+                keep_before(variable, old, kind)
+                kept_line(variable)
             return "done"
         finally:
             state.attempt = None
@@ -7175,6 +7302,15 @@ def run_agent(
         except (approved_columns.ApprovedColumnsError, run_common.RunError,
                 proposal_review.ProposalReviewError, OSError, ValueError):
             pass
+
+    def kept_line(variable: str) -> None:
+        """The dim line LIST_KEPT after [r] on a card that the list of [r]
+        opened, with the words of the list for the decision that stays
+        (Added 2026-11-20, the review key)."""
+        found = outcome_of(variable)
+        live.close()
+        screen.dim(LIST_KEPT.format(variable=variable,
+                                    words=REVIEW_WORDS.get(found, found)))
 
     def card_or_issue(variable: str) -> str:
         """the_card of one variable, with the issue card of an error.
@@ -7266,17 +7402,49 @@ def run_agent(
                 pass
         return "done"
 
+    def list_step(current: Sequence[str], back: str) -> str:
+        """The list of the key [r] on the card of ``current`` (Added
+        2026-11-20, the review key, mockup of 2026-11-16).
+
+        The list shows the earlier cards of the run and this card
+        (card_list). A number or a name of an earlier card opens it through
+        go_back, as the talk on a card does. That card shows [r] too, and
+        [r] there keeps its decision of before (reopen). A new decision
+        replaces the old one, and the later cards that read it run again
+        with the keys of before (recalculate). Then the list shows again.
+        Enter goes back, and the caller shows the card of ``current``
+        again. "paused" after the end of input at an opened card, which
+        keeps its decision of before, else "done". No request goes to a
+        model, except an [s] that the person types on an opened card."""
+        while True:
+            live.close()
+            name = card_list(screen, state, current, back)
+            if name is None:
+                return "done"
+            state.go_to = name
+            state.review_key = name
+            try:
+                result = go_back(current[0])
+            finally:
+                state.review_key = None
+                state.go_to = None
+            if result == "end":
+                return "paused"
+
     def card_loop(variable: str) -> str:
         """The card loop of one variable and the automatic cards after it:
         "done" or "paused".
 
         CHANGED (2026-10-30, card issue): the card of the variable comes
-        from card_or_issue, so an error gives its issue card."""
+        from card_or_issue, so an error gives its issue card.
+
+        CHANGED (2026-11-20, the review key): CARD_LIST after [r], with no
+        automatic card after it, because the card saved nothing."""
         outcome = card_or_issue(variable)
         while outcome == "reordered":
             outcome = card_or_issue(variable)
-        if outcome == "paused":
-            return "paused"
+        if outcome in {"paused", CARD_LIST}:
+            return outcome
         for child in schema_catalog.AUTOMATIC_AFTER.get(variable, ()):
             if automatic(child, variable) == "paused":
                 return "paused"
@@ -7489,10 +7657,21 @@ def run_agent(
                 return "done"
             live.done()
             state.attempt = None
-            return "end" if code_cards.automatic_step(
+            # CHANGED (2026-11-20, the review key): the card that the list of
+            # [r] opens shows [r]. [r] saves nothing, so the decision of
+            # before stays, and one dim line says so.
+            listing = getattr(state, "review_key", None) == child
+            found_step = code_cards.automatic_step(
                 survey, child, held, inputs=automatic_inputs(), screen=screen,
-                again=True,
-                converse=automatic_converse(child, parent, held)) == "paused" else "done"
+                again=True, converse=automatic_converse(child, parent, held),
+                **({"lister": True} if listing else {}))
+            if found_step == CARD_LIST:
+                words = outcome()
+                live.close()
+                screen.dim(LIST_KEPT.format(variable=child,
+                                            words=REVIEW_WORDS.get(words, words)))
+                return "done"
+            return "end" if found_step == "paused" else "done"
 
         def recheck_child() -> str:
             if found() is None:
@@ -7651,10 +7830,23 @@ def run_agent(
                 reorder = False
             variable = next(name for name in card_order if name in remaining)
             # Step 7 (B2): a group card at its first member.
+            # CHANGED (2026-11-20, the review key): the group card shows [r].
+            # The list of [r] names the members on the card, and Enter shows
+            # the group card again.
             for members in (code_built.CONSTANTS, code_built.KEYS):
                 if variable in members and members not in shown:
                     shown.add(members)
-                    if group_step(members) == "paused":
+                    while True:
+                        on_card: list[str] = []
+                        found = group_step(members, lister=True, on_card=on_card)
+                        if found != CARD_LIST:
+                            break
+                        title = (code_cards.KEYS_TITLE
+                                 if set(on_card) <= set(code_built.KEYS)
+                                 else code_cards.CONSTANTS_TITLE)
+                        if list_step(tuple(on_card), title) == "paused":
+                            return "paused"
+                    if found == "paused":
                         return "paused"
             # CHANGED (2026-10-30, card issue): an error of the card gives the
             # issue card of the variable here, and the pass goes on with the
@@ -7663,11 +7855,21 @@ def run_agent(
             # can queue an earlier card (go_to_card). This card then has no
             # decision. The earlier card opens (go_back), and this card
             # shows again.
+            # CHANGED (2026-11-20, the review key): the card shows [r]
+            # (state.review_key). [r] shows the list of the cards
+            # (list_step), and Enter shows this card again with no decision.
             state.go_back_from = variable
+            state.review_key = variable
             try:
                 outcome = card_or_issue(variable)
             finally:
                 state.go_back_from = None
+                state.review_key = None
+            if outcome == CARD_LIST:
+                if list_step((variable,), variable) == "paused":
+                    return "paused"
+                reorder = section == "TIER1"
+                continue
             if outcome == GO_BACK:
                 if go_back(variable) == "end":
                     return "paused"
@@ -7692,10 +7894,24 @@ def run_agent(
                     state.earlier.append(earlier_card(variable, found, record, kind))
                     if variable in state.reviews:
                         state.reviews[variable].earlier = True
+            state.passed.add(variable)
             # Step 8 (B2): the automatic cards after their parent.
+            # CHANGED (2026-11-20, the review key): each automatic card shows
+            # [r], as the card of its parent does.
             for child in schema_catalog.AUTOMATIC_AFTER.get(variable, ()):
-                if automatic(child, variable) == "paused":
+                while True:
+                    state.review_key = child
+                    try:
+                        found = automatic(child, variable)
+                    finally:
+                        state.review_key = None
+                    if found != CARD_LIST:
+                        break
+                    if list_step((child,), child) == "paused":
+                        return "paused"
+                if found == "paused":
                     return "paused"
+                state.passed.add(child)
             remaining.remove(variable)
         state.attempt = None
         return "done"
