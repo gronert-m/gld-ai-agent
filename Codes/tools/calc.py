@@ -1139,7 +1139,7 @@ class Calculator:
     def stop(self, by: str = "person") -> Answer | None:
         """End the run that goes on after its call, if there is one, and
         report it. ``by`` is "person" (Escape, the end of the message) or
-        "agent" (action stop)."""
+        "agent" (stop_calculation)."""
         pending = self._pending
         if pending is None:
             return None

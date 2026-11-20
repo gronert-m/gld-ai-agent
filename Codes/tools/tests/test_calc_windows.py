@@ -143,7 +143,7 @@ class WindowsCalculation(unittest.TestCase):
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
         self.addCleanup(helper.kill)
-        child = helper.stdout.readline().strip()
+        child = helper.stdout.readline().decode().strip()
         time.sleep(3)
         self.assertTrue(_running(child), "the child ended too early")
         helper.kill()

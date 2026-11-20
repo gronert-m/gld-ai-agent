@@ -29,6 +29,7 @@ from __future__ import annotations
 import hashlib
 import os
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -366,6 +367,7 @@ class TheConversationTests(unittest.TestCase):
         # INVENTED fake child stalls at once: it gives no processor report.
         tools = section_session._calc_module()
         folder = Path(tempfile.mkdtemp(prefix="calc_stall_"))
+        self.addCleanup(shutil.rmtree, folder, True)
         fake = folder / "stall_child.py"
         fake.write_text(
             "import json, sys, time\n"

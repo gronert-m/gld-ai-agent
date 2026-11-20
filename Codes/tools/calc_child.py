@@ -901,7 +901,9 @@ def watch_windows_parent(pid: int, kernel=None,
 
     Call this before the guard is armed. The hook refuses each ctypes
     event after that, and the wait raises its event when it starts. This
-    function returns after the thread started its wait. When the handle
+    function returns after the thread starts. The thread then calls the
+    wait at once, and the guard is armed only after the imports and the
+    load of the data, so the wait starts first. When the handle
     cannot be opened, the child runs with no watch, and the result is
     None. ``kernel`` and ``end`` are for a test."""
     try:

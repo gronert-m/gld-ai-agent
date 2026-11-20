@@ -249,8 +249,12 @@ class TheWindowsWait(unittest.TestCase):
         kernel, ended = FakeKernel(), []
         thread = calc_child.watch_windows_parent(4242, kernel, ended.append)
         self.assertIsNotNone(thread)
-        # The wait started before the function returned, so the guard
-        # sees no ctypes event of the runner after it is armed.
+        # Changed (2026-11-19): the function returns after the thread
+        # starts, and the thread then calls the wait. The test waits up to
+        # 5 s for that call, and then compares the full list of calls.
+        deadline = time.monotonic() + 5
+        while len(kernel.calls) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
         self.assertEqual([("OpenProcess", calc_child.SYNCHRONIZE, False,
                            4242),
                           ("WaitForSingleObject", 77, calc_child.INFINITE)],
