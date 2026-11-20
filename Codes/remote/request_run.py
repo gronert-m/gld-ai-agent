@@ -48,6 +48,15 @@ survey, in four ways, and returns only timings, statuses and step names.
 It writes only a temporary copy of the file, which it deletes at the end:
 
     python3 request_run.py "C:/path/to/GHA_2025_QLFS" --command calc-check
+
+read-check is free and changes no survey file. It tries each read of the
+assembled.dta of the survey that the installed release can use, and it
+finds the header text that is not valid UTF-8. It returns only statuses,
+times, error types, Unicode error parts, code places, variable names,
+part names, counts and byte values. It shows no label text and no data
+value. It reads the file in place and makes no copy:
+
+    python3 request_run.py "C:/path/to/GHA_2025_QLFS" --command read-check
 """
 from __future__ import annotations
 
@@ -70,7 +79,7 @@ COMMANDS = ("harmonization-readiness", "harmonization-prep",
             "setup-shortcuts", "set-watch-interval", "setup-diagnostics", "setup-quiet-tasks",
             "setup-harmonization-2",
             "verify-folder-alias", "profile-identity-check",
-            "fastapi-check", "kb-dry-run", "calc-check")
+            "fastapi-check", "kb-dry-run", "calc-check", "read-check")
 
 
 def main(argv: list[str] | None = None) -> int:

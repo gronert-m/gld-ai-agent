@@ -17,6 +17,38 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-11-19: a mailbox check that finds which read of assembled.dta works (hash pending)
+
+What changed: the mailbox has a new command, `read-check`. It finds the
+newest installed release under %LOCALAPPDATA%\GLD and the assembled.dta
+of the survey, as calc-check does. It reads the file in place and makes
+no copy. It tries 12 reads. Each read runs in its own process with a
+limit of 300 seconds. The first read checks the header bytes. Three reads
+get the header with pyreadstat, with the default encoding, with latin1
+and with cp1252. Three reads get the 3 columns of the calculation with
+the same three encodings. Two reads use pandas. Two reads use the read
+of count_where and cross_tabulate in release 25. The last read gets all
+columns. After 20 minutes the check starts no new read. A failed read
+does not stop the next read.
+
+Why: the calc-check of 2026-11-19 showed that the calculation of release
+25 cannot read the survey file of GHA 2025. The read stops with a
+UnicodeDecodeError. In a chat, count_where and cross_tabulate work on the
+same file. This check shows which read works, which read fails, and which
+part of the file holds text that is not valid UTF-8.
+
+What you will see: one result folder with the console and
+read-check/read_check.json. For each read they show ok or failed, the
+seconds and the error type. For a Unicode error they also show the codec,
+the byte value, the position and the reason. They show the code place of
+each failure. For the file they show the Stata format and the counts of
+variables and rows. For each bad part they show the variable name and
+the part (name, variable label or value labels). They also show the count
+of bad strings and the first bad byte in hex. They show no label text,
+no value label and no data value. The check changes no
+survey file and installs nothing. It deletes its temporary folder at the
+end, also after an error.
+
 ## 2026-11-19: a mailbox check that times the calculation of the installed release (hash pending)
 
 What changed: the mailbox has a new command, `calc-check`. It finds the

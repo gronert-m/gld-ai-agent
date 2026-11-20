@@ -162,6 +162,11 @@ def _launchers() -> dict[str, list[str]]:
         # calculation. The watcher adds --out, so calc_check.json rides back.
         "calc-check":
             [sys.executable, str(codes / "remote" / "calc_check.py")],
+        # Added (2026-11-19): which reads of assembled.dta work with the
+        # installed release. The watcher adds --out, so read_check.json
+        # rides back.
+        "read-check":
+            [sys.executable, str(codes / "remote" / "read_check.py")],
     }
 
 
@@ -169,7 +174,8 @@ def _launchers() -> dict[str, list[str]]:
 # survey: no --no-chat, and no survey reports to carry back.
 MAINTENANCE_COMMANDS = frozenset({"setup-shortcuts", "set-watch-interval", "setup-diagnostics", "setup-quiet-tasks",
                                   "setup-harmonization-2", "fastapi-check",
-                                  "kb-dry-run", "calc-check"})
+                                  "kb-dry-run", "calc-check",
+                                  "read-check"})
 
 # These commands have no chat, so --no-chat would be an unknown
 # argument and an instant error.
@@ -180,7 +186,8 @@ NO_CHAT_EXEMPT = frozenset({"survey-board", "verify-folder-alias",
 
 # These commands get an --out folder inside the result, so their own
 # reports ride back with the console.
-OUT_SUBDIR = {"survey-board": "board", "calc-check": "calc-check"}
+OUT_SUBDIR = {"survey-board": "board", "calc-check": "calc-check",
+              "read-check": "read-check"}
 
 # Under --status-only the --out folder goes under this name inside the
 # result. The .gitignore line runs/results/**/local_reports/ keeps it
@@ -236,6 +243,9 @@ ALLOWED_REQUEST_FLAGS = {
     # The calc check takes no flag. It reads the survey file and writes
     # only a temporary copy, which it deletes at the end.
     "calc-check": frozenset(),
+    # The read check takes no flag. It reads the survey file in place and
+    # writes only its temporary folder, which it deletes at the end.
+    "read-check": frozenset(),
 }
 
 
