@@ -147,6 +147,11 @@ def usage_line() -> str:
 MAX_TOOL_ROUNDS = 24
 # The calculation scratch folder in the survey's Work folder (calc.SCRATCH_NAME).
 CALC_SCRATCH_NAME = "calc_scratch"
+# Added (2026-11-20, a calculation runs to its end): a calculation of the
+# chat has no time limit. The person gets a line every CALC_CHECK_SECONDS,
+# and a stalled run waits for stop_calculation. The card talk uses the same
+# interval.
+CALC_CHECK_SECONDS = 40
 
 # The only files the chat may read: the pipeline's report files. Data-check
 # and doc-review write most of them; ensure_stata_inputs.py (the converter)
@@ -350,7 +355,9 @@ tool that sends values only when the question needs a value.
 run_calculation runs a short read-only Python calculation on one dataset
 and sends what the code prints, so it can send values and rows. Use it
 when no other tool answers a question about the data, and print counts and
-summaries.
+summaries. Run a calculation that the question needs at once. Do not ask
+the person first. A calculation that stalls answers with the status
+stalled. Then call stop_calculation, or call run_calculation with new code.
 read_run_log reads the survey's three logs as plain sentences, newest
 first. The data log and the doc log hold every readiness run, waiver,
 decline, rename and conversion, with its reason. Use them for questions
@@ -577,7 +584,9 @@ def _calc_ask(lines: list[str]) -> bool | None:
     """The typed yes of a calculation with a calculation flag: the red box
     shows the code and its flags. Added (2026-10-07, calculation tool).
     With no keyboard, input() raises EOFError, and None says that no person
-    is here, so the code does not run."""
+    is here, so the code does not run. CHANGED (2026-11-20): the mount of
+    the chat runs flagged code with no question (flagged "run"), so the
+    tool does not call this there. It stays for a mount with "ask"."""
     try:
         return ui.gate_confirm("run this calculation", lines, ui.ask)
     except EOFError:
@@ -762,7 +771,7 @@ PLAN_MENU_GROUPS = {name: group for group, names in (
     ("Look at the data", ("value_shapes", "profile_dataset",
                           "compare_datasets", "tabulate_column",
                           "preview_rows", "variable_profile",
-                          "run_calculation")),
+                          "run_calculation", "stop_calculation")),
     ("Documents and files", ("list_files", "read_document",
                              "search_document", "inspect_file", "file_hash",
                              "write_readme", "create_folder",
@@ -1228,9 +1237,16 @@ def build_tools(data_dir: Path | None, docs_dir: Path | None,
             log_dir = next((Path(folder) for folder in (
                 prep_dir if stage != "readiness" else None, data_dir)
                 if folder is not None and Path(folder).is_dir()), scratch)
+            # CHANGED (2026-11-20, flagged code runs): flagged code runs
+            # with no typed yes, a run has no time limit, and the chat also
+            # gets stop_calculation. The owner, 2026-11-15: "Calculations
+            # should just run, the rename and movement of file from one to
+            # another can be approval-based". The file verbs of
+            # GATED_TOOLS keep their typed yes.
             calc_pack(registry, survey_root, log_dir=log_dir,
                       scratch=scratch, ask=_calc_ask, show=_calc_show,
-                      survey_id=survey_folder.name)
+                      survey_id=survey_folder.name,
+                      check_seconds=CALC_CHECK_SECONDS, flagged="run")
             tools = tools + registry.schemas()
         else:
             ui.warn(f"GLD audit pack not mounted: no folder {TOOLS_DIR}")
