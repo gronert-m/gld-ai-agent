@@ -47,10 +47,13 @@ class TestBuildName(unittest.TestCase):
         )
 
     def test_language_suffix(self):
-        parts = {"type_code": "questionnaire", "descriptor": "Household", "language": "en", "ext": ".pdf"}
+        # CHANGED (2026-11-20, naming convention of the Doc folder): the code
+        # was "en" and the name ended in "-EN.pdf". The language list holds
+        # ISO 639-2 codes now, and the suffix is the code in upper case.
+        parts = {"type_code": "questionnaire", "descriptor": "Household", "language": "eng", "ext": ".pdf"}
         self.assertEqual(
             assemble.build_name(SURVEY, parts, self.c, ext=".pdf", apply_language=True),
-            "GEO_2024_LFS_Q-Household-EN.pdf",
+            "GEO_2024_LFS_Q-Household-ENG.pdf",
         )
 
     def test_isic_r31_dot_token(self):

@@ -1,7 +1,7 @@
 """The other paths of the vertical readiness screen: no Stata, a held-back
-source, the agent that changes something, and the chat that changes
-something. Each path keeps its stop or its fact on the screen and an item
-in the closing (BRAINSTORM section 7).
+source, the agent that changes something, and the end of the screen with
+no chat after the verdict. Each path keeps its stop or its fact on the
+screen and an item in the closing (BRAINSTORM section 7).
 
 No model is called: the agents and the chat are refused or replaced by a
 stand-in that writes one change record, as an agent session would.
@@ -100,9 +100,20 @@ class TestTheAgentThatChangesSomething(unittest.TestCase):
         self.assertIn("data-check ran again", shown)
 
 
-class TestTheChatThatChangesSomething(unittest.TestCase):
-    def test_a_chat_change_prints_a_new_verdict(self):
+class TestNoChatAfterTheVerdict(unittest.TestCase):
+    # CHANGED (2026-11-20, decision 25 of release 26): the class was
+    # TestTheChatThatChangesSomething, and the test was
+    # test_a_chat_change_prints_a_new_verdict. It asserted that the chat
+    # after the verdict opened, that its change printed RECHECK, and that
+    # the screen showed a second verdict. The owner asked on 2026-11-19 to
+    # remove the CHAT block, so the test now asserts that no chat opens
+    # after the verdict and that the screen ends with the one verdict.
+    def test_no_chat_opens_after_the_verdict(self):
+        seen = []
+
         def chat(command):
+            # The stand-in of the old chat: it moves a file when it opens.
+            seen.append(command)
             if "--ask" in command:
                 return 0
             metadata = Path(command[command.index("--data") + 1])
@@ -110,13 +121,34 @@ class TestTheChatThatChangesSomething(unittest.TestCase):
                 "moved", actor="person via chat",
                 **{"from": "Data/Stata/hh_roster (1).dta",
                    "to": "Data/Stata/Archive/hh_roster (1).dta"})
-            return 0
+            return 7
 
+        codes = []
+
+        def blocks_run(*args, **kwargs):
+            codes.append(real_run_blocks(*args, **kwargs))
+            return codes[-1]
+
+        real_run_blocks = rb.run_blocks
         opened = mock.patch.object(rb, "_open_chat", side_effect=chat)
-        shown, _, _ = run(self, ["no", "no", "no", "no"], "--no-convert",
-                          patches=[opened])
-        self.assertIn("RECHECK", shown)
-        self.assertEqual(2, shown.count("NOT READY for harmonization-prep"))
+        counted = mock.patch.object(rb, "run_blocks", side_effect=blocks_run)
+        shown, _, survey = run(self, ["no", "no", "no", "no"], "--no-convert",
+                               patches=[opened, counted])
+        # The person said no to the data prep agent, so no chat opens.
+        self.assertEqual([], seen)
+        self.assertNotIn("RECHECK", shown)
+        self.assertNotIn("CHAT", shown)
+        self.assertNotIn("readiness chat", shown)
+        self.assertNotIn("Type exit", shown)
+        self.assertEqual(1, shown.count("NOT READY for harmonization-prep"))
+        self.assertTrue(shown.rstrip().endswith(
+            "details  MSY_2024_LFS_V01_M_V01_A_GLD/Work/"
+            "harmonization-readiness/"), shown[-300:])
+        # The run returns 0, and no file moved after the verdict.
+        self.assertEqual([0], codes)
+        stata = survey / "MSY_2024_LFS_V01_M" / "Data" / "Stata"
+        self.assertTrue((stata / "hh_roster (1).dta").is_file())
+        self.assertFalse((stata / "Archive" / "hh_roster (1).dta").exists())
 
 
 class TestThePaidDocCheckAgain(unittest.TestCase):

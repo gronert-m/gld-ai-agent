@@ -114,6 +114,10 @@ class TestResolveBatchWithAlignedEntries(unittest.TestCase):
         cls.c = load_contracts()
 
     def test_the_language_pass_never_rebuilds_an_aligned_name(self):
+        # CHANGED (2026-11-20, naming convention of the Doc folder): the codes
+        # were "en" and "fr" and the French name ended in "-FR.docx". The
+        # language list holds ISO 639-2 codes now, and the suffix is the code
+        # in upper case. What the test asserts is the same.
         kept = "GEO_2024_LFS_Q-Household.docx"
         entries = [
             {
@@ -122,9 +126,9 @@ class TestResolveBatchWithAlignedEntries(unittest.TestCase):
                 "name": kept,
                 "survey_id": SURVEY,
                 "ext": ".docx",
-                "language": "en",
+                "language": "eng",
                 "parts": {"type_code": "questionnaire", "descriptor": "Household",
-                          "language": "en"},
+                          "language": "eng"},
                 "name_already_aligned": True,
                 "sha256": "a" * 64,
             },
@@ -134,9 +138,9 @@ class TestResolveBatchWithAlignedEntries(unittest.TestCase):
                 "name": kept,
                 "survey_id": SURVEY,
                 "ext": ".docx",
-                "language": "fr",
+                "language": "fre",
                 "parts": {"type_code": "questionnaire", "descriptor": "Household",
-                          "language": "fr"},
+                          "language": "fre"},
                 "sha256": "b" * 64,
             },
         ]
@@ -144,7 +148,7 @@ class TestResolveBatchWithAlignedEntries(unittest.TestCase):
         self.assertEqual(out["final_names"][kept], kept)
         self.assertEqual(
             out["final_names"]["questionnaire_menages.docx"],
-            "GEO_2024_LFS_Q-Household-FR.docx",
+            "GEO_2024_LFS_Q-Household-FRE.docx",
         )
         self.assertEqual(out["collisions"], [])
 

@@ -217,9 +217,14 @@ class TheNoDatasetTests(PairCase):
         self.assertEqual(0, code, text)
         # One question covers the prep and the assessment.
         self.assertEqual([hc.PREP_QUESTION], self.prompts)
+        # CHANGED (2026-11-20, the one harmonization-prep): the child run also
+        # gets --no-docs, --no-convert and --force, so it starts no doc prep,
+        # asks no conversion question and moves no file. The six flags of
+        # before stay, in the same order.
         self.assertEqual([[sys.executable, str(hc.PREP_SCRIPT), str(self.pair.new.resolve()),
                            "--profile", "--apply-proposed-labels", "--classify-live",
-                           "--assemble-live", "--duplicates-live", "--no-chat"]],
+                           "--assemble-live", "--duplicates-live", "--no-chat",
+                           "--no-docs", "--no-convert", "--force"]],
                          self.calls)
         self.assertTrue(hc.PREP_SCRIPT.name == "run_harmonization_prep.py"
                         and hc.PREP_SCRIPT.is_file())

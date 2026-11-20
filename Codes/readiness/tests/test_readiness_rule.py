@@ -534,12 +534,27 @@ class TestTheStopsThatStay(Case):
     Data/Stata keeps the guard of a Stata fault: prep has no dataset to
     read. Two copies of one dataset wait for the owner's decision."""
 
-    def assert_stops(self, s: Survey, verdict: str, words: str) -> None:
+    # CHANGED (2026-11-20, identical files): the chat gives
+    # copies_stop=False, so a group of copies is a flag in the chat
+    # answer and not a stop. The rule and the prep gate keep the stop.
+    # The old assert said that the chat verdict equals the stop verdict.
+    # With chat_flags, the assert says that the chat verdict is ready,
+    # that "unresolved" is empty and that the same words are in
+    # "flags". Every other assert of this method stays.
+    def assert_stops(self, s: Survey, verdict: str, words: str,
+                     chat_flags: bool = False) -> None:
         result = s.decide()
         self.assertEqual(verdict, result.verdict, result.reasons)
         self.assertTrue(any(words in reason for reason in result.stops),
                         result.stops)
-        self.assertEqual(verdict, s.assess()["verdict"])
+        out = s.assess()
+        if chat_flags:
+            self.assertEqual("ready", out["verdict"])
+            self.assertEqual([], out["unresolved"])
+            self.assertTrue(any(words in flag for flag in out["flags"]),
+                            out)
+        else:
+            self.assertEqual(verdict, out["verdict"])
         code, screen = s.prep()
         self.assertEqual(1, code)
         self.assertIn("not run:", screen)
@@ -613,7 +628,8 @@ class TestTheStopsThatStay(Case):
         self.assertIn(readiness_rule.STEP_BY_STOP["possible_variant_groups"],
                       result.next_steps)
         self.assert_stops(s, "needs_human",
-                          "1 group(s) of possible alternate representations")
+                          "1 group(s) of possible alternate representations",
+                          chat_flags=True)
         out = s.waive(f"{SID}_V01_M/Data/Stata/hh_text.dta")
         self.assertTrue(out.startswith("waived and moved: "), out)
         self.assertFalse((s.stata / "hh_text.dta").exists())
@@ -635,7 +651,8 @@ class TestTheStopsThatStay(Case):
         self.assertEqual("REVIEW", s.data_check())
         write_records(s.meta, doc={"state": "PROCEED"})
         self.assert_stops(s, "needs_human",
-                          "1 duplicate file group(s) in the data folders")
+                          "1 duplicate file group(s) in the data folders",
+                          chat_flags=True)
 
 
 class TestAFolderOutsideThePattern(Case):

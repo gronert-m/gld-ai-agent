@@ -763,31 +763,42 @@ class TheScriptedRunTests(ScriptedRun):
                          if item.get("event") == "draft_created")
         return found, candidate
 
+    def programs(self) -> list[Path]:
+        return [path for path in self.copy.rglob("*.do") if path.parent.name == "Programs"]
+
     def test_a_second_export_of_the_copy_gives_proposed_do(self):
         """Added (2026-10-29, evaluation landing). The first export of the run
-        published the do-file into Programs of the copy, so the publication
-        of a second export stops."""
+        published the do-file into Programs of the copy.
+
+        CHANGED (2026-11-20, piece X1 of release 26): a second export now
+        replaces the do-file in Programs and publishes again. Before, the
+        publication stopped, the export gave EXPORT_HELD_SAME or
+        EXPORT_HELD_OTHER, and Programs kept the old do-file. The owner,
+        2026-11-16: "If it already holds a file, then just overwrite." The
+        test now asserts the replace in both cases."""
         if self.record["export"] != eval_run.EXPORT_WORDS["published"]:
             self.skipTest("Stata did not run here, so the export published nothing.")
-        held = [path for path in self.copy.rglob("*.do") if path.parent.name == "Programs"]
+        held = self.programs()
         self.assertEqual(1, len(held), held)
         held = held[0]
         results = self.root / "results-second"
         results.mkdir()
         (results / eval_run.PROPOSED_FILE).write_text("* An old proposal.\n", encoding="utf-8")
         found, candidate = self.second_export(results)
-        # (W) The same do-file: proposed.do is the do-file in Programs.
-        self.assertEqual((eval_run.PROPOSED_FILE, eval_run.EXPORT_HELD_SAME), found)
+        # (W) The same do-file: the export publishes again, Programs holds one
+        # do-file of the same name, and proposed.do is that do-file.
+        self.assertEqual((eval_run.PROPOSED_FILE, eval_run.EXPORT_WORDS["published"]), found)
+        self.assertEqual([held], self.programs())
+        self.assertEqual(candidate.read_bytes(), held.read_bytes())
         self.assertEqual(held.read_bytes(), (results / eval_run.PROPOSED_FILE).read_bytes())
-        # (C) Programs holds another do-file of that name: proposed.do is the
-        # new do-file in Work.
-        original = held.read_bytes()
-        try:
-            held.write_bytes(original + b"* An invented line of an earlier start.\n")
-            found, candidate = self.second_export(results)
-        finally:
-            held.write_bytes(original)
-        self.assertEqual((eval_run.PROPOSED_FILE, eval_run.EXPORT_HELD_OTHER), found)
+        # (C) Programs holds another do-file of that name: the new do-file
+        # replaces it, and proposed.do is the new do-file.
+        held.write_bytes(held.read_bytes() + b"* An invented line of an earlier start.\n")
+        found, candidate = self.second_export(results)
+        self.assertEqual((eval_run.PROPOSED_FILE, eval_run.EXPORT_WORDS["published"]), found)
+        self.assertEqual([held], self.programs())
+        self.assertNotIn(b"An invented line", held.read_bytes())
+        self.assertEqual(candidate.read_bytes(), held.read_bytes())
         self.assertEqual(candidate.read_bytes(),
                          (results / eval_run.PROPOSED_FILE).read_bytes())
         self.assertNotIn(b"An invented line", (results / eval_run.PROPOSED_FILE).read_bytes())
