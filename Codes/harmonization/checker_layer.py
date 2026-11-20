@@ -393,18 +393,21 @@ def pair_flags(left: Sequence[Any], right: Sequence[Any], test) -> list:
 def unequal_rows(left: Sequence[Any], right: Sequence[Any]) -> list:
     """One flag for each row pair: ``not equal(a, b)``.
 
-    Two numpy columns of numbers compare in numpy. A blank (NaN) equals
-    only a blank, and numpy compares two numbers as the numpy values of
-    the rows compare."""
+    ``equal`` runs once for each distinct pair. For two numpy columns of
+    numbers, numpy finds the distinct values of each column and the
+    distinct pairs, so no Python loop goes over the rows."""
     if _numeric_array(left) and _numeric_array(right):
         import numpy
         size = min(len(left), len(right))
-        a, b = left[:size], right[:size]
-        blank_a = numpy.isnan(a) if a.dtype.kind == 'f' else numpy.zeros(size, dtype=bool)
-        blank_b = numpy.isnan(b) if b.dtype.kind == 'f' else numpy.zeros(size, dtype=bool)
-        with numpy.errstate(invalid='ignore'):
-            differ = (blank_a != blank_b) | (~blank_a & ~blank_b & (a != b))
-        return differ.tolist()
+        found_a, index_a = numpy.unique(left[:size], return_inverse=True)
+        found_b, index_b = numpy.unique(right[:size], return_inverse=True)
+        pairs = index_a.reshape(-1).astype(numpy.int64) * len(found_b) \
+            + index_b.reshape(-1)
+        distinct, inverse = numpy.unique(pairs, return_inverse=True)
+        flags = numpy.array([not equal(found_a[pair // len(found_b)],
+                                       found_b[pair % len(found_b)])
+                             for pair in distinct.tolist()], dtype=bool)
+        return flags[inverse.reshape(-1)].tolist()
     return pair_flags(left, right, lambda a, b: not equal(a, b))
 
 
