@@ -1,6 +1,7 @@
 """The command harmonize-compare (harmonize_compare.py): the page, the
 refusals, the files and where they go, the answer key that it never reads,
-the privacy gate, and the launchers.
+the privacy gate, the command line of the child run of harmonization-prep,
+and the launchers.
 
 The whole module runs under a refusing socket. Every survey, name and
 number here is invented (compare_fixtures.py).
@@ -10,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -367,6 +369,72 @@ class PrivacyTests(CommandCase):
         self.assertEqual({"1", "2"},
                          set(by_name["Sex"]["reference"]["stats"]["shares"]))
         self.assertNotIn("shares", by_name["Hours"]["reference"]["stats"])
+
+
+class PrepCommandTests(CommandCase):
+    """The command line of the child run of harmonization-prep (2026-11-20).
+
+    The child run shares the terminal with harmonize-compare, and the person
+    gives one yes for the whole comparison. So the child run starts no doc
+    prep, asks no conversion question and moves no file. These tests read
+    the command line and start no prep. The survey path is INVENTED.
+    """
+
+    SURVEY = Path("INVENTED_2031_LFS")
+    THE_THREE = ("--no-docs", "--no-convert", "--force")
+    OF_TODAY = ("--profile", "--apply-proposed-labels", "--classify-live",
+                "--assemble-live", "--duplicates-live", "--no-chat")
+    # Each flag here turns on the step that one of THE_THREE turns off, or
+    # runs the old order of prep. None of them belongs in the child run.
+    CONTRADICTING = ("--docs-live", "--convert", "--no-stages")
+
+    def test_the_command_holds_the_three_flags(self):
+        command = harmonize_compare.prep_command(self.SURVEY)
+        for flag in self.THE_THREE:
+            with self.subTest(flag=flag):
+                self.assertIn(flag, command)
+
+    def test_the_command_starts_the_prep_script_on_the_survey(self):
+        command = harmonize_compare.prep_command(self.SURVEY)
+        self.assertEqual([sys.executable, str(harmonize_compare.PREP_SCRIPT),
+                          str(self.SURVEY)], command[:3])
+        self.assertEqual("run_harmonization_prep.py",
+                         harmonize_compare.PREP_SCRIPT.name)
+        flags = command[3:]
+        self.assertTrue(all(flag.startswith("--") for flag in flags), flags)
+        self.assertEqual(len(flags), len(set(flags)),
+                         "each flag stands once")
+
+    def test_each_flag_of_today_stays(self):
+        # The change adds flags. The flags that the child run has today
+        # stay in its command.
+        command = harmonize_compare.prep_command(self.SURVEY)
+        for flag in self.OF_TODAY:
+            with self.subTest(flag=flag):
+                self.assertIn(flag, command)
+
+    def test_no_flag_contradicts_the_three(self):
+        command = harmonize_compare.prep_command(self.SURVEY)
+        for flag in self.CONTRADICTING:
+            with self.subTest(flag=flag):
+                self.assertNotIn(flag, command)
+
+    def test_the_child_run_starts_with_that_command(self):
+        # run_prep builds its command with prep_command, so the child
+        # process gets the three flags. The mock replaces the process.
+        seen: list[list[str]] = []
+
+        def fake_run(command, *args, **kwargs):
+            seen.append(list(command))
+            return subprocess.CompletedProcess(command, 7)
+
+        with mock.patch.object(subprocess, "run", side_effect=fake_run):
+            code = harmonize_compare.run_prep(self.SURVEY)
+        self.assertEqual(7, code)
+        self.assertEqual([harmonize_compare.prep_command(self.SURVEY)], seen)
+        for flag in self.THE_THREE:
+            with self.subTest(flag=flag):
+                self.assertIn(flag, seen[0])
 
 
 class LauncherTests(unittest.TestCase):
