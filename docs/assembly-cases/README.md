@@ -29,30 +29,6 @@ Stata builds `assembled.dta` from a do-file. Python only measures the files befo
 
 The plan shows a note in both cases.
 
-## The codes on the case pages
-
-The case pages use short codes for the rules of the plan.
-
-| Code | What it means |
-|---|---|
-| R0 | If no file has an append partner, the work starts at the merges. |
-| R1 | Files with the same content and a different coverage, such as two quarters or two areas, are append partners. |
-| R2 | The plan compares the partners. It counts the people that the partners share and the rows that are equal. It flags the equal rows. It never refuses an append. |
-| R4 | The master is the largest file or stack with one row for each person. |
-| R5 | The plan merges the other files onto the master from the coarsest level to the finest. It merges lookup tables last. |
-| R6 | Each merge keeps the rows of the master. The plan first reshapes a file finer than a person to one row per person. |
-| R7 | Two files with the same content and the same coverage are duplicates. |
-| R8 | The final file must have one row for each person. If a person repeats, the plan flags that person. |
-| R9 | The plan puts the quarter, or another time column, into the household key when the same households come back. |
-
-A letter in brackets, such as decision (b), names a decision of the GLD team.
-
-- Under decision (b), the plan reshapes an activity file before the merge.
-- Under decision (c), files that split by area, sex, age or region are append partners.
-- Under decision (d), the plan keeps every row of an append. It also flags an overlap.
-- Under decision (e), the plan runs the panel check before it reads an equal row.
-- Under decision (g), a stack with a flagged overlap can be the master.
-
 ## The cases
 
 Each case is a small invented survey that tests one point of the logic. All file names and counts are invented examples.
