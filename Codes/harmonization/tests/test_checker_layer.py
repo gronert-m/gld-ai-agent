@@ -1487,5 +1487,295 @@ class SpecializedTests(unittest.TestCase):
         self.assertEqual(maximum['metrics']['documented_maximum'], 2)
 
 
+# ---------------------------------------------------------------------------
+# The checks on distinct values (added 2026-11-20, faster checks)
+# ---------------------------------------------------------------------------
+#
+# The checks now test each distinct value of a column one time. These tests
+# keep a copy of the old row-by-row code and show that each flag and each
+# count stays the same. The data is the INVENTED survey of 20 people of
+# test_data_checks.py, and INVENTED blank and missing cases. Every value
+# here is INVENTED.
+
+import contextlib  # noqa: E402
+from decimal import Decimal  # noqa: E402
+from unittest import mock  # noqa: E402
+
+import numpy as np  # noqa: E402
+
+import specialized_checks  # noqa: E402
+import test_data_checks as survey20  # noqa: E402
+
+NAN = float('nan')
+
+
+def old_type_domain(run, value_schema):
+    """A copy of checker_layer._type_domain before the distinct values."""
+    from jsonschema import Draft7Validator
+    validator = Draft7Validator(value_schema)
+    kind = checks._storage_kind(value_schema)
+    bounds = checks.domain_range(value_schema)
+    low = bounds.get('min') if bounds else None
+    high = bounds.get('max') if bounds else None
+    counts = dict.fromkeys(('type_rows', 'range_rows', 'codes_rows',
+                            'whole_rows', 'format_rows'), 0)
+    marks = run.directed_rows if run.parts else [False] * len(run.values)
+    for value, mark in zip(run.values, marks):
+        if checks.missing(value):
+            continue
+        value = checks._python_scalar(value)
+        if (isinstance(value, checks.Real) and not isinstance(value, bool)
+                and not math.isfinite(value)) \
+                or kind == 'number' and not checks.numeric(value) \
+                or kind == 'string' and not isinstance(value, str):
+            counts['type_rows'] += 1
+        elif mark or validator.is_valid(value):
+            continue
+        elif isinstance(value_schema.get('enum'), list):
+            counts['codes_rows'] += 1
+        elif checks.numeric(value) and (checks.numeric(low) and value < low
+                                        or checks.numeric(high) and value > high):
+            counts['range_rows'] += 1
+        elif checks.numeric(value) and value != int(value):
+            counts['whole_rows'] += 1
+        else:
+            counts['format_rows'] += 1
+    bad = sum(counts.values())
+    status = ('fail' if counts['type_rows'] else 'review') if bad else 'pass'
+    metrics = {'affected_rows': bad,
+               **{name: count for name, count in counts.items() if count}}
+    if counts['range_rows']:
+        metrics['range'] = bounds
+    run.add('type_domain', status,
+            'Nonmissing results checked against the variable contract.',
+            **metrics)
+
+
+def old_group_count(run, check, status):
+    """A copy of specialized_checks._group_count before the distinct values."""
+    code = checks.LSTATUS_GROUP_CODES[check]
+    return sum(not checks.missing(v) and not checks.equal(s, code)
+               for v, s in zip(run.values, status))
+
+
+def old_source_flags(run, name, test):
+    """The row-by-row form of Run.source_flags (Run.source_value)."""
+    return [bool(test(run.source_value(name, row))) for row in range(run.n)]
+
+
+def old_geography_code_coverage(run):
+    """A copy of the count loop of specialized_checks._geography_code_coverage
+    before the distinct values. It returns the count."""
+    construction = run.proposal['construction']
+    source = construction['source_id']
+    codes = [code for row in construction.get('mapping') or []
+             if isinstance(row, dict) for code in row.get('source_codes') or []]
+    count = 0
+    for row in range(run.n):
+        if run.scope_states[row] is not True:
+            continue
+        value = run.source_value(source, row)
+        if not checks.missing(value) and not specialized_checks._is(value, *codes):
+            count += 1
+    return count
+
+
+@contextlib.contextmanager
+def row_by_row():
+    """Run the checks with the old row-by-row code."""
+    with contextlib.ExitStack() as stack:
+        for target, name, new in (
+                (checks, '_numeric_array', lambda values: False),
+                (checks, '_kinds', lambda values: None),
+                (checks, '_distinct', lambda values: None),
+                (checks, '_type_domain', old_type_domain),
+                (checks.Run, 'source_flags', old_source_flags),
+                (specialized_checks, '_group_count', old_group_count)):
+            stack.enter_context(mock.patch.object(target, name, new))
+        yield
+
+
+def survey_columns():
+    """The columns of the invented survey of 20 people."""
+    return {'lstatus': survey20.LSTATUS, 'industrycat10': survey20.INDUSTRY,
+            'whours': survey20.WHOURS, 'age': survey20.AGE, 'urban': survey20.URBAN,
+            'q_work': survey20.Q_WORK, 'branch': survey20.BRANCH,
+            'district': survey20.DISTRICT, 'remark': survey20.REMARK,
+            'minlaborage': [15] * 20}
+
+
+def value_cases():
+    """Each column of the survey in four forms, and the blank and missing
+    cases. Each value is INVENTED."""
+    cases = []
+    for name, values in survey_columns().items():
+        cases.append((f'{name} list', list(values)))
+        cases.append((f'{name} object array', np.array(values, dtype=object)))
+        if all(isinstance(v, (int, float)) for v in values):
+            array = np.array(values, dtype=float)
+            cases.append((f'{name} float array', array))
+            cases.append((f'{name} list of numpy floats', list(array)))
+        cases.append((f'{name} pandas series', pd.Series(values, index=range(5, 25))))
+    cases += [
+        ('empty', []),
+        ('all blank', [None] * 7),
+        ('blank texts', ['', ' ', '\t', 'a', None, 'a ', '0']),
+        ('missing kinds', [NAN, None, pd.NA, pd.NaT, np.nan, np.float64('nan'), float('nan')]),
+        ('equal values of other types', [1, 1.0, True, np.int64(1), np.float64(1.0),
+                                         np.bool_(True), '1', -0.0, 0.0, 0, False,
+                                         np.int8(0), np.float32(1.5), np.str_('1'), None]),
+        ('large and non-finite numbers', [float('inf'), -float('inf'), 2 ** 63, 2 ** 53 + 1,
+                                          float(2 ** 53), 1e300, -1, 0.5, 200, 201]),
+        ('values that keep the row loop', [Decimal('1.0'), Decimal('1.00'), Decimal('NaN'),
+                                           [1], (1,), [1], None]),
+        ('int array', np.array([1, 2, 2, 3, 1, 0, -5], dtype=np.int64)),
+        ('bool array', np.array([True, False, True], dtype=bool)),
+        ('float array with blanks', np.array([1.0, NAN, -0.0, 0.0, NAN, 2.5, np.inf])),
+        ('text array', np.array(['a', '', ' ', 'b'])),
+    ]
+    return cases
+
+
+TESTS = (
+    ('missing', checks.missing),
+    ('present', lambda v: not checks.missing(v)),
+    ('numeric', checks.numeric),
+    ('not 1', lambda v: not checks.missing(v) and not checks.equal(v, 1)),
+    ('over 30', lambda v: checks.numeric(v) and v > 30),
+    ('in codes', lambda v: checks._has(v, [1, 2, '1', None])),
+)
+
+
+class DistinctValueTests(unittest.TestCase):
+    def test_counts_and_flags_equal_the_row_loop(self):
+        for label, values in value_cases():
+            for name, test in TESTS:
+                with self.subTest(label=label, test=name):
+                    flags = [bool(test(v)) for v in values]
+                    self.assertEqual(flags, checks.value_flags(values, test))
+                    self.assertEqual(sum(flags), checks.count_values(values, test))
+                    self.assertIs(type(checks.count_values(values, test)), int)
+            with self.subTest(label=label, test='missing_flags'):
+                self.assertEqual([checks.missing(v) for v in values],
+                                 checks.missing_flags(values))
+
+    def test_pairs_equal_the_row_loop(self):
+        cases = [values for _label, values in value_cases() if len(values) == 20]
+        cases.append(np.array(survey20.AGE, dtype=float))
+        cases.append(np.array([int(v) if v == v else 0 for v in survey20.AGE], dtype=np.int64))
+        cases.append(np.array([v == 1 for v in survey20.LSTATUS], dtype=bool))
+        for left in cases:
+            for right in cases:
+                old = [not checks.equal(a, b) for a, b in zip(left, right)]
+                self.assertEqual(old, checks.unequal_rows(left, right))
+                self.assertEqual(
+                    [bool(checks.missing(a) or checks.numeric(a) and checks.numeric(b)
+                          and a < b) for a, b in zip(left, right)],
+                    checks.pair_flags(left, right, lambda a, b: checks.missing(a) or (
+                        checks.numeric(a) and checks.numeric(b) and a < b)))
+        short = [1, 2, None]
+        self.assertEqual([False, False, False], checks.unequal_rows(short, short + [4]))
+        self.assertEqual([False, True], checks.unequal_rows(
+            np.array([1.0, NAN]), np.array([1, 2], dtype=np.int64)))
+
+    def test_type_domain_equals_the_old_check(self):
+        variables = [name for name in ('age', 'lstatus', 'urban', 'whours', 'industrycat10',
+                                       'countrycode', 'weight', 'int_month', 'subnatid1',
+                                       'hhid', 'year', 'industrycat_isic')
+                     if checks.contract(name)]
+        self.assertGreaterEqual(len(variables), 8)
+        for variable in variables:
+            schema = checks.contract(variable)['$defs']['value']
+            for label, values in value_cases():
+                for marked in (False, True):
+                    with self.subTest(variable=variable, label=label, marked=marked):
+                        reports = []
+                        for check in (old_type_domain, checks._type_domain):
+                            run = checks.Run(variable, {}, {variable: values}, {}, {})
+                            if marked:
+                                run.parts = ('/construction',)
+                                run._directed_rows = [i % 3 == 0 for i in range(len(values))]
+                            check(run, schema)
+                            reports.append(run.findings)
+                        self.assertEqual(reports[0], reports[1])
+
+    def test_group_counts_equal_the_old_count(self):
+        columns = survey_columns()
+        for label, values in value_cases():
+            if len(values) != 20:
+                continue
+            for check in checks.LSTATUS_GROUP_CODES:
+                for status in (columns['lstatus'], np.array(columns['lstatus'], dtype=float),
+                               columns['q_work']):
+                    with self.subTest(label=label, check=check):
+                        run = checks.Run('whours', {}, {'whours': values}, {}, {})
+                        self.assertEqual(old_group_count(run, check, status),
+                                         specialized_checks._group_count(run, check, status))
+
+    def test_geography_count_equals_the_old_count(self):
+        region = [1, 2, 3, 4, None, NAN, 9, 2, 1, '3', 3, 4, 1, 2, 9, 9, 2, None, 1, 4]
+        p = {'variable': 'subnatid1',
+             'sources': [{'id': 'region', 'kind': 'raw_answer', 'missing_codes': [9]}],
+             'construction': {'strategy': 'recode_or_standardize', 'source_id': 'region',
+                              'mapping': [{'source_codes': [1, 2]}, {'source_codes': [3]}]}}
+        for column in (region, np.array([v if isinstance(v, int) else NAN
+                                         for v in region], dtype=float)):
+            for states in ([True] * 20, [i % 2 == 0 for i in range(20)],
+                           [None, False, True, checks._NOT_APPLICABLE] * 5):
+                with self.subTest(states=states[:4], kind=type(column).__name__):
+                    run = checks.Run('subnatid1', {'region': column},
+                                     {'region': column, 'subnatid1': [None] * 20}, p, {})
+                    run.scope_states = states
+                    expected = old_geography_code_coverage(run)
+                    specialized_checks._geography_code_coverage(run)
+                    found = finding({'findings': run.findings}, 'geography_code_coverage')
+                    self.assertEqual(expected, found['metrics']['affected_rows'])
+                    self.assertEqual(old_source_flags(run, 'region', checks.missing),
+                                     run.source_flags('region', checks.missing))
+
+    def test_reports_equal_the_row_by_row_reports(self):
+        columns = survey_columns()
+        routing = proposal('lstatus-routing')
+        age = proposal()
+        weights = [1.5, 0, -2, None, 2.25, NAN, 3, 3, 1, 1, 0.5, 2, 2, 2, 1, 1, 7, 7, 1, 1]
+        months = [1, 2, 3, 12, 13, 0, None, 6.5, NAN, 5, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5]
+        before = {**columns, 'q1': columns['q_work'], 'q2': columns['lstatus'],
+                  'raw_value': columns['age'], 'id': list(range(20))}
+        cases = [
+            ('lstatus', columns['lstatus'], routing, {}),
+            ('lstatus', columns['lstatus'], routing,
+             {'approved_columns': ['age', 'minlaborage'], 'row_keys': ['id']}),
+            ('lstatus', columns['lstatus'], routing, OUTSIDE),
+            ('age', columns['age'], age, {}),
+            ('age', np.array(columns['age'], dtype=float), age, {'row_keys': ['id']}),
+            ('whours', columns['whours'], None, {}),
+            ('urban', columns['urban'], None, {}),
+            ('industrycat10', columns['industrycat10'], None, {}),
+            ('potential_lf', columns['q_work'], None, {}),
+            ('empstat', columns['q_work'], None, {}),
+            ('weight', weights, None, {}),
+            ('int_month', months, None, {}),
+            ('countrycode', columns['district'], None,
+             {'metadata_expected': {'countrycode': 'North'}}),
+            ('pid', columns['remark'], None, {'person_keys': ['hhid_key', 'pid_key']}),
+            (sorted(checks.DEFERRED)[0], columns['branch'], None, {}),
+        ]
+        for variable, values, p, extras in cases:
+            with self.subTest(variable=variable, extras=sorted(extras)):
+                after = {**before, variable: values,
+                         'hhid_key': [i // 4 for i in range(20)],
+                         'pid_key': [i % 4 if i != 7 else None for i in range(20)]}
+                reports = []
+                for mode in (row_by_row, contextlib.nullcontext):
+                    data_before = {k: v for k, v in before.items() if k != variable}
+                    with mode():
+                        reports.append(checks.check_result(
+                            variable, data_before, after,
+                            proposal=copy.deepcopy(p) if p else None,
+                            context=context(20, **copy.deepcopy(extras))))
+                self.assertEqual(reports[0], reports[1])
+                self.assertEqual(20, reports[1]['rows'])
+
+
 if __name__ == '__main__':
     unittest.main()
