@@ -43,7 +43,7 @@ class LaunchErrorFileTests(unittest.TestCase):
         gld.activate(self.root, "old", bootstrap_python=sys.executable)
         self.script = self.release / "code" / gld.COMMANDS[COMMAND]
 
-    def launch(self, script_text):
+    def launch(self, script_text, arguments=()):
         """gld.launch in this process. (exit code, stdout, stderr)."""
         self.script.write_text(script_text, encoding="utf-8")
         out, err = io.StringIO(), io.StringIO()
@@ -56,7 +56,7 @@ class LaunchErrorFileTests(unittest.TestCase):
             stack.enter_context(patch.dict(os.environ))
             stack.enter_context(redirect_stdout(out))
             stack.enter_context(redirect_stderr(err))
-            code = gld.launch(self.root, COMMAND, [])
+            code = gld.launch(self.root, COMMAND, list(arguments))
         return code, out.getvalue(), err.getvalue()
 
     def error_files(self):
@@ -170,6 +170,95 @@ class LaunchErrorFileTests(unittest.TestCase):
                 self.assertEqual(1, code)
                 self.assertEqual(f"GLD: {problem}", err.getvalue().strip())
                 self.assertEqual([], self.error_files())
+
+
+class OldCommandTests(unittest.TestCase):
+    """harmonization-readiness is now a part of harmonization-prep.
+
+    The installed command starts the notice script, which prints the new
+    command and runs nothing. The release, the folders and the old launcher
+    text are INVENTED.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="gld notice tests ")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "GLD"
+        self.root.mkdir()
+        self.release = self.root / "releases/old"
+        fixture(self.release / "code")
+        gld.activate(self.root, "old", bootstrap_python=sys.executable)
+
+    def test_the_old_command_points_to_the_notice_script(self):
+        self.assertEqual("Codes/readiness/readiness_notice.py", gld.COMMANDS[COMMAND])
+        self.assertEqual("Codes/readiness/run_harmonization_prep.py",
+                         gld.COMMANDS["harmonization-prep"])
+        self.assertTrue((HERE.parents[1] / gld.COMMANDS[COMMAND]).is_file())
+
+    def test_the_installed_old_command_exits_2_and_writes_no_error_file(self):
+        script = self.release / "code" / gld.COMMANDS[COMMAND]
+        script.write_text((HERE.parents[1] / gld.COMMANDS[COMMAND]).read_text(encoding="utf-8"),
+                          encoding="utf-8")
+        out = io.StringIO()
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(sys, "prefix", str(self.release / "env")))
+            stack.enter_context(patch.object(sys, "argv", list(sys.argv)))
+            stack.enter_context(patch.object(sys, "path", list(sys.path)))
+            stack.enter_context(patch.dict(os.environ))
+            stack.enter_context(redirect_stdout(out))
+            with self.assertRaises(SystemExit) as stop:
+                gld.launch(self.root, COMMAND, [r"C:\surveys\XXX_2024_LFS", "--no-docs"])
+        self.assertEqual(2, stop.exception.code)
+        self.assertEqual(["GLD 0.1.0 | harmonization-readiness",
+                          "harmonization-readiness is now a part of harmonization-prep. Nothing ran.",
+                          r'Run: harmonization-prep "C:\surveys\XXX_2024_LFS" --no-docs'],
+                         out.getvalue().splitlines())
+        self.assertFalse((self.root / "logs").exists() and any((self.root / "logs").glob("error-*")))
+
+    def test_an_old_readiness_launcher_still_belongs_to_gld(self):
+        # A launcher of an older setup calls run_readiness.py. The install
+        # replaces it and keeps a copy for uninstall.
+        target = self.root / "bin"
+        target.mkdir()
+        old = b'@echo off\r\n"python" "C:\\old\\Codes\\readiness\\run_readiness.py" %*\r\n'
+        (target / "harmonization-readiness.bat").write_bytes(old)
+        gld.install_launchers(self.root, target, sys.executable)
+        self.assertIn(gld.MARKER.encode(), (target / "harmonization-readiness.bat").read_bytes())
+        gld.uninstall(self.root)
+        self.assertEqual(old, (target / "harmonization-readiness.bat").read_bytes())
+
+    def test_a_launcher_of_another_program_is_still_refused(self):
+        target = self.root / "bin"
+        target.mkdir()
+        other = target / "harmonization-readiness.bat"
+        other.write_bytes(b'@echo off\r\n"python" "C:\\other\\readiness.py" %*\r\n')
+        with self.assertRaises(InstallError):
+            gld.install_launchers(self.root, target, sys.executable)
+        self.assertEqual(b'@echo off\r\n"python" "C:\\other\\readiness.py" %*\r\n',
+                         other.read_bytes())
+
+    def test_the_last_install_line_names_harmonization_prep(self):
+        local = Path(self.tmp.name) / "Local AppData"
+        target = local / "Microsoft" / "WindowsApps"
+        target.mkdir(parents=True)
+        fresh = Path(self.tmp.name) / "fresh GLD"
+        out, err = io.StringIO(), io.StringIO()
+        with ExitStack() as stack:
+            stack.enter_context(patch.dict(os.environ, {"LOCALAPPDATA": str(local),
+                                                        "PATH": str(target)}))
+            for name, value in {"default_root": fresh, "platform_check": None,
+                                "prepare": ("new", {"version": "0.1.0"}),
+                                "activate": None, "install_launchers": None,
+                                "log_event": None, "configure": 0}.items():
+                stack.enter_context(patch.object(gld, name, return_value=value))
+            stack.enter_context(patch.object(gld.shutil, "copyfile"))
+            stack.enter_context(redirect_stdout(out))
+            stack.enter_context(redirect_stderr(err))
+            code = gld.install_main(Path(self.tmp.name) / "source", ["--non-interactive"])
+        self.assertEqual((0, ""), (code, err.getvalue()))
+        lines = out.getvalue().splitlines()
+        self.assertIn('Next: harmonization-prep "C:\\path\\to\\survey"', lines)
+        self.assertNotIn("harmonization-readiness", out.getvalue())
 
 
 if __name__ == "__main__":

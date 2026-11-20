@@ -45,7 +45,12 @@ class ShortcutCase(unittest.TestCase):
                           "survey-board.bat",
                           "wba.bat"], written)
         text = (self.target / "harmonization-readiness.bat").read_text()
-        self.assertIn("run_readiness.py", text)
+        # CHANGED (2026-11-20): the old command is now a part of
+        # harmonization-prep. Its launcher starts readiness_notice.py,
+        # which prints the new command and runs nothing. The assert
+        # names the new script and also checks that the old one is gone.
+        self.assertIn("readiness_notice.py", text)
+        self.assertNotIn("run_readiness.py", text)
         self.assertIn("%*", text, "arguments are forwarded")
         self.assertTrue(text.startswith("@echo off"))
         self.assertNotIn("setup-shortcuts",
