@@ -382,12 +382,21 @@ class TestValues(ExportFixture):
 
 
 class TestPublication(ExportFixture):
-    def test_only_verified_bytes_publish_and_existing_program_is_preserved(self):
+    def test_only_verified_bytes_publish_and_an_existing_program_is_replaced(self):
+        # CHANGED (2026-11-20, overwrite in Programs): a second publication
+        # replaces the program of that name and names it. It asserted the
+        # refusal "already contains". Owner, 2026-11-16: "If it already
+        # holds a file, then just overwrite." The old text is INVENTED.
         self.assertEqual("passed", self.finish()["status"])
-        target = verify.publish_export(self.result)
+        replaced = []
+        target = verify.publish_export(self.result, replaced=replaced)
         self.assertEqual(self.result.path.read_bytes(), target.read_bytes())
-        with self.assertRaisesRegex(verify.ExportVerificationError, "already contains"):
-            verify.publish_export(self.result)
+        self.assertEqual([], replaced)
+        target.write_text("* an old program\n")
+        self.assertEqual(target, verify.publish_export(self.result, replaced=replaced))
+        self.assertEqual(self.result.path.read_bytes(), target.read_bytes())
+        self.assertEqual([target.name], replaced)
+        self.assertEqual([target.name], [p.name for p in target.parent.iterdir()])
 
     def test_no_pass_or_draft_cannot_publish(self):
         with self.assertRaises(verify.ExportVerificationError):
@@ -438,14 +447,29 @@ class TestPublication(ExportFixture):
         self.assertEqual(self.result.programs_path, verify.publish_export(self.result))
         self.assertEqual("manual", manual.read_text())
 
-    def test_same_destination_with_different_case_is_preserved(self):
+    def test_same_destination_with_different_case_is_replaced(self):
+        # CHANGED (2026-11-20, overwrite in Programs): a program whose name
+        # differs only in its letter case is replaced too, and Programs keeps
+        # one program of that name, with the standard name. It asserted the
+        # refusal and the old text. Owner, 2026-11-16: "If it already holds
+        # a file, then just overwrite."
         self.finish()
         self.result.programs_path.parent.mkdir()
         manual = self.result.programs_path.with_name("tst.DO")
         manual.write_text("manual")
-        with self.assertRaisesRegex(verify.ExportVerificationError, "already contains"):
+        replaced = []
+        target = verify.publish_export(self.result, replaced=replaced)
+        self.assertEqual(["tst.DO"], replaced)
+        self.assertEqual(["TST.do"], [p.name for p in target.parent.iterdir()])
+        self.assertEqual(self.result.path.read_bytes(), target.read_bytes())
+
+    def test_a_folder_with_the_program_name_is_not_replaced(self):
+        # Added (2026-11-20, overwrite in Programs): only a file is replaced.
+        self.finish()
+        self.result.programs_path.mkdir(parents=True)
+        with self.assertRaisesRegex(verify.ExportVerificationError, "folder or a link"):
             verify.publish_export(self.result)
-        self.assertEqual("manual", manual.read_text())
+        self.assertTrue(self.result.programs_path.is_dir())
 
     def test_failed_stata_record_exposes_log_and_return_code_without_data(self):
         outcome = {"r_codes": [109], "log_path": "/scratch/failed.log",
@@ -650,8 +674,14 @@ class TestFullExportStata(unittest.TestCase):
         target = verify.publish_export(result)
         self.assertEqual(result.path.read_bytes(), target.read_bytes())
         self.assertNotIn(verify.ROW_TOKEN, target.read_text())
-        with self.assertRaises(verify.ExportVerificationError):
-            verify.publish_export(result)
+        # CHANGED (2026-11-20, overwrite in Programs): a second publication
+        # replaces the program of that name and names it. It asserted the
+        # refusal. Owner, 2026-11-16: "If it already holds a file, then just
+        # overwrite."
+        replaced = []
+        self.assertEqual(target, verify.publish_export(result, replaced=replaced))
+        self.assertEqual([target.name], replaced)
+        self.assertEqual(result.path.read_bytes(), target.read_bytes())
         # Run the published bytes unchanged, with Stata alone. This covers
         # the real directory creation and final save omitted by the verifier.
         import subprocess
