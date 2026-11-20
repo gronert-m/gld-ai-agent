@@ -36,3 +36,7 @@ read 4: pandas.read_stata 3 columns: ok in 1.901 s; 121,665 rows x 3 columns; wa
 start: read 4: pandas.read_stata 3 columns, convert_categoricals=False
 read 4: pandas.read_stata 3 columns, convert_categoricals=False: ok in 2.010 s; 121,665 rows x 3 columns
 start: read 5a: python_profiles.read_dta of the release, all columns
+read 5a: python_profiles.read_dta of the release, all columns: ok in 51.333 s; 121,665 rows x 524 columns; 3 of the 3 columns present; calls: default failed (UnicodeDecodeError), WINDOWS-1252 ok
+start: read 5b: the same two pyreadstat calls, 3 columns
+read 5b: the same two pyreadstat calls, 3 columns: ok in 8.067 s; 121,665 rows x 3 columns; 3 of the 3 columns present; calls: default failed (UnicodeDecodeError), WINDOWS-1252 ok
+start: read 6: pyreadstat all columns, default encoding
