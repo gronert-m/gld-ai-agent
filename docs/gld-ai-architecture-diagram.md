@@ -2,7 +2,7 @@
 
 This page shows how the GLD team turns the raw files of one household survey into harmonized GLD data with AI agents. AI agents propose each piece of work, deterministic code checks it, and a person decides. The survey name `XXX_2024_LFS` and all numbers on this page are invented examples.
 
-The full page, with its colours and arrows, is in [gld-ai-architecture-diagram.html](gld-ai-architecture-diagram.html). Download it and open it in a browser. The same page is also an image: [gld-ai-architecture-diagram.png](gld-ai-architecture-diagram.png).
+For more details on the diagrams, refer to the [full overview](gld-ai-architecture-diagram.png).
 
 ```mermaid
 flowchart TD
