@@ -1,1 +1,32 @@
 read-check 1: which reads of assembled.dta work. No data value, no label text and no value label is shown.
+release folder 0.1.0-rc1-26dc5782 (version 0.1.0-rc1): complete
+release folder 0.1.0-rc10-73b46b3f (version 0.1.0-rc10): complete
+release folder 0.1.0-rc11-d398f133 (version 0.1.0-rc11): complete
+release folder 0.1.0-rc13-562ae365 (version 0.1.0-rc13): complete
+release folder 0.1.0-rc14-d9a54430 (version 0.1.0-rc14): complete
+release folder 0.1.0-rc16-565a6731 (version 0.1.0-rc16): complete
+release folder 0.1.0-rc21-ed5606db (version 0.1.0-rc21): complete
+release folder 0.1.0-rc23-4110d1ac (version 0.1.0-rc23): complete
+release folder 0.1.0-rc24-7abc9760 (version 0.1.0-rc24): complete
+release folder 0.1.0-rc25-d14227a3 (version 0.1.0-rc25): complete
+release folder 0.1.0-rc8-93438b56 (version 0.1.0-rc8): complete
+release folder 0.1.0-rc9-c58dcff9 (version 0.1.0-rc9): complete
+release: C:\Users\wb510859\AppData\Local\GLD\releases\0.1.0-rc25-d14227a3
+version: 0.1.0-rc25; active in current.json: 0.1.0-rc25-d14227a3
+python: C:\Users\wb510859\AppData\Local\GLD\releases\0.1.0-rc25-d14227a3\env\Scripts\python.exe
+python_profiles.py 42248c0736b2837b (SHA-256, first 16 hex)
+dataset: GHA_2025_QLFS_V01_M_V01_A_GLD/Work/harmonization-prep/assembly/assembled.dta, 141,725,138 bytes
+The file is read in place. No copy is made. Limit of a read: 300 s. Total limit: 1200 s.
+start: raw header check (standard library)
+raw header check (standard library): ok in 0.041 s
+start: read 1: pyreadstat header only, default encoding
+read 1: pyreadstat header only, default encoding: failed in 0.068 s; UnicodeDecodeError: 'utf-8' codec can't decode byte 0xfa in position 26: invalid start byte; stage header (value label); at _readstat_parser.pyx, line 775 in pyreadstat._readstat_parser.handle_value_label
+start: read 2: pyreadstat header only, latin1
+read 2: pyreadstat header only, latin1: ok in 0.269 s; 121,665 rows x 524 columns
+start: read 2: pyreadstat header only, cp1252
+read 2: pyreadstat header only, cp1252: ok in 0.237 s; 121,665 rows x 524 columns
+start: read 3: pyreadstat 3 columns, default encoding
+read 3: pyreadstat 3 columns, default encoding: failed in 17.007 s; UnicodeDecodeError: 'utf-8' codec can't decode byte 0xfa in position 26: invalid start byte; stage header (value label); at _readstat_parser.pyx, line 775 in pyreadstat._readstat_parser.handle_value_label
+start: read 3: pyreadstat 3 columns, latin1
+read 3: pyreadstat 3 columns, latin1: ok in 4.470 s; 121,665 rows x 3 columns
+start: read 3: pyreadstat 3 columns, cp1252
