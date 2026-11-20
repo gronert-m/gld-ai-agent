@@ -16,7 +16,7 @@
 # unknown and unreadable hatches carry auto_file: never and are always a person's
 # decision. A blocking condition still overrides every one of these rules.
 
-version: 1
+version: 2
 destinations: [Questionnaires, Technical]
 auto_file_risk_levels: [low, high]
 
@@ -125,6 +125,30 @@ types:
     filename_examples: [GEO_2024_LFS_MR-JanFindings.pdf]
     # Same as the other two reports. Getting the period wrong is cheap to fix and
     # the file is still where a reader would look for it.
+    auto_file_risk: low
+
+  # This is the agreement with the data provider. It sets the rules for the use
+  # of the licensed material and names the people who may use it. The Doc folder
+  # naming convention gives it the License-Agreement- prefix and puts it in the
+  # Technical folder.
+  - type_code: license_agreement
+    filename_prefix: "License-Agreement-"
+    destination: Technical
+    definition: >
+      A license agreement with the data provider. It sets out the rules for the
+      use of the licensed material and names the people who may access it.
+    include_when: >
+      The file is a license, a data use agreement or a data access agreement
+      between the data provider and the users of the data.
+    exclude_when: >
+      It is the provenance ReadMe, which keeps its fixed name, or a report that
+      only mentions the terms of access.
+    aliases: [license agreement, licence agreement, data use agreement, data access agreement, acuerdo de licencia, contrat de licence]
+    filename_examples: [GEO_2024_LFS_License-Agreement-DataUse.pdf]
+    # The agreement sits in the Technical folder with the reports, and no
+    # harmonization step reads it. If we confuse it with a report, the file
+    # stays in the same folder and the fix is a rename. So we file it on our own
+    # even when the model asks for a review.
     auto_file_risk: low
 
   # This document explains how the survey was designed and carried out.

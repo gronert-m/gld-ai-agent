@@ -436,9 +436,19 @@ class TestReferenceBlocks(AdapterTestBase):
         self.assertIn("document_year_stated", block)
 
     def test_language_and_classification_blocks_come_from_the_contracts(self):
+        # CHANGED (2026-11-20, naming convention of the Doc folder): this
+        # asserted "ka: Georgian", a line of the old list of ten languages.
+        # The list is the ISO 639-2 list of language_schema.xlsx now, and the
+        # block asks for the code instead of listing the names. The examples
+        # and the count still come from the contract, and the two new tests
+        # below pin that the names stay out.
         adapter, _ = self.make_adapter()
         blocks = adapter.build_reference_blocks()
-        self.assertIn("ka: Georgian", blocks["LANGUAGES"])
+        self.assertIn("ISO 639-2", blocks["LANGUAGES"])
+        self.assertIn("eng for English", blocks["LANGUAGES"])
+        self.assertIn("mon for Mongolian", blocks["LANGUAGES"])
+        self.assertIn(f"a list of {self.contracts.language_count()} codes",
+                      blocks["LANGUAGES"])
         self.assertIn("ISIC-R4-", blocks["CLASSIFICATION_VERSIONS"])
         self.assertIn("ISCO-2008-", blocks["CLASSIFICATION_VERSIONS"])
         self.assertIn("Questionnaires", blocks["DESTINATIONS"])
@@ -446,6 +456,24 @@ class TestReferenceBlocks(AdapterTestBase):
     def test_language_suffixes_are_not_injected(self):
         adapter, _ = self.make_adapter()
         self.assertNotIn("-EN", adapter.build_reference_blocks()["LANGUAGES"])
+
+    def test_the_language_names_stay_out_of_the_prompt(self):
+        # The list holds hundreds of names. The block asks for the code, and
+        # code checks it after the call, so the names cost no tokens.
+        adapter, _ = self.make_adapter()
+        block = adapter.build_reference_blocks()["LANGUAGES"]
+        for name in ("Abkhazian", "Zulu", "Georgian", "Edo"):
+            self.assertNotIn(name, block)
+        self.assertLess(len(block.splitlines()), 10)
+
+    def test_an_example_that_is_not_on_the_list_is_not_shown(self):
+        adapter, _ = self.make_adapter()
+        block = adapter._render_languages(
+            {"languages": [{"code": "eng", "names": ["English"], "suffix": "-ENG"}]})
+        self.assertIn("eng for English", block)
+        self.assertNotIn("Mongolian", block)
+        self.assertNotIn("fre for", block)
+        self.assertIn("a list of 1 code.", block)
 
     def test_file_context_echoes_the_packet(self):
         adapter, _ = self.make_adapter()

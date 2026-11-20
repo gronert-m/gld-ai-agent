@@ -742,10 +742,47 @@ class ModelAdapter:
             values = tuple(taxonomy.get("destinations", []) or ())
         return "\n".join(f"- {value}" for value in values)
 
+    # The examples of the language block. Each one is shown only when its code
+    # is on the list, so the block never names a code that code would refuse.
+    _LANGUAGE_EXAMPLES = ("eng", "mon")
+    _BIBLIOGRAPHIC_EXAMPLES = ("fre", "ger", "per")
+
     def _render_languages(self, languages: dict[str, Any]) -> str:
-        lines = []
+        """The rule for the language code, with no list of languages.
+
+        The list holds hundreds of codes. Each name in every prompt would cost
+        tokens on every file, and the model knows ISO 639-2. So the block asks
+        for the code, and code checks the answer against the list after the
+        call. The suffixes are not shown: the model never builds a name.
+        """
+        names: dict[str, str] = {}
         for entry in languages.get("languages", []) or []:
-            lines.append(f"- {entry.get('code')}: {entry.get('name')}")
+            code = str(entry.get("code", ""))
+            given = entry.get("names") or [entry.get("name")]
+            if code and given and given[0]:
+                names[code] = str(given[0])
+
+        def examples(codes: Sequence[str]) -> str:
+            shown = [f"{code} for {names[code]}" for code in codes if code in names]
+            if not shown:
+                return ""
+            if len(shown) == 1:
+                return shown[0]
+            return ", ".join(shown[:-1]) + " and " + shown[-1]
+
+        lines = ["- Return the ISO 639-2 code of the main language of the document. "
+                 "The code has three lower-case letters."]
+        common = examples(self._LANGUAGE_EXAMPLES)
+        if common:
+            lines.append(f"- For example, return {common}.")
+        lines.append("- Where ISO 639-2 has two codes for one language, return the "
+                     "bibliographic code.")
+        bibliographic = examples(self._BIBLIOGRAPHIC_EXAMPLES)
+        if bibliographic:
+            lines.append(f"- For example, return {bibliographic}.")
+        noun = "code" if len(names) == 1 else "codes"
+        lines.append(f"- Code checks your code against a list of {len(names)} {noun}. "
+                     "A code that is not on the list counts as no language.")
         return "\n".join(lines)
 
     def _render_classification_versions(self, versions: dict[str, Any]) -> str:
