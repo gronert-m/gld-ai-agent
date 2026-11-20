@@ -1,0 +1,11 @@
+{
+  "id": "20261120-012859-read-check",
+  "command": "read-check",
+  "survey": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\GHA\\GHA_2025_QLFS",
+  "args": [],
+  "note": "Find the text that breaks the release 25 read of assembled.dta",
+  "billable_ok": [],
+  "file_changes_ok": [],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-11-20T01:28:59.387055+00:00"
+}
