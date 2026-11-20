@@ -28,7 +28,9 @@ child:
 4. arms the audit hook (sys.addaudithook);
 5. runs the code. A last bare expression prints, as in a notebook. stdout
    and stderr go to a capped writer that writes through to the real stdout,
-   so a killed run keeps what it printed;
+   so a killed run keeps what it printed. The code gets the helper
+   read_data(path), which loads another data file of the root folder
+   through the guard (make_read_data);
 6. writes one line, ``CALC_STATUS {json}``, on the real stderr.
 
 The serve form (``serve`` in the first job, written by calc.run_python):
@@ -55,10 +57,11 @@ The hook raises PermissionError and records the reason for:
   passes a dir_fd, because a dir_fd makes the path land outside the scratch
   folder;
 - a read or a folder listing outside the read roots (the Python
-  installation, the dataset, the scratch folder, and after a typed yes the
-  survey folder);
+  installation, the dataset, the scratch folder, and after a typed yes or
+  with the form "run" of the Calculator the survey folder);
 - in a masked mount, a read of any file other than the Python
-  installation, and after a typed yes the survey folder. A reread of the
+  installation, and after a typed yes or with the form "run" the survey
+  folder. A reread of the
   dataset file is refused also after a yes, because the file holds the
   real identifiers. The scratch folder is not a read root, because the
   readiness chat shares it and a file there can hold the real identifiers;
@@ -641,16 +644,46 @@ READERS = {".dta": "stata", ".sav": "spss", ".csv": "csv", ".txt": "csv",
            ".tsv": "tsv", ".tab": "tsv", ".xlsx": "excel", ".xls": "excel"}
 
 
-def _text_options(path: str) -> dict:
-    """The delimiter and the decimal mark of a .csv or a .txt, by the rule
-    of data-check (name_lineage in Codes/datacheck), so a semicolon file
-    reads as a table. Added (2026-10-26, semicolon CSV). It runs before
-    the guard is armed. A .txt with no clear delimiter keeps the comma."""
+def _text_reader():
+    """The module name_lineage of Codes/datacheck."""
     datacheck = os.path.join(os.path.dirname(os.path.dirname(
         os.path.abspath(__file__))), "datacheck")
     if datacheck not in sys.path:
         sys.path.append(datacheck)
     import name_lineage
+    return name_lineage
+
+
+# The modules that the readers of read_data import on their first use:
+# pyreadstat, and narwhals, which pyreadstat imports at its first read.
+READER_MODULES = ("pyreadstat", "narwhals")
+
+
+def preload_readers() -> None:
+    """Import the readers of read_data before the guard is armed: the
+    modules of READER_MODULES and name_lineage of Codes/datacheck (the rule
+    of a .csv). Once the guard is armed, the hook refuses an import of a
+    module that is not loaded. A .csv dataset does not need pyreadstat for
+    its own load, but read_data of a .dta does. A module that does not load
+    is left out, and only a read_data call that needs it fails."""
+    import importlib
+    for name in READER_MODULES:
+        try:
+            importlib.import_module(name)
+        except Exception:  # noqa: BLE001 - see the docstring
+            pass
+    try:
+        _text_reader()
+    except Exception:  # noqa: BLE001 - see the docstring
+        pass
+
+
+def _text_options(path: str) -> dict:
+    """The delimiter and the decimal mark of a .csv or a .txt, by the rule
+    of data-check (name_lineage in Codes/datacheck), so a semicolon file
+    reads as a table. Added (2026-10-26, semicolon CSV). It runs before
+    the guard is armed. A .txt with no clear delimiter keeps the comma."""
+    name_lineage = _text_reader()
     with open(path, encoding="utf-8-sig", errors="replace",
               newline="") as handle:
         sep = name_lineage.text_delimiter(
@@ -1116,6 +1149,58 @@ def job_frame(data, labels: dict, varlabels: dict, columns) -> tuple:
             {k: v for k, v in varlabels.items() if k in kept})
 
 
+# INVENTED limit: the files of read_data with a fallback encoding that one
+# status line names at most (calc.READ_ENCODINGS_KEPT has the same value).
+READ_ENCODINGS_KEPT = 10
+
+
+def make_read_data(state: dict, root: str, used: list) -> Callable:
+    """The helper read_data(path, columns=None) of one job.
+
+    The helper loads another data file of the root folder (the survey
+    folder or the workspace) by its path inside the root, with the readers
+    of load(). The result is a frame of the codes. The helper runs while
+    the guard is armed, so each read meets the rules of the hook: a path
+    outside the root, the household list, a file of approved values and,
+    in a masked mount, the dataset and its local copy are refused. The
+    helper checks the path itself first, because a reader can open its
+    file in C, where the hook sees nothing. A .dta reads with the encoding
+    fallback of read_stata, and ``used`` gets [path, encoding] of each
+    file that needed a fallback encoding."""
+    base = _norm(root) if root else None
+
+    def read_data(path, columns=None):
+        if not isinstance(path, str) or not path.strip():
+            raise ValueError("read_data takes the path of one data file "
+                             "inside the folder, as text")
+        if columns is not None and not (
+                isinstance(columns, (list, tuple))
+                and all(isinstance(c, str) and c for c in columns)):
+            raise ValueError("read_data takes columns as a list of names")
+        if base is None:
+            state["refuse"]("a read_data call with no root folder", path)
+        target = _norm(os.path.join(root, path))
+        if target is None or not _inside(target, base):
+            state["refuse"]("a read outside the root folder", path)
+        if READERS.get(os.path.splitext(target)[1].lower()) is None:
+            raise ValueError("read_data reads only these files: "
+                             + ", ".join(sorted(READERS)))
+        state["check"](target, False)
+        found: dict = {}
+        df, _, _ = load({"dataset": target,
+                         "columns": list(columns) if columns else None},
+                        found)
+        encoding = found.get("encoding")
+        if encoding and encoding != "default" \
+                and len(used) < READ_ENCODINGS_KEPT:
+            rel = os.path.relpath(target, base).replace(os.sep, "/")
+            if [rel, encoding] not in used:
+                used.append([rel, encoding])
+        return df
+
+    return read_data
+
+
 def _end_line(token) -> None:
     """The end line of a served job on stdout: the parent reads the output
     up to this line. The random token of the job keeps the output of two
@@ -1204,6 +1289,10 @@ def main() -> None:
         helpers = {}
     finally:
         sys.path.remove(here)
+    # Added (2026-11-20, read_data): read_data runs after the guard is
+    # armed, and the guard then refuses an import of a module that is not
+    # loaded yet. So the readers of read_data load now.
+    preload_readers()
     hook, blocked, state = make_guard(job["scratch"],
                                       job.get("read_roots") or [],
                                       job["dataset"], household_guard,
@@ -1277,9 +1366,13 @@ def run_job(job: dict, context: dict, began: float, first: bool,
     pd.set_option("display.width", 200)
     pd.set_option("display.max_colwidth", 40)
     np.set_printoptions(**context["printing"])
+    # The files that read_data read with a fallback encoding in this job.
+    used: list = []
     namespace = {"__name__": "__calculation__", "df": df, "pd": pd,
                  "np": np, "labels": labels, "varlabels": varlabels,
-                 **context["helpers"]}
+                 **context["helpers"],
+                 "read_data": make_read_data(state, job.get("root") or "",
+                                             used)}
     scratch = job["scratch"]
     state["configure"](scratch, job.get("read_roots") or [],
                        job.get("root") or "")
@@ -1318,6 +1411,8 @@ def run_job(job: dict, context: dict, began: float, first: bool,
                   run_seconds=round(time.monotonic() - ran, 3),
                   printed_chars=writer.total,
                   cut=writer.total > writer.written)
+    if used:
+        status["read_encodings"] = list(used)
     namespace.clear()
     del namespace, df, labels, varlabels
     gc.collect()

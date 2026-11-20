@@ -2,23 +2,32 @@
 
 The agent writes the code. The tool checks it, runs it in a child process
 (calc_child.py), and gives back what it prints, at most 6,000 UTF-8 bytes.
-A run that waits for the result (the wba, the readiness chat and the
-general agent) ends after 360 seconds. The card talk sets no time limit.
-The owner, 2026-10-07: "We need that for sure and maybe we should
-prioritize that before the others".
+A run with no check interval ends after 360 seconds. A run with a check
+interval (``check_seconds``) has no time limit: the person gets a line at
+each check, and a stalled run waits for stop_calculation. The owner,
+2026-10-07: "We need that for sure and maybe we should prioritize that
+before the others".
 
-The gate (the owner's answer "Reads free, writes ask"):
+The rule of flagged code (``flagged``):
 
 * Code that only reads runs with no question. One dim screen line names
   each run.
-* Code with a calculation flag (a write, a read of another file, another
-  program, the network or native code) asks for a typed yes when a person
-  is at the keyboard (``ask``). With no person (``ask`` is None, or the ask
-  gives None), it does not run, and the answer names the flag.
-* After a yes the code can read the other files of the survey (the owner's
-  answer "a scratch folder in Work") and write only into the calculation
-  scratch folder. The audit hook of the child blocks every other write, a
-  delete, another program, the network and native code, also after a yes.
+* With ``flagged`` "run", code with a calculation flag (a write, a read of
+  another file, another program, the network or native code) also runs
+  with no question, and the root folder is a read root of each run. The
+  log keeps the answer "not asked". The owner, 2026-11-15: "Calculations
+  should just run". The data, doc, prep and plan chats of the survey use
+  this rule (readiness_chat).
+* With ``flagged`` "ask" (the default), such code asks for a typed yes when
+  a person is at the keyboard (``ask``). With no person (``ask`` is None,
+  or the ask gives None), it does not run, and the answer names the flag.
+  After a yes the root folder is a read root of the run.
+* In both forms the code writes only into the calculation scratch folder.
+  The audit hook of the child blocks every other write, a delete, a read
+  outside the root folder, the household list, a file of approved values,
+  another program, the network and native code. The helper read_data(path)
+  of the code loads another data file of the root folder through the same
+  hook.
 
 Each call writes one line into the calculation log (calc_log.jsonl and
 calc_log.md, runlog kind "calc"), refusals included. The log keeps the code
@@ -181,6 +190,9 @@ FLAGGED_NAMES = {
     "input": "input waits for a keyboard",
     "exit": "exit stops the runner",
     "quit": "quit stops the runner",
+    # Added (2026-11-20, read_data): the helper reads another file of the
+    # root folder, so it is a flag like read_csv.
+    "read_data": "read_data reads another data file",
 }
 WRITE_METHODS = frozenset({
     "to_csv", "to_stata", "to_excel", "to_parquet", "to_pickle", "to_json",
@@ -351,6 +363,9 @@ TEXTS = {
 ENCODING_LINE = ("calculation: {path} is not in UTF-8. The tool read its "
                  "text as {encoding}. A label can show a wrong character.")
 _ENCODING_SHOWN: set[str] = set()
+# INVENTED limit: the files of read_data with a fallback encoding that one
+# result names at most (calc_child.READ_ENCODINGS_KEPT has the same value).
+READ_ENCODINGS_KEPT = 10
 # The run log outcome of each status.
 OUTCOMES = {"ok": "done", "declined": "declined", "blocked": "blocked",
             "refused": "skipped", "refused_no_person": "skipped",
@@ -1266,6 +1281,31 @@ FIXED_DESCRIPTION = (
     "Code that writes, deletes, reads another file or starts a program is "
     "flagged and {gate}.")
 GATES = {True: "needs a typed yes", False: "does not run"}
+# Added (2026-11-20, flagged code runs): the rule of the form "run". The
+# text holds the place of the root, so it is formatted with place.
+RUN_RULE = (
+    "Code that writes, deletes or reads another file runs at once, with no "
+    "question. read_data(path, columns=None) loads another data file of "
+    "the {place} by its path inside the {place} and gives a frame of the "
+    "codes. A write lands only in the scratch folder. The guard still "
+    "blocks a write or a delete outside the scratch folder, a read outside "
+    "the {place}, the household list, a file of approved values, another "
+    "program, the network and native code.")
+CHAT_RUN_DESCRIPTION = (
+    "Run a short read-only Python calculation on one dataset and get what it "
+    "prints. The code gets df (the codes), labels and varlabels. "
+    + HELPER_DESCRIPTION + " " + RUN_RULE + " It sends what the code prints "
+    "to the World Bank gateway.")
+FIXED_RUN_DESCRIPTION = (
+    "Run a short read-only Python calculation on the confirmed assembled "
+    "dataset and get what it prints. The code gets df (the codes), labels "
+    "and varlabels. Row keys and identifiers hold the numbers 1 to N. "
+    + HELPER_DESCRIPTION + " Print counts and summaries, never a row or an "
+    "identifier. " + RUN_RULE)
+# The last sentence of the form "run" in a masked mount.
+MASKED_NOTE = " The code cannot read the confirmed dataset again."
+# The two forms of the option flagged of a Calculator.
+FLAGGED_FORMS = ("ask", "run")
 CODE_PROPERTY = {"type": "string",
                  "description": "Python; the last expression prints"}
 COLUMNS_PROPERTY = {"type": "array", "items": {"type": "string"},
@@ -1308,7 +1348,11 @@ class Calculator:
     whether ``ask`` is given. ``place`` names the root in the panel.
     ``binding`` is the RunBinding of a run with several sessions (run_of):
     its off state holds for each Calculator of the run, and its ``warn``
-    shows the WARNING line.
+    shows the WARNING line. ``flagged`` is "ask" (the default) or "run".
+    With "run", flagged code runs with no question and ``ask`` is never
+    called. The root folder is then a read root of each run, and the log
+    keeps the answer "not asked". A masked mount takes "run" too: the
+    guard still refuses a read of the dataset and of its local copy.
     """
 
     def __init__(self, root: Path | str, *, scratch: Path | str,
@@ -1323,7 +1367,12 @@ class Calculator:
                  time_limit: float = TIME_LIMIT_SECONDS,
                  per_turn: int = MAX_PER_TURN,
                  binding: RunBinding | None = None,
-                 check_seconds: float | None = None) -> None:
+                 check_seconds: float | None = None,
+                 flagged: str = "ask") -> None:
+        if flagged not in FLAGGED_FORMS:
+            raise ValueError(f"flagged must be one of {FLAGGED_FORMS}, not "
+                             f"{flagged!r}")
+        self.flagged = flagged
         self.root = Path(root).resolve()
         self.scratch = Path(scratch)
         self.log_dir = Path(log_dir)
@@ -1378,8 +1427,11 @@ class Calculator:
 
     def schema(self) -> dict:
         """The neutral schema: {name, description, input_schema}."""
+        run = self.flagged == "run"
         if self.dataset is None:
-            return {"name": TOOL_NAME, "description": CHAT_DESCRIPTION,
+            description = (CHAT_RUN_DESCRIPTION.format(place=self.place)
+                           if run else CHAT_DESCRIPTION)
+            return {"name": TOOL_NAME, "description": description,
                     "input_schema": {
                         "type": "object",
                         "properties": {"path": {"type": "string"},
@@ -1387,9 +1439,13 @@ class Calculator:
                                        "columns": dict(COLUMNS_PROPERTY)},
                         "required": ["path", "code"],
                         "additionalProperties": False}}
+        if run:
+            description = FIXED_RUN_DESCRIPTION.format(place=self.place) + (
+                MASKED_NOTE if self.mask else "")
+        else:
+            description = FIXED_DESCRIPTION.format(gate=GATES[self.person])
         schema = {"name": TOOL_NAME,
-                  "description": FIXED_DESCRIPTION.format(
-                      gate=GATES[self.person]),
+                  "description": description,
                   "input_schema": {
                       "type": "object",
                       "properties": {"code": dict(CODE_PROPERTY),
@@ -1639,7 +1695,11 @@ class Calculator:
                               TEXTS["secret"].format(kind=kind),
                               answer="refused")
         call["flags"] = flags
-        if flags:
+        # CHANGED (2026-11-20, flagged code runs): with "run" the code runs
+        # with no question, and the log keeps the answer "not asked". The
+        # owner, 2026-11-16: "rc25 should change all involving calculation,
+        # so thats for all chats!!"
+        if flags and self.flagged != "run":
             answer = None
             if asker is not None:
                 try:
@@ -1678,7 +1738,7 @@ class Calculator:
         try:
             result = run_python(
                 target, code, self.scratch, columns=call["columns"],
-                read_roots=[str(self.root)] if call["answer"] == "yes" else [],
+                read_roots=self._read_roots(call),
                 mask=self.mask, masked=bool(self.mask), root=self.root,
                 time_limit=self.time_limit, cancelled=cancelled)
         except BaseException:
@@ -1703,6 +1763,13 @@ class Calculator:
         finally:
             _release(key)
 
+    def _read_roots(self, call: dict) -> list[str]:
+        """The read roots of one run: the root folder with "run", or after
+        a typed yes, else none."""
+        if self.flagged == "run" or call["answer"] == "yes":
+            return [str(self.root)]
+        return []
+
     def _start(self, call: dict, target: Path, mode: str, before: dict,
                key: int, cancelled: Any) -> dict:
         """Start run_python in a thread. The child can go on after this
@@ -1719,8 +1786,7 @@ class Calculator:
                 box["result"] = run_python(
                     target, call["code"], self.scratch,
                     columns=call["columns"],
-                    read_roots=([str(self.root)] if call["answer"] == "yes"
-                                else []),
+                    read_roots=self._read_roots(call),
                     mask=self.mask, masked=bool(self.mask), root=self.root,
                     time_limit=None, cancelled=ended, live=live,
                     cpu_every=CPU_REPORT_SECONDS)
@@ -1802,19 +1868,54 @@ class Calculator:
         if encoding in (None, "default") or self.show is None \
                 or not isinstance(target, Path):
             return
+        self._encoding_once(target, call["rel"] or target.name, encoding)
+
+    def _encoding_once(self, target: Path, rel: str, encoding: str) -> None:
         key = os.path.normcase(str(target.resolve()))
         with _LIVE_LOCK:
             if key in _ENCODING_SHOWN:
                 return
             _ENCODING_SHOWN.add(key)
-        self._say(ENCODING_LINE.format(path=call["rel"] or target.name,
-                                       encoding=encoding))
+        self._say(ENCODING_LINE.format(path=rel, encoding=encoding))
+
+    def _read_encodings(self, result: Mapping[str, Any]) -> list[list[str]]:
+        """The files that read_data read with a fallback encoding, as
+        [path inside the root, encoding]. Code can write its own status
+        line, so only a short encoding name and a path inside the root
+        stay."""
+        kept: list[list[str]] = []
+        items = result.get("read_encodings")
+        for item in items if isinstance(items, list) else []:
+            if not (isinstance(item, list) and len(item) == 2
+                    and all(isinstance(part, str) for part in item)):
+                continue
+            rel, encoding = item
+            if encoding == "default" or not _ENCODING_NAME.fullmatch(
+                    encoding) or len(rel) > 200:
+                continue
+            try:
+                safety.resolve_inside_workspace(self.root, rel)
+            except Exception:  # noqa: BLE001 - a path outside, or refused
+                continue
+            kept.append([rel, encoding])
+            if len(kept) >= READ_ENCODINGS_KEPT:
+                break
+        return kept
+
+    def _read_encoding_lines(self, result: Mapping[str, Any]) -> None:
+        """The dim line of each file that read_data read with a fallback
+        encoding, one time for each file in a program."""
+        if self.show is None:
+            return
+        for rel, encoding in self._read_encodings(result):
+            self._encoding_once(self.root / rel, rel, encoding)
 
     def _ran(self, call: dict, result: dict) -> Answer:
         changes = result.get("changed") or []
         if changes:
             return self._changed(call, result, changes)
         self._encoding_line(call, result)
+        self._read_encoding_lines(result)
         status = result.get("status", "error")
         if status == "load_error":
             return self._done(call, "load_error", TEXTS["load_error"].format(
@@ -1932,6 +2033,7 @@ class Calculator:
             "phase": result.get("phase"),
             "stack": result.get("stack") or None,
             "encoding": _encoding_of(result),
+            "read_encodings": self._read_encodings(result) or None,
         }
         runlog.RunLog(self.log_dir, "calc", self.survey_id,
                       run_id=self.run_id).record(

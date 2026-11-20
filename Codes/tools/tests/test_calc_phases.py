@@ -144,12 +144,27 @@ class TheWatchedRun(_Base):
         print("status:", answer.status, "| updates:", updates)
         self.assertEqual("ok", answer.status, answer.text)
         self.assertIn("212", answer.text)
-        self.assertGreaterEqual(len(updates), 2, self.lines)
-        for line in updates:
+        # CHANGED (2026-11-20): a check that comes before the code starts
+        # ends with "The data is loading.", the line of a run that still
+        # loads. On a busy machine the first check of 1 s can come before
+        # the load ends, and the test failed there on the tree before this
+        # change too (1 of 9 runs, with a load average above 60). So a line
+        # of the load step must end with the loading words, and each later
+        # line must name the code. At least two lines must name the code,
+        # as before, so the assert of the code lines stays as strict.
+        loading = [line for line in updates
+                   if "calculation started" not in line]
+        working = [line for line in updates if line not in loading]
+        self.assertGreaterEqual(len(working), 2, self.lines)
+        for line in loading:
+            self.assertRegex(line, r"^calculation: running for \d+ s, python "
+                                   r"on .+\. Last step: .+\. The data is "
+                                   r"loading\.$")
+        for line in working:
             self.assertRegex(line, r"^calculation: running for \d+ s, python "
                                    r"on .+\. Last step: .+\. The code ")
         self.assertTrue(any("The code is working." in line
-                            for line in updates[1:]), updates)
+                            for line in working[1:]), updates)
         self.assertTrue(seen, "no live progress")
         self.assertEqual(1, tool.calls)
         self.assertIsNone(tool._pending)

@@ -21,6 +21,7 @@ import collections
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -76,6 +77,15 @@ OWNER_TIER_ONE = {"read_assembly_plan", "read_classification",
 # by one tool; none is removed. ARGUMENTS gains run_calculation with code
 # that has a calculation flag, so the keyboard's no gives the same answer
 # to the direct call and to call_tool.
+# CHANGED (2026-11-20, flagged code runs): the "Look at the data" group
+# gains stop_calculation after run_calculation, so the menu holds 51 tools
+# and the plan stage mounts 65. Each count assertion rises by one tool;
+# none is removed. The flagged code of ARGUMENTS now runs with no question,
+# so the keyboard's no no longer stops it, and the direct call and
+# call_tool both run it. The two answers then differ only in the run time
+# of their first line, so the comparison takes that time out
+# (without_run_time). The owner, 2026-11-16: "rc25 should change all
+# involving calculation, so thats for all chats!!"
 OWNER_MENU = {
     "Keys and duplicates": ["explain_duplicates", "compare_columns",
                             "measure_link", "read_duplicate_rules",
@@ -83,7 +93,7 @@ OWNER_MENU = {
     "Look at the data": ["value_shapes", "profile_dataset",
                          "compare_datasets", "tabulate_column",
                          "preview_rows", "variable_profile",
-                         "run_calculation"],
+                         "run_calculation", "stop_calculation"],
     "Documents and files": ["list_files", "read_document",
                             "search_document", "inspect_file", "file_hash",
                             "write_readme", "create_folder",
@@ -111,6 +121,17 @@ DOC = "THA_2004_LFS_V01_M/Doc/Questionnaires/THA_2004_LFS_invented.txt"
 TECHNICAL = "THA_2004_LFS_V01_M/Doc/Technical"
 NEW_FOLDER = "THA_2004_LFS_V01_M/Data/Original"
 
+def without_run_time(name: str, text):
+    """The answer of a tool with the run time of a calculation taken out.
+    The first line of a run_calculation answer ends with the seconds of the
+    run, for example "python, a.dta, 5 rows, 3 columns, 0.4 s", and two
+    runs of the same code take different times."""
+    if name != "run_calculation" or not isinstance(text, str):
+        return text
+    first, _, rest = text.partition("\n")
+    return re.sub(r", \d+\.\d s$", ", <seconds> s", first) + "\n" + rest
+
+
 # Arguments that match the schema of each menu tool.
 ARGUMENTS = {
     "set_assembly_step": {"action": "set_key",
@@ -137,6 +158,7 @@ ARGUMENTS = {
     "preview_rows": {"path": DTA},
     "variable_profile": {"path": DTA, "variables": ["sex", "age"]},
     "run_calculation": {"path": DTA, "code": "df.head().to_csv('out.csv')"},
+    "stop_calculation": {},
     "list_files": {"subfolder": "THA_2004_LFS_V01_M/Data/Stata"},
     "read_document": {"path": DOC},
     "search_document": {"path": DOC, "phrase": "household"},
@@ -297,12 +319,12 @@ class TierTests(_Plan):
                           for name in names}, rc.PLAN_MENU_GROUPS)
         self.assertEqual(list(OWNER_MENU), list(dict.fromkeys(
             rc.PLAN_MENU_GROUPS.values())))
-        self.assertEqual(50, len(rc.PLAN_MENU_GROUPS))
+        self.assertEqual(51, len(rc.PLAN_MENU_GROUPS))
         self.assertFalse(OWNER_TIER_ONE & set(rc.PLAN_MENU_GROUPS))
 
     def test_the_plan_stage_sends_exactly_nine_tools(self):
         tools, _, sent, _, _ = self.mount()
-        self.assertEqual(64, len(tools))
+        self.assertEqual(65, len(tools))
         self.assertEqual(OWNER_TIER_ONE | set(OWNER_MENU_NAMES),
                          {tool["name"] for tool in tools})
         self.assertEqual(16, len(sent))
@@ -335,7 +357,7 @@ class TierTests(_Plan):
         self.assertEqual(rc.MENU_HEADING, lines[0])
         listed = [line[2:].split(":", 1)[0] for line in lines
                   if line.startswith("- ")]
-        self.assertEqual(50, len(listed))
+        self.assertEqual(51, len(listed))
         self.assertEqual(collections.Counter(OWNER_MENU_NAMES),
                          collections.Counter(listed))
         groups = [line[:-1] for line in lines[1:] if not line.startswith("- ")]
@@ -493,7 +515,12 @@ class CallTests(_Plan):
                     through = tiered("call_tool", {
                         "name": name,
                         "arguments": json.loads(json.dumps(arguments))})
-                    self.assertEqual(direct, through)
+                    self.assertEqual(without_run_time(name, direct),
+                                     without_run_time(name, through))
+                    if name == "run_calculation":
+                        # The flagged code ran both times, with no question.
+                        self.assertTrue(str(through).startswith(
+                            f"python, {DTA}, "), through)
                     self.assertFalse(str(through).startswith(
                         "call_tool did not run"), through)
                     self.assertNotIn(f"unknown tool: {name}", str(through))
@@ -707,7 +734,7 @@ class OtherStageTests(_Plan):
                                  stage="prep", code_changes=True,
                                  prep_dir=self.prep_dir)
         plan, _, _, _, _ = self.mount()
-        self.assertEqual(64, len(prep))
+        self.assertEqual(65, len(prep))
         self.assertEqual(plan, prep)
 
 

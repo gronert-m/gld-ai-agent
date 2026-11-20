@@ -81,6 +81,11 @@ class TheStepTests(unittest.TestCase):
                          chat_status.step_words("run_calculation",
                                                 {"code": "df.age.max()"}))
         self.assertEqual("moving a file", chat_status.step_words("move_file", {}))
+        # Added (2026-11-20): the tool that ends a stalled calculation.
+        self.assertEqual("stopping the calculation",
+                         chat_status.step_words("stop_calculation", {}))
+        self.assertEqual("stopping the calculation", chat_status.step_words(
+            "call_tool", {"name": "stop_calculation", "arguments": {}}))
 
     def test_an_unknown_tool_shows_running_and_its_name(self):
         self.assertEqual("running invented_tool",
@@ -105,6 +110,9 @@ class TheStepTests(unittest.TestCase):
                 self.assertNotIn("income", words)
 
     def test_every_tool_of_the_chat_menus_has_one_step(self):
+        # CHANGED (2026-11-20): the names gain stop_calculation, because the
+        # chats of the survey mount it next to run_calculation. The assert
+        # stays an equal assert of an empty list, so the test is stricter.
         import code_change  # noqa: PLC0415
         import prep_tools  # noqa: PLC0415
         import survey_tools  # noqa: PLC0415
@@ -113,7 +121,7 @@ class TheStepTests(unittest.TestCase):
         names = {"list_problems", "read_report", "read_contract",
                  "describe_tool", "run_gld_audit", "audit_gld_variable_coding",
                  "analyze_gld_classification", "convert_nesstar_to_dta",
-                 "run_calculation"}
+                 "run_calculation", "stop_calculation"}
         names |= {schema["name"] for schema in survey_tools.tool_schemas()}
         names |= {schema["name"] for schema in code_change.tool_schemas()}
         names |= set(prep_tools.TOOL_NAMES)
