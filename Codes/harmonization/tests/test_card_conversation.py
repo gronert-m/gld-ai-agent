@@ -863,7 +863,12 @@ class TheLimitTests(unittest.TestCase):
         text = card_conversation.TALK_PROMPT.read_text(encoding="utf-8")
         self.assertIn(RULES, text)
         self.assertIn("`runtime.request_limit`", text)
-        self.assertNotIn(str(LIMIT), text)
+        # CHANGED (2026-11-20, the talk rule for large data): the prompt
+        # holds the number 100,000, and the digits of the limit are inside
+        # it. The assert said that the digits of the limit are in no place of
+        # the prompt. It now says that the limit is in no place of the prompt
+        # as a whole number. A prompt that states the limit still fails.
+        self.assertNotRegex(text, rf"(?<![\d,.]){LIMIT}(?!\d)")
         self.assertIn("Never write a respondent value", text)
 
     def test_reply_lines_fold_and_drop_the_finished_text(self):

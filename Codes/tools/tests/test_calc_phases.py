@@ -155,6 +155,8 @@ class TheWatchedRun(_Base):
         loading = [line for line in updates
                    if "calculation started" not in line]
         working = [line for line in updates if line not in loading]
+        # Each line of the load step comes before the first line of the code.
+        self.assertEqual(updates, loading + working)
         self.assertGreaterEqual(len(working), 2, self.lines)
         for line in loading:
             self.assertRegex(line, r"^calculation: running for \d+ s, python "
