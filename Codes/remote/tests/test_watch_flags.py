@@ -7,6 +7,9 @@ the person's consent for that exact kind. --apply-proposed-labels and
 --fresh-workbook change files, so they ride file_changes_ok. The prep
 reports ride back with the other artifacts. No test runs a real command
 or makes a model call; the runner is always a fake.
+
+--classify-live and --assemble-live are billable too. They ride the
+consent data-prep, and test_prep_request.py tests that door.
 """
 from __future__ import annotations
 
@@ -90,8 +93,12 @@ class WatchFlagCase(unittest.TestCase):
                               status["refused"])
 
     def test_a_removed_step_flag_is_refused_with_any_consent(self):
-        """The assembly and applicability steps are gone. Their flags are
-        not admitted, whatever a request claims to consent to."""
+        """The applicability and interpretation steps are gone. A consent
+        of a removed kind, or of the kind labels, admits none of these
+        flags. Two of the flags name steps that still exist:
+        --classify-live and --assemble-live. The consent data-prep admits
+        them. No consent in this test is data-prep, so they stay refused
+        here. The door of data-prep has its tests in test_prep_request.py."""
         for index, flag in enumerate(("--applicability-live",
                                       "--assemble-live", "--classify-live",
                                       "--interpret-live", "--write-assembly",

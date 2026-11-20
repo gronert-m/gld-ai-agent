@@ -166,7 +166,7 @@ class LogCase(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def write_request(self, run_id="r1", **over):
-        request = {"id": run_id, "command": "harmonization-readiness",
+        request = {"id": run_id, "command": "harmonization-prep",
                    "survey": str(self.survey), "args": []}
         request.update(over)
         (self.requests / f"{run_id}.json").write_text(
@@ -833,7 +833,7 @@ class RealGitShippingCase(unittest.TestCase):
 
     def mac_request(self, run_id: str, **extra) -> None:
         git(self.mac, "pull", "-q", "--ff-only")
-        request = {"id": run_id, "command": "harmonization-readiness",
+        request = {"id": run_id, "command": "harmonization-prep",
                    "survey": str(self.survey), "args": []}
         request.update(extra)
         (self.mac / "runs" / "requests" / f"{run_id}.json").write_text(

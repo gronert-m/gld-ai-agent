@@ -41,7 +41,8 @@ path.
 
 Only the commands on the allowlist run, with their own launchers; a
 request never carries a program of its own. --no-chat is always added
-for the two pipeline commands: a chat with no keyboard is a hang.
+to harmonization-prep: a chat with no keyboard is a hang. The old name
+harmonization-readiness has a launcher that only prints a notice.
 
 Windows Task Scheduler setup (run once; spell the repo path out in
 full, and keep the repo at a path WITHOUT spaces, because %CD% does
@@ -120,8 +121,12 @@ TICK_END_SUFFIX = " ==="
 def _launchers() -> dict[str, list[str]]:
     codes = REPO / "Codes"
     return {
+        # The old name of harmonization-prep. It starts no pipeline. Its
+        # script prints a notice that names the new command, so a request
+        # for the old name gets the notice as its result.
         "harmonization-readiness":
-            [sys.executable, str(codes / "readiness" / "run_readiness.py")],
+            [sys.executable,
+             str(codes / "readiness" / "readiness_notice.py")],
         "harmonization-prep":
             [sys.executable,
              str(codes / "readiness" / "run_harmonization_prep.py")],
@@ -176,16 +181,23 @@ NO_ARTIFACT_COPY = MAINTENANCE_COMMANDS | frozenset({"survey-board", "verify-fol
 # stays off this list. A flag with a value glued on ("--x=y") is
 # judged by the name before the "=".
 #
-# Prep's --force is on the list because it only overrides the readiness
-# gate: it makes no model call and changes nothing outside Work.
+# Prep's --force is on the list because it makes no model call and
+# changes nothing outside Work.
 # --profiles-only builds the profile workbook in Work/harmonization-prep
 # and makes no model call. --no-profile answers no to the question before
 # the profile, as a run with no keyboard does anyway.
+# --no-docs skips the doc prep, and --no-convert skips the questions about
+# the conversion. Each of them only removes a step, so it spends nothing
+# and changes no file.
+# --no-stages, --docs-live and --duplicates-live stay off the list.
+# --no-stages brings back the old order, and that order starts the model
+# steps with no question. The other two are billable.
 ALLOWED_REQUEST_FLAGS = {
     "harmonization-readiness": frozenset({"--no-chat", "--no-docs"}),
     "harmonization-prep": frozenset({"--no-chat", "--force",
                                      "--profiles-only", "--no-labels",
-                                     "--no-profile"}),
+                                     "--no-profile", "--no-docs",
+                                     "--no-convert"}),
     "survey-board": frozenset(),
     "setup-shortcuts": frozenset(),
     "set-watch-interval": frozenset({"--minutes", "--check"}),
@@ -212,7 +224,16 @@ def _identity_args_error(request: dict, extra: list[str]) -> str | None:
 # --profile answers yes to the question before the profile, and that yes
 # covers the billable label proposals, so it needs the same consent
 # --labels-live needs.
-BILLABLE_FLAGS = {"--labels-live": "labels", "--profile": "labels"}
+#
+# --classify-live and --assemble-live give the yes to the billable step
+# data prep. The first covers the dataset classification. The second
+# covers the key search and the joins. Both send file names, variable
+# names, labels and counts to the model, and no data value. They need the
+# consent data-prep. The consent labels never admits them, and the consent
+# data-prep never admits a label flag.
+BILLABLE_FLAGS = {"--labels-live": "labels", "--profile": "labels",
+                  "--classify-live": "data-prep",
+                  "--assemble-live": "data-prep"}
 # The flags that change the profile workbook. Each needs its own entry in
 # file_changes_ok; a billable consent never admits one.
 WORKBOOK_CHANGE_FLAGS = {"--fresh-workbook": "fresh-workbook",

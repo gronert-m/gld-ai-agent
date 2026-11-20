@@ -10,6 +10,10 @@ runs/results/<id>/. Pull a few minutes later and read what happened.
 
 The survey path is a path ON THE MACHINE THAT RUNS, not on this one.
 
+The default command is harmonization-prep. The old name
+harmonization-readiness is now a part of harmonization-prep. A request
+for the old name prints a notice and sends nothing.
+
 A requested run has no keyboard. Paid steps and workbook changes require
 explicit consent recorded in the request; unanswered interactive questions
 still decline their actions. For harmonization-prep, --allow-billable
@@ -17,7 +21,9 @@ labels admits --profile and --labels-live, and --allow-file-change admits
 --fresh-workbook and --apply-proposed-labels. The label proposals that
 --allow-billable labels admits send the model up to 40 distinct observed
 values of each variable that needs a label, with its name and its current
-label.
+label. --allow-billable data-prep admits --classify-live and
+--assemble-live. The dataset classification and the key search send the
+model file names, variable names, labels and counts, and no data value.
 """
 from __future__ import annotations
 
@@ -39,6 +45,17 @@ COMMANDS = ("harmonization-readiness", "harmonization-prep",
             "setup-shortcuts", "set-watch-interval", "setup-diagnostics", "setup-quiet-tasks",
             "verify-folder-alias", "profile-identity-check")
 
+# The old name of harmonization-prep. It stays in COMMANDS because the
+# watcher still knows it: a request that an older copy of this script
+# wrote gets the notice from the other machine. This script sends no
+# request for it.
+RETIRED_COMMAND = "harmonization-readiness"
+RETIRED_NOTICE = (
+    "harmonization-readiness is now a part of harmonization-prep. "
+    "No request was sent.\n"
+    'Send: request_run.py "<survey folder on the laptop>" '
+    "--command harmonization-prep")
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -47,14 +64,18 @@ def main(argv: list[str] | None = None) -> int:
                                        "For survey-board, give the "
                                        "contributor root that holds the "
                                        "surveys.")
-    parser.add_argument("--command", default="harmonization-readiness",
-                        choices=COMMANDS)
+    parser.add_argument("--command", default="harmonization-prep",
+                        choices=COMMANDS,
+                        help="The command to run on the other machine. "
+                             "The default is harmonization-prep. A "
+                             "request for the old name "
+                             "harmonization-readiness sends nothing.")
     parser.add_argument("--arg", action="append", default=[],
                         help="Extra flag for the command (repeatable), "
                              "e.g. --arg=--no-docs or --arg=--profiles-only.")
     parser.add_argument("--note", default="", help="Why this run, in words.")
     parser.add_argument("--allow-billable", action="append", default=[],
-                        choices=["labels"],
+                        choices=["labels", "data-prep"],
                         help="Record YOUR consent for a billable step in "
                              "the request itself (repeatable). The watcher "
                              "then accepts the matching flag; without this "
@@ -62,7 +83,12 @@ def main(argv: list[str] | None = None) -> int:
                              "--labels-live and --profile. The label "
                              "proposals send the model up to 40 distinct "
                              "observed values of each variable that needs "
-                             "a label, with its name and its current label.")
+                             "a label, with its name and its current label. "
+                             "'data-prep' admits --classify-live and "
+                             "--assemble-live. The classification and the "
+                             "key search send the model file names, "
+                             "variable names, labels and counts, and no "
+                             "data value.")
     parser.add_argument("--allow-file-change", action="append", default=[],
                         choices=["fresh-workbook", "apply-proposed-labels"],
                         help="record consent for the matching prep workbook flag. "
@@ -74,6 +100,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="Write the request file only; commit and push "
                              "by hand.")
     args = parser.parse_args(argv)
+    if args.command == RETIRED_COMMAND:
+        # The exit code is 2, so a caller that checks the code sees that
+        # no request left.
+        print(RETIRED_NOTICE)
+        return 2
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     run_id = f"{stamp}-{args.command}"
