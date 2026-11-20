@@ -51,10 +51,14 @@ the codebook." Only when Doc/Questionnaires holds no file
   the page limits of a call group, each chunk is one call with one answer
   attempt, and each accepted chunk is saved at once. The stuck stop counts a
   chunk whose answer cannot be read;
-* an Excel, CSV or text codebook gets its variable blocks from code for free
+* a Word (.docx) codebook gets its variable blocks from code for free
   (docmap_blocks.row_map), with no call and no question.
 
 A survey with a questionnaire keeps the rules above with no change.
+
+CHANGED (2026-11-16, PDF and Word only). Owner rule: the doc map runs only
+for PDF and Word files. An Excel, CSV or text file gets no outline and no
+blocks. The agents read such a file with the file tools.
 """
 from __future__ import annotations
 
@@ -98,7 +102,14 @@ MODEL_TYPES = frozenset({"questionnaire", "questionnaire_support",
 # The doc-check types that get the free outline only.
 OUTLINE_TYPES = frozenset({"codebook", "data_layout", "questionnaire",
                            "questionnaire_support"})
-ROW_EXTENSIONS = frozenset({".xls", ".xlsx", ".xlsm", ".csv", ".txt", ".docx"})
+# The files other than a PDF that get the free outline and, as a codebook,
+# the free blocks. CHANGED (2026-11-16, PDF and Word only): only a Word file.
+ROW_EXTENSIONS = frozenset({".docx"})
+# The files that make Doc/Questionnaires count as a questionnaire. This is
+# the rule of the plan page (progress.QUESTIONNAIRE_EXTENSIONS), and it does
+# not follow the map rule: an Excel questionnaire is still a questionnaire.
+QUESTIONNAIRE_FILES = frozenset({".pdf", ".xls", ".xlsx", ".xlsm", ".csv",
+                                 ".txt", ".docx"})
 # CHANGED (2026-10-17, codebook map): the doc-check types of a Doc/Technical
 # file that is a codebook when the survey has no questionnaire file. A file
 # with no doc-check type is a codebook too.
@@ -300,8 +311,8 @@ def has_questionnaire(survey: Path | str, *, save: bool = True) -> bool:
     plan page (questionnaire_set.read_set). A file that cannot be measured
     counts, so a doubt keeps the rules of a survey with a questionnaire
     (Added 2026-10-17, codebook map)."""
-    for path in _doc_files(Path(survey), QUESTIONNAIRES,
-                           frozenset({".pdf"}) | ROW_EXTENSIONS, save):
+    for path in _doc_files(Path(survey), QUESTIONNAIRES, QUESTIONNAIRE_FILES,
+                           save):
         if path.suffix.lower() == ".pdf":
             return True
         try:
@@ -339,7 +350,10 @@ def documents_to_map(survey: Path | str, *, save: bool = True) -> list[Document]
     CHANGED (2026-10-17, codebook map): with no questionnaire file, a
     Doc/Technical codebook, or a file with no doc-check type, is a codebook
     (a PDF for the paid map, another file for the free blocks). The other
-    types keep their rule."""
+    types keep their rule.
+
+    CHANGED (2026-11-16, PDF and Word only): the list holds PDF and Word
+    files only (ROW_EXTENSIONS)."""
     survey = Path(survey)
     reviews = _reviews(survey)
     books = _codebooks(survey, save)
@@ -380,9 +394,7 @@ def documents_to_map(survey: Path | str, *, save: bool = True) -> list[Document]
             if pdf and _ddi_made(books, path, sha):
                 continue
             seen.add(sha)
-            suffix = path.suffix.lower()
-            kind = "pdf" if pdf else (
-                "workbook" if suffix in {".xls", ".xlsx", ".xlsm"} else "text")
+            kind = "pdf" if pdf else "text"
             found.append(Document(path=path, sha256=sha, folder=folder,
                                   doc_type=doc_type, model=model, kind=kind,
                                   codebook=codebook))
@@ -461,9 +473,6 @@ class Plan:
     # CHANGED (2026-10-17, codebook map): the row codebooks that got their
     # variable blocks from code for free.
     coded: list[str] = field(default_factory=list)
-    # CHANGED (2026-10-20, codebook tabs): the row codebooks of ``coded``
-    # that code mapped by tab, because they have no variable column.
-    by_tab: list[str] = field(default_factory=list)
 
     @property
     def pages(self) -> int:
@@ -584,8 +593,6 @@ def prepare(survey: Path | str, *, folder: Path | str | None = None,
                 plan.outlined.append(document.file)
             if record["status"] == store.MAPPED:
                 plan.coded.append(document.file)
-            if blocks.tab_count(record):
-                plan.by_tab.append(document.file)
             continue
         if held:
             document.reading = held.get("reading", {"mode": "pages", "measures": {
@@ -1272,15 +1279,8 @@ def summary_line(plan: Plan, result: MapResult | None) -> str:
                  and document.reading.get("mode") != "attach"])
     # CHANGED (2026-10-17, codebook map): the row codebooks, which code
     # maps for free. Only a survey with no questionnaire file has them.
-    # CHANGED (2026-10-20, codebook tabs): a codebook that code mapped by
-    # tab is named apart.
-    by_variable = [name for name in plan.coded if name not in plan.by_tab]
-    parts = []
-    if by_variable:
-        parts.append(f"{_count(len(by_variable), 'codebook')} read by variable for free")
-    if plan.by_tab:
-        parts.append(f"{_count(len(plan.by_tab), 'codebook')} read by tab for free")
-    coded = "; ".join(parts)
+    coded = (f"{_count(len(plan.coded), 'codebook')} read by variable for free"
+             if plan.coded else "")
     if total == 0 and coded:
         return coded + "; no paid map is needed"
     if total == 0:

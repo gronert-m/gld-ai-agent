@@ -43,6 +43,19 @@ def write_xlsx(path, rows):
     book.save(path)
 
 
+def write_docx(path, lines):
+    import docx  # noqa: PLC0415
+
+    document = docx.Document()
+    for line in lines:
+        document.add_paragraph(line)
+    document.save(path)
+
+
+# An invented Word codebook: one line for each variable.
+WORD_ROWS = ["sex  Sex", "age  Age", "emp  Worked"]
+
+
 def snapshot(root):
     return {str(path): path.stat().st_mtime_ns for path in root.rglob("*")}
 
@@ -57,7 +70,10 @@ def shape(plan):
 def test_the_dry_plan_writes_no_file_and_equals_the_plan(tmp_path):
     survey = fakes.make_survey(tmp_path, technical={"codebook.pdf": CODEBOOK})
     technical = survey / "TST_2024_LFS_V01_M" / "Doc" / "Technical"
+    # CHANGED (2026-11-16, PDF and Word only): the free map comes from a Word
+    # codebook. The Excel codebook gets no map now, so it is in no list.
     write_xlsx(technical / "codes.xlsx", ROWS)
+    write_docx(technical / "codes.docx", WORD_ROWS)
     # The folder of the saved document hashes exists, so a walk that saves
     # would write doc-hashes.json.
     hashes = prep_paths.work_folder(survey) / "harmonization"
@@ -66,8 +82,8 @@ def test_the_dry_plan_writes_no_file_and_equals_the_plan(tmp_path):
     dry = mapper.prepare(survey, save=False)
     assert snapshot(tmp_path) == before
     assert not store.folder_for(survey).exists()
-    assert shape(dry) == (["codebook.pdf", "codes.xlsx"], ["codebook.pdf"],
-                          ["codebook.pdf", "codes.xlsx"], ["codes.xlsx"], [], [],
+    assert shape(dry) == (["codebook.pdf", "codes.docx"], ["codebook.pdf"],
+                          ["codebook.pdf", "codes.docx"], ["codes.docx"], [], [],
                           1, 1)
     # The other direction: prepare() writes the maps and the hashes, and
     # gives the same plan.
@@ -77,7 +93,7 @@ def test_the_dry_plan_writes_no_file_and_equals_the_plan(tmp_path):
     assert (hashes / "doc-hashes.json").is_file()
     # After the save, the dry plan has no free map left to write.
     again = mapper.prepare(survey, save=False)
-    assert "codes.xlsx" not in again.outlined
+    assert "codes.docx" not in again.outlined
     assert [document.file for document in again.to_map] == ["codebook.pdf"]
 
 

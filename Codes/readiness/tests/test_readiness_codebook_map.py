@@ -9,7 +9,9 @@ directions are tested:
 
 * a PDF codebook gets the billable box with the estimate; Enter makes no
   call and keeps the free outline; a typed yes maps it by variable;
-* an Excel codebook gets its blocks for free, with no box and no call;
+* a Word codebook gets its blocks for free, with no box and no call;
+* an Excel codebook gets no map, no line and no call (CHANGED 2026-11-16,
+  owner rule: the doc map runs only for PDF and Word files);
 * the clean survey with its questionnaire keeps the block of before.
 """
 from __future__ import annotations
@@ -36,6 +38,7 @@ MASTER = "CLN_2024_LFS_V01_M"
 # leaves the files with no doc-check type.
 BOOK = "CLN_2024_LFS_Codebook-Main.pdf"
 TABLE = "CLN_2024_LFS_Codebook-Codes.xlsx"
+WORD = "CLN_2024_LFS_Codebook-Codes.docx"
 CODEBOOK = [fakes.page("Q101 Sex of the person", "1 Male", "2 Female"),
             fakes.page("Q201 Worked for pay last week", "1 Yes", "2 No")]
 
@@ -61,6 +64,15 @@ def with_codebook(kind):
             path.unlink()
         if kind == "pdf":
             fakes.write_pdf(doc / "Technical" / BOOK, CODEBOOK)
+        elif kind == "docx":
+            import docx  # noqa: PLC0415
+
+            document = docx.Document()
+            # A heading line, then one line for each invented variable.
+            for line in ("The codebook of the invented survey", "sex  Sex",
+                         "age  Age", "emp  Worked last week"):
+                document.add_paragraph(line)
+            document.save(doc / "Technical" / WORD)
         else:
             import openpyxl  # noqa: PLC0415
 
@@ -134,14 +146,27 @@ class TestTheCodebookMap(unittest.TestCase):
         self.assertEqual(("mapped", "codebook"), (held["status"], held["reading"]["reason"]))
         self.assertIn("READY for harmonization-prep", screen)
 
-    def test_an_excel_codebook_gets_free_blocks_with_no_box(self):
-        screen, script, survey, built = self.run_survey(["y"], kind="xlsx")
-        self.assertIn(f"{TABLE}   3 variables   read by variable, free", screen)
+    def test_a_word_codebook_gets_free_blocks_with_no_box(self):
+        # CHANGED (2026-11-16, PDF and Word only): this test used an Excel
+        # codebook. Only a Word file gets the free blocks now.
+        screen, script, survey, built = self.run_survey(["y"], kind="docx")
+        self.assertIn(f"{WORD}   3 variables   read by variable, free", screen)
         self.assertIn("1 codebook read by variable for free; no paid map is needed.",
                       screen)
         self.assertNotIn("billable step: map", screen)
         self.assertEqual([], built)
-        self.assertEqual("mapped", self.stored(survey)[TABLE]["status"])
+        self.assertEqual("mapped", self.stored(survey)[WORD]["status"])
+
+    def test_an_excel_codebook_gets_no_map(self):
+        # CHANGED (2026-11-16, PDF and Word only): an Excel codebook gave
+        # free blocks before the owner rule. Now it gets no line, no box, no
+        # call and no saved map.
+        screen, script, survey, built = self.run_survey(["y"], kind="xlsx")
+        self.assertNotIn(TABLE, screen)
+        self.assertNotIn("read by variable", screen)
+        self.assertNotIn("billable step: map", screen)
+        self.assertEqual([], built)
+        self.assertEqual({}, self.stored(survey))
 
     def test_a_survey_with_its_questionnaire_shows_no_codebook(self):
         holder = tempfile.TemporaryDirectory()
