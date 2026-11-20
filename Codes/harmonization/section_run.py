@@ -591,7 +591,14 @@ class CardReview:
     names it again (keep_before), after an error at the reopened card. A
     card that already holds a new decision keeps it. It is True when it
     gave the decision back. None for a card that has neither, for example
-    a card of a test."""
+    a card of a test.
+
+    CHANGED (2026-11-19, stored benchmarks after a new weight):
+    ``benchmark`` computes the stored comparison of the card again with the
+    approved columns of now (stored_compare.refresh_held). It is True when
+    the figures changed. recalculate calls it after a new decision on the
+    weight or the age. None for a card that has no stored comparison, for
+    example an automatic card or a card of a test."""
 
     variable: str
     outcome: Callable[[], str]
@@ -607,6 +614,7 @@ class CardReview:
     earlier: bool = False
     talks: Callable[[], bool] | None = None
     keep: Callable[[Path], bool] | None = None
+    benchmark: Callable[[], bool] | None = None
 
 
 def earlier_review(screen: plan_page.Screen, state: "RunState") -> str:
@@ -825,27 +833,55 @@ def recalculate(state: RunState, name: str, before: Any) -> str:
     """Run again the later cards that read ``name`` after its new decision,
     in run order, as the card pass does. A card whose new result is the
     same keeps its decision and changes nothing after it. "end" at the end
-    of input, else "done"."""
+    of input, else "done".
+
+    CHANGED (2026-11-19, stored benchmarks after a new weight): after a new
+    decision on the weight or the age (benchmark_tools.SHARE_INPUTS), code
+    also computes the stored comparison of each later approved card again,
+    in run order (_benchmark_again). No agent runs and no model request
+    goes. Each approval stays, and the figures and the gap flags follow the
+    new weight. Before, each card kept the figures of the weight that was
+    approved when the card showed. Owner, 2026-11-19: "Yes add that, it
+    should be like recalculate"."""
     reviews = state.reviews
     if name not in reviews or reviews[name].identity() == before:
         return "done"
     changed = {name}
+    shares = name in benchmark_tools.SHARE_INPUTS
     order = list(reviews)
     for other in order[order.index(name) + 1:]:
         review = reviews[other]
         try:
-            if not review.reads(changed):
-                continue
+            reads = review.reads(changed)
         except (run_common.RunError, proposal_review.ProposalReviewError,
                 OSError, ValueError):
-            continue
-        prior = review.identity()
-        result = review.recheck()
-        if result in {"end", "paused"}:
-            return "end"
-        if result != "kept" or review.identity() != prior:
-            changed.add(other)
+            reads = False
+        if reads:
+            prior = review.identity()
+            result = review.recheck()
+            if result in {"end", "paused"}:
+                return "end"
+            if result != "kept" or review.identity() != prior:
+                changed.add(other)
+        if shares:
+            _benchmark_again(review)
     return "done"
+
+
+def _benchmark_again(review: CardReview) -> None:
+    """Compute the stored comparison of one approved card again (Added
+    2026-11-19, stored benchmarks after a new weight). A card with no
+    ``benchmark``, a card that is not approved, and a card with no stored
+    benchmark stay as they are. A failure leaves the figures of before, as
+    the card does before it shows."""
+    if review.benchmark is None:
+        return
+    try:
+        if review.outcome() != "approved":
+            return
+        review.benchmark()
+    except Exception:  # noqa: BLE001 - the card keeps the figures of before
+        return
 
 
 def skipped_review(screen: plan_page.Screen, state: RunState) -> str:
@@ -3612,21 +3648,35 @@ def run_agent(
                 usage["tokens"] += max(int(tokens), 0)
         live.tell(**fields)
 
-    def refresh_stored(root: Path) -> None:
+    def refresh_stored(root: Path, *, held: bool = False) -> bool:
         """The stored comparison of a card, before it shows (Added
-        2026-10-04, code compare). A failure leaves the card as it was."""
+        2026-10-04, code compare). A failure leaves the card as it was.
+
+        CHANGED (2026-11-19, stored benchmarks after a new weight): with
+        ``held``, only a card that already holds a stored comparison gets
+        it again (stored_compare.refresh_held), for recalculate. It returns
+        True when comparison.json changed."""
         if benchmark_tools.context_of(survey) is None:
-            return
+            return False
         variable = Path(root).parent.parent.name
+        step = stored_compare.refresh_held if held else stored_compare.refresh
         try:
             # CHANGED (2026-10-28, second look): a card that the second look
             # changed gets the column "before", the draft of the fill.
-            stored_compare.refresh(survey, payload_of(variable), root,
-                                   section=section_of(variable),
-                                   column_loader=loader_of(variable),
-                                   before=second_look.before_record(root))
+            return step(survey, payload_of(variable), root,
+                        section=section_of(variable),
+                        column_loader=loader_of(variable),
+                        before=second_look.before_record(root))
         except Exception:  # noqa: BLE001 - the card shows with no stored part
-            pass
+            return False
+
+    def benchmark_of(variable: str) -> bool:
+        """Compute the stored comparison of the current card of ``variable``
+        again with the approved columns of now (Added 2026-11-19, stored
+        benchmarks after a new weight). recalculate calls it after a new
+        decision on the weight or the age."""
+        attempt = state_of(variable)[0]
+        return attempt is not None and refresh_stored(attempt, held=True)
 
     def before_review(review: Callable, finish: Callable[[], None], *,
                       stored: bool = False) -> Callable:
@@ -7539,7 +7589,10 @@ def run_agent(
         run).
 
         CHANGED (2026-11-02, the general agent): each card review gets
-        ``talks`` (talks_of) and ``keep`` (keep_of)."""
+        ``talks`` (talks_of) and ``keep`` (keep_of).
+
+        CHANGED (2026-11-19, stored benchmarks after a new weight): each
+        card review also gets ``benchmark`` (benchmark_of)."""
         for name in variables:
             group = next((tuple(members) for members in (code_built.CONSTANTS,
                                                          code_built.KEYS)
@@ -7556,7 +7609,8 @@ def run_agent(
                 again_group=functools.partial(group_again, group) if group else None,
                 attempt=functools.partial(lambda item: state_of(item)[0], name),
                 talks=functools.partial(talks_of, name),
-                keep=functools.partial(keep_of, name))
+                keep=functools.partial(keep_of, name),
+                benchmark=functools.partial(benchmark_of, name))
             for child in schema_catalog.AUTOMATIC_AFTER.get(name, ()):
                 state.reviews[child] = automatic_review(child, name)
 
