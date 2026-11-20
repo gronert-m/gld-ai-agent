@@ -703,23 +703,42 @@ class Screen:
         KeyboardInterrupt only during this call, so the screen can ask the
         question.
         At other times, for example while the agent works on a message,
-        Ctrl+Break stops the run as before."""
+        Ctrl+Break stops the run as before.
+
+        CHANGED (2026-11-19, stop key at the end of a read): on Windows,
+        the console can end the read at Ctrl+Break with the end of input
+        before the handler runs. The handler then waits. Before, it ran in
+        the finally, so the stop question did not show and the handler
+        stayed set. Now _take_stop_key lets a waiting handler run inside
+        the loop, so the screen asks STOP_QUESTION. The finally puts the
+        old handler back also when a waiting handler runs there."""
         caught, previous = _catch_break()
         try:
             while True:
                 try:
-                    return read()
+                    answer = read()
+                    _take_stop_key(caught)
+                    return answer
                 except KeyboardInterrupt:
                     if not self.survey_shown:
                         raise
                     self.end_prompt_line()
                     stop = self._read(self.c(color, STOP_QUESTION)
                                       if self.styled else STOP_QUESTION)
+                    # A second stop key that waits here ends the run.
+                    _take_stop_key(caught)
                     if stop is None or stop.strip().lower() == "yes":
                         raise KeyboardInterrupt from None
         finally:
             if caught:
-                signal.signal(signal.SIGBREAK, previous)
+                # signal.signal runs a waiting handler before it changes
+                # the handler. If that handler raises, the old handler is
+                # not back yet, so the except puts it back.
+                try:
+                    signal.signal(signal.SIGBREAK, previous)
+                except KeyboardInterrupt:
+                    signal.signal(signal.SIGBREAK, previous)
+                    raise
 
     def _read(self, shown: str) -> str | None:
         """Read one answer with the input of the screen. The answer is None
@@ -742,6 +761,20 @@ STOP_QUESTION = ("Stop the run? Your cards are saved. "
 
 def _break_to_interrupt(signum: int, frame: Any) -> None:
     raise KeyboardInterrupt
+
+
+def _take_stop_key(caught: bool) -> None:
+    """Run a Ctrl+Break handler that waits, here and now.
+
+    Added (2026-11-19, stop key at the end of a read). The console read
+    of Windows runs in C. A Ctrl+Break can end that read with the end of
+    input, and the Python handler runs only later. signal.signal runs a
+    waiting handler before it sets the handler, so this call raises the
+    KeyboardInterrupt here. The call sets the same handler again, so it
+    changes nothing else. It does nothing when read_or_stop set no
+    handler."""
+    if caught:
+        signal.signal(signal.SIGBREAK, _break_to_interrupt)
 
 
 def _catch_break() -> tuple[bool, Any]:

@@ -20,9 +20,13 @@ needed. Every answer is invented. No model call and no network call happen.
 """
 from __future__ import annotations
 
+import marshal
 import os
+import select
 import signal
 import sys
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -206,6 +210,177 @@ class StopKeyTests(unittest.TestCase):
         self.assertEqual(len(self.prompts), 1)
         self.assertIn(STOP, self.prompts[0])
         self.assertEqual(self.handler_set, [True])
+
+
+class CRead:
+    """An answer that a read in C gives, as the console read of Windows.
+
+    Added (2026-11-19, stop key at the end of a read). marshal.load reads
+    a pipe in C. A helper thread writes ``head`` and waits until the read
+    took it, so the read waits in C. Then, if ``trip`` is true, it sends
+    SIGUSR1 to its own thread. The C handler marks the signal, and the
+    Python handler waits, as on Windows. Then the helper writes ``tail``
+    and closes the pipe. With the head b"i" and no tail, the read ends
+    with EOFError, as the console read does at Ctrl+Break."""
+
+    def __init__(self, trip: bool, head: bytes = b"i", tail: bytes = b""):
+        self.trip, self.head, self.tail = trip, head, tail
+
+    def read(self, test: unittest.TestCase):
+        read_end, write_end = os.pipe()
+        pipe = open(read_end, "rb", buffering=0)
+        test.addCleanup(pipe.close)
+        os.write(write_end, self.head)
+        failed = []
+
+        def helper():
+            deadline = time.monotonic() + 10
+            while select.select([read_end], [], [], 0)[0]:
+                if time.monotonic() > deadline:
+                    failed.append("The read did not start.")
+                    break
+                time.sleep(0.001)
+            if self.trip and not failed:
+                signal.pthread_kill(threading.get_ident(), signal.SIGUSR1)
+            if self.tail:
+                os.write(write_end, self.tail)
+            os.close(write_end)
+
+        thread = threading.Thread(target=helper, daemon=True)
+        test.addCleanup(lambda: test.assertEqual(failed, []))
+        test.addCleanup(thread.join, 10)
+        thread.start()
+        # No Python code may run after the read here. A Python call would
+        # run the waiting handler in this helper and hide the fault.
+        return marshal.load(pipe)
+
+
+needs_c_read = unittest.skipUnless(
+    hasattr(signal, "SIGUSR1") and hasattr(signal, "pthread_kill"),
+    "this system has no SIGUSR1 or no pthread_kill")
+
+
+class WaitingStopKeyTests(unittest.TestCase):
+    """Added (2026-11-19, stop key at the end of a read). On Windows, the
+    console can end a read at Ctrl+Break with EOFError while the Python
+    handler still waits. Before the fix, the handler ran in the finally of
+    read_or_stop. The stop question did not show, and the handler stayed
+    set. SIGUSR1 stands in for SIGBREAK, which only Windows has. Every
+    answer is invented."""
+
+    def setUp(self):
+        # A handler that does nothing, so a missing handler fails the test
+        # and does not end the test process.
+        previous = signal.signal(signal.SIGUSR1, lambda *args: None)
+        self.addCleanup(signal.signal, signal.SIGUSR1, previous)
+        self.before = signal.getsignal(signal.SIGUSR1)
+        patch = mock.patch.object(signal, "SIGBREAK", signal.SIGUSR1,
+                                  create=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.handler_set: list[bool] = []
+
+    def screen(self, answers, card_shown: bool = True):
+        """A screen whose reads give ``answers`` in turn. A CRead answer
+        reads in C. The value KeyboardInterrupt raises it, as a stop key in
+        a Python read does. Each prompt goes into ``self.prompts``."""
+        self.prompts: list[str] = []
+        queue = list(answers)
+
+        def ask(prompt):
+            self.prompts.append(prompt)
+            self.handler_set.append(signal.getsignal(signal.SIGUSR1)
+                                    is plan_page._break_to_interrupt)
+            answer = queue.pop(0)
+            if answer is KeyboardInterrupt:
+                raise KeyboardInterrupt
+            if isinstance(answer, CRead):
+                return answer.read(self)
+            return answer
+        return screen_for(ask, card_shown)
+
+    def assert_handler_back(self):
+        self.assertIs(signal.getsignal(signal.SIGUSR1), self.before)
+
+    @needs_c_read
+    @no_escape
+    def test_waiting_key_asks_the_stop_question(self):
+        for answer in ("", "no"):
+            with self.subTest(answer=answer):
+                screen = self.screen([CRead(trip=True), answer, "a"])
+                self.assertEqual(screen.ask(KEY), "a")
+                self.assertEqual(len(self.prompts), 3)
+                self.assertEqual(self.prompts[0], KEY)
+                self.assertIn(STOP, self.prompts[1])
+                self.assertEqual(self.prompts[2], KEY)
+                self.assert_handler_back()
+                self.assertFalse(screen.asking)
+
+    @needs_c_read
+    @no_escape
+    def test_waiting_key_then_yes_ends_the_run(self):
+        screen = self.screen([CRead(trip=True), "yes"])
+        with self.assertRaises(KeyboardInterrupt):
+            screen.ask(KEY)
+        self.assertEqual(len(self.prompts), 2)
+        self.assertIn(STOP, self.prompts[1])
+        self.assert_handler_back()
+
+    @needs_c_read
+    @no_escape
+    def test_waiting_key_before_the_first_card_ends_the_run(self):
+        # No card is saved yet, so the stop key ends the run at once.
+        screen = self.screen([CRead(trip=True)], card_shown=False)
+        with self.assertRaises(KeyboardInterrupt):
+            screen.ask(KEY)
+        self.assertEqual(self.prompts, [KEY])
+        self.assert_handler_back()
+
+    @needs_c_read
+    @no_escape
+    def test_second_waiting_key_at_the_stop_question_ends_the_run(self):
+        # The stop question reads Enter in C, but a second stop key waits.
+        # A second stop key ends the run.
+        enter = marshal.dumps("")
+        screen = self.screen([KeyboardInterrupt,
+                              CRead(trip=True, head=enter[:1],
+                                    tail=enter[1:])])
+        with self.assertRaises(KeyboardInterrupt):
+            screen.ask(KEY)
+        self.assertEqual(len(self.prompts), 2)
+        self.assertIn(STOP, self.prompts[1])
+        self.assert_handler_back()
+
+    @needs_c_read
+    @no_escape
+    def test_waiting_key_after_a_read_error_puts_the_handler_back(self):
+        # The read fails with an error, and a stop key waits. The key
+        # stops the run from the finally, and the old handler is back.
+        screen = self.screen([])
+        pending = CRead(trip=True)
+        with self.assertRaises(KeyboardInterrupt):
+            screen.read_or_stop(lambda: pending.read(self))
+        self.assert_handler_back()
+
+    @needs_c_read
+    @no_escape
+    def test_read_without_a_stop_key(self):
+        # An answer in C comes back as it is.
+        answer = marshal.dumps("my answer")
+        screen = self.screen([CRead(trip=False, head=answer[:1],
+                                    tail=answer[1:])])
+        self.assertEqual(screen.ask(KEY), "my answer")
+        self.assertEqual(self.prompts, [KEY])
+        self.assert_handler_back()
+
+        # The end of input with no stop key gives None.
+        screen = self.screen([CRead(trip=False)])
+        self.assertIsNone(screen.ask(KEY))
+        self.assertEqual(self.prompts, [KEY])
+        self.assert_handler_back()
+
+        # The stop key handler is set during each read.
+        self.assertEqual(self.handler_set, [True, True])
 
 
 if __name__ == "__main__":
