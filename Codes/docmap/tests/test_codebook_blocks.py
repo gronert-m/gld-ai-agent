@@ -8,8 +8,10 @@ docmap_fakes. Both directions are tested:
 
 * with no questionnaire file, a PDF codebook (typed, or with no doc-check
   type) is offered for the paid map with the estimate, and a scripted
-  answer gives one block for each variable entry; an Excel or CSV codebook
-  gets its blocks from code with no call;
+  answer gives one block for each variable entry; a Word codebook gets its
+  blocks from code with no call;
+* an Excel, CSV or text file gets no map (CHANGED 2026-11-16, owner rule:
+  the doc map runs only for PDF and Word files);
 * a survey with a questionnaire gets the documents and the rules of before;
 * a long codebook is cut by the page limits, a failed chunk keeps the
   others, and two failed chunks in a row stop the step;
@@ -103,6 +105,25 @@ def write_xlsx(path, rows):
     return path
 
 
+def write_docx(path, lines):
+    """An invented Word file with one paragraph for each line."""
+    import docx  # noqa: PLC0415
+
+    document = docx.Document()
+    for line in lines:
+        document.add_paragraph(line)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    document.save(path)
+    return path
+
+
+# An invented Word codebook: a heading line, then one line for each variable
+# and its value codes. The name stands alone before two spaces.
+WORD_CODEBOOK = ["The codebook of the invented survey",
+                 "sex  Sex of the person", "1 Male", "2 Female",
+                 "age  Age in years", "emp  Worked last week", "1 Yes", "2 No"]
+
+
 LONG_FORM = [["Variable", "Label", "Value", "Value label"],
              ["sex", "Sex of the person", None, None], [None, None, 1, "Male"],
              [None, None, 2, "Female"], ["age", "Age in years", None, None],
@@ -136,13 +157,17 @@ def test_with_a_questionnaire_the_list_is_the_list_of_before(tmp_path):
                          technical={"codebook.pdf": CODEBOOK,
                                     "untyped.pdf": [fakes.page("Note")]})
     write_xlsx(technical(survey) / "codes.xlsx", LONG_FORM)
+    write_docx(technical(survey) / "codes.docx", WORD_CODEBOOK)
     fakes.write_reviews(survey, {technical(survey) / "codebook.pdf": "codebook",
-                                 technical(survey) / "codes.xlsx": "codebook"})
+                                 technical(survey) / "codes.xlsx": "codebook",
+                                 technical(survey) / "codes.docx": "codebook"})
     listed = [(item.folder, item.file, item.doc_type, item.model, item.kind, item.codebook)
               for item in mapper.documents_to_map(survey)]
+    # CHANGED (2026-11-16, PDF and Word only): the Excel codebook leaves the
+    # list. The Word codebook keeps the free outline.
     assert listed == [("Questionnaires", "main.pdf", None, True, "pdf", False),
                       ("Technical", "codebook.pdf", "codebook", False, "pdf", False),
-                      ("Technical", "codes.xlsx", "codebook", False, "workbook", False)]
+                      ("Technical", "codes.docx", "codebook", False, "text", False)]
     plan = mapper.prepare(survey, copy_from_siblings=False)
     assert plan.coded == []
     # The light questionnaire is read whole, as on the base: no paid map.
@@ -315,44 +340,105 @@ def test_the_step_limit_still_stops_the_calls(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_an_xlsx_codebook_gets_free_blocks_with_no_call(tmp_path):
+def test_a_word_codebook_gets_free_blocks_with_no_call(tmp_path):
+    # CHANGED (2026-11-16, PDF and Word only): this test used an Excel and a
+    # CSV codebook. Only a Word file gets the free blocks now.
     survey = survey_with(tmp_path, technical={})
-    write_xlsx(technical(survey) / "codes.xlsx", LONG_FORM)
-    (technical(survey) / "codes.csv").write_text(
-        "name,label,codes\nsex,Sex,1=Male; 2=Female\nage,Age,\nemp,Worked,1 Yes; 2 No\n",
-        encoding="utf-8")
+    write_docx(technical(survey) / "codes.docx", WORD_CODEBOOK)
     plan = mapper.prepare(survey, copy_from_siblings=False)
-    assert not plan.groups and plan.coded == ["codes.csv", "codes.xlsx"]
-    assert mapper.summary_line(plan, None) == "2 codebooks read by variable for free; no paid map is needed"
-    for document in plan.documents:
-        held = store.load(plan.folder, document.sha256)
-        assert held["status"] == store.MAPPED and held["receipt"]["calls"] == 0
-        assert held["reading"]["reason"] == blocks.CODEBOOK_ROWS
-        assert store.is_valid(held, mapper.prompt_sha256())
-        assert [item["block_id"] for item in held["blocks"] if item["kind"] == "question"] \
-            == ["sex", "age", "emp"]
-    workbook = store.load(plan.folder, plan.documents[1].sha256)
-    sex = workbook["blocks"][1]
+    assert not plan.groups and plan.coded == ["codes.docx"]
+    assert mapper.summary_line(plan, None) == "1 codebook read by variable for free; no paid map is needed"
+    held = store.load(plan.folder, plan.documents[0].sha256)
+    assert held["status"] == store.MAPPED and held["receipt"]["calls"] == 0
+    assert held["document"]["kind"] == "text"
+    assert held["reading"]["reason"] == blocks.CODEBOOK_ROWS
+    assert store.is_valid(held, mapper.prompt_sha256())
+    assert [item["block_id"] for item in held["blocks"] if item["kind"] == "question"] \
+        == ["sex", "age", "emp"]
+    sex = held["blocks"][0]
     assert (sex["block_id"], sex["first_line"], sex["last_line"]) == ("sex", 2, 4)
-    assert workbook["blocks"][0]["kind"] == "heading"
-    assert view.map_lines(workbook) == ["✓ codes.xlsx   3 variables mapped for free"]
+    assert view.map_lines(held) == ["✓ codes.docx   3 variables mapped for free"]
+    assert view.decision_lines(plan) == ["codes.docx   3 variables   read by variable, free"]
     # A second run writes nothing new.
     before = {path.name: path.stat().st_mtime_ns for path in plan.folder.glob("*.json")}
     mapper.prepare(survey, copy_from_siblings=False)
     assert before == {path.name: path.stat().st_mtime_ns for path in plan.folder.glob("*.json")}
 
 
-def test_a_file_with_no_variable_list_gets_no_blocks(tmp_path):
+def test_an_excel_csv_or_text_codebook_gets_no_map(tmp_path):
+    # Added (2026-11-16, PDF and Word only). Owner rule: the doc map runs
+    # only for PDF and Word files. Each file holds a variable list that gave
+    # free blocks before the rule, and a workbook has two tabs.
     survey = survey_with(tmp_path, technical={})
-    technical(survey).mkdir(parents=True, exist_ok=True)
-    (technical(survey) / "notes.txt").write_text(
-        "The survey covers every household.\nThe survey covers every region.\n",
+    write_xlsx(technical(survey) / "codes.xlsx", LONG_FORM)
+    write_workbook(technical(survey) / "tabs.xlsx",
+                   [("Household", LONG_LAYOUT[:3]), ("Person", LONG_LAYOUT[3:])])
+    (technical(survey) / "codes.csv").write_text(
+        "name,label,codes\nsex,Sex,1=Male; 2=Female\nage,Age,\nemp,Worked,1 Yes; 2 No\n",
         encoding="utf-8")
+    (technical(survey) / "codes.txt").write_text(
+        "SEX\tSex\n\t1 Male\nAGE  Age\nEMP: Work\n", encoding="utf-8")
+    assert mapper.documents_to_map(survey) == []
+    plan = mapper.prepare(survey, copy_from_siblings=False)
+    assert plan.documents == [] and plan.coded == [] and plan.outlined == []
+    assert not plan.groups and view.decision_lines(plan) == []
+    assert mapper.summary_line(plan, None) == "light documents are read whole; no paid map is needed"
+    # No outline and no block map is saved.
+    assert not plan.folder.is_dir() or not list(plan.folder.glob("*.json"))
+    # The harmonization run builds no blocks in memory either.
+    for name in ("codes.xlsx", "tabs.xlsx", "codes.csv", "codes.txt"):
+        path = technical(survey) / name
+        sha = mapper._digest(path)
+        assert document_access.codebook_file_info(survey, path, sha) == {}
+
+
+def test_a_pdf_and_a_word_codebook_keep_their_map(tmp_path):
+    # Added (2026-11-16, PDF and Word only): the other direction. An Excel
+    # file beside them changes nothing.
+    survey = survey_with(tmp_path)
+    write_docx(technical(survey) / "codes.docx", WORD_CODEBOOK)
+    write_xlsx(technical(survey) / "codes.xlsx", LONG_FORM)
+    found = [(item.file, item.kind, item.model, item.codebook)
+             for item in mapper.documents_to_map(survey)]
+    assert found == [("codebook.pdf", "pdf", True, True), ("codes.docx", "text", False, True)]
+    plan = mapper.prepare(survey, copy_from_siblings=False)
+    assert [item.file for item in plan.to_map] == ["codebook.pdf"]
+    assert plan.coded == ["codes.docx"]
+    assert view.decision_lines(plan) == [
+        "codebook.pdf   3 pages   codebook   read by variable",
+        "codes.docx   3 variables   read by variable, free"]
+    path = technical(survey) / "codes.docx"
+    info = document_access.codebook_file_info(survey, path, mapper._digest(path))
+    assert info["by_blocks"] and info["mapped"] == 3
+
+
+def test_an_excel_questionnaire_still_counts_as_a_questionnaire(tmp_path):
+    # Added (2026-11-16, PDF and Word only): the map rule does not change
+    # which file counts as a questionnaire. With an Excel questionnaire, the
+    # untyped PDF in Doc/Technical is no codebook, as before the rule.
+    survey = survey_with(tmp_path, technical={"untyped.pdf": CODEBOOK})
+    folder = survey / "TST_2024_LFS_V01_M" / "Doc" / "Questionnaires"
+    write_xlsx(folder / "main.xlsx", LONG_FORM)
+    assert mapper.has_questionnaire(survey)
+    assert mapper.documents_to_map(survey) == []
+    # The other direction: with no questionnaire file, the PDF is a codebook.
+    (folder / "main.xlsx").unlink()
+    assert not mapper.has_questionnaire(survey)
+    assert [(item.file, item.codebook) for item in mapper.documents_to_map(survey)] \
+        == [("untyped.pdf", True)]
+
+
+def test_a_word_file_with_no_variable_list_gets_no_blocks(tmp_path):
+    # CHANGED (2026-11-16, PDF and Word only): this test used a text file,
+    # which gets no map now. A Word file keeps the rule.
+    survey = survey_with(tmp_path, technical={})
+    write_docx(technical(survey) / "notes.docx",
+               ["The survey covers every household.", "The survey covers every region."])
     plan = mapper.prepare(survey, copy_from_siblings=False)
     assert plan.coded == [] and not plan.groups
     held = store.load(plan.folder, plan.documents[0].sha256)
     assert held["status"] == store.OUTLINE_ONLY and "blocks" not in held
-    assert view.decision_lines(plan) == ["notes.txt   no variable list found: read whole"]
+    assert view.decision_lines(plan) == ["notes.docx   no variable list found: read whole"]
 
 
 # Added (2026-10-20, codebook tabs): a codebook in the long layout. The name
@@ -385,13 +471,16 @@ def csv_text(found):
                    for row in found)
 
 
-def test_a_long_layout_csv_gives_no_blocks_and_one_flag(tmp_path):
-    # Added (2026-10-20, codebook tabs), ISSUES.md issue 5.
+def test_a_long_layout_word_file_gives_no_blocks_and_one_flag(tmp_path):
+    # Added (2026-10-20, codebook tabs), ISSUES.md issue 5. CHANGED
+    # (2026-11-16, PDF and Word only): this test used a CSV file, which gets
+    # no map now. A Word file keeps the rule. The tab map of a workbook went
+    # with the rule, so its tests are gone.
     survey = survey_with(tmp_path, technical={})
-    technical(survey).mkdir(parents=True, exist_ok=True)
-    (technical(survey) / "long.csv").write_text(csv_text(LONG_LAYOUT), encoding="utf-8")
+    write_docx(technical(survey) / "long.docx",
+               ["  ".join(str(cell) for cell in row) for row in LONG_LAYOUT[1:]])
     plan = mapper.prepare(survey, copy_from_siblings=False)
-    assert plan.coded == [] and plan.by_tab == [] and not plan.groups
+    assert plan.coded == [] and not plan.groups
     held = store.load(plan.folder, plan.documents[0].sha256)
     assert held["status"] == store.OUTLINE_ONLY and "blocks" not in held
     assert [(item["code"], item["said"]) for item in held["flags"]] == [
@@ -399,112 +488,49 @@ def test_a_long_layout_csv_gives_no_blocks_and_one_flag(tmp_path):
     assert blocks.no_column_flag(held) == (
         "This codebook has no variable column that code can read. The agents "
         "read the whole file.")
-    assert view.map_lines(held) == ["long.csv   no map: read whole",
+    assert blocks.tab_count(held) == 0
+    assert view.map_lines(held) == ["long.docx   no map: read whole",
                                     "⚑ " + blocks.NO_COLUMN_WHOLE]
-    # The other direction: one row for each variable gives blocks and no flag.
-    (technical(survey) / "long.csv").write_text(
-        "name,label,codes\nsex,Sex,1=Male; 2=Female\nage,Age,\nemp,Worked,1 Yes; 2 No\n",
-        encoding="utf-8")
+    # The other direction: one line for each variable gives blocks and no flag.
+    write_docx(technical(survey) / "long.docx", WORD_CODEBOOK)
     plan = mapper.prepare(survey, copy_from_siblings=False)
     held = store.load(plan.folder, plan.documents[0].sha256)
-    assert plan.coded == ["long.csv"] and plan.by_tab == []
+    assert plan.coded == ["long.docx"]
     assert held["flags"] == [] and blocks.no_column_flag(held) is None
-    assert [item["block_id"] for item in held["blocks"]] == ["name", "sex", "age", "emp"]
+    assert [item["block_id"] for item in held["blocks"]] == ["sex", "age", "emp"]
 
 
-def test_a_workbook_with_tabs_and_no_variable_column_is_read_by_tab(tmp_path):
-    # Added (2026-10-20, codebook tabs), ISSUES.md issue 5 with the owner's
-    # change: index the workbook by tab, flag it, and keep it for the agents.
-    survey = survey_with(tmp_path, technical={})
-    write_workbook(technical(survey) / "codes.xlsx",
-                   [("Household", LONG_LAYOUT[:3]), ("Person", LONG_LAYOUT[3:])])
-    plan = mapper.prepare(survey, copy_from_siblings=False)
-    assert plan.coded == ["codes.xlsx"] and plan.by_tab == ["codes.xlsx"]
-    assert mapper.summary_line(plan, None) == (
-        "1 codebook read by tab for free; no paid map is needed")
-    held = store.load(plan.folder, plan.documents[0].sha256)
-    assert held["status"] == store.MAPPED and store.is_valid(held, mapper.prompt_sha256())
-    assert [(item["block_id"], item["kind"], item["first_line"], item["last_line"])
-            for item in held["blocks"]] == [("Household", "table", 1, 3),
-                                            ("Person", "table", 4, 7)]
-    assert blocks.tab_count(held) == 2 and blocks.question_count(held) == 0
-    assert blocks.no_column_flag(held) == blocks.NO_COLUMN_BY_TAB
-    assert view.map_lines(held) == ["✓ codes.xlsx   2 tabs mapped for free",
-                                    "⚑ " + blocks.NO_COLUMN_BY_TAB]
-    assert view.decision_lines(plan) == ["codes.xlsx   2 tabs   read by tab, free"]
-    # One tab is one block: read_blocks finds it by its name.
-    assert [item["block_id"] for item in blocks.select_variables(held["blocks"], ["person"])] \
-        == ["Person"]
-    # The slice lists the tabs, not the blocks, so the agent reads one tab.
-    item = {"id": "technical-codes", "ref": "Doc/Technical/codes.xlsx",
-            "sha256": plan.documents[0].sha256}
-    given = SimpleNamespace(manifest={"documents": [], "files": [item]},
-                            block_maps={"technical-codes": held})
-    entry = use.slice_for(survey, given, "LS")["documents"][0]
-    assert (entry["codebook"], entry["tabs"]) == (use.TAB_HINT, ["Household", "Person"])
-    assert "blocks" not in entry and "variables" not in entry
-    assert view.live_lines(use.slice_for(survey, given, "LS")) == []
-    # A second run writes nothing new.
-    before = {path.name: path.stat().st_mtime_ns for path in plan.folder.glob("*.json")}
-    mapper.prepare(survey, copy_from_siblings=False)
-    assert before == {path.name: path.stat().st_mtime_ns for path in plan.folder.glob("*.json")}
-
-
-def test_a_workbook_with_a_variable_column_keeps_its_variable_blocks(tmp_path):
-    # Added (2026-10-20, codebook tabs): the other direction of the tab map.
-    survey = survey_with(tmp_path, technical={})
-    write_workbook(technical(survey) / "codes.xlsx",
-                   [("Codes", LONG_FORM), ("Notes", [["Invented note"]])])
-    plan = mapper.prepare(survey, copy_from_siblings=False)
-    assert plan.coded == ["codes.xlsx"] and plan.by_tab == []
-    held = store.load(plan.folder, plan.documents[0].sha256)
-    assert held["flags"] == [] and blocks.tab_count(held) == 0
-    assert [item["block_id"] for item in held["blocks"] if item["kind"] == "question"] \
-        == ["sex", "age", "emp"]
-    assert view.map_lines(held) == ["✓ codes.xlsx   3 variables mapped for free"]
-    # A workbook with one tab and no variable column gets the flag and no block.
-    write_workbook(technical(survey) / "codes.xlsx", [("Codes", LONG_LAYOUT)])
-    plan = mapper.prepare(survey, copy_from_siblings=False)
-    held = store.load(plan.folder, plan.documents[0].sha256)
-    assert plan.coded == [] and "blocks" not in held
-    assert blocks.no_column_flag(held) == blocks.NO_COLUMN_WHOLE
-
-
-def test_a_long_tab_gets_one_block_for_each_part():
-    # Added (2026-10-20, codebook tabs): one read gives at most one part of
-    # the file tool.
-    long_rows = [f"A: q{number} | B: {'Invented text ' * 20}" for number in range(300)]
-    found = blocks.tab_blocks(rows(*long_rows, sheet="Big") + rows("A: one", sheet="Small"))
-    names = [item["block_id"] for item in found]
-    assert names[0] == "Big part 1" and names[-1] == "Small" and len(names) > 3
-    for item in found:
-        lines = long_rows[item["first_line"] - 1:item["last_line"]] \
-            if item["sheet"] == "Big" else ["A: one"]
-        assert sum(len(" ".join(line.split())) + 1 for line in lines) \
-            <= blocks.TAB_PART_CHARS
-    big = [item for item in found if item["sheet"] == "Big"]
-    assert [item["first_line"] for item in big[1:]] == [item["last_line"] + 1
-                                                        for item in big[:-1]]
-    assert big[-1]["last_line"] == 300
-    assert blocks.tab_count({"status": store.MAPPED, "blocks": found,
-                             "reading": {"mode": "blocks",
-                                         "reason": blocks.CODEBOOK_ROWS}}) == 2
-    # The other direction: one tab, or rows with no tab, give no tab block.
-    assert blocks.tab_blocks(rows("A: one", "A: two", sheet="Only")) is None
-    assert blocks.tab_blocks(rows("one | two", csv=True)) is None
+def test_a_tab_map_saved_before_the_rule_still_counts_its_tabs():
+    # Added (2026-11-16, PDF and Word only). Code makes no tab map now, but
+    # a map saved before the rule keeps its count in the map views.
+    old = {"status": store.MAPPED,
+           "reading": {"mode": "blocks", "reason": blocks.CODEBOOK_ROWS},
+           "blocks": [{"block_id": "Household", "kind": blocks.TAB_KIND, "sheet": "Household"},
+                      {"block_id": "Person part 1", "kind": blocks.TAB_KIND, "sheet": "Person"},
+                      {"block_id": "Person part 2", "kind": blocks.TAB_KIND, "sheet": "Person"}]}
+    assert blocks.tab_count(old) == 2
+    assert not hasattr(blocks, "tab_blocks")
+    # The other direction: a map of variable blocks has no tab.
+    old["blocks"][0]["kind"] = "question"
+    assert blocks.tab_count(old) == 0
 
 
 def test_the_readme_of_the_survey_is_no_codebook(tmp_path):
     survey = survey_with(tmp_path, technical={})
     technical(survey).mkdir(parents=True, exist_ok=True)
     text = "Source:  the office\nYear:  2024\nAccess:  website\nContact:  none\n"
-    (technical(survey) / "Where is this data from - ReadMe.txt").write_text(text, encoding="utf-8")
+    readme = technical(survey) / "Where is this data from - ReadMe.txt"
+    readme.write_text(text, encoding="utf-8")
     assert mapper.documents_to_map(survey) == []
+    assert not mapper.is_codebook_file(readme, None)
     # The other direction: the same lines in another file give blocks.
-    (technical(survey) / "keys.txt").write_text(text, encoding="utf-8")
+    # CHANGED (2026-11-16, PDF and Word only): the other file was a text
+    # file, which gets no map now. It is a Word file.
+    write_docx(technical(survey) / "keys.docx", text.splitlines())
+    assert mapper.is_codebook_file(technical(survey) / "keys.docx", None)
     plan = mapper.prepare(survey, copy_from_siblings=False)
-    assert [item.file for item in plan.documents] == ["keys.txt"]
-    assert plan.coded == ["keys.txt"]
+    assert [item.file for item in plan.documents] == ["keys.docx"]
+    assert plan.coded == ["keys.docx"]
 
 
 def rows(*texts, sheet=None, csv=False):

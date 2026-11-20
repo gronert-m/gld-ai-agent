@@ -13,9 +13,10 @@ no model call and no network call happens. Both directions are tested:
   find with no map;
 * a map that exists runs no map call; a questionnaire with its map runs no
   map call, and the same questionnaire with no map gets the paid line;
-* an Excel codebook gets the free map and the free line; with no model
-  connection the paid map is skipped with one line and the free maps are
-  still made;
+* a Word codebook gets the free map and the free line; an Excel codebook
+  gets no map and no line (CHANGED 2026-11-16, owner rule: the doc map runs
+  only for PDF and Word files); with no model connection the paid map is
+  skipped with one line and the free maps are still made;
 * a failing map gives one flag line and the find reads whole pages; a file
   that cannot be read is named, with the OneDrive line; a Ctrl-C in the map
   stops the run before the find;
@@ -102,6 +103,24 @@ def write_xlsx(path: Path, rows) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     book.save(path)
     return path
+
+
+def write_docx(path: Path, lines) -> Path:
+    """An invented Word file with one paragraph for each line."""
+    import docx  # noqa: PLC0415
+
+    document = docx.Document()
+    for line in lines:
+        document.add_paragraph(line)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    document.save(path)
+    return path
+
+
+# Added (2026-11-16, PDF and Word only): the invented names of ROWS as a
+# Word codebook, with a heading line first.
+WORD_ROWS = ["The codebook of the invented survey",
+             *(f"{row[0]}  {row[1]}" for row in ROWS[1:])]
 
 
 def refusing(limit):
@@ -339,6 +358,9 @@ class TheRunTests(RunCase):
         self.assertIsNone(harmonize._DOC_MAP)
 
     def test_with_no_backend_the_paid_map_is_skipped_with_one_line(self):
+        # CHANGED (2026-11-16, PDF and Word only): the free map comes from a
+        # Word codebook. The Excel codebook beside it gets no map and no line.
+        write_docx(self.technical / "codes.docx", WORD_ROWS)
         write_xlsx(self.technical / "codes.xlsx", ROWS)
         code, lines = self.run_geo(self.step(backend=None), *self.yes(),
                                    read_blocks=False)
@@ -346,8 +368,9 @@ class TheRunTests(RunCase):
         self.assertEqual(2, code, text)
         # The page has no paid line, and it names the free map.
         self.assertNotIn(self.PAID, lines)
-        self.assertIn("Doc map: the run makes the map of codes.xlsx first. It "
+        self.assertIn("Doc map: the run makes the map of codes.docx first. It "
                       "is free.", lines)
+        self.assertNotIn("map of codes.xlsx", text)
         skipped = [line for line in lines if "no model connection" in line]
         self.assertEqual(["flag  Doc map: there is no model connection, so the "
                           "run makes no paid map of codebook.pdf. The agents "
@@ -356,9 +379,10 @@ class TheRunTests(RunCase):
         # The free map is made; the PDF keeps its free outline only.
         held = {item.file: store.load(store.folder_for(self.survey), item.sha256)
                 for item in mapper.documents_to_map(self.survey)}
-        self.assertEqual(store.MAPPED, held["codes.xlsx"]["status"])
-        self.assertEqual(blocks.CODEBOOK_ROWS, held["codes.xlsx"]["reading"]["reason"])
+        self.assertEqual(store.MAPPED, held["codes.docx"]["status"])
+        self.assertEqual(blocks.CODEBOOK_ROWS, held["codes.docx"]["reading"]["reason"])
         self.assertEqual(store.OUTLINE_ONLY, held["codebook.pdf"]["status"])
+        self.assertNotIn("codes.xlsx", held)
 
     def test_a_declined_page_runs_nothing_and_writes_no_file(self):
         before = snapshot(self.survey)
@@ -425,9 +449,11 @@ class StepCase(Settings):
 
 
 class TheDocumentTests(StepCase):
-    def test_a_workbook_with_no_variable_column_gets_a_tab_map_and_a_flag(self):
-        # Added (2026-10-20, codebook tabs), ISSUES.md issue 5: the run makes
-        # the free tab map and shows its flag. Every row is invented.
+    def test_a_workbook_with_tabs_gets_no_map_and_no_line(self):
+        # CHANGED (2026-11-16, PDF and Word only): this test proved the free
+        # tab map of a workbook with no variable column. The tab map is gone.
+        # An Excel file gets no map, so the run makes nothing and says
+        # nothing. Every row is invented.
         survey = fakes.make_survey(Path(self.enterContext(_temporary())))
         technical = survey / "TST_2024_LFS_V01_M" / "Doc" / "Technical"
         import openpyxl  # noqa: PLC0415
@@ -444,24 +470,42 @@ class TheDocumentTests(StepCase):
         technical.mkdir(parents=True, exist_ok=True)
         book.save(technical / "codes.xlsx")
         step = doc_map_step.Step(backend=lambda: "wb_gateway", adapter=refusing)
+        self.assertEqual(([], []), self.run_step(survey, step))
+        self.assertFalse(store.folder_for(survey).exists())
+
+    def test_a_word_file_with_no_variable_column_saves_its_flag(self):
+        # Added (2026-11-16, PDF and Word only): a Word codebook keeps the
+        # flag of a file with no variable column, and it gets no block. The
+        # run shows no line for it, as before the rule. The plan page shows
+        # the flag (test_codebook_access).
+        survey = fakes.make_survey(Path(self.enterContext(_temporary())))
+        technical = survey / "TST_2024_LFS_V01_M" / "Doc" / "Technical"
+        write_docx(technical / "codes.docx", ["urb  Urban  1  Yes", "urb  Urban  2  No",
+                                              "emp  Worked  1  Yes", "emp  Worked  2  No"])
+        step = doc_map_step.Step(backend=lambda: "wb_gateway", adapter=refusing)
         page, lines = self.run_step(survey, step)
-        self.assertEqual(["Doc map: the run makes the map of codes.xlsx first. "
-                          "It is free."], page)
-        self.assertIn("ok    codes.xlsx   2 tabs mapped for free", lines)
-        self.assertIn("flag  " + blocks.NO_COLUMN_BY_TAB, lines)
-        # The other direction: the map is valid now, so the next run makes
+        # The page names only a free map with blocks, so it names no file.
+        self.assertEqual(([], []), (page, lines))
+        held = store.load(store.folder_for(survey),
+                          mapper.documents_to_map(survey)[0].sha256)
+        self.assertEqual(store.OUTLINE_ONLY, held["status"])
+        self.assertNotIn("blocks", held)
+        self.assertEqual(blocks.NO_COLUMN_WHOLE, blocks.no_column_flag(held))
+        # The other direction: the record is saved, so the next run makes
         # nothing and says nothing.
         self.assertEqual(([], []), self.run_step(survey, step))
 
-    def test_an_xlsx_codebook_gets_the_free_map_and_the_free_line(self):
+    def test_a_word_codebook_gets_the_free_map_and_the_free_line(self):
+        # CHANGED (2026-11-16, PDF and Word only): this test used an Excel
+        # codebook. Only a Word file gets the free map now.
         survey = fakes.make_survey(Path(self.enterContext(_temporary())))
         technical = survey / "TST_2024_LFS_V01_M" / "Doc" / "Technical"
-        write_xlsx(technical / "codes.xlsx", ROWS)
+        write_docx(technical / "codes.docx", WORD_ROWS)
         step = doc_map_step.Step(backend=lambda: "wb_gateway", adapter=refusing)
         page, lines = self.run_step(survey, step)
-        self.assertEqual(["Doc map: the run makes the map of codes.xlsx first. "
+        self.assertEqual(["Doc map: the run makes the map of codes.docx first. "
                           "It is free."], page)
-        self.assertIn("ok    codes.xlsx   4 variables mapped for free", lines)
+        self.assertIn("ok    codes.docx   4 variables mapped for free", lines)
         held = store.load(store.folder_for(survey),
                           mapper.documents_to_map(survey)[0].sha256)
         self.assertEqual(store.MAPPED, held["status"])
@@ -469,6 +513,25 @@ class TheDocumentTests(StepCase):
         # nothing and says nothing.
         page, lines = self.run_step(survey, step)
         self.assertEqual(([], []), (page, lines))
+
+    def test_an_excel_csv_or_text_codebook_gets_no_map_and_no_line(self):
+        # Added (2026-11-16, PDF and Word only). Owner rule: the doc map runs
+        # only for PDF and Word files. Each file holds a variable list.
+        survey = fakes.make_survey(Path(self.enterContext(_temporary())))
+        technical = survey / "TST_2024_LFS_V01_M" / "Doc" / "Technical"
+        write_xlsx(technical / "codes.xlsx", ROWS)
+        (technical / "codes.csv").write_text(
+            "".join(f"{row[0]},{row[1]}\n" for row in ROWS), encoding="utf-8")
+        (technical / "codes.txt").write_text(
+            "".join(f"{line}\n" for line in WORD_ROWS), encoding="utf-8")
+        step = doc_map_step.Step(backend=lambda: "wb_gateway", adapter=refusing)
+        self.assertEqual(([], []), self.run_step(survey, step))
+        self.assertFalse(store.folder_for(survey).exists())
+        # A file that does not open is not named either: it has no map.
+        locked = technical / "codes.xlsx"
+        os.chmod(locked, 0)
+        self.addCleanup(os.chmod, locked, 0o644)
+        self.assertEqual([], doc_map_step.unread_files(survey))
 
     def test_a_questionnaire_with_its_map_runs_no_map_call(self):
         survey = fakes.make_survey(Path(self.enterContext(_temporary())),
