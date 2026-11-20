@@ -744,7 +744,8 @@ def _save_values(survey: Path, variable: str, parent: ParentState, folder: Path,
 def automatic_step(survey: Path, variable: str, parent: ParentState, *,
                    inputs: AutomaticInputs, screen: plan_page.Screen,
                    again: bool = False,
-                   converse: Callable[[Path], bool] | None = None) -> str:
+                   converse: Callable[[Path], bool] | None = None,
+                   lister: bool = False) -> str:
     """Show the card of one automatic variable and save one decision.
 
     An approved parent gives the automatic card with the keys [a] [k] [c]
@@ -774,7 +775,11 @@ def automatic_step(survey: Path, variable: str, parent: ParentState, *,
     card. With it, both cards show "[s] spawn agent (billable)", and [s]
     calls it with the folder of the card. A map that the talk accepted
     gives the card of the map with no decision. After a new parent result,
-    the template card shows MAP_AGAIN_FLAG."""
+    the template card shows MAP_AGAIN_FLAG.
+
+    CHANGED (2026-11-20, the review key): with ``lister``, both cards end
+    their keys with "[r] review the cards". The answer r saves nothing and
+    returns proposal_review.LIST_OUTCOME. False changes nothing."""
     if parent.name != constructions.AUTOMATIC_PARENT.get(variable):
         raise CodeCardsError(f"{parent.name} is not the parent of {variable}.")
     prompt = proposal_review._key_prompt(screen, variable)
@@ -785,7 +790,8 @@ def automatic_step(survey: Path, variable: str, parent: ParentState, *,
             return "done"
         render_waits(screen, inputs.survey_id, variable, parent)
         keys = proposal_review._key_row(screen, approvable=False, code=False,
-                                        spawn=converse is not None)
+                                        spawn=converse is not None,
+                                        lister=lister)
         while True:
             screen.blank()
             screen.line(keys)
@@ -795,6 +801,8 @@ def automatic_step(survey: Path, variable: str, parent: ParentState, *,
                 screen.dim("No review decision was saved.")
                 return "paused"
             folded = answer.strip().casefold()
+            if lister and folded in proposal_review.LIST_ANSWERS:
+                return proposal_review.LIST_OUTCOME
             if folded in {"a", "approve"}:
                 screen.mark("fail", "An unresolved card cannot be approved.",
                             whole=True)
@@ -838,7 +846,8 @@ def automatic_step(survey: Path, variable: str, parent: ParentState, *,
     status = render_automatic(screen, inputs.survey_id, variable, parent, folder,
                               code_map, notes)
     keys = proposal_review._key_row(screen, approvable=status in {"pass", "review"},
-                                    code=True, spawn=converse is not None)
+                                    code=True, spawn=converse is not None,
+                                    lister=lister)
     while True:
         screen.blank()
         screen.line(keys)
@@ -848,6 +857,8 @@ def automatic_step(survey: Path, variable: str, parent: ParentState, *,
             screen.dim("No review decision was saved.")
             return "paused"
         folded = answer.strip().casefold()
+        if lister and folded in proposal_review.LIST_ANSWERS:
+            return proposal_review.LIST_OUTCOME
         if folded in {"c", "code"}:
             for line in map_block(variable, code_map).rstrip("\n").splitlines():
                 screen.line(proposal_review._code_line(screen, line))
@@ -858,7 +869,7 @@ def automatic_step(survey: Path, variable: str, parent: ParentState, *,
             elif converse(folder):
                 return automatic_step(survey, variable, parent, inputs=inputs,
                                       screen=screen, again=again,
-                                      converse=converse)
+                                      converse=converse, lister=lister)
             continue
         if folded in {"k", "skip", "skip for now"}:
             if found in {"approve", "missing"}:
@@ -1513,7 +1524,8 @@ def key_ids_words(info: Mapping[str, Any] | None) -> str:
 
 
 def _group_key_row(screen: plan_page.Screen, *, approvable: bool,
-                   time_words: str | None = None, spawn: bool = False) -> str:
+                   time_words: str | None = None, spawn: bool = False,
+                   lister: bool = False) -> str:
     """[a] approve all (when every member can be approved), [k] skip and
     [c] show the harmonization code.
 
@@ -1521,7 +1533,10 @@ def _group_key_row(screen: plan_page.Screen, *, approvable: bool,
     or leaves out the time part of hhid and pid (``time_words``).
 
     CHANGED (2026-11-14, [s] on every card): [s] follows [a] when the card
-    has a talk (``spawn``)."""
+    has a talk (``spawn``).
+
+    CHANGED (2026-11-20, the review key): ``lister`` adds "[r] review the
+    cards" as the last key, as on the card of one variable."""
     keys = [("a", "approve all")] if approvable else []
     if spawn:
         keys.append(("s", "spawn agent (billable)"))
@@ -1530,8 +1545,9 @@ def _group_key_row(screen: plan_page.Screen, *, approvable: bool,
     if time_words:
         keys.append(("t", time_words))
     keys.append(("c", "show the harmonization code"))
-    return proposal_review.key_lines(
-        screen, [screen.c("b", f"[{key}]") + " " + words for key, words in keys])
+    return proposal_review.list_key_lines(
+        screen, [screen.c("b", f"[{key}]") + " " + words for key, words in keys],
+        lister)
 
 
 # Added (2026-11-14, [s] on every card): the answer of review_group after a
@@ -1540,7 +1556,8 @@ TALKED = "talked"
 
 
 def review_group(roots: Sequence[Path], *, screen: plan_page.Screen,
-                 converse: Callable[[Sequence[Path]], bool] | None = None) -> str:
+                 converse: Callable[[Sequence[Path]], bool] | None = None,
+                 lister: bool = False) -> str:
     """Show one group card and save one decision for every member.
 
     Returns "done" after a decision and "paused" at the end of input. [a]
@@ -1555,6 +1572,10 @@ def review_group(roots: Sequence[Path], *, screen: plan_page.Screen,
     CHANGED (2026-11-14, [s] on every card): ``converse`` is the talk of the
     group. [s] calls it with the roots of the members. After a change that
     the runtime accepted, the step returns TALKED.
+
+    CHANGED (2026-11-20, the review key): with ``lister``, the keys end with
+    "[r] review the cards". The answer r saves nothing for any member and
+    returns proposal_review.LIST_OUTCOME. False changes nothing.
     """
     records = _group_records(roots)
     names = [name for name, *_rest in records]
@@ -1570,7 +1591,7 @@ def review_group(roots: Sequence[Path], *, screen: plan_page.Screen,
     info, from_record = panel_info(records) if keys_card else (None, False)
     time_words = None if from_record else time_key_words(info)
     row = _group_key_row(screen, approvable=approvable, time_words=time_words,
-                         spawn=converse is not None)
+                         spawn=converse is not None, lister=lister)
     prompt = proposal_review._key_prompt(screen, KEYS_TITLE if keys_card
                                          else CONSTANTS_TITLE)
     while True:
@@ -1582,6 +1603,8 @@ def review_group(roots: Sequence[Path], *, screen: plan_page.Screen,
             screen.dim("No review decision was saved.")
             return "paused"
         folded = answer.strip().casefold()
+        if lister and folded in proposal_review.LIST_ANSWERS:
+            return proposal_review.LIST_OUTCOME
         if folded in {"c", "code"}:
             for _name, root, *_rest in records:
                 proposal_review._show_code(screen, root)
