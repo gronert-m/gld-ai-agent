@@ -281,6 +281,136 @@ def _has(value, options):
     return any(equal(value, option) for option in options)
 
 
+# CHANGED (2026-11-20, faster checks): the checks of a column look at each
+# distinct value one time, and not at each row. A result column of a run
+# holds few distinct values (blanks, codes, ages), and a scalar test such as
+# missing or a jsonschema validation took most of the time of the step
+# "running checks". The answer of each test stays the same, because two
+# values of one exact type that compare equal give the same answer in these
+# tests. So the helpers group by the exact type too: 1, 1.0, True and a
+# numpy 1 stay apart. A column with another type of value (a pandas value, a
+# Decimal, a list) keeps the old row-by-row loop.
+_PLAIN_KINDS = frozenset((type(None), bool, int, float, str))
+_NUMPY_KINDS = frozenset((
+    'bool_', 'bool', 'int8', 'int16', 'int32', 'int64', 'intc', 'longlong',
+    'uint8', 'uint16', 'uint32', 'uint64', 'uintc', 'ulonglong',
+    'float16', 'float32', 'float64', 'str_'))
+
+
+def _plain_kind(kind) -> bool:
+    return kind in _PLAIN_KINDS or (
+        kind.__module__ == 'numpy' and kind.__name__ in _NUMPY_KINDS)
+
+
+def _numeric_array(values) -> bool:
+    """True for a one-dimensional numpy array of booleans or numbers."""
+    return (type(values).__module__ == 'numpy' and getattr(values, 'ndim', None) == 1
+            and getattr(getattr(values, 'dtype', None), 'kind', '') in 'biuf')
+
+
+def _row_sequence(values) -> bool:
+    """True for a list, a tuple or a one-dimensional numpy array. In these,
+    a loop and an index by row number read the same values. A pandas
+    Series can have another index, so it keeps the old code."""
+    return type(values) in (list, tuple) or (
+        type(values).__module__ == 'numpy' and getattr(values, 'ndim', None) == 1)
+
+
+def _kinds(values):
+    """The set of the value types of a list, a tuple or a one-dimensional
+    numpy array, or None for another sequence or another value type."""
+    if not _row_sequence(values):
+        return None
+    kinds = set(map(type, values))
+    return kinds if all(_plain_kind(kind) for kind in kinds) else None
+
+
+def _distinct(values):
+    """The pairs (value, number of rows) of the distinct values of a
+    column, or None when the column needs the row-by-row loop."""
+    if _numeric_array(values):
+        import numpy
+        found, counts = numpy.unique(values, return_counts=True)
+        return list(zip(found, counts.tolist()))
+    kinds = _kinds(values)
+    if kinds is None:
+        return None
+    if kinds == {type(None)}:
+        return [(None, len(values))]
+    if len(kinds) <= 1:
+        return list(Counter(values).items())
+    return [(value, count) for (_kind, value), count
+            in Counter(zip(map(type, values), values)).items()]
+
+
+def count_values(values: Sequence[Any], test) -> int:
+    """The number of rows whose value passes ``test``.
+
+    The same number as ``sum(bool(test(v)) for v in values)``. ``test``
+    must depend on the value only."""
+    groups = _distinct(values)
+    if groups is None:
+        return sum(bool(test(value)) for value in values)
+    return sum(count for value, count in groups if test(value))
+
+
+def value_flags(values: Sequence[Any], test) -> list:
+    """One flag for each row: ``[bool(test(v)) for v in values]``.
+
+    ``test`` must depend on the value only, and it runs once for each
+    distinct value."""
+    if _numeric_array(values):
+        import numpy
+        found, inverse = numpy.unique(values, return_inverse=True)
+        flags = numpy.array([bool(test(value)) for value in found], dtype=bool)
+        return flags[inverse.reshape(-1)].tolist()
+    kinds = _kinds(values)
+    if kinds is None:
+        return [bool(test(value)) for value in values]
+    if len(kinds) <= 1:
+        found = {value: bool(test(value)) for value in dict.fromkeys(values)}
+        return [found[value] for value in values]
+    keys = list(zip(map(type, values), values))
+    found = {key: bool(test(key[1])) for key in dict.fromkeys(keys)}
+    return [found[key] for key in keys]
+
+
+def missing_flags(values: Sequence[Any]) -> list:
+    """One flag for each row: ``[missing(v) for v in values]``."""
+    return value_flags(values, missing)
+
+
+def pair_flags(left: Sequence[Any], right: Sequence[Any], test) -> list:
+    """One flag for each row pair: ``[bool(test(a, b)) for a, b in
+    zip(left, right)]``. ``test`` runs once for each distinct pair."""
+    if _kinds(left) is None or _kinds(right) is None:
+        return [bool(test(a, b)) for a, b in zip(left, right)]
+    keys = list(zip(map(type, left), left, map(type, right), right))
+    found = {key: bool(test(key[1], key[3])) for key in dict.fromkeys(keys)}
+    return [found[key] for key in keys]
+
+
+def unequal_rows(left: Sequence[Any], right: Sequence[Any]) -> list:
+    """One flag for each row pair: ``not equal(a, b)``.
+
+    ``equal`` runs once for each distinct pair. For two numpy columns of
+    numbers, numpy finds the distinct values of each column and the
+    distinct pairs, so no Python loop goes over the rows."""
+    if _numeric_array(left) and _numeric_array(right):
+        import numpy
+        size = min(len(left), len(right))
+        found_a, index_a = numpy.unique(left[:size], return_inverse=True)
+        found_b, index_b = numpy.unique(right[:size], return_inverse=True)
+        pairs = index_a.reshape(-1).astype(numpy.int64) * len(found_b) \
+            + index_b.reshape(-1)
+        distinct, inverse = numpy.unique(pairs, return_inverse=True)
+        flags = numpy.array([not equal(found_a[pair // len(found_b)],
+                                       found_b[pair % len(found_b)])
+                             for pair in distinct.tolist()], dtype=bool)
+        return flags[inverse.reshape(-1)].tolist()
+    return pair_flags(left, right, lambda a, b: not equal(a, b))
+
+
 def absent_answer(condition) -> bool:
     """Return the value of one test on a question that was not asked.
 
@@ -1445,6 +1575,18 @@ class Run:
             return None
         return value
 
+    def source_flags(self, name, test):
+        """One flag for each row: ``bool(test(self.source_value(name,
+        row)))``. ``test`` runs once for each distinct stored value.
+        Added (2026-11-20, faster checks)."""
+        column = self.number_before.get(name)
+        if column is None and name in self.approved_dependencies:
+            column = self.after.get(name)
+        if column is None or not _row_sequence(column) or len(column) != self.n:
+            return [bool(test(self.source_value(name, row))) for row in range(self.n)]
+        codes = self.sources.get(name, {}).get('missing_codes', [])
+        return value_flags(column, lambda value: test(None if _has(value, codes) else value))
+
     def input_value(self, ref, row):
         if 'source_id' in ref:
             name = ref['source_id']
@@ -1709,27 +1851,44 @@ def _type_domain(run: Run, value_schema: Mapping[str, Any]) -> None:
     high = bounds.get('max') if bounds else None
     counts = dict.fromkeys(('type_rows', 'range_rows', 'codes_rows',
                             'whole_rows', 'format_rows'), 0)
-    marks = run.directed_rows if run.parts else [False] * len(run.values)
-    for value, mark in zip(run.values, marks):
+
+    def fault(value, mark):
+        """The count that one value goes to, or None."""
         if missing(value):
-            continue
+            return None
         value = _python_scalar(value)
         if (isinstance(value, Real) and not isinstance(value, bool)
                 and not math.isfinite(value)) \
                 or kind == 'number' and not numeric(value) \
                 or kind == 'string' and not isinstance(value, str):
-            counts['type_rows'] += 1
-        elif mark or validator.is_valid(value):
-            continue
-        elif isinstance(value_schema.get('enum'), list):
-            counts['codes_rows'] += 1
-        elif numeric(value) and (numeric(low) and value < low
-                                 or numeric(high) and value > high):
-            counts['range_rows'] += 1
-        elif numeric(value) and value != int(value):
-            counts['whole_rows'] += 1
-        else:
-            counts['format_rows'] += 1
+            return 'type_rows'
+        if mark or validator.is_valid(value):
+            return None
+        if isinstance(value_schema.get('enum'), list):
+            return 'codes_rows'
+        if numeric(value) and (numeric(low) and value < low
+                               or numeric(high) and value > high):
+            return 'range_rows'
+        if numeric(value) and value != int(value):
+            return 'whole_rows'
+        return 'format_rows'
+
+    # CHANGED (2026-11-20, faster checks): each distinct value is checked
+    # one time (_distinct), and its rows count together. The jsonschema
+    # validation of each row took most of this check.
+    if run.parts:
+        marks = run.directed_rows
+        parts = (([v for v, m in zip(run.values, marks) if not m], False),
+                 ([v for v, m in zip(run.values, marks) if m], True))
+    else:
+        parts = ((run.values, False),)
+    for values, mark in parts:
+        groups = _distinct(values)
+        for value, rows in (groups if groups is not None
+                            else ((value, 1) for value in values)):
+            name = fault(value, mark)
+            if name is not None:
+                counts[name] += rows
     bad = sum(counts.values())
     status = ('fail' if counts['type_rows'] else 'review') if bad else 'pass'
     # Only the kinds with rows are metrics, so a clean result keeps the
@@ -1906,7 +2065,7 @@ def _common(run):
             if any(not equal(a, b) and not (numeric(a) and a <= 0 and stata_missing(b))
                    for a, b in zip(values, run.after[output_name])):
                 changed.append(name)
-        elif any(not equal(a, b) for a, b in zip(values, run.after[output_name])):
+        elif any(unequal_rows(values, run.after[output_name])):
             changed.append(name)
     run.add('input_preservation', 'fail' if changed else 'pass', 'Input columns must remain intact, including supplied targets.', columns=changed)
     schema = contract(var)
@@ -1926,7 +2085,7 @@ def _common(run):
         # has no contract. Its codes are the value labels of its pinned
         # template block, which the trusted caller supplies.
         codes = list(ctx['automatic_codes'])
-        bad = sum(not missing(v) and not _has(v, codes) for v in run.values)
+        bad = count_values(run.values, lambda v: not missing(v) and not _has(v, codes))
         run.count('type_domain', bad, 'Nonmissing results checked against the codes of the pinned template block.')
     else:
         run.add('type_domain', 'blocked' if run.rule['scope'] == 'active' else 'review',
@@ -1940,19 +2099,21 @@ def _common(run):
         if len(mask) != run.n or any(v is not None and type(v) is not bool for v in mask):
             run.add('universe', 'fail', 'Trusted universe mask has invalid length or states.')
             mask = None
+    # The blank flag of each value, computed one time for the counts below.
+    blank = missing_flags(run.values) if states is not None or mask is not None else None
     if states is not None:
         # CHANGED (2026-10-02, lighter checks): a value outside the declared
         # universe is a review with its count, never a fail. Owner,
         # 2026-10-02: "It should just show me the numbers rather than deny
         # the coding proposal." The card shows "N people outside the
         # universe have a value". A malformed trusted mask still fails.
-        run.count('universe', sum((s is False or s is _NOT_APPLICABLE) and not missing(v)
-                                  for s, v in zip(states, run.values)),
+        run.count('universe', sum((s is False or s is _NOT_APPLICABLE) and not b
+                                  for s, b in zip(states, blank)),
                   'Values outside the declared universe need review.', review=True)
-        unknown = sum(s is None and not missing(v) for s, v in zip(states, run.values))
+        unknown = sum(s is None and not b for s, b in zip(states, blank))
         run.count('universe_unknown', unknown, 'Values with unresolved applicability need review.', review=True)
     if mask is not None:
-        run.count('trusted_universe', sum(s is False and not missing(v) for s, v in zip(mask, run.values)), 'Values checked against the independently supplied universe.')
+        run.count('trusted_universe', sum(s is False and not b for s, b in zip(mask, blank)), 'Values checked against the independently supplied universe.')
     elif states is None:
         run.add('universe', 'blocked', 'Neither a declared nor a trusted universe was supplied.')
     # CHANGED (2026-10-01, B4b item 19): the scope rule.
@@ -1970,8 +2131,13 @@ def _common(run):
         rule = usable_applies_if(question, p.get('bindings', []))
         sources = [sid for b in bindings for sid in b.get('source_ids', [])]
         bad = unknown = 0
+        # The rows with a stored answer in one of the sources, one flag for
+        # each row (Run.source_flags).
+        stored = [any(row) for row in zip(*(
+            run.source_flags(sid, lambda v: not missing(v)) for sid in sources))] \
+            if sources else [False] * run.n
         for i in range(run.n):
-            if not any(not missing(run.source_value(sid, i)) for sid in sources):
+            if not stored[i]:
                 continue
             applies = run.condition(rule, i, applicability=True)
             bad += applies is False or applies is _NOT_APPLICABLE
@@ -2741,7 +2907,15 @@ def check_result(variable: str, before: Mapping[str, Sequence], after: Mapping[s
         elif not _row_keys_complete_and_unique(before, keys, run.n):
             run.add('row_stability', 'blocked', 'Supplied row keys are incomplete or nonunique; use unique tracking IDs.')
         else:
-            changed = sum(any(not equal(before[k][i], after[views[k]][i]) for k in keys) for i in range(run.n))
+            # One flag list for each key (unequal_rows), and then one
+            # count of the rows where a key differs.
+            if all(_row_sequence(before[k]) and _row_sequence(after[views[k]])
+                   and len(before[k]) == len(after[views[k]]) == run.n for k in keys):
+                flags = [unequal_rows(before[k], after[views[k]]) for k in keys]
+                changed = sum(any(row) for row in zip(*flags))
+            else:
+                changed = sum(any(not equal(before[k][i], after[views[k]][i]) for k in keys)
+                              for i in range(run.n))
             run.count('row_stability', changed, 'Row identifiers checked in their original order.')
     else:
         left, right = run.context.get('row_ids_before'), run.context.get('row_ids_after')
@@ -2756,7 +2930,7 @@ def check_result(variable: str, before: Mapping[str, Sequence], after: Mapping[s
         run.add('output_column', 'blocked', 'The output column is missing.')
         return _report(run)
     if run.rule['scope'] == 'deferred':
-        run.count('deferred', sum(not missing(v) for v in run.values), f'Deferred {variable} must remain missing.')
+        run.count('deferred', count_values(run.values, lambda v: not missing(v)), f'Deferred {variable} must remain missing.')
         return _report(run)
     if not _common(run):
         return _report(run)
