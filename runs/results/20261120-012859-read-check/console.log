@@ -40,3 +40,48 @@ read 5a: python_profiles.read_dta of the release, all columns: ok in 51.333 s; 1
 start: read 5b: the same two pyreadstat calls, 3 columns
 read 5b: the same two pyreadstat calls, 3 columns: ok in 8.067 s; 121,665 rows x 3 columns; 3 of the 3 columns present; calls: default failed (UnicodeDecodeError), WINDOWS-1252 ok
 start: read 6: pyreadstat all columns, default encoding
+read 6: pyreadstat all columns, default encoding: failed in 22.611 s; UnicodeDecodeError: 'utf-8' codec can't decode byte 0xfa in position 26: invalid start byte; stage header (value label); at _readstat_parser.pyx, line 775 in pyreadstat._readstat_parser.handle_value_label
+
+The reads (seconds; worker = the whole worker with its imports):
++-------------------+--------+---------+--------+----------------+--------------------+----------------------+
+| read              | status | seconds | worker | rows x columns | error              | stage                |
++-------------------+--------+---------+--------+----------------+--------------------+----------------------+
+| raw               | ok     | 0.041   | 0.71   |                |                    |                      |
+| 1                 | failed | 0.068   | 8.06   |                | UnicodeDecodeError | header (value label) |
+| 2-latin1          | ok     | 0.269   | 5.45   | 121,665 x 524  |                    |                      |
+| 2-cp1252          | ok     | 0.237   | 6.16   | 121,665 x 524  |                    |                      |
+| 3                 | failed | 17.007  | 23.29  |                | UnicodeDecodeError | header (value label) |
+| 3-latin1          | ok     | 4.470   | 11.06  | 121,665 x 3    |                    |                      |
+| 3-cp1252          | ok     | 3.188   | 8.52   | 121,665 x 3    |                    |                      |
+| 4                 | ok     | 1.901   | 7.47   | 121,665 x 3    |                    |                      |
+| 4-no-categoricals | ok     | 2.010   | 6.72   | 121,665 x 3    |                    |                      |
+| 5a                | ok     | 51.333  | 57.51  | 121,665 x 524  |                    |                      |
+| 5b                | ok     | 8.067   | 17.13  | 121,665 x 3    |                    |                      |
+| 6                 | failed | 22.611  | 30.11  |                | UnicodeDecodeError | header (value label) |
++-------------------+--------+---------+--------+----------------+--------------------+----------------------+
+Versions in the release environment: python 3.13.7, pyreadstat 1.3.3, pandas 2.2.3, numpy 2.2.6.
+
+The file:
+Stata format 118 (byte order LSF), 524 variables, 121,665 rows, data label 0 bytes (header).
+Types of the 3 columns (header): s1aq4y int, s2aq3 byte, pop_weight float.
+pyreadstat (2-latin1): file_encoding none, 121,665 rows, 524 columns, file_label 0 characters.
+readstat types of the 3 columns: s1aq4y int16, s2aq3 int8, pop_weight float.
+
+The header text that is not valid UTF-8:
+3 parts in 3 variables hold 12 strings that are not valid UTF-8 (raw bytes).
++----------+--------------+-------------+----------------+
+| variable | part         | bad strings | first bad byte |
++----------+--------------+-------------+----------------+
+| s1aq8    | value labels | 4           | 0xFA           |
+| s1ba2b   | value labels | 4           | 0xFA           |
+| s1bq5b   | value labels | 4           | 0xFA           |
++----------+--------------+-------------+----------------+
+Counts only: data label 0 bad; formats 0 bad; names of label sets 0 bad; 223 label sets, of which 0 no variable uses, with 0 bad labels; 2 characteristics, with 0 bad notes and 0 other bad ones.
+The list from the latin1 read is the same.
+
+In short:
+The reads that work: 2-latin1, 2-cp1252, 3-latin1, 3-cp1252, 4, 4-no-categoricals, 5a, 5b.
+The reads that fail: 1 (UnicodeDecodeError, header, value label), 3 (UnicodeDecodeError, header, value label), 6 (UnicodeDecodeError, header, value label).
+The bad text is in: s1aq8 value labels, s1ba2b value labels, s1bq5b value labels.
+The temporary folder is deleted: C:\Users\wb510859\AppData\Local\Temp\gld-read-check
+The JSON is in C:\Users\wb510859\GitHub\gld-ai-agent\runs\results\20261120-012859-read-check\read-check\read_check.json

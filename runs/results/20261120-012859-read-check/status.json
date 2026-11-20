@@ -3,8 +3,8 @@
   "machine": "PCACL-9BKHST3",
   "platform": "Windows-11-10.0.26200-SP0",
   "started_at": "2026-11-20T01:29:12.420060+00:00",
-  "updated_at": "2026-11-20T01:32:14.569672+00:00",
-  "state": "running",
+  "updated_at": "2026-11-20T01:32:20.808005+00:00",
+  "state": "completed",
   "watcher_pid": 31084,
   "push_logs": true,
   "command": [
@@ -15,10 +15,12 @@
     "C:\\Users\\wb510859\\GitHub\\gld-ai-agent\\runs\\results\\20261120-012859-read-check\\read-check"
   ],
   "pid": 13800,
-  "elapsed_seconds": 182.104,
-  "console_bytes": 3553,
-  "last_output_at": "2026-11-20T01:31:47+00:00",
+  "elapsed_seconds": 188.297,
+  "console_bytes": 7478,
+  "last_output_at": "2026-11-20T01:32:20+00:00",
   "output_scan_truncated": false,
-  "last_output": "start: read 6: pyreadstat all columns, default encoding",
-  "last_output_truncated": false
+  "last_output": "The JSON is in C:\\Users\\wb510859\\GitHub\\gld-ai-agent\\runs\\results\\20261120-012859-read-check\\read-check\\read_check.json",
+  "last_output_truncated": false,
+  "exit_code": 0,
+  "finished_at": "2026-11-20T01:32:20.808005+00:00"
 }
