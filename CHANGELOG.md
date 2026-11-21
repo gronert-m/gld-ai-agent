@@ -20,6 +20,831 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## Release 26: 0.1.0-rc26
+
+These entries are for 0.1.0-rc26. Each entry names the merge commit of its
+work, and the commit of a later fix when one exists.
+
+### A calculation starts, reads the data and stops on a Windows laptop (commits: d0fb043c, 397fc77e)
+
+The calculation process no longer gets a stdin pipe, and no code of it
+reads stdin. On a laptop with Windows, a pending read of that pipe froze the
+process in an import, and 4 of 4 calls stopped at 361 seconds. The process
+now gets the process id of the program in its job file. On Windows it waits
+on a process handle of the program. On macOS and Linux it reads its parent
+process id every 2 seconds. When the program is gone, the process ends
+itself. Code that calls `input()` still stops at once with EOFError.
+
+A `.dta` file whose text is not UTF-8 now loads. The read tries the default
+encoding first. At a decode error it reads the file again as cp1252, and
+then as latin1. The calculation log keeps the field `encoding`. A `.sav`
+file reads as before.
+
+In the card talk, `stop_calculation` is now its own tool. It takes no input,
+and it stops a run that stalled. `run_calculation` requires `code` again and
+has no `action` field. The prompt of the card talk tells the agent: "Run a
+calculation that the question needs at once. Do not ask the person first."
+
+Why: the laptop log of 2026-11-19 showed that no calculation of the card
+talk gave a result on Windows. The cause was the stdin pipe and the read of
+a file that is not UTF-8.
+
+What you will see: a calculation on the laptop gives its result. When the
+file is not UTF-8, one dim line shows one time for each dataset:
+"calculation: `<path>` is not in UTF-8. The tool read its text as
+`<encoding>`. A label can show a wrong character."
+
+### One calculation process and one local copy of the data (commits: da6dd341, 8699afe2)
+
+The calculation tool keeps one calculation process open for each dataset
+and mask. The process imports the libraries and loads the data one time.
+Each later calculation on the same data runs in that process, so it does not
+load the file again. Two card talks of one harmonization run share one
+process. At most two processes stay open, and the one that was used least
+recently ends first.
+
+At the first calculation, the tool copies the data file to the folder
+`gld-calc/<survey>/` in the temporary folder of the account. This folder is
+outside the survey folder, so OneDrive never sees the copy. The process
+loads the copy. The tool deletes the copy when the program ends. A crash can
+leave a copy, and the next start deletes it. A changed data file gets a new
+copy and a new process. The tool makes no copy when the temporary folder
+lies inside the survey folder, or when the disk has less free space than the
+size of the file plus 200 MB. The 200 MB margin is an invented number. Then
+the process reads the file in place, as before. The job files and the stack
+file of the process are now in the temporary folder too.
+
+Each calculation gets its own copy of the data and of the labels, and a new
+set of names. A calculation cannot change the data, the labels or the
+display options of a later calculation. Escape, the time limit and
+`stop_calculation` end the calculation process. The next calculation starts
+a new process, which loads the local copy.
+
+A calculation that still loads the data is not a stall. Its update line
+every 40 seconds ends with "The data is loading." A calculation that ended
+by itself after a "stalled" answer is not lost. `stop_calculation` returns
+its result. `run_calculation` with new code also returns that result, and
+the new code does not run.
+
+Why: the owner decided on 2026-11-19 that one calculation process serves the
+runs of one program, and that the calculation reads one local copy of the
+data, outside OneDrive.
+
+What you will see: the first calculation of a run takes the time to copy and
+load the data. Each later calculation on the same data answers sooner.
+
+### Calculations run with no typed yes in each chat with a person (commits: b1975863, 2600a112, b5648f8b)
+
+A calculation with a calculation flag now runs with no typed yes in each
+chat with a person. These chats are the data prep agent, the doc prep agent,
+the prep agent, the plan chat, the wba, the card talk `[s]` and the chat of
+the general agent. A calculation flag is a write, a read of another file,
+another program, the network or native code. Code that writes into the
+scratch folder or reads another data file of the survey runs at once. The
+red box of a calculation does not show in these chats. The calculation log
+keeps the answer "not asked" for such a run.
+
+The code of a calculation gets the helper `read_data(path, columns=None)`.
+It loads another data file of the survey folder (or of the wba workspace) by
+its path inside that folder, and it gives a frame of the codes. A `.dta`
+reads with the same encoding rule as the data of the calculation. When a
+file needs another encoding, one dim line names it one time, and the log
+keeps the encoding in `read_encodings`.
+
+A calculation in these chats has no time limit. Before, a run stopped after
+360 seconds in the four chats of the survey and in the general agent, and
+after 120 seconds in the wba. Now the person gets one dim line every 40
+seconds while the run goes on. A calculation that uses no processor time in
+two checks in a row gets the answer "stalled". The agent then ends it with
+the tool `stop_calculation` or sends new code. Each of these chats has
+`stop_calculation`. The live line shows "stopping the calculation" while it
+runs. In the plan chat the tool is on the menu, in the group "Look at the
+data". The prompt of each chat tells the agent to run a calculation that the
+question needs at once, and not to ask the person first.
+
+The calculation tool has the option `flagged`. "ask" (the default) keeps the
+typed yes of earlier releases. "run" runs flagged code with no question.
+`calc_pack` takes `check_seconds` and `flagged`. With `check_seconds` it
+also mounts `stop_calculation`.
+
+These things do not change. A rename, a move, a copy, a waiver, a
+conversion, a README write, a Stata run and a shell command keep their red
+box and their typed yes. The note tool `write_readme` of the card talk keeps
+its typed yes. A find, a fill and the second look have no person, so their
+flagged code does not run, and `read_data` is refused there too. In the card
+talk and the general agent, the code still cannot read `assembled.dta` a
+second time, and not its local copy. The guard of the wba still blocks a
+write outside `.wba/calc_scratch`, a read outside the workspace and another
+program.
+
+Why: the owner decided on 2026-11-15 and 2026-11-16: "Calculations should
+just run, the rename and movement of file from one to another can be
+approval-based".
+
+What you will see: a calculation that reads a second file or saves a table
+in the scratch folder gives its answer with no question. A long calculation
+shows one line every 40 seconds and does not stop by itself.
+
+### Each chat ends with Enter, exit or quit (commits: 6d41d505, 2600a112, b5648f8b)
+
+An empty message ends each chat: the data prep agent, the doc prep agent,
+the harmonization-prep agent, the planning agent, the wba, the card talk and
+the chat of the general agent. This is new for the four chats of the survey
+and for the wba. The card talk and the general agent ended on an empty line
+before too. A typed `exit` or `quit`, in any
+case and with no other text, also ends each chat and sends no request. This
+holds also in the first box of an unresolved card, where an empty line
+starts the resolve turn. A longer message that holds one of the words still
+goes to the agent. The words `usage` and `tokens` still show the usage line
+and send nothing.
+
+The banner of each chat of the survey ends with "Ask a question, or press
+Enter to end the chat." The line under the banner of the wba now says "Type
+usage for tokens, or press Enter to end the chat." Before, an empty message
+did nothing in the wba, and only `exit` ended it. No screen text names the
+two end words.
+
+Why: the owner decided on 2026-11-19 that "exit also ends every chat", and
+that every chat ends the same way.
+
+What you will see: press Enter in the empty chat box to end any chat.
+
+### The two prep agents have new names (commit: 6d41d505)
+
+The chat that opens on the data check is now the "data prep agent". Its
+banner says "Data prep agent". The chat that the doc check opens is now the
+"doc prep agent", and its banner says "Doc prep agent". The harmonization-prep
+agent and the planning agent keep their names. The log keys and the consent
+records keep their old words.
+
+The screen of `run_readiness.py` (the old harmonization-readiness) no longer
+has the CHAT block after the verdict. It ends with the verdict, opens no
+chat after it, and returns 0. Its long screen (`GLD_SCREEN=long`) tells the
+person to press Enter in the empty chat box at the end of the data prep
+agent. It said "Type exit in the agent".
+
+Why: the owner named the two agents for the two stages of harmonization-prep
+on 2026-11-19.
+
+What you will see: the new names on the banners and in the questions.
+
+### The key [r] review the cards shows the list of the cards of the run (commits: e7eb2864, 3717615f)
+
+Each card that the run shows in its card order now has the key
+`[r] review the cards`. These are the card of one variable, the card of a
+group, the automatic card, the card that waits for a parent, and the card of
+a local failure. The key is the last key on the second line of the keys. The
+first line of the keys does not change. When you type `r`, the card saves
+nothing, and the run shows the list of the cards of this run. The list holds
+each earlier card with its decision, and then the card on the screen with
+the words "this card".
+
+- Type a number or a name to open an earlier card. The card opens with all
+  its keys and with `[r]`. A new decision replaces the old one. Each later
+  card that reads the changed card runs again, as at the end of the run. A
+  card with the same numbers keeps its approval. A card with other numbers
+  shows again with the keys of before. Then the list shows again.
+- Type `r` on the card that the list opened to close it with no change. The
+  decision of before stays, and one line says so, for example "subnatid1
+  keeps its decision: approved."
+- Press Enter to go back to the card of before. It shows again with no
+  decision.
+- An answer that is not on the list gives the line "Type one of these
+  names:" with the names, and the list shows again.
+
+The list at the end of the run and the list of `[r]` have the same lines. A
+card that the end of the run opens, and a card that runs again after a
+change, keep the keys of before, with no `[r]`. There, `r` asks the question
+again, as before. No request goes to a model, except an `[s]` that you type
+on an opened card.
+
+Why: the owner, 2026-11-15: "i want an option in each variable card to type
+[r] to show me to main screen where i can see the previous variables
+harmonized, the current variable card, then i can jump back to the previous
+one from there, then all the approved are still saved, and i can make changes
+to the approved". The owner approved the mockup on 2026-11-16.
+
+What you will see: `[r] review the cards` on each card of the run, and the
+list of the cards after `r`.
+
+### A new weight or age decision updates the benchmark figures of the approved cards (commit: a4fbcc69)
+
+Each card computes its benchmark figures once, before it shows, with the
+weight and the age that are approved at that moment. Now a later decision on
+the weight or the age makes code compute those figures again for each
+approved card that comes after it in the run. This happens in the list of
+the cards, in the review at the end of the run, and when the talk on a card
+goes back to an earlier card. Code does the work. No agent runs, and no
+model request goes.
+
+Why: the owner asked whether a weight that he skipped by mistake, and then
+approved later, reaches the benchmark figures. It did not. The cards kept
+the figures of the old weight, or no figure at all. The owner, 2026-11-19:
+"Yes add that, it should be like recalculate".
+
+What you will see: after you change the weight or the age, the COMPARE block
+of each later approved card and the BENCHMARKS table show figures with the
+new weight and age. A gap of more than 10 points gets its flag, and a gap
+that is now small loses its flag. Each approval stays. A card with no
+benchmark figures stays as it is. The same weight changes nothing.
+
+### A route card shows weighted counts next to the people counts (commit: b287a4cf)
+
+A route card with an approved weight has a new column "weighted count" in
+NUMBERS and in the route table. Each row of the route table gets the sum of
+the approved weight of its people: each route, the people outside the
+universe, each template line, the residual, the head rule rows and the row
+"no route fits". Each row of NUMBERS gets its weighted count too, the blank
+row included. The lines "people asked", "not asked (outside the universe)"
+and "of which answered anyway" each get one weighted count under the same
+column. The lstatus card gets the same columns, because it has a route table
+too.
+
+Only the approved weight counts. A draft weight gives no weighted count. A
+card with no approved weight, a card of a variable that has no route table
+and a card of a number route keep the NUMBERS of before. The people counts,
+the shares, the flags and the result revision do not change. Code computes
+the weighted counts in memory when the card shows, and it writes them to no
+file. A card that a new run opens before it executes the variable again
+shows no weighted count.
+
+Why: the owner, 2026-11-16: "the route table on number of people in numbers
+should have also weighted totals". The owner chose the form from the mockup
+on 2026-11-19.
+
+What you will see: the weighted rows add up as the people rows do. Each
+figure is a whole number with thousands separators. A person counts with a
+weight above 0, as in the column "weighted". A long text wraps at a word.
+
+### The card list of a finished survey (commit: ae354226)
+
+`harmonization "<folder>"` with no flag now checks first whether the survey
+is harmonized. A survey is harmonized when `Programs` holds its do-file with
+the standard GLD name, for example `XXX_2024_LFS_V01_M_V01_A_GLD_ALL.do` (an
+invented name). This is the only test. The check does not count the card
+decisions. It reads folder names and the file, and it sends nothing.
+
+- A harmonized survey opens the list of all cards at once. The status line
+  is "<survey> is harmonized. Programs holds <do-file name>." No plan page
+  shows, and no question about the questionnaires or the benchmarks comes.
+  No model request goes. Code loads the saved approvals and the saved
+  payloads.
+- A card with no decision shows on the list as "undecided".
+- A name or a number opens a card with its keys, as at the end of a run. A
+  new decision runs again the later cards that read it.
+- Enter with no changed decision prints "No decision changed. The do-file in
+  Programs stays as it is." The command ends with exit code 0, and no Stata
+  run starts. A card that you open and approve again with the same result is
+  no change.
+- After a changed decision, Enter gives the agent question and the summary
+  line of the end of a run, and the export runs. The export replaces the
+  do-file in `Programs` and the data in `Data/Harmonized`.
+- The answer `fresh` (also `start fresh`) shows the list of "start fresh"
+  and asks its typed yes. A yes sets the saved run aside, and the plan page
+  of a first run opens. A no shows the card list again.
+- When the saved payload of an agent does not load, one flag line names the
+  agent, and the plan page opens.
+- `--section`, `--tier`, `--plan-only`, `--fresh` and `--export-do` keep
+  their pages. A survey with no do-file in `Programs` keeps the plan page,
+  also when each card has a decision.
+
+Why: the owner asked on 2026-11-16 that a finished survey opens the card
+list at once, so that he can change one card and make the do-file again.
+
+What you will see: on a harmonized survey, the card list in place of the
+plan page.
+
+### The do-file goes to Programs and makes the harmonized data (commit: 325bd203)
+
+After the Stata check passes, the export asks nothing. It saves the do-file
+in `Programs`. A do-file of the same name is replaced, also when the letter
+case of its name differs. Then Stata runs the do-file in `Programs`, and the
+do-file saves the harmonized data in `Data/Harmonized`. Code checks that one
+`.dta` with the name of the do-file is there, and reads its rows and
+columns. A `.dta` of that name is replaced. One flag line names each
+replaced file. The Stata run has its own folder `harmonized-data` beside the
+draft in Work, with `run.do`, `run.log` and the receipt `run.json`.
+
+Before, the export stopped with "Programs already contains this program;
+publication will not overwrite it." No step ran the do-file in `Programs`,
+so `Data/Harmonized` got no data.
+
+Why: the owner, 2026-11-16: "we need to move the do file to programs and run
+it and create the data in harmonized." Then: "the export should be
+automatic, yes. If it already holds a file, then just overwrite. It's that
+simple." The owner approved the mockup on 2026-11-19.
+
+What you will see: after "Do-file ready: <path>", three new lines: "Making
+the harmonized data in Data/Harmonized…", a second "Stata log:" line and
+"Harmonized data ready: <path> (<rows> rows, <columns> columns)". A replaced
+file gets a flag line, for example "Programs had <name>. The new do-file
+replaced it." If the Stata run fails, one flag line says why, the do-file
+stays in `Programs`, `Data/Harmonized` keeps what it had, and the export
+ends with exit code 2. A failed check, a draft with variables that need
+review and a draft with a fallback name stay in Work, as before.
+
+### Ctrl+Break at a card question asks the stop question also when the console ends the read (commit: 71b27311)
+
+On Windows, the console can end a read at Ctrl+Break with the end of input
+before the Python handler runs. Before, the handler then ran after the read.
+The stop question did not show, the run ended, and the Ctrl+Break handler of
+the question stayed set. Now the screen lets a waiting stop key arrive
+inside the read loop, so it asks the stop question. The screen also puts the
+old Ctrl+Break handler back after each read, also when a stop key waits at
+that point.
+
+Why: the owner: "control + break should stop the card question". The check
+of release 25 found this one path on Windows where the stop question did
+not show.
+
+What you will see: the stop question after Ctrl+Break at a card question.
+The rules of the stop question do not change. After the first card, a typed
+yes, the end of input or a second stop key ends the run. Another answer asks
+the first question again. Before the first card, a stop key ends the run at
+once.
+
+### The fill searches a codebook before it gives up on the codes (commit: ce637365)
+
+The fill can send an unresolved proposal that starts with "The codes cannot
+be read". Before code takes it, code reads the record of the document calls
+of the fill. If the survey has a codebook and no search or read of it names
+the column, code refuses the proposal one time for that variable. The
+refusal names the codebook and the column. The next submission of the
+variable goes on as before.
+
+Code refuses nothing in the last allowed request of the fill, in a survey
+with no codebook, and for a resolved proposal. The card talk and the second
+look get no refusal. A document is a codebook when the doc check gives it
+the type `codebook`, when it is a DDI codebook, or when it has a codebook
+map.
+
+Why: a fill can give up on the codes of a column before it reads the
+codebook of the survey. The owner approved this check on 2026-11-16.
+
+What you will see: fewer unresolved cards that say "The codes cannot be
+read" on a survey with a codebook. The refusal adds no stop, no card text
+and no flag.
+
+### The result revision of a large result is faster to make (commit: 6f51ae11)
+
+The program makes a result revision for the result of each variable. It
+makes it each time that it runs a variable, and each time that it checks a
+stored result. Before, it wrote each value into the result revision one by
+one. Now it writes the values in groups of 65,536. The result revision
+itself does not change. A test keeps a copy of the former code and compares
+the two results on ten kinds of data. The results are the same.
+
+Why: the step is slow for a result of many rows. On invented data with
+300,000 values, one call took 0.34 to 0.65 seconds. It now takes 0.04 to
+0.13 seconds. These times come from one Mac that ran other jobs at the same
+time, so they carry noise.
+
+What you will see: no value changes. A stored approval, a saved result and
+an export that name a result revision still match.
+
+### count_where, summarize_by and the cross-tab answer faster (commit: d6cb6aea)
+
+The three data tools of a card talk and a fill session answer faster on a
+large survey. Before, each tool ran its Python test on each row. Now each
+tool runs the same test one time for each distinct value of a column, and
+numpy counts the rows. A column of a survey holds few distinct values, so
+most of the old work was the same test again and again.
+
+The answers do not change. The count, the unknown rows, the groups, the
+summary numbers and the cells are the same, in the same order. A blank is
+still a blank, and 1, 1.0 and True stay three different values. A column
+with a value that cannot be a dict key (for example a list) keeps the old
+loop over the rows.
+
+Why: these tools took seconds on a survey of many rows.
+
+What you will see: on an INVENTED test survey of 300,000 rows, one
+count_where call fell from about 2 to 4 seconds to about 0.1 to 0.2 seconds.
+A real survey gains less when its columns hold many distinct values.
+
+### The checks of a card run faster (commit: 9c4a7599)
+
+The step "running checks" of a card is faster on a large survey. The checks
+now test each distinct value of a column one time, and they count its rows
+together. Before, the checks tested each row, and the jsonschema test of the
+contract ran once for each row.
+
+The flags, the counts and the card lines do not change. A blank is still a
+blank, and 1, 1.0 and True stay three different values. A column with an
+unusual kind of value (a pandas value, a Decimal, a list) keeps the old
+row-by-row test.
+
+Why: a result column holds few distinct values (blanks, codes, ages), so
+most of the old work was the same test again and again.
+
+What you will see: on an INVENTED test survey of 300,000 rows, the step
+"running checks" of the scripted card run fell from 22.93 seconds to 11.49
+seconds (the mean of three runs each). The card text stayed the same, line
+by line. A real survey gains less when its columns hold many distinct
+values.
+
+### The next card computes while you read a card (commit: 9fbc3bb5)
+
+While you read a card, code now computes the result and the checks of the
+next card in the background. When you answer, the next card often shows
+sooner. Before, the next card started its computation after your answer.
+
+Code makes two guesses: you approve the card that shows, or you give another
+decision. The next card uses an early result only when each input of its
+computation is the same as the input when the card opens. A new decision on
+an earlier card, a change from a talk, the key `[r]` and a way back to an
+earlier card change an input or drop the early result, and the card then
+computes as before. The early step sends no model request and writes no
+file. A stop or Ctrl-C on a card ends the run at once. The early step starts
+half a second after the card shows, so a card that you answer faster than
+that computes as before.
+
+Why: on a large survey, the wait between two cards adds up over a run.
+
+What you will see: the cards show the same numbers and the same lines as
+before. On an INVENTED survey of 300,000 rows, with an INVENTED read time of
+3 seconds for each card, the sum of the 63 waits before the card questions
+fell from about 56 seconds to about 38 seconds. The lstatus card still waits
+about 4 seconds, because its computation takes longer than the read. With
+answers that come at once, the wait does not change.
+
+### harmonization-prep runs doc prep, then data prep (commits: a5796180, 8f228298, 66a277a8)
+
+`harmonization-prep <survey folder>` now runs doc prep first, then data
+prep, then one verdict. Doc prep holds DOCUMENTS and DOC MAP. Data prep
+holds FILES, FORMATS, PROFILE, LABELS, DATASETS, KEYS and ASSEMBLY. The
+stage lines "DOC PREP" and "DATA PREP" name the two stages. The readiness
+gate of release 25 is gone from this order. The rule of readiness decides
+after FORMATS and again at the verdict.
+
+- FORMATS has four parts in this order. First, each identical file goes to
+  the Archive of its own Data folder with no question (the next entry).
+  Then each conversion asks its typed yes. Then each group of possible
+  alternates asks about each file. Last, the data prep agent question comes
+  when data-check still has a finding.
+- One box, "billable step: data prep", comes before DATASETS. It asks "Type
+  yes to run it (Enter skips):". A yes starts the dataset classification,
+  the key search and the joins. Before, these steps started with no
+  question.
+- An Enter, a no or no answer at that box starts no model call. DATASETS
+  shows the answer, and KEYS and ASSEMBLY show NOT RUN with "It needs the
+  yes to the billable step data prep."
+- An Enter, a no or no answer at that box keeps each saved result of an
+  earlier run: the classification reports, the assembly plan, the key
+  findings, `assembly.do` and `assembly/assembled.dta`. Before, the run
+  removed them before the step started. When the earlier prep is whole, the
+  run says so, and the verdict can be READY.
+- `--classify-live` gives the yes for the classification, and
+  `--assemble-live` gives it for the key search and the joins. With both
+  flags, no box shows.
+- The verdict writes the readiness record (`readiness_assessment.json`). The
+  verdict is READY only when the rule of readiness says ready and the prep
+  is whole.
+- The prep agent question comes after each verdict, READY or NOT READY.
+  Before, it came only after READY.
+- A run with no person at the keyboard gives no answer to a billable
+  question or an agent question, even when its input is a pipe that holds
+  text. So it makes no model call and opens no agent. A free question, such
+  as a keep rule, still reads its line. The flags `--classify-live`,
+  `--assemble-live`, `--docs-live` and `--profile` stay the consent. In
+  FORMATS such a run moves no file, converts nothing and opens no agent. An
+  identical file and a group of possible alternates then give a flag.
+- New flags of `harmonization-prep`: `--configure`, `--no-docs`,
+  `--docs-live`, `--convert`, `--no-convert` and `--no-stages`. `--configure`
+  runs the setup questions and exits, so the survey folder is now optional.
+  With `--no-docs`, the stage line says "DOC PREP NOT RUN" and "You gave
+  --no-docs.". `--force` now also keeps identical files and possible
+  alternates with no question. `--no-stages` runs the order of release 25
+  for one release.
+- The help text names the two stages, the verdict, the typed yes and the
+  one move with no question. For one release, two dim lines under the title
+  name the new order and `--no-stages`.
+- The text before the prep agent opens now says "Press Enter in the empty
+  chat box when you are done." The item for a missing model connection now
+  says "Run harmonization-prep --configure, then run harmonization-prep
+  again."
+- FILES has one blank line between its state line and the table of the
+  datasets, and one between the table and the numbered notes. FORMATS has
+  one blank line after its state line and one before each question.
+
+The evaluation batch (`evaluation_batch.py`) now starts prep with
+`--classify-live --assemble-live --no-docs --no-convert --force`, after the
+four flags of release 25. The batch has no keyboard, so in the new order it
+gave no yes to the box "billable step: data prep", and prep made no
+assembled dataset. The yes of the batch covers these requests. The prep
+reservation of the batch (90n - 18 requests for n datasets) already counts
+the classification, the keys and the joins. `--no-docs` keeps the doc check
+of the new order out of the batch prep, because the batch runs its own doc
+map. `--no-convert` and `--force` make sure that prep converts no file and
+moves no identical file in the copy. In the order of release 25 (the long
+screen `GLD_SCREEN=long`), `--force` also takes prep past a readiness stop,
+as it did before.
+
+Why: the owner decided on 2026-11-15 that one command, harmonization-prep,
+does the work of harmonization-readiness and of harmonization-prep, with the
+documents first. He asked for the white space of FILES and FORMATS on
+2026-11-19.
+
+What you will see: the two stage lines, the box "billable step: data prep"
+before DATASETS, and one verdict at the end.
+
+### Identical files go to the Archive, and a group of copies is a flag (commits: 3fcb7c02, 65feb51e)
+
+harmonization-prep now moves a data file with no typed yes in one case. Two
+files of one Data folder hold the same bytes (the same sha256). One file
+stays, and one rename puts the other file into the Archive of that folder,
+`Data/Original/Archive` or `Data/Stata/Archive`.
+
+- The file with a partner in the other Data folder stays. A partner has the
+  same name key. Then the shorter name stays. Then the first name in the
+  alphabet stays.
+- Just before the move, code computes the sha256 of both files again. A
+  file that changed after data-check stays.
+- At a name clash, the file takes the next free numbered name, such as
+  `hh_copy1.dta`.
+- A move that fails changes nothing. One flag gives the reason, and the run
+  goes on.
+- After the move, code adds an entry to `readme.txt` in the Archive and to
+  the data log. A README that fails gives a flag, and the move stays.
+- With no person at the keyboard, or with `--force`, nothing moves and one
+  flag shows.
+- The same bytes under two names, one in each Data folder, move nothing.
+  One flag names the two files.
+
+FORMATS then asks about each group of possible alternates: "Move hh_v2.dta
+to Data/Stata/Archive?" (an invented name). A yes moves the file. An Enter
+asks about the next file of the group. After the last Enter, each file
+stays, and one flag shows. `back` undoes such a move.
+
+The readiness rule has a new keyword, `copies_stop`. Its default is True,
+and then a group of copies stops prep, as before. With False, the same group
+is a flag with the same words. A missing `.dta` still stops the rule with
+both values. The new order of harmonization-prep and the readiness chat give
+False. The order of release 25 (`--no-stages`) and `run_readiness.py` keep
+the stop.
+
+Why: the owner, 2026-11-15: "It should automatically one in archive either
+in data original or data stata if they are exactly the same. Then flag to
+the person and add a readme in the archive reasons why those files were
+archived".
+
+What you will see: a flag such as "hh_copy.dta holds the same bytes as
+hh.dta. It is now in Data/Stata/Archive." (invented names). A group of
+copies that stays after FORMATS is a readiness flag, and the verdict can be
+READY.
+
+### harmonization-prep examines the formats that disagree (commits: aea3be7e, 369cc143)
+
+FORMATS now looks at each pair of formats that disagrees, such as `pid.dta`
+and `pid.csv`. Code reads both files on this computer and compares them
+cell by cell. It explains three small kinds of difference: a type only (a
+number in one file and the same number as text in the other file), leading
+zeros ("018" against 18) and spaces at the end ("abc  " against "abc"). A
+pair with only these kinds is negligible.
+
+Two numbers are the same only when they are equal. A changed ID is another
+value, so the pair needs a review. One case is the same: a decimal that a
+`.dta` stores as a Stata float, such as 0.1 against the text "0.1". A float
+holds about seven digits, so the two numbers differ in the eighth digit.
+This case never covers an integer. A float cannot hold an integer above
+16,777,216, so an ID of 12 digits in a float `.dta` is another value.
+
+When code cannot explain a pair, one billable box asks one typed yes:
+"billable step: examine the formats that disagree". With a yes, one model
+request for each pair gets the names, the types and the counts of the pair.
+It gets no data value. The model answers "negligible" or "review" with one
+sentence. An Enter, a no, the end of input, no person at the keyboard,
+`--force` and no model connection send no request, and each such pair stays
+for a review.
+
+Each pair then gets one line in FORMATS:
+
+- negligible: "ok A and B differ only in ... Recommendation: move B to the
+  Archive." Then the Archive question asks its typed yes. The file that
+  moves is the file that is not the `.dta` of Data/Stata.
+- review: "flag A and B differ in ... Recommendation: review them." The
+  question of the data prep agent then names the two files, and the verdict
+  has one item for the pair.
+
+Why: the owner, 2026-11-19: "Can we have an agent go in and examine the
+inconsistencies and flag if its negligible? ... Then it provides a
+recommendation whether to put in the Archive or ask for your review." and
+"No lets add it to this release."
+
+What you will see: the FORMATS line names the count, for example "1 pair of
+formats that disagree". The box comes first in FORMATS, after the move of
+the identical files. A survey with no pair that disagrees has the same
+screen as before. Code moves no file of a pair without a typed yes.
+
+### The old command harmonization-readiness prints a notice (commit: 5a981ec3)
+
+`harmonization-readiness` is now a part of `harmonization-prep`. The old
+command runs nothing. It prints two lines: the first line says that nothing
+ran, and the second line gives the `harmonization-prep` command with the
+same arguments. For example, `harmonization-readiness
+"C:\surveys\XXX_2024_LFS" --no-docs` prints `Run: harmonization-prep
+"C:\surveys\XXX_2024_LFS" --no-docs` (an invented folder). The exit code is
+2, so a script that still calls the old name stops. `harmonization-readiness
+--help` exits 0, because the install checks run `--help` on each command.
+
+The installer, the two wrappers in `Codes/readiness` and the command map in
+`Codes/install/gld.py` start the new script
+`Codes/readiness/readiness_notice.py`. `run_readiness.py` stays in the tree.
+The last line of the install now says `Next: harmonization-prep
+"C:\path\to\survey"`. The install still replaces an old launcher that calls
+`run_readiness.py`, and it keeps a copy for `gld uninstall`, as before.
+
+Why: the owner decided on 2026-11-15 that the old command only tells the
+person to use harmonization-prep.
+
+What you will see: the two lines of the notice when you type the old name.
+
+### The compare command starts prep with no document step, no conversion question and no moved file (commit: 577c4896)
+
+When the second survey has no assembled dataset, `harmonize-compare` starts
+`harmonization-prep` after your yes. That child run now gets three more
+flags: `--no-docs`, `--no-convert` and `--force`. So the child run skips the
+document step, asks no conversion question, and moves no file. The profile,
+the labels, the classification, the key search and the duplicate step run
+as before, under the same yes.
+
+Why: the comparison asks one yes for the whole flow, and the child run
+shares its terminal. A document step, a conversion question or a move of a
+file asks for its own answer in the middle of the comparison.
+
+What you will see: prep, started by the compare command, asks no question
+about the documents, a conversion or a move. Prep can still ask its own
+questions about the data, for example which rows a merge keeps. Run
+`harmonization-prep "<survey>"` on its own to prepare the documents, convert
+a file or archive an identical file.
+
+### A remote request can start the data prep (commit: a0e77ab8)
+
+A request for a remote run now fits the one command harmonization-prep.
+
+- A request can carry the flags `--no-docs` and `--no-convert` for
+  harmonization-prep. They need no consent, because each of them only
+  removes a step.
+- A new consent, `data-prep`, admits the flags `--classify-live` and
+  `--assemble-live`. You record it with `request_run.py ... --allow-billable
+  data-prep`. The two flags start the dataset classification, the key search
+  and the joins. These steps send file names, variable names, labels and
+  counts to the model. They send no data value.
+- The consent `labels` does not admit these two flags. The consent
+  `data-prep` does not admit a label flag.
+- A request cannot carry `--no-stages`, `--docs-live` or `--duplicates-live`,
+  with any consent.
+- The default command of `request_run.py` is now harmonization-prep. It was
+  harmonization-readiness.
+- A request for the old name harmonization-readiness sends nothing.
+  `request_run.py` prints two lines and exits with the code 2. The first
+  line says that the old command is now a part of harmonization-prep and
+  that no request was sent. The second line gives the command to use.
+- An older copy of `request_run.py` can still write a request for the old
+  name. The watcher on the laptop then starts the notice of the old command,
+  and the result of that request holds the notice.
+
+Why: a run with no keyboard cannot type a yes, so the request must carry
+the consent for the model steps of the data prep. A person writes the
+request, and git keeps it, so the consent has an author and a date.
+
+What you will see: a request with `--arg=--classify-live` and no consent is
+refused, and the result says "Billable steps require billable_ok". The same
+request with `--allow-billable data-prep` runs. The result echoes the
+consent in `status.json`, and the brief says "The request carried billable
+consent for: data-prep."
+
+### You choose the documents of the paid doc map by number (commits: 38ff3b7b, 31c594dc)
+
+The paid doc map now shows a numbered list of its documents, and you type
+the numbers of the documents to map.
+
+- The DOC MAP block of `harmonization-prep` keeps its billable box. Under
+  the box, a table shows one row for each PDF of the paid map: the number,
+  the file, the pages, the most model calls and the tokens (input and output
+  together). The tokens of a row are the estimate of the map of that
+  document alone.
+- The prompt is the prompt of the label list: "Type all, numbers like
+  1-3,7, or press Enter to skip:". The typed numbers are your consent for
+  those documents only. `all` maps each document. Enter skips the paid map.
+  A space, a comma and a dash all work, so `1 2`, `1,2` and `1-2` give the
+  same choice.
+- An answer that is not on the list, for example `4`, `yes` or `²` (a key
+  of the French keyboard), gives one flag line, and the prompt asks again.
+  Nothing is mapped before a correct answer.
+- The question of the numbers has the cyan color of every other question of
+  `harmonization`.
+- After your answer, the line "You chose N documents: ..." gives the
+  estimate of your choice again. Only the chosen documents go to the model.
+- On the `harmonization` plan page, the line of the paid map now says "Doc
+  map: these documents have no map yet. After yes, you choose the ones that
+  the run maps first (billable):", and the same table follows it. The yes of
+  the page no longer covers the paid map. After the yes, the run shows the
+  table again under "document map" and asks for the numbers before the
+  first agent. Enter or the end of input gives "You skipped it. No model
+  call was made. The agents read whole pages."
+- A run with no person at the keyboard (a mailbox run) gets the end of
+  input, so it makes no paid map.
+- The free outline of each document and the free map of a Word codebook are
+  made as before. A document that you did not choose has no paid map after
+  the run, and the next run offers it again.
+- The consent entry of the log now holds the typed answer (for example
+  `1 2`) and the chosen files.
+- The evaluation batch (`Codes/harmonization/eval_run.py`) has no person at
+  the keyboard and its own budget check. It keeps the rule of before and
+  maps each document that its doc map lines name.
+
+Why: the owner, 2026-11-16: "so like i say 1 2... etc".
+
+What you will see: a numbered table of the documents under the box of the
+paid map, and a question for the numbers.
+
+### The doc map runs only for PDF and Word files (commit: acc3eb9a)
+
+The doc map now runs only for PDF and Word (`.docx`) files.
+
+- An Excel (`.xls`, `.xlsx`, `.xlsm`), CSV or text file gets no free
+  outline, no free blocks and no saved map. It gets no line in the DOC MAP
+  box and no row on the plan page. The plan page line "Doc map: the run
+  makes the map of <file> first. It is free." does not come for such a
+  file.
+- The agents still get each such file. They read it with the file tools.
+- A Word codebook keeps its free variable blocks. A PDF keeps its free
+  outline and its paid map.
+- The tab blocks of a workbook with no variable column are gone. A tab map
+  that code saved before this change still shows in the map views.
+- An Excel, CSV or text file in Doc/Questionnaires still counts as a
+  questionnaire. The rule of a survey with no questionnaire file does not
+  change.
+
+Why: the owner rule of 2026-11-16 says that the doc map is for PDF and Word
+files only.
+
+What you will see: no doc map line for a workbook, a CSV or a text file.
+
+### The guides describe the one harmonization-prep (commits: to stamp at the join)
+
+Three guides now describe the one command `harmonization-prep`, its two
+stages DOC PREP and DATA PREP, and the one verdict. The guides are
+`README.md`, `Codes/readiness/README.md` and `Codes/readiness/SETUP.md`.
+
+- The guides say that the old command `harmonization-readiness` only prints
+  a notice with the new command, and that it runs nothing.
+- `Codes/readiness/README.md` describes the FORMATS block: the identical
+  files, the check of the formats that disagree, the conversions, the
+  possible alternates and the data prep agent.
+- The guides give the calculation rule. A calculation runs at once, with no
+  typed yes and no time limit. One line shows every 40 seconds. The agent
+  can end a stalled calculation with `stop_calculation`. The tool copies the
+  data one time to a temporary local folder. A rename, a move, a copy, a
+  waiver, a conversion and a Stata run keep their typed yes.
+- The guides give the Enter rule: press Enter in the empty chat box to end a
+  chat.
+- `SETUP.md` gives `harmonization-prep` in each command that a person types,
+  and the flags of `harmonization-prep`.
+
+Why: the owner approved one command on 2026-11-15 ("Yes just say use
+harmonization prep what is run") and the calculation rule ("Calculations
+should just run, the rename and movement of file from one to another can be
+approval-based").
+
+What you will see: no program changes. The guides match what the programs
+do.
+
+### Doc review follows the new Doc folder naming convention (commit: 76f628a8)
+
+- The doc check knows the license agreement with the data provider. The new
+  type `license_agreement` takes the prefix `License-Agreement-` and goes to
+  `Doc/Technical`. Its risk is low, so a `review` answer is also filed.
+- The language list is the 404 languages of `language_schema.xlsx`, sheet
+  `Language_Codes_Simple`, as 401 ISO 639-2 codes in `languages.yaml`. The
+  script `Codes/docreview/make_languages.py` makes the yaml from the
+  workbook. A test fails when the two differ.
+- The language suffix is the ISO 639-2 code in upper case, for example
+  `-ENG` and `-MON`. It was the two-letter code, for example `-EN`.
+- A file gets a language suffix only when two or more language versions of
+  one document exist. Then each version gets it, before the extension. A
+  document with one language version gets no suffix, also when the model
+  says that a suffix is needed. The provenance ReadMe never gets a suffix.
+- A version that is already filed with a suffix, or a kept name with its
+  suffix, counts as a version. A new version beside it gets its own suffix.
+- The model names the language as an ISO 639-2 code, and code checks the
+  code against the list. A code that is not on the list counts as no
+  language, and the evidence of the file says so. Before, a code outside the
+  list of ten failed the schema and sent the file to a person.
+- The prompt no longer lists the languages. It asks for the ISO 639-2 code.
+  The prompt file and its label p4 do not change. The injected blocks
+  change, so the doc check asks the model again about each document on the
+  next run.
+
+Why: the GLD team updated the Doc folder naming convention and added the
+language workbook. The owner, 2026-11-19: "Yes, lets add this".
+
+What you will see: language suffixes such as `-ENG`, and a file name with a
+suffix only when the document has two or more language versions.
+
+---
+
 ## Release 25: 0.1.0-rc25
 
 These entries are for 0.1.0-rc25. Each entry names the merge commit of its
@@ -3842,7 +4667,7 @@ Why: on 2026-10-19 the owner pressed `s` on the `empstat` card that waited
 for `lstatus`. The console asked "What should the agent change?", said
 "Agent revision requested", ran no agent and showed the same card again.
 The owner: "It should be able to answer my question and do whatever it is
-that I want it to do." On 2026-10-20 he chose options A and B of issue 4:
+that I want it to do." On 2026-10-20 he chose options A and B:
 "Yes do this".
 
 What you will see: on a waiting card, `s` asks "Ask the agent a question or
