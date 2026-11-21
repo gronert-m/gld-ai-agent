@@ -415,7 +415,7 @@ class TestThePrepCheck(_Batch):
                 self.assertEqual(1, len(prep))
                 argv, stdin = prep[0]
                 self.assertEqual(list(batch_module.PREP_FLAGS),
-                                 argv[2:6])
+                                 argv[2:2 + len(batch_module.PREP_FLAGS)])
                 if flag:
                     self.assertEqual("--keep-suggested", argv[-1])
                     self.assertIsNone(stdin)

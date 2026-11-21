@@ -99,8 +99,15 @@ PREP_SCRIPT = CODES / "readiness" / "run_harmonization_prep.py"
 RUN_SCRIPT = HERE / "eval_run.py"
 JUDGE_SCRIPT = HERE / "eval_judge.py"
 
-# Prep does the assembly only, with no question to a person.
-PREP_FLAGS = ("--no-profile", "--no-labels", "--duplicates-live", "--no-chat")
+# Prep does the assembly only, with no question to a person. The batch has
+# no keyboard, so --classify-live and --assemble-live give the yes of the
+# billable step data prep. The yes of the batch covers these requests,
+# because the prep reservation counts them. --no-docs, --no-convert and
+# --force keep doc prep, the conversions and the moves of identical files
+# out of the copy.
+PREP_FLAGS = ("--no-profile", "--no-labels", "--duplicates-live", "--no-chat",
+              "--classify-live", "--assemble-live", "--no-docs",
+              "--no-convert", "--force")
 KEEP_FLAG = "--keep-suggested"
 # Without --keep-suggested, each keep rule of a merge gets "1 3" on stdin.
 # Thirty lines cover every merge of a survey, and a refused answer too.
