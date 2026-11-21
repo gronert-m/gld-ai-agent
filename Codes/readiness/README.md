@@ -1,87 +1,221 @@
-# Harmonization readiness and harmonization-prep
+# harmonization-prep
 
 First time on a machine? Follow [SETUP.md](SETUP.md): it walks every step
 from download to first run, with the fixes for every error seen in real
 setups (Windows commands, the team name, finding Stata, the new-window rule).
 
-There are **two independent commands**. Each answers its own question, each
-is run by hand, and neither runs the other:
+One command does all the work on one survey before the harmonization:
 
 ```bash
 export WB_TEAM_NAME=your-team-name        # once per shell; setx on Windows
-./harmonization-readiness /path/to/GEO_2024_LFS
 ./harmonization-prep /path/to/GEO_2024_LFS
 ```
 
-(Windows: `harmonization-readiness.bat "C:\path\to\GEO_2024_LFS"` and
-`harmonization-prep.bat "C:\path\to\GEO_2024_LFS"`. Run `add-to-path.bat` once
-and both become plain commands, from any folder.)
+(Windows: `harmonization-prep.bat "C:\path\to\GEO_2024_LFS"`. Run
+`add-to-path.bat` once, and `harmonization-prep` becomes a plain command
+in each folder.)
 
-They used to be one pipeline in two phases. They are not tangled together any
-more: **are the data and documents in order** is a different question from
-**what do the variables, categories and datasets need before harmonization
-starts**, and a label gap or an unsettled merge plan was never an honest
-answer to the first one. A survey with perfect data and documents used to
-read as unfinished because forty variables had no label, which is a
-different job entirely.
+The command has two stages and one verdict:
 
-## `harmonization-readiness`
+1. **DOC PREP** (stage 1 of 2) checks and files the documents, and it maps
+   them. Its blocks are DOCUMENTS and DOC MAP.
+2. **DATA PREP** (stage 2 of 2) checks the data files and converts them to
+   Stata. It builds the variable profile and adds labels. It finds the
+   function of each dataset, the keys and the joins, and it assembles one
+   dataset. Its blocks are FILES, FORMATS, PROFILE, LABELS, DATASETS, KEYS
+   and ASSEMBLY.
+3. **The verdict** says READY for harmonization, or NOT READY with the
+   numbered open items. Then the harmonization-prep agent question comes.
 
-Are this survey's data and documents in order? That is the whole question,
-and steps run one at a time, each question asked beside the work. The
-screen is the vertical screen of `readiness_blocks.py` (2026-10-02): a blue
-title box, one block for each step with a blue label (SIGN-IN, DATA,
-DOCUMENTS), one fact a line, and one verdict at the end. `GLD_SCREEN=long`
-keeps the long screens of before.
+Each billable step asks a typed yes first. A run with no person at the
+keyboard makes no model call. For one release, two dim lines under the
+title name the new order and the flag `--no-stages`. `--no-stages` gives
+the old order (see "The old order" below). The long screen
+(`GLD_SCREEN=long`) also keeps the old order.
 
-1. **DATA**: data-check runs quiet, and the block gives its state (OK,
-   REVIEW, BLOCKED or NOT RUN) and the table of the datasets (2026-10-26):
-   one row for each dataset name with its formats, its equivalence (which
-   formats agree, `single file`, `not read` or `none agree`) and its issue
-   number. The numbered notes under the table say each duplicate, each file
-   to convert, each disagreement, each file not checked, each possible
-   alternate and each file that is not a table. The time is the last line.
-   `data_check.md` keeps the full report.
-2. **conversion**, for each file that needs converting: "Convert income.csv
-   to Stata?" On a yes Stata converts that file (`ensure_stata_inputs.py
-   --only`), and data-check runs again. On a no: "Move income.csv to
-   Data/Original/Archive?" The move is recorded in the data log, and back
-   can undo it. On a no, the file stays an open item, and the data agent
-   question names it.
-3. **the data agent** is offered only when data-check has a finding, and
-   **before doc-review spends anything**: "data agent" and `Type yes to open
-   it (Enter skips):`. `SECURITY.md` keeps what it sends and can change.
-   When the agent changed something, data-check runs again, and the doc
-   check runs again before the closing. With no change, nothing runs again.
-4. **DOCUMENTS**: the billable box of doc-review counts every file it sends,
+## The old command `harmonization-readiness`
+
+`harmonization-readiness` is now a part of `harmonization-prep`. The old
+command only prints a notice, and it runs nothing. The notice gives the
+`harmonization-prep` command with the same arguments. For example, the old
+command with the survey folder `C:\surveys\XXX_2024_LFS` (an invented
+name) and `--no-docs` prints these two lines:
+
+```
+harmonization-readiness is now a part of harmonization-prep. Nothing ran.
+Run: harmonization-prep "C:\surveys\XXX_2024_LFS" --no-docs
+```
+
+The exit code is 2, so a script that still uses the old name stops. The
+exit code for `--help` is 0, because the install checks run `--help` on
+each command. The two wrappers `harmonization-readiness` and
+`harmonization-readiness.bat` start `readiness_notice.py`.
+`run_readiness.py` stays in the folder, because tests start it as a
+program.
+
+## DOC PREP
+
+The stage line DOC PREP comes first. With `--no-docs`, the stage line says
+NOT RUN and "You gave --no-docs.", and no DOCUMENTS block shows.
+
+1. **DOCUMENTS**: the billable box of doc-review counts every file it sends,
    the misnamed files of the Doc subfolders too, and its cap. doc-review
-   then prints its result in the block, the numbered actions, the doc agent
-   question, and one short question for each action (`File 1? (y/n):`).
-   Each outcome prints on the spot. A folder whose documents are all filed
-   runs doc-review free, with no question. A yes to the doc agent opens the
-   chat with `--next-steps` (2026-10-29). The chat prints the numbered next
-   steps before any request. Then the agent starts with the first step,
-   for one model request. With no open step it prints one line and sends
-   nothing. The numbers are the numbers of the actions in the block.
-5. **DOC MAP** (2026-10-06): when doc-review ran this run, code saves the
+   then prints its result in the block, the numbered actions, the doc prep
+   agent question, and one short question for each action (`File 1?
+   (y/n):`). Each outcome prints on the spot. A folder whose documents are
+   all filed runs doc-review free, with no question. `--docs-live` is the
+   yes to the doc check. A yes to the doc prep agent opens the chat with
+   `--next-steps` (2026-10-29). The chat prints the numbered next steps
+   before any request. Then the agent starts with the first step, for one
+   model request. With no open step it prints one line and sends nothing.
+   The numbers are the numbers of the actions in the block.
+2. **DOC MAP** (2026-10-06): when doc-review ran this run, code saves the
    free outline of each questionnaire PDF. When a document has no
    **document map**, one billable box gives the estimate of the input and
    output tokens, and `Type yes to run it (Enter skips):` asks once. A yes
    maps the documents; Enter or no makes no call. A map is kept by file
    hash, so the next run asks nothing for the same files. The step never
    blocks readiness. `Codes/docmap/README.md` explains the map.
-6. **the verdict** of the readiness rule, over data and documents: READY or
-   NOT READY for harmonization-prep, the numbered open items, `next` and
-   `details`.
-7. **the chat**, over everything this run wrote. When the chat changed
-   something, data-check and the doc check run again after it, and a new
-   verdict prints on the fresh records.
+
+The doc check is a billable step, so the answer `back` in data prep does
+not go back to doc prep.
+
+## DATA PREP
+
+The stage line DATA PREP comes after doc prep. Then come FILES and FORMATS.
+
+### FILES
+
+data-check runs quiet, and the block gives its state (OK, REVIEW, BLOCKED
+or NOT RUN) and the table of the datasets (2026-10-26): one row for each
+dataset name with its formats, its equivalence (which formats agree,
+`single file`, `not read` or `none agree`) and its issue number. The
+numbered notes under the table say each duplicate, each file to convert,
+each disagreement, each file not checked, each possible alternate and each
+file that is not a table. The time is the last line. `data_check.md` keeps
+the full report. One blank line stands between the state line and the
+table, and one between the table and the notes.
+
+### FORMATS
+
+FORMATS has five parts, in this order. One blank line comes after its state
+line and before each question.
+
+1. **Identical files.** Two files of one Data folder hold the same bytes
+   (the same sha256). One file stays, and one rename puts the other file
+   into the Archive of that folder, `Data/Original/Archive` or
+   `Data/Stata/Archive`. No question comes. This is the only move of a data
+   file with no typed yes.
+   - The file with a partner in the other Data folder stays. A partner has
+     the same name key. Then the shorter name stays. Then the first name in
+     the alphabet stays.
+   - Just before the move, code computes the sha256 of both files again. A
+     file that changed after data-check stays.
+   - At a name clash, the file takes the next free numbered name, such as
+     `hh_copy1.dta`. Code copies no byte and deletes nothing.
+   - After the move, code adds an entry to `readme.txt` in the Archive and
+     to the data log, and one flag names the two files. A move that fails
+     changes nothing, one flag gives the reason, and the run goes on.
+   - The same bytes under two names, one in each Data folder, move nothing.
+     One flag names the two files.
+   - With no person at the keyboard, or with `--force`, nothing moves, and
+     one flag shows.
+   - After a move, data-check runs again.
+2. **The formats that disagree.** For each pair of formats that disagrees,
+   such as `pid.dta` and `pid.csv`, code reads both files on this computer
+   and compares them cell by cell. Code explains three small kinds of
+   difference: a type only (a number against text with the same number),
+   leading zeros ("018" against 18) and spaces at the end. A pair with only
+   these kinds is negligible. When code cannot explain a pair, one billable
+   box, "billable step: examine the formats that disagree", asks one typed
+   yes. With a yes, one model request for each pair gets the names, the
+   types and the counts of the pair. It gets no data value. The model
+   answers "negligible" or "review" with one sentence. An Enter, a no, no
+   person at the keyboard, `--force` and no model connection send no
+   request, and each such pair stays for a review. Each pair then gets one
+   line:
+   - a negligible pair recommends a move to the Archive of the file that is
+     not the `.dta` of `Data/Stata`. Then the Archive question asks its
+     typed yes;
+   - a review pair gives a flag. The data prep agent question names the two
+     files, and the verdict has one item for the pair.
+3. **The conversions**, for each file that needs converting: "Convert
+   income.csv to Stata?" On a yes Stata converts that file
+   (`ensure_stata_inputs.py --only`), and data-check runs again. On a no:
+   "Move income.csv to Data/Original/Archive?" The move is recorded in the
+   data log, and back can undo it. On a no, the file stays an open item,
+   and the data prep agent question names it. With no person at the
+   keyboard, the run converts nothing. `--no-convert` turns the conversion
+   questions off.
+4. **The possible alternates.** A group of possible alternates is not
+   identical. FORMATS asks about each file of the group until one file
+   stays: "Move hh_v2.dta to Data/Stata/Archive?" It asks first about the
+   file that the rule of the identical files does not keep. A yes moves the
+   file with one rename, the data log records it, and back can undo it. An
+   Enter or a no asks about the next file of the group. After the last no,
+   each file stays, and one flag shows. With no person at the keyboard, or
+   with `--force`, no question comes. Each file stays, with one flag.
+5. **The data prep agent** is offered when data-check still has a finding:
+   "data prep agent" and `Type yes to open it (Enter skips):`. The question
+   names the files that stay open and the files of each pair for a review.
+   `SECURITY.md` keeps what it sends and can change. When the agent changed
+   something, data-check and the doc check run again. With no change,
+   nothing runs again. The agent is not offered when `--no-chat` was given
+   or when there is no model backend, since it could not run on a yes.
+
+The answer `back` in FORMATS goes back to the question before, in FORMATS.
+
+After FORMATS, the readiness rule decides. In the new order a group of
+copies that stays is a flag, and it does not stop prep. Only a missing
+`.dta` stops data prep: then PROFILE, LABELS, DATASETS, KEYS and ASSEMBLY
+each print NOT RUN with "There is no .dta in Data/Stata."
+
+### The box before DATASETS
+
+One box, "billable step: data prep", comes before DATASETS. It asks
+`Type yes to run it (Enter skips):`. A yes starts the dataset
+classification, the key search and the joins.
+
+- An Enter, a no or no answer starts no model call. KEYS and ASSEMBLY show
+  NOT RUN with "It needs the yes to the billable step data prep."
+- An Enter, a no or no answer keeps each saved result of an earlier run:
+  the classification reports, the assembly plan, the key findings,
+  `assembly.do` and `assembly/assembled.dta`. When the earlier prep is
+  whole, the run says so, and the verdict can be READY.
+- `--classify-live` gives the yes for the classification, and
+  `--assemble-live` gives it for the key search and the joins. With both
+  flags, no box shows.
+
+Each other billable step keeps its own typed yes: the doc check
+(`--docs-live`), the doc map, the check of the formats that disagree, the
+profile and the labels (`--profile`), the duplicate step
+(`--duplicates-live`) and each agent.
+
+### The verdict and the prep agent
+
+The verdict is READY for harmonization only when the readiness rule says
+ready and the prep is whole. Otherwise it is NOT READY, with the numbered
+open items, `next` and `details`. The verdict writes the readiness record,
+`readiness_assessment.json`. The prep agent question comes after each
+verdict, READY or NOT READY.
+
+### A run with no person at the keyboard
+
+A run with no person at the keyboard gives no answer to a billable
+question or an agent question, even when its input is a pipe that holds
+text. The end of input is never a yes. So the run makes no model call and
+opens no agent. FORMATS moves no file and converts nothing. An identical
+file and a group of possible alternates give a flag. A free question, such
+as a keep rule, still reads its line. The flags `--classify-live`,
+`--assemble-live`, `--docs-live` and `--profile` stay the consent.
+
+### Back and the change records
 
 The answer `back` at a question returns to the question before and undoes
 its answer when it can: a move to an archive goes back, an approval to file
 is dropped. A conversion cannot be undone, and its question says so before
-it runs. Back at the first question of doc-review returns to the question
-before doc-review.
+it runs. The move of an identical file has no question, so back does not
+undo it. Back at the first question of doc-review asks that question again.
 
 A change is read from the change records of the session: a move, rename,
 copy, waiver, filing, conversion, archive or note write of the agent, in the
@@ -93,15 +227,11 @@ not ask when you said no to doc-review in this run or gave `--no-docs`. The
 doc-check agent runs inside doc-review, which reads the documents again
 after it, so only data-check runs again after that agent.
 
-The data agent is not offered when `--no-chat` was given or when there is
-no model backend, since it could not run on a yes. There is no separate
-document agent step any more: doc-review asks its own agent question
-in-flow, beside the actions it proposes.
+The data-check and doc check records land in
+`<*_A_GLD>/Work/harmonization-readiness/`. `--no-chat` runs the steps and
+opens no agent.
 
-Everything lands in `<*_A_GLD>/Work/harmonization-readiness/`, and then the
-chat opens. `--no-chat` runs the checks and stops.
-
-## `harmonization-prep`
+## The prep folder
 
 Every file prep and its agent write goes into ONE folder, the survey's
 `Work/harmonization-prep` (the Work folder of the newest `_A_GLD` folder, or
@@ -110,9 +240,10 @@ Every file prep and its agent write goes into ONE folder, the survey's
 the label reports and `label-summary.md`, the prep log, the Stata logs and
 scratch in `stata_scratch`, the assembled dataset in
 `assembly/assembled.dta`, and the accepted label outputs in `labels`. The readiness
-outputs stay in `Work/harmonization-readiness`. Prep reads them there, for
-the gate, and only the courtesy check's data-check and doc check write their
-run records there. Until 2026-09-19 prep wrote into
+outputs stay in `Work/harmonization-readiness`. In the new order, doc prep
+and data-check write their records there. In the old order, prep reads them
+there, for the gate, and only the courtesy check's data-check and doc check
+write their run records there. Until 2026-09-19 prep wrote into
 `Work/harmonization-readiness/metadata`. Prep never moves or deletes those
 old files, and `--chat-only` says so when a survey has prep outputs only
 there.
@@ -136,38 +267,24 @@ unrelated drive. `--no-short-paths` disables this feature for troubleshooting. O
 platforms keep their normal paths. This shortens generated report paths;
 it does not change raw dataset paths or fix unrelated profile errors.
 
-Run it independently, by hand, once `harmonization-readiness` has come out
-clear. It never runs readiness for you and it never chains from it. Instead
-it asks **the readiness rule**, `readiness_rule.decide_readiness`.
+## The readiness rule
 
-Before the rule decides, prep runs **the courtesy check**
-(`fresh_checks.courtesy_check`). When the last recorded state of a check is
-not clean (`REVIEW`, `BLOCKED`, `NOT RUN` or another word), data-check runs
-again (free) and the doc check runs again (free from the answer cache; a
-paid run asks first, with the cost text of the chat's `run_doc_check`).
-The rule then decides on the fresh records, and one line says what
-changed, for example `Courtesy check: a recorded state was not clean, so
-prep ran the checks again: data-check REVIEW -> OK; the doc check still
-PROCEED.` When the data-check record cannot answer the rule (no record, a
-data log that the run cannot read, or a record that is not OK and has no
-`stops` field), the free data-check runs alone (2026-10-27). When it fails
-again and leaves no such record, a copy count looks for two copies of one
-dataset (2026-10-28). The copy count gets the time that data-check left of
-its 15 minutes. When that time ends, one line says that the copy count did
-not finish, and the gap stays a flag. A doc record that was never written
-runs nothing, and the rule names it as a flag. When the doc check cannot
-run, for example because a paid run is not confirmed, one line says so and
-the rule decides on the old record. `--force` still overrides. The
-readiness chat's `assess_readiness` and the closing lines of
-`harmonization-readiness` ask the same rule, so the three never disagree.
-The rule reads readiness's own logs (`data_log.jsonl` and `doc_log.jsonl`,
-in the survey's `Work/harmonization-readiness/metadata`) and `waivers.json`
-beside them. Since 2026-10-27, the rule stops prep for two things only:
+The rule is `readiness_rule.decide_readiness`. The stages of the new order,
+the readiness chat's `assess_readiness` and the gate of the old order ask
+the same rule. The rule reads readiness's own logs (`data_log.jsonl` and
+`doc_log.jsonl`, in the survey's `Work/harmonization-readiness/metadata`)
+and `waivers.json` beside them. Since 2026-10-27, the rule stops prep for
+two things only:
 
 1. Data/Stata holds no `.dta`.
 2. data-check found two copies of one dataset: a duplicate file group, or a
    group of possible alternate representations in Data/Stata. This stop
    waits for your decision.
+
+The keyword `copies_stop` decides the second stop. The stages of the new
+order and the readiness chat give `copies_stop=False`, so for them a group
+of copies that stays is a flag with the same words. The gate of the old
+order keeps the stop.
 
 Every other open item is a flag: a data-check run that is not `OK` for
 another reason, a doc check that is not `PROCEED` or never ran, documents
@@ -199,20 +316,50 @@ questionnaire, a scanned questionnaire and a waived questionnaire are flags
 on the doc screen and never a stop. The agents read a scanned page as an
 image.
 
+When the survey is ready because of a waiver, prep says so on one dim line,
+for example `readiness clear, relying on 1 waiver(s): Doc/notes.pdf.` The
+line also names each waived data file with its reason.
+
+## The old order: `--no-stages`
+
+With `--no-stages`, prep runs the order of release 25 for one release: the
+readiness gate first, then the prep steps. This order has no doc prep, no
+FORMATS block and no box before the model steps. The flag goes away in the
+next release.
+
+Before the rule decides, the gate runs **the courtesy check**
+(`fresh_checks.courtesy_check`). When the last recorded state of a check is
+not clean (`REVIEW`, `BLOCKED`, `NOT RUN` or another word), data-check runs
+again (free) and the doc check runs again (free from the answer cache; a
+paid run asks first, with the cost text of the chat's `run_doc_check`).
+The rule then decides on the fresh records, and one line says what
+changed, for example `Courtesy check: a recorded state was not clean, so
+prep ran the checks again: data-check REVIEW -> OK; the doc check still
+PROCEED.` When the data-check record cannot answer the rule (no record, a
+data log that the run cannot read, or a record that is not OK and has no
+`stops` field), the free data-check runs alone (2026-10-27). When it fails
+again and leaves no such record, a copy count looks for two copies of one
+dataset (2026-10-28). The copy count gets the time that data-check left of
+its 15 minutes. When that time ends, one line says that the copy count did
+not finish, and the gap stays a flag. A doc record that was never written
+runs nothing, and the rule names it as a flag. When the doc check cannot
+run, for example because a paid run is not confirmed, one line says so and
+the rule decides on the old record. `--force` still overrides.
+
 When the rule stops prep, prep gives every open item and the next steps.
 In this example, the duplicate file group is the stop, and the other items
 are flags. Without the duplicate group, the same record lets prep go on.
+The example shows a part of the output. Some next steps of the full text
+still name the old command. That command now only prints a notice, so use
+`harmonization-prep` in its place.
 
 ```
-$ harmonization-prep GHA_2025_QLFS
+$ harmonization-prep GHA_2025_QLFS --no-stages
 not run: data-check's last recorded run was REVIEW, not clean (2 file(s) still need converting; 1 duplicate file group(s) in the data folders); doc-review's last recorded run was BLOCKED, not clean (target filename exists).
-  - Convert each file: harmonization-readiness converts with Stata. Or move a file the survey does not need to the Archive of its own folder, Data/Original/Archive or Data/Stata/Archive.
   - Move the extra copy in each duplicate group to the Archive of its own folder, Data/Original/Archive or Data/Stata/Archive.
   - A waiver on a data file in Data/Original or Data/Stata moves the file to the Archive of its own folder, which no check reads, and the verdict names the file with your reason.
   - Rerun data-check (rerun_check in the chat).
   - Fix the block. For a duplicate, archive it (apply_proposed_action in the chat). A waiver never clears a block.
-  - Run the doc check again: run_doc_check in the readiness chat, or run harmonization-readiness on the survey.
-Run harmonization-readiness GHA_2025_QLFS first, or pass --force to override.
 ```
 
 The detail in parentheses comes from the run entries. A run entry written
@@ -220,29 +367,36 @@ before this rule has no detail, so the reasons of an older record are
 shorter until each check runs again. An older record is read as before: it
 is not stopped because of its age.
 
-When the survey is ready because of a waiver, prep says so on one dim line,
-for example `readiness clear, relying on 1 waiver(s): Doc/notes.pdf.` The
-line also names each waived data file with its reason.
-
 `--force` runs prep past the two stops, and says so. A file that still needs
 converting or a document that nobody filed is a flag, so prep runs with no
-`--force` (2026-10-27).
+`--force` (2026-10-27). In the new order, `--force` keeps identical files
+and possible alternates with no question. Nothing moves, and the verdict
+shows a flag. `--force` cannot pass a missing `.dta`.
+
+## The screen and the questions
 
 Prep prints the vertical screen (`prep_screen.py` with `blocks.py`): a
 blue title box, then one block for each step with a blue label in a left
-column (READINESS, SIGN-IN, PROFILE, LABELS, DATASETS, KEYS, ASSEMBLY),
-one fact a line, a thin rule between two blocks, and one verdict at the
-end: READY or NOT READY for harmonization, the numbered open items, `next`
-and `details`. A step that does not run prints one NOT RUN block with its
-reason. A stop prints its reason, and a run with `--force` keeps the
+column, one fact a line, a thin rule between two blocks, and one verdict at
+the end: READY or NOT READY for harmonization, the numbered open items,
+`next` and `details`. The labels of the new order are DOC PREP, DOCUMENTS,
+DOC MAP, DATA PREP, FILES, FORMATS, PROFILE, LABELS, DATASETS, KEYS and
+ASSEMBLY. The old order has READINESS, SIGN-IN, PROFILE, LABELS, DATASETS,
+KEYS and ASSEMBLY. A step that does not run prints one NOT RUN block with
+its reason. A stop prints its reason, and a run with `--force` keeps the
 `--force` item in its closing.
 
 The questions, in order:
 
-1. The free profile workbook: "Build the variable profile workbook?" and
+1. The billable box of the doc check, the questions of doc-review and the
+   billable box of the doc map (DOC PREP).
+2. The questions of FORMATS: the billable box of the formats that disagree,
+   each Archive question, each conversion, each possible alternate and the
+   data prep agent.
+3. The free profile workbook: "Build the variable profile workbook?" and
    `Type yes to build it (Enter skips):`. `--profile` answers yes and
    `--no-profile` answers no.
-2. The label question, after the label check and the preview of the
+4. The label question, after the label check and the preview of the
    variables with no variable label (at most 15, then "and N more"): one
    line that says it is billable, and `Type yes to add labels (Enter
    skips):`. The label fill sends no observed value. The earlier proposer
@@ -251,11 +405,13 @@ The questions, in order:
    values are data values; the owner keeps them (2026-09-19), and
    `SECURITY.md` lists them. With no profile, the same question follows the
    preview, and a yes builds the workbook first.
-3. The billable boxes of the dataset classification and the key search,
+5. The box "billable step: data prep", the question of the duplicate step
    and the free Stata questions. A paid step and the Stata save say in one
    dim line that back cannot undo them.
-4. The prep agent: "prep agent" and `Type yes to open it (Enter skips):`.
-   `SECURITY.md` keeps what the agent sends and can change.
+6. The prep agent, after the verdict: "prep agent" and `Type yes to open it
+   (Enter skips):`. The text before it ends with "Press Enter in the empty
+   chat box when you are done." `SECURITY.md` keeps what the agent sends
+   and can change.
 
 The answer `back` at a question returns to the question before. Inside the
 label review and between the keep rules of the Stata runs, back undoes the
@@ -285,6 +441,13 @@ One yes covers the profile, the label check and the label proposals, and
 the proposals ask nothing more. A run with no person at the keyboard takes
 no. The labels never run without the profile. `GLD_PILOT=1` gets the
 vertical screen too.
+
+## The steps of data prep
+
+The steps below come after FORMATS. In the new order, the box "billable
+step: data prep" is the question of steps 6 and 7. It names the 6 model
+calls of the classification and the most sends of the key search and the
+joins.
 
 1. **the variable and categories profile** builds the harmonizer workbook
    in Python: `Work/harmonization-prep/varprofile/output/<stub>_harmonizer_workbook.xlsx`,
@@ -536,8 +699,8 @@ until it is reviewed. The separate reviewed-label artifact lets harmonization
 use those accepted meanings without writing them into the raw data.
 
 `harmonization-prep` writes into its own `<*_A_GLD>/Work/harmonization-prep/`
-folder, beside readiness's `harmonization-readiness` folder, which it only
-reads.
+folder, beside the `harmonization-readiness` folder that holds the records
+of data-check and the doc check.
 
 `harmonization-prep/label-summary.md` keeps the full dataset filenames, variable-level
 gaps, proposal results, errors and links to each dataset's reports. The console
@@ -574,14 +737,15 @@ The survey's `Work/harmonization-prep/` contains:
 | `labels/reviewed-labels.json` | Accepted variable and category labels plus text-free rejection tombstones from the workbook, keyed to their exact source dataset, variable and typed code with provenance; harmonization overlays them through the approved assembly lineage |
 | `prep_log.jsonl` and `prep_log.md` | The prep log: the answers to the profile question and the label question, the label writes, the agent's plan changes, keep rules, `assembly.do` writes, Stata runs and label do-file writes. The agent reads it with `read_run_log prep` |
 
-The readiness outputs stay in `Work/harmonization-readiness/`. Prep reads
-them there for its gate and writes nothing there.
+The readiness outputs stay in `Work/harmonization-readiness/`. In the new
+order, doc prep, data-check and the verdict write their records there. In
+the old order, prep reads them there for its gate and writes nothing there.
 
 The mailbox run returns these reports with the console. Saved paths use the
 permanent output folder even when a short Windows drive alias was used during
 the run.
 
-## Shared across both commands
+## The rules of each question
 
 Each billable step asks its own question, so a yes never covers work several
 screens away. The label yes buys the model calls; filing a document is a
@@ -613,12 +777,14 @@ The survey, the time and the output folder are said once, in a header at
 the top. The full command of a step prints only when that step fails, next
 to its exit code, which is the one moment a reader wants to run it by hand.
 
-Readiness offers each of its steps by default. The conversion asks for a typed yes before it
-runs Stata, and the two steps that call a model ask once before they spend.
-`--no-convert` and `--no-docs` turn those off. `--docs-live` is consent given
-up front, so it runs the model steps without asking, which is what a script
-wants. A run whose input is closed, as a scheduled run's usually is, skips
-them; pass `--no-docs` to be certain.
+harmonization-prep offers each of its steps by default. Each conversion
+asks for a typed yes before it runs Stata, and each step that calls a model
+asks once before it spends. `--no-convert` turns the conversion questions
+off, and `--no-docs` turns doc prep off. `--docs-live`, `--profile`,
+`--classify-live`, `--assemble-live` and `--duplicates-live` are consent
+given up front, so their steps run without a question, which is what a
+script wants. A run with no person at the keyboard gives no answer to a
+billable question, so it makes no model call.
 
 Doc-review: the classifier runs through the maifactory gateway with the
 bank token, and it needs WB_TEAM_NAME. The gateway is the only model route.
@@ -687,6 +853,11 @@ Archive of that folder.
 
 ## The chat
 
+The data prep agent, the doc prep agent, the harmonization-prep agent and
+the planning agent each end the same way. Press Enter in the empty chat box to end the chat. The chat then
+prints the usage line. The banner of each chat ends with "Ask a question,
+or press Enter to end the chat."
+
 The chat can also be run on its own against existing reports:
 
 ```bash
@@ -727,22 +898,47 @@ confined to the survey folder and size-capped:
   the size and the checksum. The chat uses `describe_dataset` and
   `value_shapes` for the shape of a dataset, and `preview_rows` when you ask
   to see real rows.
-- **calculate**: `run_calculation` runs a short read-only Python
-  calculation on one dataset in a separate process and sends what the code
-  prints, at most 6,000 bytes per call, so it can send any value or row of
-  that dataset. The agent uses it when no other tool answers a question
-  about the data. It runs in the readiness, prep and plan stages; in the
-  plan stage it is on the menu under "Look at the data". Code that only
-  reads asks nothing, and one dim line names each run. Code with a
-  calculation flag (a write, a read of another file, another program, the
-  network or native code) shows the red box and waits for your typed yes;
-  with no keyboard it does not run. After a yes, the code can read the
-  other files of the survey and write into `<Work>/calc_scratch` only. The
-  guard blocks every other write, a delete, another program, the network
-  and native code, also after a yes. A run stops after 360 seconds, and at
-  most 5 run in one message. Each call goes into `calc_log.jsonl` and
-  `calc_log.md`, in the metadata folder (readiness stage) or the prep
-  folder (prep and plan stages). The log keeps the code, never the output.
+- **calculate**: `run_calculation` runs a short Python calculation on one
+  dataset in a separate process and sends what the code prints, at most
+  6,000 bytes per call, so it can send any value or row of that dataset.
+  The agent uses it when no other tool answers a question about the data.
+  It runs in the readiness stage (the data prep agent and the doc prep
+  agent), the prep stage and the plan stage; in the plan stage it is on the
+  menu under "Look at the data".
+  - A calculation runs at once, with no typed yes and no time limit. The
+    agent does not ask you first. One dim line names each run. Code with a
+    calculation flag (a write, a read of another file, another program, the
+    network or native code) also runs with no question, and the log keeps
+    the answer "not asked".
+  - While a calculation runs, one line shows every 40 seconds. A
+    calculation that uses no processor time in two checks in a row gets
+    the answer "stalled". The agent then ends it with `stop_calculation`,
+    or it sends new code. A calculation that still loads the data is not
+    stalled: its line ends with "The data is loading." A calculation that
+    ended after its "stalled" answer is not lost: the next
+    `stop_calculation` or `run_calculation` gives its result.
+  - At the first calculation, the tool copies the data file one time to a
+    temporary local folder, `gld-calc/<survey>/` in the temporary folder of
+    the account, outside OneDrive. One calculation process loads the copy
+    one time, and each later calculation on the same data runs in that
+    process. The tool deletes the copy when the program ends, and it
+    deletes a copy that a crash left at the next start. A changed data file
+    gets a new copy. When the disk has too little free space, or the
+    temporary folder is inside the survey, the tool makes no copy and reads
+    the file in place.
+  - The code can read the other files of the survey and write into
+    `<Work>/calc_scratch` only. The helper `read_data(path)` loads another
+    data file of the survey. A `.dta` whose text is not UTF-8 reads as
+    cp1252, then as latin1, and one dim line names the encoding. The guard
+    blocks every other write, a delete, a read outside the survey, the
+    household list, a file of approved values, another program, the network
+    and native code.
+  - At most 5 calculations run in one message. Each call goes into
+    `calc_log.jsonl` and `calc_log.md`, in the metadata folder (readiness
+    stage) or the prep folder (prep and plan stages). The log keeps the
+    code, never the output.
+  - A rename, a move, a copy, a waiver, a conversion and a Stata run keep
+    their red box and their typed yes.
 - **review loop**: `rerun_check` re-runs data-check; `diff_reports` shows what
   a rerun cleared or added; `read_proposals` recalls earlier sessions
 - **record**: `log_proposal` appends to `chat_proposals.md`; `waive` records a
@@ -832,7 +1028,9 @@ pipeline's own code and documents, through `read_pipeline_file` and
 `search_pipeline`. Those three tools only read.
 
 Its write tools are few and every one of them is gated: it prints exactly
-what will happen and waits for a typed yes at the keyboard.
+what will happen and waits for a typed yes at the keyboard. A calculation
+is not one of them. It writes into `<Work>/calc_scratch` only, and it runs
+with no typed yes.
 
 | Tool | What it does |
 |---|---|
