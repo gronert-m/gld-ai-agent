@@ -59,6 +59,12 @@ A survey with a questionnaire keeps the rules above with no change.
 CHANGED (2026-11-16, PDF and Word only). Owner rule: the doc map runs only
 for PDF and Word files. An Excel, CSV or text file gets no outline and no
 blocks. The agents read such a file with the file tools.
+
+CHANGED (2026-11-16, the numbered list of the doc map). The person
+chooses the documents of the paid map by number. ``offers`` gives one
+numbered offer for each document of the paid map, with the calls and the
+tokens of its map alone. ``select`` gives the plan of the chosen documents,
+and run_map sends only their pages. The free outlines do not change.
 """
 from __future__ import annotations
 
@@ -691,6 +697,68 @@ def _count(number: int, word: str) -> str:
     return f"{number:,} {word}" + ("" if number == 1 else "s")
 
 
+# ---------------------------------------------------------------------------
+# the list of the paid map: one numbered offer for each document
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Offer:
+    """One document of the paid map, with the cost of its map alone."""
+
+    number: int
+    document: Document
+    pages: int
+    calls: int
+    tokens_in: int
+    tokens_out: int
+
+    @property
+    def file(self) -> str:
+        return self.document.file
+
+    @property
+    def tokens(self) -> int:
+        return self.tokens_in + self.tokens_out
+
+
+def select(plan: Plan, documents: list[Document]) -> Plan:
+    """The plan of the paid map for ``documents`` only.
+
+    Added (2026-11-16, the numbered list of the doc map). Owner, 2026-11-16:
+    "i want to select from the list of proposed codebooks and questionnaire
+    what to create a doc map out of, so like i say 1 2... etc". The new plan
+    keeps the documents, the ready maps, the copies and the outlines of
+    ``plan``, so summary_line still counts every document. Only the
+    documents to map and the call groups change: the chunks of the chosen
+    documents are packed into calls again, so a document that the person
+    did not choose is never sent."""
+    keep = {document.sha256 for document in documents}
+    chunks = [chunk for group in plan.groups for chunk in group
+              if chunk.document.sha256 in keep]
+    return Plan(survey=plan.survey, folder=plan.folder,
+                documents=list(plan.documents), ready=list(plan.ready),
+                copied=list(plan.copied), outlined=list(plan.outlined),
+                to_map=[document for document in plan.to_map
+                        if document.sha256 in keep],
+                groups=_groups(chunks), coded=list(plan.coded))
+
+
+def offers(plan: Plan) -> list[Offer]:
+    """One numbered offer for each document of the paid map, in the order
+    of the plan. The calls and the tokens of an offer are those of the map
+    of that document alone (select and estimate). Only a PDF gets a paid
+    map, so each offer is a PDF."""
+    found: list[Offer] = []
+    for number, document in enumerate(plan.to_map, 1):
+        alone = select(plan, [document])
+        tokens_in, tokens_out = estimate(alone)
+        found.append(Offer(number=number, document=document, pages=alone.pages,
+                           calls=alone.max_calls, tokens_in=tokens_in,
+                           tokens_out=tokens_out))
+    return found
+
+
 def consent_lines(plan: Plan) -> list[str]:
     """The lines of the billable box (design section 2.6, with the output
     cost of challenge point 3)."""
@@ -1300,8 +1368,8 @@ def summary_line(plan: Plan, result: MapResult | None) -> str:
 
 
 __all__ = ["CONSENT_TITLE", "ClaimError", "Document", "MapContracts",
-           "MapResult", "Plan", "build_adapter", "build_packet",
+           "MapResult", "Offer", "Plan", "build_adapter", "build_packet",
            "codebook_prompt_sha256", "consent_lines", "documents_to_map",
-           "estimate", "has_questionnaire", "outline_record", "prepare",
-           "prompt_sha256", "prompt_text", "run_map", "schema_errors",
-           "summary_line"]
+           "estimate", "has_questionnaire", "offers", "outline_record",
+           "prepare", "prompt_sha256", "prompt_text", "run_map",
+           "schema_errors", "select", "summary_line"]
