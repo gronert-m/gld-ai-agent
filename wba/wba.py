@@ -101,6 +101,10 @@ ALL_PACKS = ("gld", "nesstar", "calc")
 # CHANGED (2026-10-07, calculation tool): the scratch folder of
 # run_calculation, inside .wba, and its log, calc_log.jsonl in .wba.
 CALC_SCRATCH = "calc_scratch"
+# CHANGED (2026-11-20, a calculation runs to its end): a calculation has no
+# time limit. The person gets a line every CALC_CHECK_SECONDS, the same
+# interval as the data chats of the survey and the card talk.
+CALC_CHECK_SECONDS = 40
 
 # open_file launches a file's default application. Only formats whose "open"
 # association shows content (never runs code) are listed; see the note inside.
@@ -1187,7 +1191,11 @@ def _pack_gate(name: str, args: dict) -> bool:
 def _calc_ask(lines: list[str]) -> bool | None:
     """The typed yes of a calculation with a calculation flag. With no
     keyboard, input() raises EOFError, and None says that no person is
-    here, so the code does not run. Added (2026-10-07, calculation tool)."""
+    here, so the code does not run. Added (2026-10-07, calculation tool).
+
+    CHANGED (2026-11-20, flagged code runs): the wba mounts the calculation
+    with flagged "run", so the calculation never calls this question. It
+    stays for a Calculator with the default "ask"."""
     try:
         # CHANGED (2026-10-15, reply style): ui.ask, in the question color.
         return WorkspaceTools._confirm("run this calculation", lines, ui.ask)
@@ -1201,13 +1209,21 @@ def _calc_show(line: str) -> None:
 
 
 def _calc_builder(registry, workspace: Path) -> None:
-    """The calculation pack of wba: the scratch folder and the log in .wba."""
+    """The calculation pack of wba: the scratch folder and the log in .wba.
+
+    CHANGED (2026-11-20, flagged code runs): flagged code runs with no typed
+    yes, a run has no time limit, and the pack also mounts stop_calculation.
+    The owner, 2026-11-16: "rc25 should change all involving calculation,
+    so thats for all chats!!". The code still reads only the workspace and
+    writes only into .wba/calc_scratch. The file verbs and run_command keep
+    their typed yes."""
     from packs import calc_pack  # noqa: PLC0415
 
     folder = Path(workspace).resolve() / WBA_DIRNAME
     calc_pack(registry, workspace, log_dir=folder,
               scratch=folder / CALC_SCRATCH, ask=_calc_ask, show=_calc_show,
-              place="workspace")
+              place="workspace", check_seconds=CALC_CHECK_SECONDS,
+              flagged="run")
 
 
 def mount_packs(names: list[str], workspace: Path):
@@ -1405,7 +1421,15 @@ def build_system_text(workspace: Path, mounted: set) -> str:
             "\n\nThis session also mounts run_calculation: it runs a short "
             "read-only Python calculation on one data file of the workspace "
             "and sends what the code prints, so it can send values and rows. "
-            "Use it when no other tool answers a question about the data."
+            "Use it when no other tool answers a question about the data. "
+            "Run a calculation that the question needs at once. Do not ask "
+            "the person first."
+        )
+    if "stop_calculation" in mounted:
+        system_text += (
+            " A calculation that stalls answers with the status stalled. "
+            "Then call stop_calculation, or call run_calculation with new "
+            "code."
         )
     return reply_rules.with_reply_rules(system_text + code_change.PROMPT_NOTE)
 
@@ -1468,8 +1492,12 @@ def main() -> None:
               f"{workspace}")
     # CHANGED (2026-10-22, chat box): the banner has no hint line of the
     # keys. The hint line sits under the chat box (ui.message_hint).
+    # CHANGED (2026-11-20, the end of a chat): an empty message ends the
+    # wba, as in every other chat. The words exit and quit still end it
+    # with no request, but no text names them. The owner, 2026-11-19: "yes
+    # thats fine exit also ends every chat".
     print("Every write, move, copy, and command needs your typed yes. "
-          "Type 'usage' for tokens, 'exit' to leave.\n")
+          "Type usage for tokens, or press Enter to end the chat.\n")
     while True:
         try:
             # CHANGED (2026-10-16, multi-line messages): a message can hold
@@ -1479,13 +1507,11 @@ def main() -> None:
         except (EOFError, KeyboardInterrupt):
             print()
             break
-        if user.lower() in {"exit", "quit"}:
+        if not user or user.lower() in {"exit", "quit"}:
             print(engine.usage_line())
             break
         if user.lower() in {"usage", "tokens"}:
             print(f"\n{engine.usage_line()}\n")
-            continue
-        if not user:
             continue
         if registry is not None:
             # CHANGED (2026-10-07, calculation tool): the cap of

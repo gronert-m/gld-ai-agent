@@ -728,11 +728,15 @@ class TestPacks(unittest.TestCase):
             root = make_workspace(Path(tmp))
             registry = wba.mount_packs(list(wba.ALL_PACKS), root)
 
+            # CHANGED (2026-11-20, a calculation runs to its end): the
+            # calc pack also mounts stop_calculation, so the agent can end
+            # a stalled run. The list gains that one name. No name is
+            # removed.
             self.assertEqual(
                 registry.names(),
                 ["analyze_gld_classification", "audit_gld_variable_coding",
                  "convert_nesstar_to_dta", "run_calculation",
-                 "run_gld_audit"])
+                 "run_gld_audit", "stop_calculation"])
 
     # CHANGED (2026-10-07, calculation tool): the default packs gain
     # "calc", for the same reason as above. The narrowing checks below stay.
@@ -875,6 +879,130 @@ class TestPacks(unittest.TestCase):
     def test_unknown_pack_is_refused(self):
         with self.assertRaises(SystemExit):
             wba.mount_packs(["nope"], Path("."))
+
+
+READINESS_TESTS = Path(__file__).resolve().parents[2] / "Codes" / "readiness" / "tests"
+if str(READINESS_TESTS) not in sys.path:
+    sys.path.insert(0, str(READINESS_TESTS))
+
+import protocol_fakes  # noqa: E402
+
+# An INVENTED usage line, so a test can find it on the screen.
+USAGE = "INVENTED usage line"
+
+
+def request_texts(value) -> list[str]:
+    """Every text inside a request."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [text for item in value.values()
+                for text in request_texts(item)]
+    if isinstance(value, (list, tuple)):
+        return [text for item in value for text in request_texts(item)]
+    return []
+
+
+class TheEndOfTheChat(unittest.TestCase):
+    """Added (2026-11-20, the end of a chat). An empty message ends the
+    wba, as in every other chat, and prints the usage line. The words exit
+    and quit still end it, and no text names them. The owner, 2026-11-19:
+    "yes thats fine exit also ends every chat". The runner is the real
+    readiness_chat.build_runner on the fake gateway of the readiness tests.
+    Every message here is INVENTED."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = make_workspace(Path(tmp.name))
+        plain = mock.patch.object(wba.ui, "_console", False)
+        plain.start()
+        self.addCleanup(plain.stop)
+        self.addCleanup(wba.ui.set_live, None)
+
+    def run_main(self, steps, *typed):
+        """wba.main on the fake gateway. ``typed`` are the messages; after
+        the last one the keyboard raises EOFError. Returns the screen, the
+        client and the number of messages that were read."""
+        client = protocol_fakes.make_client("responses_server", steps)
+        answers = list(typed)
+        read = []
+
+        def ask_message(_prompt, **_kwargs):
+            if not answers:
+                raise EOFError
+            read.append(answers[0])
+            return answers.pop(0)
+
+        real = wba.engine.build_runner
+
+        def build(provider, system_text, tools, dispatch):
+            with mock.patch.object(wba.wb_auth, "company_client",
+                                   return_value=client), \
+                    mock.patch.object(wba.wb_auth, "company_model",
+                                      return_value="gpt-fake"), \
+                    mock.patch.object(wba.engine.gld_settings, "get",
+                                      side_effect=lambda name, default=None:
+                                      default):
+                return real(provider, system_text, tools, dispatch)
+
+        buffer = io.StringIO()
+        with mock.patch.object(sys, "argv", ["wba", str(self.root),
+                                             "--no-packs"]), \
+                mock.patch.object(wba.wb_auth, "team_name", lambda: "team"), \
+                mock.patch.object(wba.gateway_sign_in, "settle",
+                                  lambda flag, **kwargs: ("desktop", "")), \
+                mock.patch.object(wba.engine, "build_runner", build), \
+                mock.patch.object(wba.engine, "usage_line", lambda: USAGE), \
+                mock.patch.object(wba.ui, "ask_message", ask_message), \
+                contextlib.redirect_stdout(buffer):
+            wba.main()
+        return buffer.getvalue(), client, read
+
+    def test_an_empty_message_ends_the_wba_with_no_request(self):
+        for empty in ("", "   ", "\n"):
+            with self.subTest(message=repr(empty)):
+                text, client, read = self.run_main(
+                    ["The invented reply."], empty, "Hello.")
+                self.assertEqual(0, len(client.requests))
+                # The chat ends at the empty message: the next one is never
+                # read.
+                self.assertEqual([empty], read)
+                self.assertIn(USAGE, text)
+
+    def test_exit_and_quit_end_the_wba_with_no_request(self):
+        for word in ("exit", "quit", "EXIT", " Quit "):
+            with self.subTest(word=word):
+                text, client, read = self.run_main(
+                    ["The invented reply."], word, "Hello.")
+                self.assertEqual(0, len(client.requests))
+                self.assertEqual([word], read)
+                self.assertIn(USAGE, text)
+
+    def test_a_message_with_text_goes_to_the_agent(self):
+        text, client, read = self.run_main(
+            ["The invented reply."], "What is in this folder?", "")
+        self.assertEqual(1, len(client.requests))
+        self.assertIn("What is in this folder?",
+                      request_texts(client.requests[0]["input"]))
+        self.assertIn("The invented reply.", text)
+        self.assertEqual(["What is in this folder?", ""], read)
+        self.assertIn(USAGE, text)
+
+    def test_usage_shows_the_tokens_and_the_chat_goes_on(self):
+        text, client, read = self.run_main(
+            ["The invented reply."], "usage", "Hello.", "")
+        self.assertEqual(1, len(client.requests))
+        self.assertEqual(["usage", "Hello.", ""], read)
+        self.assertEqual(2, text.count(USAGE))
+
+    def test_the_line_under_the_banner_names_enter_and_not_exit(self):
+        text, _client, _read = self.run_main([], "")
+        self.assertIn("Every write, move, copy, and command needs your typed "
+                      "yes. Type usage for tokens, or press Enter to end the "
+                      "chat.", text)
+        self.assertNotIn("'exit'", text)
+        self.assertNotIn("to leave", text)
 
 
 if __name__ == "__main__":
