@@ -93,8 +93,10 @@ def run_hand(survey: Path, answers, *, exe, styled=False, patches=(),
         for patch in patches:
             stack.enter_context(patch)
         stack.enter_context(contextlib.redirect_stdout(out))
+        # --no-stages (2026-11-21): these tests check the screen of the
+        # old order, so they run that order. The asserts stay.
         code = prep.main([str(survey), "--no-install", "--no-short-paths",
-                          *flags])
+                          "--no-stages", *flags])
     return {"code": code, "screen": out.getvalue(), "prompts": script.prompts,
             "left": script.answers}
 

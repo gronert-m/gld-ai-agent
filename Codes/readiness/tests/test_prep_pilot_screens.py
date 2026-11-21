@@ -142,8 +142,10 @@ def run_pilot(survey: Path, answers, *, exe: str | None, env=PILOT,
         for patch in patches:
             stack.enter_context(patch)
         stack.enter_context(contextlib.redirect_stdout(out))
+        # --no-stages (2026-11-21): these tests check the screens of the
+        # old order, so they run that order. The asserts stay.
         code = prep.main([str(survey), "--no-chat", "--no-install",
-                          "--no-short-paths", *flags])
+                          "--no-short-paths", "--no-stages", *flags])
     return {"code": code, "screen": out.getvalue(), "prompts": prompts}
 
 
@@ -516,9 +518,10 @@ class TestTheLabelChoiceInThePilot(unittest.TestCase):
                                   return_value=None), \
                 mock.patch.object(prep_screen, "read_line", side_effect=reader), \
                 contextlib.redirect_stdout(out):
+            # --no-stages (2026-11-21): the old order. The asserts stay.
             code = prep.main([str(self.survey), "--force", "--no-chat",
                               "--no-install", "--no-short-paths",
-                              "--no-assemble"])
+                              "--no-assemble", "--no-stages"])
         return code, out.getvalue(), proposals
 
     def test_the_proposals_ask_their_own_yes_and_the_labels_are_chosen(self):
@@ -784,9 +787,10 @@ class TestTheAgentAndTheRunByHand(ThaCase):
                 mock.patch.object(prep_screen, "read_line",
                                   side_effect=AssertionError("no pilot ask")), \
                 contextlib.redirect_stdout(out):
+            # --no-stages (2026-11-21): the old order. The asserts stay.
             code = prep.main([str(self.survey), "--no-chat", "--no-install",
                               "--no-short-paths", "--profile", "--no-labels",
-                              "--no-assemble"])
+                              "--no-assemble", "--no-stages"])
         text = out.getvalue()
         self.assertEqual(0, code, text)
         self.assertIn("Now running data classification", text)
