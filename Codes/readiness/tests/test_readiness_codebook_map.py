@@ -130,14 +130,21 @@ class TestTheCodebookMap(unittest.TestCase):
         self.assertIn("output tokens (estimated).", words)
         self.assertIn("You skipped it. No model call was made. The free "
                       "outline is kept.", screen)
-        self.assertEqual("Type yes to run it (Enter skips):", script.prompts[-1])
+        # CHANGED (2026-11-16, the numbered list of the doc map): the prompt
+        # was "Type yes to run it (Enter skips):". The owner asked on
+        # 2026-11-16 for one numbered row for each PDF in place of the one yes.
+        self.assertEqual("Type all, numbers like 1-3,7, or press Enter to skip:",
+                         script.prompts[-1])
         self.assertEqual([], built)
         held = self.stored(survey)[BOOK]
         self.assertEqual("outline_only", held["status"])
 
     def test_a_yes_maps_the_codebook_by_variable(self):
         adapter = fakes.scripted_adapter([codebook_answer()])
-        screen, _, survey, built = self.run_survey(["y", "yes"], adapter=adapter)
+        # CHANGED (2026-11-16, the numbered list of the doc map): the answer
+        # was "yes". Now the number 1 chooses the one row. The asserts do not
+        # change.
+        screen, _, survey, built = self.run_survey(["y", "1"], adapter=adapter)
         self.assertEqual(1, len(built))
         self.assertEqual(1, len(adapter.scripted.requests))
         self.assertIn("1 of 1 documents mapped", screen)

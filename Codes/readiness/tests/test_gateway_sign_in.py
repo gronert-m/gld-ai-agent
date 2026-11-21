@@ -1090,9 +1090,11 @@ class TestThePrepLaunch(unittest.TestCase):
                                   return_value=None):
             code, _, out = self.launch("--profiles-only")
             self.assertEqual(0, code, out)
+            # The doc check of the new order is a model step too, so a
+            # launch with every billable step off also gives --no-docs.
             code, started, out = self.launch("--force", "--no-chat",
                                              "--no-classify", "--no-assemble",
-                                             "--no-profile")
+                                             "--no-profile", "--no-docs")
             self.assertEqual(0, code, out)
             code, _, out = self.launch("--force", backend=None)
             self.assertEqual(1, code, out)  # Required model steps cannot run.

@@ -182,7 +182,10 @@ class TestTheOrderOfTheBlocks(unittest.TestCase):
         self.assertEqual(sorted(order), order, shown)
         self.assertIn("Each dataset has one .dta in Data/Stata.", shown)
         self.assertNotIn("DATA        ", shown)
-        self.assertEqual("Type yes to run it (Enter skips):",
+        # CHANGED (2026-11-16, the numbered list of the doc map): the prompt
+        # was "Type yes to run it (Enter skips):". The owner asked on
+        # 2026-11-16 for one numbered row for each PDF in place of the one yes.
+        self.assertEqual("Type all, numbers like 1-3,7, or press Enter to skip:",
                          script.prompts[-1])
 
     def test_the_four_parts_of_formats_come_in_their_order(self):

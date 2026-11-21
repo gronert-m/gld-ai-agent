@@ -956,9 +956,11 @@ class TestThePrepGate(Case):
                 s = self.make()
                 if copies:
                     shutil.copyfile(s.stata / "hh.dta", s.stata / "hh copy.dta")
+                # The held stop belongs to the readiness gate of the old
+                # order, so this test runs that order (--no-stages).
                 with mock.patch.dict(os.environ, {"GLD_SCREEN": ""}), \
                         self.failing_data_check():
-                    code, screen = self.prep(s)
+                    code, screen = self.prep(s, "--no-stages")
                 flat = " ".join(screen.split())
                 block = " ".join(screen.split("READINESS", 1)[-1].split())
                 self.assertIn("READINESS", screen)
