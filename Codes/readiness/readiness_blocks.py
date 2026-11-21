@@ -24,8 +24,10 @@ The screen of one run, in order:
   with GLD_SCREEN=blocks, so its result, its numbered actions (before the
   agent question, option B5) and its questions print inside the block;
 * DOC MAP (added 2026-10-06, document map): code saves the free
-  outline of each questionnaire, and one billable box asks a typed yes to
-  map the documents that have no map (ask_map). It never blocks readiness;
+  outline of each questionnaire, and one billable box states the cost of
+  the map of the documents that have no map (ask_map). A numbered table
+  lists them, and the typed numbers choose the documents of the paid map
+  (CHANGED 2026-11-16, the numbered list). It never blocks readiness;
 * one verdict over data and documents from the readiness rule (option
   B4), the numbered open items, next and details.
 
@@ -377,14 +379,22 @@ def _data_log(run: Run) -> Any:
         return None
 
 
-def _consent(run: Run, question: str, approved: bool) -> None:
-    """One consent entry in the data log, as the long screen writes it."""
+def _consent(run: Run, question: str, approved: bool, *,
+             answer: str | None = None,
+             files: list[str] | None = None) -> None:
+    """One consent entry in the data log, as the long screen writes it.
+
+    CHANGED (2026-11-16, the numbered list of the doc map): ``answer`` is
+    the typed answer when it is not a yes, for example "1 2", and ``files``
+    names the files that the answer chose."""
     log = _data_log(run)
     if log is None:
         return
     log.record("consent", actor="person",
                outcome="done" if approved else "declined",
-               answer="yes" if approved else "no", question=question)
+               answer=answer if answer is not None
+               else "yes" if approved else "no", question=question,
+               files=files)
 
 
 # ---------------------------------------------------------------------------
@@ -883,6 +893,45 @@ def map_adapter(limit: int) -> Any:
     return _docmap().build_adapter(limit)
 
 
+def choose_maps(run: Run, plan: Any) -> list[Any]:
+    """The numbered list of the paid map and the typed numbers. It returns
+    the chosen documents, or [] after Enter or the end of input.
+
+    Added (2026-11-16, the numbered list of the doc map). The table has one
+    row for each document of the paid map: the pages, the most calls and
+    the tokens of its map alone. An answer that is not on the list gives
+    one flag line, and the prompt asks again. The consent entry of the data
+    log names the chosen files."""
+    import docmap_view  # noqa: PLC0415
+
+    view = run.view
+    offers = _docmap().offers(plan)
+    view.table(docmap_view.COLUMNS, docmap_view.offer_rows(offers),
+               right=docmap_view.RIGHT)
+    view.dim(DOCS_KEPT)
+    view._last_question = "billable step: map the documents"
+    while True:
+        answer = view.prompt(docmap_view.CHOICE_PROMPT, back=False,
+                             why_not="the documents are filed")
+        if answer is None:
+            meaning, numbers = "none", []
+            break
+        meaning, numbers = docmap_view.read_choice(answer, len(offers))
+        if meaning != "invalid":
+            break
+        view.flag(docmap_view.wrong_line(len(offers)))
+    chosen = [offer.document for offer in offers if offer.number in numbers]
+    _consent(run, "billable model calls: document map", bool(chosen),
+             answer=(answer or "").strip() if chosen else None,
+             files=[document.file for document in chosen])
+    if not chosen:
+        said = ("The run got no answer." if meaning == "none"
+                else "You skipped it.")
+        view.dim(f"{said} No model call was made. The free outline is kept.")
+        run.map_line = "the documents were not mapped"
+    return chosen
+
+
 def ask_map(run: Run, doc_dir: Path | None, backend: str | None) -> None:
     """The DOC MAP block, after the doc check and before the verdict.
 
@@ -892,7 +941,9 @@ def ask_map(run: Run, doc_dir: Path | None, backend: str | None) -> None:
     it contains so the agent knows if it needs to go in there rather than
     waste time". Code builds and saves the free outline of each document
     (docmap_mapper.prepare). When a document has no map, the billable box
-    states the token estimate and asks one typed yes. The step runs only
+    states the token estimate, and the numbered table of choose_maps asks
+    for the documents to map (CHANGED 2026-11-16: it asked one typed yes
+    for all of them). The step runs only
     when doc-review ran this run, so the files are in their final folders.
     A map failure never blocks readiness: the block prints its line, and
     the verdict does not read it."""
@@ -936,19 +987,18 @@ def ask_map(run: Run, doc_dir: Path | None, backend: str | None) -> None:
         return
     view.blank()
     view.box(docmap_view.consent_title(plan), mapper.consent_lines(plan))
-    view.dim(DOCS_KEPT)
-    view._last_question = "billable step: map the documents"
-    answer = view.prompt(prep_screen.BILLABLE_PROMPT, back=False,
-                         why_not="the documents are filed")
-    approved = answer is not None and blocks._is_yes(answer)
-    _consent(run, "billable model calls: document map", approved)
-    if not approved:
-        said = ("You said no." if (answer or "").strip() else
-                "You skipped it." if answer is not None else
-                "The run got no answer.")
-        view.dim(f"{said} No model call was made. The free outline is kept.")
-        run.map_line = "the documents were not mapped"
+    # CHANGED (2026-11-16, the numbered list of the doc map). Owner,
+    # 2026-11-16: "i want to select from the list of proposed codebooks and
+    # questionnaire what to create a doc map out of, so like i say 1 2...
+    # etc". One numbered row for each PDF of the paid map replaces the one
+    # typed yes. The typed numbers are the consent for those documents only.
+    # A document that the person did not choose keeps its free outline, so
+    # the next run offers it again.
+    chosen = choose_maps(run, plan)
+    if not chosen:
         return
+    plan = mapper.select(plan, chosen)
+    view.line(docmap_view.chosen_line(plan))
     started = time.perf_counter()
 
     def hear(event: str, *, number: int, total: int, files: list[str],

@@ -53,6 +53,110 @@ def consent_title(plan) -> str:
     return "map " + (names[0] if len(names) == 1 else "the documents")
 
 
+# ---------------------------------------------------------------------------
+# the numbered list of the paid map
+# ---------------------------------------------------------------------------
+# Added (2026-11-16, the numbered list of the doc map). Owner, 2026-11-16:
+# "i want to select from the list of proposed codebooks and questionnaire
+# what to create a doc map out of, so like i say 1 2... etc". The DOC MAP
+# block of harmonization-prep and the doc map step of harmonization show the
+# same table and read the answer with the same rule.
+
+# The prompt and the flag of the label list of harmonization-prep
+# (prep_screen.CHOICE_PROMPT), so the person reads one rule in both lists.
+CHOICE_PROMPT = "Type all, numbers like 1-3,7, or press Enter to skip:"
+WRONG_LINE = ("The answer is all, numbers from 1 to {last} like 1-3,7, or "
+              "Enter. Type it again.")
+CHOSEN_LINE = ("You chose {documents}: {calls} at most, about {tokens_in:,} "
+               "input tokens and {tokens_out:,} output tokens (an estimate, "
+               "not a measurement).")
+COLUMNS = ["#", "document", "pages", "calls at most", "tokens, about"]
+RIGHT = ("pages", "calls at most", "tokens, about")
+
+
+def _count(number: int, word: str) -> str:
+    return f"{number:,} {word}" + ("" if number == 1 else "s")
+
+
+def offer_rows(offers) -> list[list[str]]:
+    """The rows of the table: the number, the file, the pages, the most
+    calls, and the input and output tokens together."""
+    return [[str(offer.number), offer.file, f"{offer.pages:,}",
+             f"{offer.calls:,}", f"{offer.tokens:,}"] for offer in offers]
+
+
+def offer_table(offers) -> list[str]:
+    """The table as plain lines: the header first, then one row for each
+    offer. The number columns are right-aligned, and the columns are two
+    spaces apart, as in the tables of the vertical screen."""
+    rows = offer_rows(offers)
+    if not rows:
+        return []
+    widths = [max([len(column)] + [len(row[index]) for row in rows])
+              for index, column in enumerate(COLUMNS)]
+
+    def shown(cells: list[str]) -> str:
+        parts = []
+        for index, cell in enumerate(cells):
+            if COLUMNS[index] in RIGHT:
+                parts.append(cell.rjust(widths[index]))
+            else:
+                parts.append(cell.ljust(widths[index]))
+        return "  ".join(parts).rstrip()
+
+    return [shown(COLUMNS), *(shown(row) for row in rows)]
+
+
+def read_choice(answer, count: int) -> tuple[str, list[int]]:
+    """What one answer to CHOICE_PROMPT means, for a list of ``count``
+    documents.
+
+    It returns ("all", every number), ("skip", []), ("some", the chosen
+    numbers in order) or ("invalid", []). A space and a comma both separate
+    the numbers, so "1 2", "1,2" and "1-2" give the same choice. A number
+    outside 1 to ``count`` makes the whole answer invalid, because a map of
+    other documents than the person named is worse than a second question.
+    Enter means skip, because silence is no."""
+    import re  # noqa: PLC0415
+
+    text = str(answer or "").strip().lower()
+    if not text:
+        return "skip", []
+    if text == "all":
+        return "all", list(range(1, count + 1))
+    text = re.sub(r"\s*-\s*", "-", text)
+    numbers: set[int] = set()
+    for token in re.split(r"[\s,]+", text):
+        if not token:
+            continue
+        first, dash, last = token.partition("-")
+        if not dash:
+            last = first
+        if not (first.isdigit() and last.isdigit()):
+            return "invalid", []
+        low, high = int(first), int(last)
+        if low > high:
+            return "invalid", []
+        numbers.update(range(low, high + 1))
+    if not numbers or min(numbers) < 1 or max(numbers) > count:
+        return "invalid", []
+    return "some", sorted(numbers)
+
+
+def wrong_line(count: int) -> str:
+    return WRONG_LINE.format(last=count)
+
+
+def chosen_line(plan) -> str:
+    """The estimate of the chosen documents (a plan of docmap_mapper.select)."""
+    import docmap_mapper  # noqa: PLC0415
+
+    tokens_in, tokens_out = docmap_mapper.estimate(plan)
+    return CHOSEN_LINE.format(documents=_count(len(plan.to_map), "document"),
+                              calls=_count(plan.max_calls, "call"),
+                              tokens_in=tokens_in, tokens_out=tokens_out)
+
+
 def map_lines(held: dict) -> list[str]:
     try:
         return _map_lines(held)

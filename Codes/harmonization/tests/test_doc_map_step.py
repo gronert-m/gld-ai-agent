@@ -22,7 +22,16 @@ no model call and no network call happens. Both directions are tested:
   stops the run before the find;
 * the plan-only page shows the line and runs nothing; a declined page runs
   nothing and writes no file;
-* a stop at the start check makes no map, and main() gives the live step.
+* a stop at the start check makes no map, and main() gives the live step;
+* the numbered list (CHANGED 2026-11-16, owner change: "i want to select
+  from the list of proposed codebooks and questionnaire what to create a doc
+  map out of, so like i say 1 2... etc"): the plan page shows one numbered
+  row for each PDF of the paid map, and the run asks for the numbers after
+  the yes of the page. "1 2" maps only those two, "all" maps each, Enter and
+  the end of input map nothing and keep the free outlines, the next run
+  offers the documents that were not chosen, and a wrong number asks again
+  and maps nothing. A direct call of page_lines (the evaluation run) keeps
+  the rule of before: the run maps each file that the lines named.
 """
 from __future__ import annotations
 
@@ -242,8 +251,10 @@ class RunCase(Settings):
                     section="GEO", doc_map=step)
         return code, lines
 
-    def yes(self):
-        return ("yes", *section_tests.benchmark_answers(self.survey))
+    def yes(self, *map_answers):
+        """The yes of the page, the benchmark answer, then the answers of
+        the doc map list (CHANGED 2026-11-16, the numbered list)."""
+        return ("yes", *section_tests.benchmark_answers(self.survey), *map_answers)
 
     def held_map(self):
         sha = mapper.documents_to_map(self.survey)[0].sha256
@@ -261,15 +272,31 @@ class RunCase(Settings):
 
 
 class TheRunTests(RunCase):
-    PAID = ("Doc map: codebook.pdf has no map yet. The run makes it first, "
-            "1 call at most (billable).")
+    # CHANGED (2026-11-16, the numbered list of the doc map): the page line
+    # was "Doc map: codebook.pdf has no map yet. The run makes it first, 1
+    # call at most (billable)." The yes of the page covered the map. Now the
+    # line says that the person chooses after the yes, and the numbered row
+    # of the file follows it. Reason: the owner change of 2026-11-16.
+    PAID = ("Doc map: this document has no map yet. After yes, you choose if "
+            "the run maps it first (billable):")
+    CHOICE = "Type all, numbers like 1-3,7, or press Enter to skip: "
 
     def test_the_map_runs_after_the_yes_and_before_the_first_find(self):
-        code, lines = self.run_geo(self.step(), *self.yes())
+        # CHANGED (2026-11-16, the numbered list of the doc map): the run
+        # gets the answer "1" after the yes of the page. Before, the yes of
+        # the page was the only answer of the map.
+        code, lines = self.run_geo(self.step(), *self.yes("1"))
         text = "\n".join(lines)
         self.assertEqual(2, code, text)
-        # The page names the paid map above its prompt.
+        # The page names the paid map above its prompt, with the numbered
+        # row of the file under the line.
         self.assertLess(lines.index(self.PAID), self.prompt_index(lines))
+        row = lines.index(self.PAID) + 2
+        self.assertTrue(lines[row].startswith("  1  codebook.pdf"), text)
+        self.assertEqual(2, sum(1 for line in lines
+                                if line.startswith("  1  codebook.pdf")))
+        # The question comes after the yes of the page.
+        self.assertLess(self.prompt_index(lines), lines.index(self.CHOICE + "1"))
         # The order of events: the adapter, the one map call, then the find.
         self.assertEqual(["adapter", "map call", "find"], self.events)
         self.assertEqual([2], self.recorder.limits)
@@ -291,8 +318,12 @@ class TheRunTests(RunCase):
                    if item["kind"] == "consent"]
         self.assertEqual(1, len(consent))
         self.assertEqual("billable model calls: document map", consent[0]["question"])
-        self.assertEqual(("yes", ["codebook.pdf"]),
-                         (consent[0]["answer"], consent[0]["files"]))
+        # CHANGED (2026-11-16, the numbered list of the doc map): the answer
+        # was "yes", given by the yes of the plan page. Now it is the typed
+        # number. Reason: the owner change of 2026-11-16.
+        self.assertEqual(("1", ["codebook.pdf"], doc_map_step.CONSENT_GIVEN),
+                         (consent[0]["answer"], consent[0]["files"],
+                          consent[0]["given"]))
         # The step of the command does not outlive the command.
         self.assertIsNone(harmonize._DOC_MAP)
 
@@ -321,7 +352,7 @@ class TheRunTests(RunCase):
         self.assertIn("read_blocks", self.tools[0])
 
     def test_a_failing_map_gives_one_flag_line_and_the_find_reads_whole_pages(self):
-        code, lines = self.run_geo(self.step(["not JSON"]), *self.yes(),
+        code, lines = self.run_geo(self.step(["not JSON"]), *self.yes("1"),
                                    read_blocks=False)
         text = "\n".join(lines)
         self.assertEqual(2, code, text)
@@ -340,7 +371,7 @@ class TheRunTests(RunCase):
             raise RuntimeError("invented")
 
         step = doc_map_step.Step(backend=lambda: "wb_gateway", adapter=broken)
-        code, lines = self.run_geo(step, *self.yes(), read_blocks=False)
+        code, lines = self.run_geo(step, *self.yes("1"), read_blocks=False)
         self.assertEqual(2, code, "\n".join(lines))
         self.assertIn("flag  Doc map: codebook.pdf has no map: the map step failed "
                       "(RuntimeError). The agents read whole pages.", lines)
@@ -351,7 +382,7 @@ class TheRunTests(RunCase):
             raise KeyboardInterrupt
 
         step = doc_map_step.Step(backend=lambda: "wb_gateway", adapter=stopped)
-        code, lines = self.run_geo(step, *self.yes())
+        code, lines = self.run_geo(step, *self.yes("1"))
         self.assertEqual(harmonize.INTERRUPTED, code)
         self.assertIn("flag  " + harmonize.INTERRUPTED_AFTER_CONFIRMATION, lines)
         self.assertEqual([], self.events)
@@ -399,6 +430,10 @@ class TheRunTests(RunCase):
         code, lines = self.run_geo(self.step(), "yes", plan_only=True)
         self.assertEqual(0, code, "\n".join(lines))
         self.assertIn(self.PAID, lines)
+        # CHANGED (2026-11-16, the numbered list of the doc map): the page
+        # shows the numbered row too, and it asks for no number.
+        self.assertTrue(any(line.startswith("  1  codebook.pdf") for line in lines))
+        self.assertFalse([line for line in lines if line.startswith(self.CHOICE)])
         self.assertEqual([], self.events)
         self.assertFalse(store.folder_for(self.survey).exists())
         self.assertEqual([], self.tools)
@@ -578,8 +613,12 @@ class TheDocumentTests(StepCase):
 
         lines = page(doc_map_step.Step(backend=lambda: "wb_gateway", adapter=refusing))
         self.assertIn("labor.pdf  2 pages", lines)
-        self.assertIn("Doc map: labor.pdf has no map yet. The run makes it "
-                      "first, 1 call at most (billable).", lines)
+        # CHANGED (2026-11-16, the numbered list of the doc map): the line
+        # was "Doc map: labor.pdf has no map yet. The run makes it first, 1
+        # call at most (billable)." Now the page offers the file in the
+        # numbered list. Reason: the owner change of 2026-11-16.
+        self.assertIn(doc_map_step.OFFER_ONE_LINE, lines)
+        self.assertTrue(any(line.startswith("  1  labor.pdf") for line in lines))
         self.assertFalse([line for line in lines
                           if "no map:" in line or "map it:" in line])
         # The other direction: with no model connection the old rows stay.
@@ -631,6 +670,199 @@ class TheDocumentTests(StepCase):
         doc_map_step.before_finds(survey, plan_page.Screen(say=lines.append), None)
         self.assertEqual([], lines)
         self.assertFalse(store.folder_for(survey).exists())
+
+
+# ---------------------------------------------------------------------------
+# the numbered list of the paid map
+# ---------------------------------------------------------------------------
+
+
+class TheListTests(Settings):
+    """Added (2026-11-16, the numbered list of the doc map). Three invented
+    dense questionnaires with no map. The plan page shows one numbered row
+    for each, and the typed numbers after the yes choose the documents of
+    the paid map. Every file name and page is invented."""
+
+    FILES = ("alpha.pdf", "beta.pdf", "gamma.pdf")
+    CHOICE = "Type all, numbers like 1-3,7, or press Enter to skip: "
+
+    def setUp(self):
+        super().setUp()
+        self.survey = fakes.make_survey(
+            Path(self.enterContext(_temporary())),
+            questionnaires={name: [text + f"\nInvented note of {name}" for text in DENSE]
+                            for name in self.FILES})
+        # A low threshold makes the invented pages dense, so each file is
+        # read by question and needs a paid map.
+        os.environ["GLD_HEAVY_PAGE_TOKENS"] = "10"
+        self.events: list = []
+
+    def page(self, step):
+        """The doc map lines of the plan page, as PlanPage shows them."""
+        lines: list[str] = []
+        shown = plan_page.PlanPage.__new__(plan_page.PlanPage)
+        shown.screen = plan_page.Screen(say=lines.append)
+        shown.tasks = mock.Mock(survey=self.survey)
+        shown.confirmation_only = False
+        shown.doc_map = step
+        shown.doc_map_lines(shown.doc_map_page())
+        return lines
+
+    def run_list(self, *answers, files=None):
+        """The plan page, then the step after the yes with ``answers``."""
+        names = list(files or [])
+        recorder = Recorder(self.events, [answer(name) for name in names])
+        step = doc_map_step.Step(backend=lambda: "wb_gateway", adapter=recorder)
+        page = self.page(step)
+        held = list(answers)
+        lines: list[str] = []
+
+        def ask(prompt):
+            reply = held.pop(0) if held else None
+            lines.append(prompt + ("" if reply is None else reply))
+            return reply
+
+        doc_map_step.before_finds(self.survey, plan_page.Screen(
+            say=lines.append, ask=ask), step)
+        return page, lines, recorder
+
+    def statuses(self):
+        folder = store.folder_for(self.survey)
+        return {item.file: (store.load(folder, item.sha256) or {}).get("status")
+                for item in mapper.documents_to_map(self.survey)}
+
+    def consents(self):
+        log = card_log.harmonization_root(self.survey) / "start_log.jsonl"
+        return [item for item in runlog.read_entries(log) if item["kind"] == "consent"]
+
+    def test_the_page_shows_one_numbered_row_for_each_file(self):
+        page, _lines, _recorder = self.run_list(None)
+        text = " ".join(" ".join(page).split())
+        self.assertIn(doc_map_step.OFFER_LINE, text)
+        rows = [line for line in page if line[:3] in ("  1", "  2", "  3")]
+        self.assertEqual([[str(number), name] for number, name in
+                          enumerate(self.FILES, 1)],
+                         [line.split()[:2] for line in rows])
+        header = next(line for line in page if line.startswith("  #  document"))
+        self.assertIn("calls at most", header)
+        self.assertIn("tokens, about", header)
+        # The tokens of a row are the input and output tokens of its map.
+        plan = doc_map_step.preview(self.survey)
+        offer = mapper.offers(plan)[0]
+        self.assertTrue(rows[0].endswith(f"{offer.tokens:,}"), rows[0])
+        # The yes of the page is not the consent: the old paid line is gone.
+        self.assertNotIn("The run makes them first", text)
+
+    def test_1_2_maps_only_those_two(self):
+        _page, lines, recorder = self.run_list("1 2", files=self.FILES[:2])
+        self.assertEqual(["adapter", "map call", "map call"], self.events)
+        self.assertEqual({"alpha.pdf": store.MAPPED, "beta.pdf": store.MAPPED,
+                          "gamma.pdf": store.OUTLINE_ONLY}, self.statuses())
+        said = " ".join(" ".join(lines).split())
+        self.assertIn("Doc map: the run maps alpha.pdf and beta.pdf now, 2 calls "
+                      "at most (billable).", said)
+        self.assertNotIn("gamma.pdf now", said)
+        # The budget is the budget of the chosen documents.
+        self.assertEqual([2 * (1 + mapper.SERVER_RETRIES)], recorder.limits)
+        consent = self.consents()
+        self.assertEqual([("1 2", ["alpha.pdf", "beta.pdf"], 2)],
+                         [(item["answer"], item["files"], item["max_calls"])
+                          for item in consent])
+
+    def test_a_space_a_comma_and_a_dash_give_the_same_choice(self):
+        for typed in ("1,2", "1-2", "2 1"):
+            with self.subTest(typed=typed):
+                self.assertEqual(("some", [1, 2]),
+                                 __import__("docmap_view").read_choice(typed, 3))
+
+    def test_all_maps_each(self):
+        _page, _lines, recorder = self.run_list("all", files=self.FILES)
+        self.assertEqual(["adapter"] + ["map call"] * 3, self.events)
+        self.assertEqual({name: store.MAPPED for name in self.FILES},
+                         self.statuses())
+        self.assertEqual([3 * (1 + mapper.SERVER_RETRIES)], recorder.limits)
+
+    def test_enter_maps_nothing_and_keeps_the_outlines(self):
+        _page, lines, _recorder = self.run_list("")
+        self.assertEqual([], self.events)
+        self.assertIn(doc_map_step.SKIPPED_LINE, lines)
+        self.assertEqual({name: store.OUTLINE_ONLY for name in self.FILES},
+                         self.statuses())
+        consent = self.consents()
+        self.assertEqual([("declined", "", [])],
+                         [(item["outcome"], item["answer"], item["files"])
+                          for item in consent])
+
+    def test_the_end_of_input_maps_nothing(self):
+        # A run with no person at the keyboard (the mailbox) gets the end of
+        # input: silence is no.
+        _page, lines, _recorder = self.run_list(None)
+        self.assertEqual([], self.events)
+        self.assertIn(doc_map_step.SKIPPED_LINE, lines)
+        self.assertEqual({name: store.OUTLINE_ONLY for name in self.FILES},
+                         self.statuses())
+
+    def test_the_next_run_offers_the_others(self):
+        self.run_list("1 2", files=self.FILES[:2])
+        document_access.clear_cache()
+        self.events.clear()
+        page, lines, _recorder = self.run_list("1", files=["gamma.pdf"])
+        self.assertIn(doc_map_step.OFFER_ONE_LINE, page)
+        rows = [line for line in page if line.startswith("  1  ")]
+        self.assertEqual(1, len(rows))
+        self.assertTrue(rows[0].startswith("  1  gamma.pdf"), rows[0])
+        self.assertFalse([line for line in page if line.startswith("  2  ")])
+        self.assertEqual(["adapter", "map call"], self.events)
+        self.assertEqual({name: store.MAPPED for name in self.FILES},
+                         self.statuses())
+        # The other direction: every file has its map, so a third run shows
+        # no line and asks nothing.
+        document_access.clear_cache()
+        self.events.clear()
+        page, lines, _recorder = self.run_list("all")
+        self.assertEqual([], page)
+        self.assertFalse([line for line in lines if line.startswith(self.CHOICE)])
+        self.assertEqual([], self.events)
+
+    def test_a_wrong_number_asks_again_and_maps_nothing(self):
+        _page, lines, _recorder = self.run_list("4", "yes", "")
+        wrong = ("flag  The answer is all, numbers from 1 to 3 like 1-3,7, or "
+                 "Enter. Type it again.")
+        self.assertEqual(2, lines.count(wrong))
+        self.assertEqual([self.CHOICE + "4", self.CHOICE + "yes", self.CHOICE],
+                         [line for line in lines if line.startswith(self.CHOICE)])
+        self.assertEqual([], self.events)
+        self.assertEqual({name: store.OUTLINE_ONLY for name in self.FILES},
+                         self.statuses())
+
+    def test_a_wrong_number_then_a_right_one_maps_only_that_one(self):
+        _page, lines, _recorder = self.run_list("0", "3", files=["gamma.pdf"])
+        self.assertEqual(["adapter", "map call"], self.events)
+        self.assertEqual({"alpha.pdf": store.OUTLINE_ONLY,
+                          "beta.pdf": store.OUTLINE_ONLY,
+                          "gamma.pdf": store.MAPPED}, self.statuses())
+
+    def test_a_direct_call_of_the_page_lines_keeps_the_rule_of_before(self):
+        # The evaluation run calls page_lines with no plan page and has no
+        # person at the keyboard. Its lines keep the paid line of before,
+        # and the run maps each named file with no question.
+        recorder = Recorder(self.events, [answer(name) for name in self.FILES])
+        step = doc_map_step.Step(backend=lambda: "wb_gateway", adapter=recorder)
+        page = [text for text, _paid in doc_map_step.page_lines(self.survey, step)]
+        self.assertEqual(["Doc map: alpha.pdf, beta.pdf and gamma.pdf have no map "
+                          "yet. The run makes them first, 3 calls at most "
+                          "(billable)."], page)
+        self.assertFalse(step.choose)
+
+        def no_question(prompt):
+            raise AssertionError(f"the step asked: {prompt}")
+
+        doc_map_step.before_finds(self.survey, plan_page.Screen(
+            say=lambda line: None, ask=no_question), step)
+        self.assertEqual({name: store.MAPPED for name in self.FILES},
+                         self.statuses())
+        self.assertEqual([("yes", "the yes of the plan page")],
+                         [(item["answer"], item["given"]) for item in self.consents()])
 
 
 # ---------------------------------------------------------------------------

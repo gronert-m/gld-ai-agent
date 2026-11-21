@@ -383,5 +383,107 @@ class StoreTests(MapperCase):
             self.assertEqual([], [error.message for error in errors], name)
 
 
+
+class TheListTests(MapperCase):
+    """Added (2026-11-16, the numbered list of the doc map). Owner,
+    2026-11-16: "i want to select from the list of proposed codebooks and
+    questionnaire what to create a doc map out of, so like i say 1 2...
+    etc". The offers, the plan of a choice, the table and the reader of the
+    answer. The two documents of MapperCase share one call group."""
+
+    def test_each_offer_is_the_cost_of_its_document_alone(self):
+        plan = mapper.prepare(self.survey(), copy_from_siblings=False)
+        offers = mapper.offers(plan)
+        self.assertEqual([(1, "main.pdf", 3), (2, "roster.pdf", 1)],
+                         [(offer.number, offer.file, offer.pages) for offer in offers])
+        for offer in offers:
+            alone = mapper.select(plan, [offer.document])
+            self.assertEqual((offer.tokens_in, offer.tokens_out),
+                             mapper.estimate(alone))
+            self.assertEqual(offer.calls, alone.max_calls)
+            self.assertEqual(offer.tokens_in + offer.tokens_out, offer.tokens)
+
+    def test_a_choice_sends_only_the_chosen_document(self):
+        survey = self.survey()
+        plan = mapper.prepare(survey, copy_from_siblings=False)
+        roster = next(item for item in plan.to_map if item.file == "roster.pdf")
+        chosen = mapper.select(plan, [roster])
+        self.assertEqual(["roster.pdf"], [item.file for item in chosen.to_map])
+        self.assertEqual([[("roster.pdf", [1])]],
+                         [[(chunk.document.file, chunk.pages) for chunk in group]
+                          for group in chosen.groups])
+        # The choice keeps every document, so the summary counts them all.
+        self.assertEqual(plan.documents, chosen.documents)
+        # The other direction: the plan of every document is the plan of
+        # before, and the plan of the choice did not change it.
+        both = mapper.select(plan, list(plan.to_map))
+        self.assertEqual(mapper.estimate(plan), mapper.estimate(both))
+        self.assertEqual(plan.max_calls, both.max_calls)
+        self.assertEqual(2, len(plan.to_map))
+        # The answer holds the roster only, as the call sends only its page.
+        adapter = fakes.scripted_adapter([{"documents": [good_answer()["documents"][1]]}])
+        result = mapper.run_map(chosen, adapter)
+        self.assertEqual(["roster.pdf"], result.mapped)
+        sent = str(adapter.scripted.requests[0])
+        self.assertIn("Household roster", sent)
+        self.assertNotIn("A1. During the last 7 days", sent)
+        self.assertEqual("1 of 2 documents mapped", mapper.summary_line(chosen, result))
+        self.assertEqual(store.OUTLINE_ONLY, self.held(survey, "main.pdf")["status"])
+        self.assertEqual(store.MAPPED, self.held(survey, "roster.pdf")["status"])
+        # The next plan offers the document that was not chosen.
+        again = mapper.prepare(survey, copy_from_siblings=False)
+        self.assertEqual(["main.pdf"], [offer.file for offer in mapper.offers(again)])
+
+    def test_no_choice_has_no_call(self):
+        plan = mapper.prepare(self.survey(), copy_from_siblings=False)
+        chosen = mapper.select(plan, [])
+        self.assertEqual(([], [], 0), (chosen.to_map, chosen.groups, chosen.max_calls))
+
+    def test_the_answer_of_the_list(self):
+        import docmap_view  # noqa: PLC0415
+
+        read = docmap_view.read_choice
+        self.assertEqual(("some", [1, 2]), read("1 2", 3))
+        self.assertEqual(("some", [1, 2]), read("1,2", 3))
+        self.assertEqual(("some", [1, 2]), read("1-2", 3))
+        self.assertEqual(("some", [1, 2]), read(" 2 , 1 ", 3))
+        self.assertEqual(("some", [1, 3]), read("1 3", 3))
+        self.assertEqual(("some", [1, 2, 3]), read("1 - 3", 3))
+        self.assertEqual(("all", [1, 2, 3]), read("all", 3))
+        self.assertEqual(("all", [1, 2, 3]), read(" ALL ", 3))
+        self.assertEqual(("skip", []), read("", 3))
+        self.assertEqual(("skip", []), read("   ", 3))
+        for wrong in ("4", "0", "1 4", "yes", "y", "3-1", "1-", "two", "1.5", "-1"):
+            with self.subTest(wrong=wrong):
+                self.assertEqual(("invalid", []), read(wrong, 3))
+        # The prompt is the prompt of the label list of harmonization-prep.
+        import prep_screen  # noqa: PLC0415
+
+        self.assertEqual(prep_screen.CHOICE_PROMPT, docmap_view.CHOICE_PROMPT)
+        self.assertEqual("The answer is all, numbers from 1 to 3 like 1-3,7, or "
+                         "Enter. Type it again.", docmap_view.wrong_line(3))
+
+    def test_the_table_and_the_line_of_the_choice(self):
+        import docmap_view  # noqa: PLC0415
+
+        plan = mapper.prepare(self.survey(), copy_from_siblings=False)
+        offers = mapper.offers(plan)
+        table = docmap_view.offer_table(offers)
+        self.assertEqual(3, len(table))
+        self.assertEqual(["#", "document", "pages", "calls", "at", "most",
+                          "tokens,", "about"], table[0].split())
+        self.assertEqual(["1", "main.pdf", "3", f"{offers[0].calls:,}",
+                          f"{offers[0].tokens:,}"], table[1].split())
+        # The number columns are right-aligned under their header.
+        self.assertEqual(len(table[0]), len(table[1]))
+        self.assertEqual([], docmap_view.offer_table([]))
+        chosen = mapper.select(plan, [offers[1].document])
+        tokens_in, tokens_out = mapper.estimate(chosen)
+        self.assertEqual(f"You chose 1 document: {chosen.max_calls} call"
+                         f"{'' if chosen.max_calls == 1 else 's'} at most, about "
+                         f"{tokens_in:,} input tokens and {tokens_out:,} output "
+                         "tokens (an estimate, not a measurement).",
+                         docmap_view.chosen_line(chosen))
+
 if __name__ == "__main__":
     unittest.main()

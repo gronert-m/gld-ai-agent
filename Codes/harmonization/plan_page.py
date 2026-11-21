@@ -1898,8 +1898,8 @@ class PlanPage:
     def doc_map_lines(self, lines: list[tuple[str, bool]] | None = None) -> None:
         """The lines of the doc map under the documents block: the paid map
         that the run makes before its first find, with its most calls, and
-        the free map of a codebook (doc_map_step.page_lines). The yes of
-        the page covers the paid map. The page reads the plan with no file
+        the free map of a codebook (doc_map_step.page_lines). The numbers
+        typed after the yes cover the paid map. The page reads the plan with no file
         written, and the plan-only page shows the same lines.
 
         Added (2026-10-17, doc map before the find). Owner, 2026-10-17: "ok
@@ -1908,7 +1908,15 @@ class PlanPage:
 
         CHANGED (2026-10-20, one doc map row): ``lines`` are the lines that
         doc_map_page read before the documents block. None reads them
-        here."""
+        here.
+
+        CHANGED (2026-11-16, the numbered list of the doc map). Owner,
+        2026-11-16: "i want to select from the list of proposed codebooks
+        and questionnaire what to create a doc map out of, so like i say 1
+        2... etc". The yes of the page no longer covers the paid map. The
+        paid line says that the person chooses the documents after the yes,
+        and the numbered table of the documents (step.offers) follows it.
+        The table rows are not folded, so their columns stay aligned."""
         step = getattr(self, "doc_map", None)
         if step is None:
             return
@@ -1918,18 +1926,29 @@ class PlanPage:
         for text, paid in lines:
             for piece in textwrap.wrap(text, LINE_LIMIT - 2) or [text]:
                 s.line(s.c("y", piece) if paid else piece)
+            if paid and getattr(step, "offers", None):
+                import docmap_view  # noqa: PLC0415
+
+                table = docmap_view.offer_table(step.offers)
+                s.dim(table[0], 4)
+                for row in table[1:]:
+                    s.line(row, 4)
 
     def doc_map_page(self) -> list[tuple[str, bool]]:
         """The doc map lines of the page (doc_map_step.page_lines), or []
         with no step. The call sets step.named, the sha256 of each file
         whose paid map the page names (Added 2026-10-20, one doc map
-        row)."""
+        row).
+
+        CHANGED (2026-11-16, the numbered list of the doc map): the page
+        asks for the numbered list (``choose``), so the run asks for the
+        numbers after the yes of the page."""
         step = getattr(self, "doc_map", None)
         if step is None:
             return []
         import doc_map_step  # noqa: PLC0415
 
-        return doc_map_step.page_lines(self.tasks.survey, step)
+        return doc_map_step.page_lines(self.tasks.survey, step, choose=True)
 
     def named_maps(self) -> frozenset[str]:
         """The sha256 of each file whose paid map the doc map lines name.
