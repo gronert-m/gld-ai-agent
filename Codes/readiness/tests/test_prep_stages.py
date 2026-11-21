@@ -220,6 +220,47 @@ class TestTheOrderOfTheBlocks(unittest.TestCase):
                           "Type yes to open it (Enter skips):"],
                          script.prompts)
 
+    def test_the_check_of_formats_comes_after_the_identical_files(self):
+        # An INVENTED pair whose formats disagree in one value joins the
+        # messy survey. The box of the billable step comes after the move
+        # of the identical file and before the data prep agent question.
+        # Enter skips the box, so no adapter is built.
+        import pandas as pd  # noqa: PLC0415
+
+        def pair(survey):
+            data = next(survey.glob("*_V01_M")) / "Data"
+            pd.DataFrame({"wage": [1500.75, 2250.5, 3100.25],
+                          "age": [47, 58, 69]}).to_stata(
+                data / "Stata" / "wage.dta", write_index=False)
+            (data / "Original" / "wage.csv").write_text(
+                "wage,age\n1500.75,47\n9876.125,58\n3100.25,69\n",
+                encoding="utf-8")
+
+        import format_agent  # noqa: PLC0415
+
+        with mock.patch.object(format_agent, "build_adapter",
+                               side_effect=AssertionError("no adapter")):
+            screen, script, _, _ = stage_run(
+                self, "messy+readme", ["no", "y", "y", "", "no"],
+                "--docs-live", "--no-convert", extra=pair)
+        formats = squash("\n".join(block(lines_of(screen), "FORMATS")))
+        self.assertTrue(formats.startswith(
+            "FORMATS 1 identical file, 1 file to convert, 1 pair of formats "
+            "that disagree"), formats)
+        moved = formats.index("holds the same bytes as")
+        box = formats.index("billable step: examine the formats that "
+                            "disagree")
+        line = formats.index("flag wage.dta and wage.csv differ in other "
+                             "values in 1 column (1 row). Recommendation: "
+                             "review them.")
+        agent = formats.index("data prep agent about")
+        self.assertLess(moved, box, formats)
+        self.assertLess(box, line, formats)
+        self.assertLess(line, agent, formats)
+        self.assertIn("wage.dta, wage.csv", formats[agent:])
+        self.assertEqual("Type yes to run it (Enter skips):",
+                         script.prompts[-2])
+
     def test_no_docs_gives_no_documents_block(self):
         screen, _, _, _ = stage_run(self, "clean", [], "--no-docs",
                                     "--no-chat", responses={})
