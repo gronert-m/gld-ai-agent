@@ -235,6 +235,8 @@ import functools
 import hashlib
 import inspect
 import json
+import math
+import operator
 from pathlib import Path
 import re
 import sys
@@ -2914,6 +2916,251 @@ def _runtime_inputs(
     return inputs
 
 
+# Added (2026-11-21, the next card in the background): while the person
+# reads a card, a thread computes the result and the checks of the next card
+# in card order. The thread sends no model request and writes no file. The
+# next card uses that result only when each input of its computation is
+# equal to the input of now, so a new decision on an earlier card drops it.
+# False turns the thread off, and each card computes when it opens.
+EARLY_CARD = True
+# The seconds that the thread waits before it starts. A person who answers
+# a card faster gets the computation of before, with no second computation
+# that shares the processor. The value is a choice, not a measurement.
+EARLY_DELAY = 0.5
+
+
+def _quiet(**_fields: Any) -> None:
+    """The live line of a computation in the background: it shows nothing."""
+
+
+_PLAIN = frozenset({str, int, bool, type(None)})
+
+
+def _same(one: Any, other: Any) -> bool:
+    """True when two inputs of a computation are equal and have the same
+    types (Added 2026-11-21, the next card in the background).
+
+    The rule is stricter than ==, because 1 == 1.0 == True and 0.0 == -0.0
+    can give another result. A float is the same only with the same sign,
+    and NaN is never the same as a NaN that is another object. A value that
+    cannot compare is not the same. The same object is always the same, so
+    two columns that hold the same values in the same objects compare
+    quickly."""
+    if one is other:
+        return True
+    kind = type(one)
+    if kind is not type(other):
+        return False
+    try:
+        if kind in _PLAIN:
+            return bool(one == other)
+        if kind is float:
+            return one == other and math.copysign(1.0, one) == math.copysign(1.0, other)
+        if isinstance(one, Mapping):
+            return list(one) == list(other) \
+                and all(_same(one[name], other[name]) for name in one)
+        if isinstance(one, (list, tuple)):
+            if len(one) != len(other):
+                return False
+            if all(map(operator.is_, one, other)):
+                return True
+            return all(first is second or _same(first, second)
+                       for first, second in zip(one, other))
+        if isinstance(one, (set, frozenset)):
+            return all(type(item) in _PLAIN or type(item) is float
+                       for item in (*one, *other)) \
+                and {(type(item), repr(item)) for item in one} \
+                == {(type(item), repr(item)) for item in other}
+        return bool(one == other)
+    except Exception:  # noqa: BLE001 - a value that cannot compare is not the same
+        return False
+
+
+class _CheckPlan:
+    """The computation of one card with its inputs (Added 2026-11-21, the
+    next card in the background).
+
+    ``key`` holds each input of the computation. ``compute`` runs the
+    executor and the checks and writes nothing. ``finish`` keeps the column
+    in the store and writes the files of the attempt. ``words`` gives the two
+    actions of the live line."""
+
+    def __init__(self, attempt: Path, key: Any,
+                 compute: Callable[[Callable[..., None]], Any],
+                 finish: Callable[[Any], Any],
+                 words: Callable[[], tuple[str, str]]) -> None:
+        self.attempt = Path(attempt)
+        self.key = key
+        self.compute = compute
+        self.finish = finish
+        self.words = words
+
+    def run(self, status: Callable[..., None] | None,
+            early: Callable[["_CheckPlan"], Any] | None = None) -> Any:
+        """Compute, or take the early result, then write. With an early
+        result the live line shows the same two actions."""
+        tell = status or _quiet
+        computed = None
+        if early is not None:
+            try:
+                computed = early(self)
+            except Exception:  # noqa: BLE001 - the card then computes as before
+                computed = None
+        if computed is None:
+            computed = self.compute(tell)
+        else:
+            for words in self.words():
+                tell(action=words)
+        return self.finish(computed)
+
+
+def _attempt_key(attempt: Path) -> str:
+    return str(Path(attempt).absolute())
+
+
+class _EarlyGuess:
+    """One guess of the inputs of the next card, and its result."""
+
+    def __init__(self, plan: _CheckPlan) -> None:
+        self.plan = plan
+        self.computed: Any = None
+        self.started = False
+        self.done = threading.Event()
+
+
+class _EarlyEntry:
+    """The computations in the background for one attempt.
+
+    The thread first waits EARLY_DELAY seconds, so a card that the person
+    answers at once does not share the processor with a computation that
+    nobody uses. Then it makes the plan of each guess, and it computes the
+    guesses in order. A drop stops the thread before its next step."""
+
+    def __init__(self, attempt: Path) -> None:
+        self.attempt = Path(attempt)
+        self.guesses: list[_EarlyGuess] = []
+        self.dropped = False
+        self.begun = False
+        self.planned = threading.Event()
+        self.stop = threading.Event()
+        self.lock = threading.Lock()
+
+    def drop(self) -> None:
+        with self.lock:
+            self.dropped = True
+        self.stop.set()
+
+    def _step(self, guess: _EarlyGuess | None = None) -> bool:
+        """True when the thread can go on. It marks the step as begun."""
+        with self.lock:
+            if self.dropped:
+                return False
+            if guess is None:
+                self.begun = True
+            else:
+                guess.started = True
+            return True
+
+    def run(self, makes: Sequence[Callable[[], _CheckPlan]]) -> None:
+        # Each error leaves no result for its guess, and the card computes
+        # when it opens.
+        try:
+            self.stop.wait(EARLY_DELAY)
+            if not self._step():
+                return
+            for make in makes:
+                if self.dropped:
+                    break
+                try:
+                    self.guesses.append(_EarlyGuess(make()))
+                except Exception:  # noqa: BLE001 - the card computes when it opens
+                    continue
+        finally:
+            self.planned.set()
+        try:
+            for guess in self.guesses:
+                if not self._step(guess):
+                    break
+                try:
+                    guess.computed = guess.plan.compute(_quiet)
+                except Exception:  # noqa: BLE001 - the card computes when it opens
+                    guess.computed = None
+                finally:
+                    guess.done.set()
+        finally:
+            for guess in self.guesses:
+                guess.done.set()
+
+
+class _EarlyCard:
+    """The early result of the next card (Added 2026-11-21, the next card in
+    the background).
+
+    It holds the guesses for one attempt at most: the inputs after [a] on
+    the card that shows, and the inputs of now. take() gives a result to the
+    check of the same attempt only when the plan of now has the same key as
+    a guess. A guess whose computation did not start then gives no result,
+    because the card can compute it as fast. Each other check, and drop(),
+    let the guesses go. The thread is a daemon, so a run that stops does not
+    wait for it. ``upcoming`` holds the names after the card that shows, in
+    card order. ``started`` and ``used`` count the computations that
+    started and the results that a card used."""
+
+    def __init__(self) -> None:
+        self.upcoming: tuple[str, ...] = ()
+        self.started = 0
+        self.used = 0
+        self._entry: _EarlyEntry | None = None
+        self._lock = threading.Lock()
+
+    def start(self, attempt: Path,
+              makes: Sequence[Callable[[], _CheckPlan]]) -> None:
+        entry = _EarlyEntry(attempt)
+        with self._lock:
+            old, self._entry = self._entry, entry
+        if old is not None:
+            old.drop()
+        self.started += 1
+        threading.Thread(target=entry.run, args=(tuple(makes),),
+                         name="next card", daemon=True).start()
+
+    def drop(self) -> None:
+        with self._lock:
+            entry, self._entry = self._entry, None
+        if entry is not None:
+            entry.drop()
+
+    def take(self, plan: _CheckPlan) -> Any:
+        with self._lock:
+            entry, self._entry = self._entry, None
+        if entry is None:
+            return None
+        if _attempt_key(entry.attempt) != _attempt_key(plan.attempt):
+            entry.drop()
+            return None
+        with entry.lock:
+            if not entry.begun:
+                entry.dropped = True
+        if entry.dropped:
+            entry.stop.set()
+            return None
+        entry.planned.wait()
+        for guess in entry.guesses:
+            if not _same(guess.plan.key, plan.key):
+                continue
+            with entry.lock:
+                started = guess.started
+                entry.dropped = True
+            if not started:
+                break
+            guess.done.wait()
+            if guess.computed is not None:
+                self.used += 1
+            return guess.computed
+        entry.drop()
+        return None
+
+
 def _execute_and_persist(
     survey: Path,
     payload: payload_builder.PayloadBuild,
@@ -2924,6 +3171,7 @@ def _execute_and_persist(
     column_loader: Callable[[], Mapping[str, Any]] | None = None,
     approved: approved_columns.ApprovedColumns | None = None,
     pins: Mapping[str, str] | None = None,
+    early: Callable[["_CheckPlan"], Any] | None = None,
 ) -> proposal_review.ResumeState:
     """Validate, execute and check one saved proposal, then persist aggregates.
 
@@ -2951,12 +3199,42 @@ def _execute_and_persist(
 
     CHANGED (2026-10-05, option B): an lstatus attempt runs _execute_lstatus,
     the step of lstatus_pilot._execute_and_persist: the lstatus executor, the
-    labor-age rule and the block that may not write every route."""
+    labor-age rule and the block that may not write every route.
+
+    CHANGED (2026-11-21, the next card in the background): the steps are
+    the plan (_variable_plan), the computation and the write
+    (_CheckPlan.run). ``early`` gives the computation that a thread made
+    while the person read the card before, or None (_EarlyCard.take). With
+    no ``early``, the steps run as before, in the same order."""
     variable = attempt.parent.parent.name
     if variable == LSTATUS:
         return _execute_lstatus(survey, payload, attempt, section=section,
                                 status=status, column_loader=column_loader,
-                                approved=approved)
+                                approved=approved, early=early)
+    return _variable_plan(survey, payload, attempt, section=section,
+                          column_loader=column_loader, approved=approved,
+                          pins=pins).run(status, early)
+
+
+def _variable_plan(
+    survey: Path,
+    payload: payload_builder.PayloadBuild,
+    attempt: Path,
+    *,
+    section: str,
+    column_loader: Callable[[], Mapping[str, Any]] | None = None,
+    approved: approved_columns.ApprovedColumns | None = None,
+    pins: Mapping[str, str] | None = None,
+    write: bool = True,
+) -> "_CheckPlan":
+    """The inputs of the computation of one saved proposal, and its two
+    steps (Added 2026-11-21, the next card in the background). The lines
+    are the lines of _execute_and_persist of before, in the same order.
+
+    With ``write`` False the plan writes no file. An attempt with no
+    acceptance receipt then gets the same validation, and no receipt. No
+    later step reads the receipt, so the key of the plan is the same."""
+    variable = attempt.parent.parent.name
     shared, tasks, categorical, assigned = _verified_records(payload, section)
     if variable not in tasks:
         raise SectionRunError(f"The {section} payload has no {variable} task.")
@@ -2975,9 +3253,10 @@ def _execute_and_persist(
         if validated != proposal:
             raise SectionRunError(
                 f"Local validation returned a different {variable} proposal.")
-        run_common._recover_acceptance(
-            attempt, validation, proposal_sha256=proposal_sha256,
-            variable=variable)
+        if write:
+            run_common._recover_acceptance(
+                attempt, validation, proposal_sha256=proposal_sha256,
+                variable=variable)
     else:
         run_common._verify_acceptance(attempt, proposal_sha256,
                                       variable=variable)
@@ -3028,29 +3307,73 @@ def _execute_and_persist(
         column_types=inputs["column_types"], categorical_profiles=categorical,
         column_formats=inputs["checker_context"]["column_formats"],
         household_period=period)
-    tell = status or (lambda **_: None)
+    render_required = proposal.get("status") != "unresolved"
+    # The words read the payload only when the live line shows them, as
+    # before.
+    def words() -> tuple[str, str]:
+        return (f"calculating {variable} for "
+                f"{shared['scope']['row_count']:,} rows", "running checks")
 
-    def run_block(block: str) -> Any:
-        tell(action=f"calculating {variable} for "
-                    f"{shared['scope']['row_count']:,} rows")
-        execution = executor(block)
-        tell(action="running checks")
-        return execution
+    def compute(tell: Callable[..., None]) -> tuple[Any, Any]:
+        def run_block(block: str) -> Any:
+            tell(action=words()[0])
+            execution = executor(block)
+            tell(action=words()[1])
+            return execution
 
-    checked = proposal_runtime.run_submission(
-        {"variable": variable, "proposal": proposal},
-        executor=run_block,
-        defensive_copy_before=False,
-        render_required=proposal.get("status") != "unresolved",
-        **inputs,
-    )
-    if executor.last_execution is None:
-        raise SectionRunError(f"The restricted {variable} executor returned no result.")
-    result = executor.last_execution.result
+        checked = proposal_runtime.run_submission(
+            {"variable": variable, "proposal": proposal},
+            executor=run_block,
+            defensive_copy_before=False,
+            render_required=render_required,
+            **inputs,
+        )
+        if executor.last_execution is None:
+            raise SectionRunError(
+                f"The restricted {variable} executor returned no result.")
+        return checked, executor.last_execution
+
+    def finish(computed: tuple[Any, Any]) -> proposal_review.ResumeState:
+        checked, last = computed
+        return _variable_finish(survey, payload, attempt, section=section,
+                                variable=variable, proposal=proposal,
+                                inputs=inputs, approved=approved,
+                                checked=checked, last=last,
+                                pins={**dict(pins or {}), **dict(chosen.pins)})
+
+    # Each input of the computation, in one value. Two plans with the same
+    # key give the same result, so an early result can take the place of
+    # the computation (_EarlyCard.take).
+    key = ("variable", variable, str(Path(attempt).absolute()), proposal_sha256,
+           proposal, execution_proposal, inputs,
+           dict(chosen.dependency_columns), dict(chosen.dependency_revisions),
+           dict(chosen.approved_columns), categorical, period, render_required)
+    return _CheckPlan(attempt, key, compute, finish, words)
+
+
+def _variable_finish(
+    survey: Path,
+    payload: payload_builder.PayloadBuild,
+    attempt: Path,
+    *,
+    section: str,
+    variable: str,
+    proposal: Mapping[str, Any],
+    inputs: Mapping[str, Any],
+    approved: approved_columns.ApprovedColumns | None,
+    checked: Any,
+    last: Any,
+    pins: Mapping[str, str],
+) -> proposal_review.ResumeState:
+    """The last step of _execute_and_persist: the store keeps the column, the
+    display gets its records, and the attempt gets its files (Added
+    2026-11-21, the next card in the background, from the lines of
+    before)."""
+    result = last.result
     if approved is not None:
         approved.hold(attempt, variable, result.after[variable],
                       result.result_revision)
-    display = executor.last_execution.display
+    display = last.display
     if variable in proposal_executor.MINIMUM_AGE_VARIABLES:
         # CHANGED (2026-10-04, the minimum ages): the youngest approved age
         # with an answer in the column that the proposal names. Owner,
@@ -3097,7 +3420,7 @@ def _execute_and_persist(
             display = {**display, proposal_review.CLASSIFICATION: record}
     return proposal_review.persist_checked_attempt(
         attempt, checked, execution_display=display,
-        approved_inputs={**dict(pins or {}), **dict(chosen.pins)})
+        approved_inputs=dict(pins))
 
 
 # CHANGED (2026-10-05, option B): the variable with the labor-age rule, the
@@ -3179,6 +3502,7 @@ def _execute_lstatus(
     status: Callable[..., None] | None = None,
     column_loader: Callable[[], Mapping[str, Any]] | None = None,
     approved: approved_columns.ApprovedColumns | None = None,
+    early: Callable[["_CheckPlan"], Any] | None = None,
 ) -> proposal_review.ResumeState:
     """Validate, execute and check one saved lstatus proposal, then persist
     aggregates.
@@ -3198,7 +3522,29 @@ def _execute_lstatus(
     executor takes the approved age and minlaborage, and the run applies the
     labor-age rule in Python and in the Stata block. Decision D1: "after age
     (DEM) and minlaborage are approved, the run applies the GLD labor-age
-    rule to lstatus". The store keeps the result column for [a]."""
+    rule to lstatus". The store keeps the result column for [a].
+
+    CHANGED (2026-11-21, the next card in the background): the plan is
+    _lstatus_plan, and ``early`` works as in _execute_and_persist."""
+    return _lstatus_plan(survey, payload, attempt, section=section,
+                         column_loader=column_loader,
+                         approved=approved).run(status, early)
+
+
+def _lstatus_plan(
+    survey: Path,
+    payload: payload_builder.PayloadBuild,
+    attempt: Path,
+    *,
+    section: str,
+    column_loader: Callable[[], Mapping[str, Any]] | None = None,
+    approved: approved_columns.ApprovedColumns | None = None,
+    write: bool = True,
+) -> "_CheckPlan":
+    """The inputs of the computation of one saved lstatus proposal, and its
+    two steps (Added 2026-11-21, the next card in the background). The
+    lines are the lines of _execute_lstatus of before, in the same order.
+    ``write`` works as in _variable_plan."""
     shared, task = run_common._payload_records(payload)
     proposal, proposal_sha256 = run_common._read_json_snapshot(
         attempt / "proposal.json", "labor-status proposal"
@@ -3217,9 +3563,10 @@ def _execute_lstatus(
             raise SectionRunError(
                 "Local validation returned a different labor-status proposal."
             )
-        run_common._recover_acceptance(
-            attempt, validation, proposal_sha256=proposal_sha256
-        )
+        if write:
+            run_common._recover_acceptance(
+                attempt, validation, proposal_sha256=proposal_sha256
+            )
     else:
         run_common._verify_acceptance(attempt, proposal_sha256)
     chosen = (approved.inputs_for(LSTATUS, proposal) if approved is not None
@@ -3262,38 +3609,52 @@ def _execute_lstatus(
     )
     labor_age_rule = {"age", "minlaborage"} <= {*dependency_columns,
                                                  *approved_names}
-    tell = status or (lambda **_: None)
-
-    def run_routes(block: str) -> Any:
-        tell(action=f"applying routes to {shared['scope']['row_count']:,} rows")
-        execution = executor(block)
-        tell(action="running checks")
-        return execution
-
     # Existing routes may continue with a rendering note. An operation must
     # render successfully so its approved Python result has a Stata block.
-    checked = proposal_runtime.run_submission(
-        {"variable": LSTATUS, "proposal": proposal},
-        executor=run_routes,
-        defensive_copy_before=False,
-        render_required=constructions.operation_of(proposal.get("construction")) is not None,
-        labor_age_rule=labor_age_rule,
-        **inputs,
-    )
-    if executor.last_execution is None:
-        raise SectionRunError(
-            "The restricted labor-status executor returned no result."
+    render_required = constructions.operation_of(proposal.get("construction")) is not None
+    def words() -> tuple[str, str]:
+        return (f"applying routes to {shared['scope']['row_count']:,} rows",
+                "running checks")
+
+    def compute(tell: Callable[..., None]) -> tuple[Any, Any]:
+        def run_routes(block: str) -> Any:
+            tell(action=words()[0])
+            execution = executor(block)
+            tell(action=words()[1])
+            return execution
+
+        checked = proposal_runtime.run_submission(
+            {"variable": LSTATUS, "proposal": proposal},
+            executor=run_routes,
+            defensive_copy_before=False,
+            render_required=render_required,
+            labor_age_rule=labor_age_rule,
+            **inputs,
         )
-    result = executor.last_execution.result
-    if approved is not None:
-        approved.hold(attempt, LSTATUS, result.after[LSTATUS],
-                      result.result_revision)
-    return proposal_review.persist_checked_attempt(
-        attempt,
-        checked,
-        execution_display=executor.last_execution.display,
-        approved_inputs=dict(chosen.pins) if chosen else None,
-    )
+        if executor.last_execution is None:
+            raise SectionRunError(
+                "The restricted labor-status executor returned no result."
+            )
+        return checked, executor.last_execution
+
+    def finish(computed: tuple[Any, Any]) -> proposal_review.ResumeState:
+        checked, last = computed
+        result = last.result
+        if approved is not None:
+            approved.hold(attempt, LSTATUS, result.after[LSTATUS],
+                          result.result_revision)
+        return proposal_review.persist_checked_attempt(
+            attempt,
+            checked,
+            execution_display=last.display,
+            approved_inputs=dict(chosen.pins) if chosen else None,
+        )
+
+    key = ("lstatus", str(Path(attempt).absolute()), proposal_sha256, proposal,
+           execution_proposal, inputs, dependency_columns,
+           dict(chosen.dependency_revisions) if chosen else {}, approved_names,
+           labor_age_rule, render_required)
+    return _CheckPlan(attempt, key, compute, finish, words)
 
 
 def _cannot_run(
@@ -3800,6 +4161,9 @@ def run_agent(
     live = run_common._LiveLine(screen, label=section)
     live.checked_words = "result checked"
     default_checks = execute_and_persist is _execute_and_persist
+    # Added (2026-11-21, the next card in the background): the early result
+    # of the next card. A run with its own execution (a test) has none.
+    early = _EarlyCard() if EARLY_CARD and default_checks else None
     usage = state.usage
     store = state.approved
     # CHANGED (2026-10-02, benchmarks): compute_shares reads the approved
@@ -3882,12 +4246,110 @@ def run_agent(
         # ``converse`` callback of a card) go to the review.
         # CHANGED (2026-10-04, code compare): a card that shows a result gets
         # its stored comparison first.
+        # CHANGED (2026-11-21, the next card in the background): the next
+        # card starts its computation when this card shows (start_early).
         def call(root: Path, *, screen: plan_page.Screen, **options: Any):
             finish()
             if stored:
                 refresh_stored(root)
+                start_early(root)
             return review(root, screen=screen, **options)
         return call
+
+    def early_identity(root: Path, variable: str,
+                       revision: str) -> dict[str, Any] | None:
+        """The identity that [a] on the card of ``root`` gives, read from
+        its proposal and its result. None when [a] gives no complete
+        approval, as for lstatus with the labor-age rule pending."""
+        proposal = run_common._read_json(Path(root) / "proposal.json",
+                                         f"{variable} proposal")
+        if variable == LSTATUS:
+            result = run_common._read_json(Path(root) / "result.json",
+                                           "labor-status result")
+            gate = ((result.get("diagnostics") or {}).get("labor_age_gate") or {})
+            if gate.get("status") != "applied":
+                return None
+        # The approval record keeps its keys in sorted order, and the
+        # store reads them in that order.
+        return dict(sorted({
+            "survey_id": proposal["survey_id"],
+            "input_revision": proposal["input_revision"],
+            "shared_payload_sha256": proposal["shared_payload_sha256"],
+            "result_revision": revision,
+            "approval_scope": proposal_runtime.COMPLETE_APPROVAL_SCOPE}.items()))
+
+    def early_store(root: Path, *, approve: bool) -> approved_columns.ApprovedColumns:
+        """The approved columns of now. With ``approve``, also the column of
+        the card of ``root`` as [a] would add it."""
+        variable = Path(root).parent.parent.name
+        guess = approved_columns.ApprovedColumns()
+        for name in store.names():
+            column, identity = store.column(name), store.identity(name)
+            if column is not None and identity is not None:
+                guess.add(name, column, identity)
+        found = store.held(root, variable) if approve else None
+        if found is not None:
+            try:
+                identity = early_identity(root, variable, found[1])
+            except (run_common.RunError, OSError, ValueError, KeyError, TypeError):
+                identity = None
+            if identity is not None:
+                guess.add(variable, found[0], identity)
+        return guess
+
+    def next_early(current: str) -> tuple[str, Path] | None:
+        """The next card that shows a result after ``current``, when its
+        computation can run now with no write. Else None."""
+        if schema_catalog.AUTOMATIC_AFTER.get(current):
+            return None
+        for name in early.upcoming:
+            attempt, state_record = state_of(name)
+            if attempt is not None and state_record is not None \
+                    and decided(state_record) is not None:
+                continue
+            if attempt is None or state_record is None \
+                    or state_record.decision is not None \
+                    or state_record.next_action not in {
+                        "acceptance", "execution", "result", "checker"} \
+                    or name in code_built.CONSTANTS or name in code_built.KEYS \
+                    or name in schema_catalog.CODE_DERIVED \
+                    or name in schema_catalog.CODE_COUNTED \
+                    or name in schema_catalog.CODE_INPUTS:
+                return None
+            return name, attempt
+        return None
+
+    def start_early(root: Path) -> None:
+        """Start the computation of the next card in the background, while
+        the person reads the card of ``root`` (Added 2026-11-21, the next
+        card in the background). The thread sends no model request and
+        writes no file. Each error leaves no early result."""
+        if early is None or not early.upcoming:
+            return
+        early.drop()
+        current = Path(root).parent.parent.name
+        try:
+            found = next_early(current)
+        except Exception:  # noqa: BLE001 - the next card computes when it opens
+            found = None
+        if found is None:
+            return
+        name, attempt = found
+        plan = _lstatus_plan if name == LSTATUS else functools.partial(
+            _variable_plan, pins=None)
+
+        def make(approve: bool) -> Callable[[], _CheckPlan]:
+            return lambda: plan(survey, payload_of(name), attempt,
+                                section=section_of(name),
+                                column_loader=held["columns"],
+                                approved=early_store(root, approve=approve),
+                                write=False)
+        # Two guesses: the person approves the card that shows, or the
+        # person gives another decision and the store stays as it is now.
+        makes = [make(False)]
+        if store.held(root, current) is not None:
+            makes.insert(0, make(True))
+        early.start(attempt, makes)
 
     review_card = before_review(review_attempt, live.done, stored=True)
     review_failure = before_review(review_failed_attempt, live.close)
@@ -3933,12 +4395,16 @@ def run_agent(
                 # variable that an earlier run of another agent approved
                 # checks with its own payload. It is the section of the run
                 # for every variable of the agent.
+                # CHANGED (2026-11-21, the next card in the background):
+                # the early result of this card, when its inputs are equal.
                 return execute_and_persist(survey, payload, root,
                                            section=section_of(variable),
                                            status=tell,
                                            column_loader=held["columns"],
                                            approved=store,
-                                           **({"pins": pins} if pins else {}))
+                                           **({"pins": pins} if pins else {}),
+                                           **({"early": early.take}
+                                              if early is not None else {}))
             return execute_and_persist(survey, payload, root)
         finally:
             # CHANGED (2026-10-16, card log step 2): the revision_accepted
@@ -7978,11 +8444,23 @@ def run_agent(
             # (list_step), and Enter shows this card again with no decision.
             state.go_back_from = variable
             state.review_key = variable
+            # CHANGED (2026-11-21, the next card in the background): the
+            # names after this card, for the computation of the next card
+            # while this card shows. [r], a way back to an earlier card, a
+            # new card order and a pause drop the early result.
+            if early is not None:
+                early.upcoming = tuple(name for name in card_order
+                                       if name in remaining and name != variable)
             try:
                 outcome = card_or_issue(variable)
             finally:
                 state.go_back_from = None
                 state.review_key = None
+                if early is not None:
+                    early.upcoming = ()
+            if early is not None and outcome in {CARD_LIST, GO_BACK, "paused",
+                                                 "reordered"}:
+                early.drop()
             if outcome == CARD_LIST:
                 if list_step((variable,), variable) == "paused":
                     return "paused"
@@ -8382,6 +8860,10 @@ def run_agent(
             return FILLED
         return card_pass()
     finally:
+        # CHANGED (2026-11-21, the next card in the background): an early
+        # result does not go to another agent or to a later run.
+        if early is not None:
+            early.drop()
         live.close()
 
 
