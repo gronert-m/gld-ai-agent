@@ -1429,5 +1429,174 @@ class TheErrorAfterADecisionTests(WholeRunCase):
         self.assertIsNone(proposal_review.inspect_attempt(copies[0]).decision)
 
 
+
+# ---------------------------------------------------------------------------
+# the calculation and the end of the chat (2026-11-21)
+# ---------------------------------------------------------------------------
+
+# The sentence of each chat prompt that has run_calculation.
+RUN_AT_ONCE = ("Run a calculation that the question needs at once. Do not ask "
+               "the person first.")
+CALC = section_session.CALC_TOOL
+
+
+def raising_asker():
+    """A calc_asker whose question raises, and the list of its calls."""
+    asked: list = []
+
+    def asker(*_args, **_kwargs):
+        def ask(lines):
+            asked.append(lines)
+            raise AssertionError("the calculation asked a question")
+        return ask
+
+    return asked, mock.patch.object(card_conversation, "calc_asker", asker)
+
+
+class TheCalculationTests(PayloadCase):
+    """Added (2026-11-21, the calculation of the general agent). The agent
+    uses the card talk version of the calculation tools: no time limit, a
+    check every 40 seconds, stop_calculation, and flagged code with no
+    typed yes. Owner, 2026-11-16: "it should make sure that it stops asking
+    me to run a calculation"."""
+
+    def calc_chat(self, plan, **patches):
+        state = self.state(review_of("urban"))
+        script = GeneralScript()
+        script.plans = {1: plan}
+        asked, keyboard = raising_asker()
+        with keyboard:
+            talk, result, lines, prompts = self.chat(
+                state, script.factory, "How many people live in each region?", "")
+        self.assertEqual("done", result, "\n".join(lines))
+        (runner,) = script.runners
+        return runner, asked, lines
+
+    def test_the_agent_has_the_stop_tool_and_the_check_of_40_seconds(self):
+        # (W) Flagged code runs with no question, and its file lands in the
+        # scratch folder. (C) The ask raises if it comes, so a question
+        # fails the test.
+        runner, asked, lines = self.calc_chat(
+            [[(CALC, {"code": "df.head().to_csv('out.csv')\n'written'"})]])
+        self.assertIn(CALC, runner.tools)
+        self.assertIn(card_conversation._STOP_CALC_TOOL, runner.tools)
+        calc = runner.session.calc
+        self.assertEqual(card_conversation.CALC_CHECK_SECONDS, calc.check_seconds)
+        self.assertEqual(40, card_conversation.CALC_CHECK_SECONDS)
+        self.assertEqual("run", calc.flagged)
+        self.assertEqual([], asked)
+        (reply,) = runner.replies
+        self.assertEqual(("ok", CALC), (reply["status"], reply["tool"]), reply)
+        self.assertIn("written", reply["result"])
+        self.assertTrue((calc.scratch / "out.csv").is_file())
+        self.assertFalse(any("Type yes to run this calculation" in line
+                             for line in lines), lines)
+        # The step words of the card talk.
+        self.assertEqual("Running a calculation",
+                         runner.session.status_words(CALC, {"code": "1"}))
+        self.assertEqual("Stopping the calculation", runner.session.status_words(
+            card_conversation._STOP_CALC_TOOL, {}))
+        # The schema says the rule of flagged code and keeps the mask.
+        schema = next(tool for tool in runner.session.tools if tool["name"] == CALC)
+        self.assertIn("runs at once, with no question", schema["description"])
+        self.assertIn("The code cannot read the confirmed dataset again.",
+                      schema["description"])
+        self.assertEqual(["code"], schema["input_schema"]["required"])
+        # (C) The tools of DROPPED stay out after the card talk version.
+        for name in general_agent.GeneralSession.DROPPED:
+            self.assertNotIn(name, runner.tools)
+        self.assertNotIn(card_conversation.MAP_TOOL, runner.tools)
+
+    def test_the_stop_tool_with_no_run_says_so(self):
+        # (W) stop_calculation is a tool of the chat, not an unknown tool.
+        runner, asked, _lines = self.calc_chat(
+            [[(card_conversation._STOP_CALC_TOOL, {})]])
+        (reply,) = runner.replies
+        self.assertEqual(card_conversation._STOP_CALC_TOOL, reply["tool"])
+        self.assertIn("Nothing to stop", reply["result"])
+        self.assertNotIn("This chat has no tool", json.dumps(reply))
+
+    def test_a_stalled_run_stops_with_stop_calculation(self):
+        # (C) An INVENTED fake child stalls after its step "armed". The
+        # check of 1 s (INVENTED, in place of 40 s) gives the stall answer,
+        # and stop_calculation ends the run. Before, the general agent had
+        # no stop tool and a time limit of 360 s.
+        import tempfile  # noqa: PLC0415
+        import shutil  # noqa: PLC0415
+        tools = section_session._calc_module()
+        folder = Path(tempfile.mkdtemp(prefix="calc_stall_"))
+        self.addCleanup(shutil.rmtree, folder, True)
+        fake = folder / "stall_child.py"
+        fake.write_text(
+            "import json, sys, time\n"
+            "for name in ('started', 'armed'):\n"
+            "    sys.stderr.write('CALC_PHASE ' + json.dumps({'phase': name, "
+            "'seconds': 0.1}) + '\\n')\n"
+            "sys.stderr.flush()\n"
+            "time.sleep(600)\n", encoding="utf-8")
+        with mock.patch.object(card_conversation, "CALC_CHECK_SECONDS", 1), \
+                mock.patch.object(tools, "CPU_REPORT_SECONDS", 0.1), \
+                mock.patch.object(tools, "CHILD", fake):
+            runner, asked, _lines = self.calc_chat(
+                [[(CALC, {"code": "print(len(df))"})],
+                 [(card_conversation._STOP_CALC_TOOL, {})]])
+        self.assertEqual(["stalled", "stopped"],
+                         [reply["status"] for reply in runner.replies], runner.replies)
+        self.assertIn("Call stop_calculation", runner.replies[0]["result"])
+        self.assertIn("The agent stopped", runner.replies[1]["result"])
+        self.assertEqual(set(), tools._LIVE_PROCS)
+        self.assertEqual([], asked)
+
+    def test_the_prompt_holds_the_sentence_and_the_stop_tool(self):
+        runner, _asked, _lines = self.calc_chat([[]])
+        system = " ".join(runner.system.split())
+        self.assertIn(RUN_AT_ONCE, system)
+        self.assertIn("`stop_calculation`", system)
+        text = " ".join(general_agent.GENERAL_PROMPT.read_text(encoding="utf-8").split())
+        self.assertIn(RUN_AT_ONCE, text)
+
+
+class TheEndWordTests(PayloadCase):
+    """Added (2026-11-21, the end of a chat). Owner, 2026-11-19: "exit also
+    ends every chat". A typed exit or quit ends the chat as Enter does, with
+    no request. The do-file step follows."""
+
+    def test_exit_and_quit_end_the_chat_with_no_request(self):
+        # (C) No runner is built, so no request goes out.
+        for word in ("exit", "quit", "EXIT", " Quit "):
+            with self.subTest(word=word):
+                script = GeneralScript()
+                code, lines, prompts = self.fake_run([review_of("urban")], *OPEN, word,
+                                                     runner_factory=script.factory)
+                self.assertEqual(0, code, "\n".join(lines))
+                self.assertEqual([*BEFORE, QUESTION], prompts)
+                self.assertEqual([], script.runners)
+                summary = next(index for index, line in enumerate(lines)
+                               if "deferred by the plan" in line)
+                self.assertTrue(any("0 requests" in line for line in lines[summary:]))
+                self.assertEqual("end", self.transcript()[-1]["kind"])
+
+    def test_a_word_after_a_message_ends_the_chat(self):
+        state = self.state(review_of("urban"))
+        script = GeneralScript()
+        talk, result, lines, prompts = self.chat(
+            state, script.factory, "Which variables does section 5 hold?", "quit")
+        self.assertEqual("done", result)
+        (runner,) = script.runners
+        self.assertEqual(1, runner.requests)
+        self.assertEqual(1, len(runner.openings))
+
+    def test_a_question_with_the_word_goes_to_the_agent(self):
+        # (W) A longer text that holds the word is a question.
+        state = self.state(review_of("urban"))
+        script = GeneralScript()
+        message = "Should the do-file exit early when urban is missing?"  # INVENTED
+        talk, result, lines, prompts = self.chat(state, script.factory, message, "")
+        self.assertEqual("done", result)
+        (runner,) = script.runners
+        self.assertEqual(message, runner.openings[0]["person_message"])
+        self.assertEqual(1, runner.requests)
+
+
 if __name__ == "__main__":
     unittest.main()

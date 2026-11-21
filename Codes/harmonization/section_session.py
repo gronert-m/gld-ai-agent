@@ -2341,6 +2341,13 @@ def calculator_for(source: Any, shared: Mapping[str, Any], *,
     <Work>/calc_scratch and the log is calc_log.jsonl in
     <Work>/harmonization-prep, beside assembled.dta's own folder.
     ``person`` is False in a find and a fill: flagged code does not run.
+
+    CHANGED (2026-11-21, flagged code runs): with ``person`` True (the card
+    talk and the general agent) the Calculator gets flagged "run". Flagged
+    code then runs with no typed yes, and the survey folder is a read root.
+    The mask stays, so the guard still refuses a second read of
+    assembled.dta and of its local copy. A find and a fill keep "ask" with
+    no person, so their flagged code still does not run.
     """
     payload = getattr(source, "payload", source)
     dataset = getattr(payload, "dataset_path", None)
@@ -2391,6 +2398,7 @@ def calculator_for(source: Any, shared: Mapping[str, Any], *,
                            log_dir=prep, survey_id=survey.name,
                            dataset=dataset, verify=verify, mask=mask,
                            person=person,
+                           flagged="run" if person else "ask",
                            binding=calc.run_of(survey))
 
 
@@ -6105,8 +6113,10 @@ class SectionFillSession(VariableAgentSession):
         self.shared_payload = first.shared_payload
         # CHANGED (2026-10-07, calculation tool): run_calculation when the
         # column loader carries its payload (run_common._column_loader). A
-        # fill has no person, so flagged code does not run; a card
-        # conversation with a calc_ask asks the person (_calc_person).
+        # fill has no person, so flagged code does not run.
+        # CHANGED (2026-11-21, flagged code runs): a card conversation with
+        # a person (_calc_person) runs flagged code at once, with no typed
+        # yes. Before, it asked the person.
         self.calc = (calculator_for(column_loader, self.shared_payload,
                                     person=self._calc_person())
                      if self.CALC_MOUNTED else None)

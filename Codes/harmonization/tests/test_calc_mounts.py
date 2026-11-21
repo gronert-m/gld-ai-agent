@@ -9,8 +9,8 @@ Each rule is tested in both directions:
 - read-only code runs with no question; with no confirmed dataset there is
   no tool and no prompt passage;
 - in the find and the fill (no person) flagged code does not run, and a
-  refusal is no progress; in [s] flagged code asks the person, and a yes
-  writes into <Work>/calc_scratch only;
+  refusal is no progress; in [s] flagged code runs with no question, and
+  it writes into <Work>/calc_scratch only;
 - the row keys and the identifiers reach the code as the numbers 1 to N;
 - a changed assembled dataset runs nothing;
 - the request limits of the sessions stay as they were.
@@ -23,6 +23,16 @@ the calculation rules in a session (a refusal is no progress, the sixth call
 is capped) are gone with the mount; the same rules stay tested in the [s]
 conversation below and in Codes/tools/tests/test_calc.py. The run binding is
 tested with two [s] conversations of one run.
+
+CHANGED (2026-11-21, flagged code runs): the owner's rule of 2026-11-15
+and 2026-11-16 ("Calculations should just run", "it should make sure that
+it stops asking me to run a calculation"). The card talk mounts the
+Calculator with flagged "run". Three tests changed what they assert:
+test_the_schema_has_no_path_and_says_the_gate,
+test_flagged_code_runs_with_no_question (was
+test_flagged_code_asks_and_a_yes_writes_into_the_scratch) and
+test_a_no_does_not_decline (was test_a_no_declines). Each comment there
+gives the old assert.
 """
 from __future__ import annotations
 
@@ -121,11 +131,18 @@ class CalculatorForTests(unittest.TestCase):
             Loader({}, SimpleNamespace()), SHARED))
 
     def test_the_schema_has_no_path_and_says_the_gate(self):
+        # CHANGED (2026-11-21, flagged code runs): the mount with a person
+        # gets flagged "run". Its schema says that flagged code runs at once
+        # and that the code cannot read the dataset again. The old assert
+        # was "needs a typed yes" in the schema of the mount with a person.
+        # The mount with no person keeps "ask" and "does not run".
         headless = section_session.calculator_for(self.payload, SHARED)
         person = section_session.calculator_for(self.payload, SHARED,
                                                 person=True)
+        self.assertEqual("ask", headless.flagged)
+        self.assertEqual("run", person.flagged)
         for calc, words in ((headless, "does not run"),
-                            (person, "needs a typed yes")):
+                            (person, "runs at once, with no question")):
             schema = calc.schema()
             self.assertEqual(CALC, schema["name"])
             self.assertEqual(["code"], schema["input_schema"]["required"])
@@ -133,6 +150,10 @@ class CalculatorForTests(unittest.TestCase):
             self.assertIn(words, schema["description"])
             self.assertIn("Row keys and identifiers hold the numbers 1 to N",
                           schema["description"])
+        self.assertNotIn("needs a typed yes", person.schema()["description"])
+        self.assertIn("The code cannot read the confirmed dataset again.",
+                      person.schema()["description"])
+        self.assertNotIn("runs at once", headless.schema()["description"])
 
     def test_keys_and_identifiers_reach_the_code_as_1_to_n(self):
         calc = section_session.calculator_for(Loader({}, self.payload),
@@ -181,6 +202,62 @@ class CalculatorForTests(unittest.TestCase):
         answer = calc.call({"code": "df.to_csv('out.csv')"}, ask=None)
         self.assertEqual("refused_no_person", answer.status)
         self.assertFalse(calc.scratch.exists())
+        # Added (2026-11-21, flagged code runs): read_data is flagged code
+        # too, so a mount with no person (a find and a fill) refuses it.
+        other = self.survey / "Data" / "regions.dta"
+        other.parent.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame({"region": [1, 2, 3]}).to_stata(other, write_index=False)
+        answer = calc.call({"code": "len(read_data('Data/regions.dta'))"},
+                           ask=None)
+        self.assertEqual("refused_no_person", answer.status, answer.text)
+        self.assertEqual("ask", calc.flagged)
+
+    def test_flagged_code_with_a_person_runs_and_asks_nothing(self):
+        # Added (2026-11-21, flagged code runs). The mount with a person
+        # (the card talk and the general agent) runs flagged code with no
+        # question: the ask raises if it is called. The guard still holds.
+        asked: list = []
+
+        def raising(lines):
+            asked.append(lines)
+            raise AssertionError("the calculation asked a question")
+
+        calc = section_session.calculator_for(self.payload, SHARED,
+                                              person=True)
+        calc.ask = raising
+        other = self.survey / "Data" / "regions.dta"
+        other.parent.mkdir(parents=True, exist_ok=True)
+        # INVENTED: three regions with an invented share each.
+        pd.DataFrame({"region": [1, 2, 3], "share": [0.5, 0.3, 0.2]}).to_stata(
+            other, write_index=False)
+        answer = calc.call({"code": "df.head().to_csv('out.csv')\n'written'"},
+                           ask=raising)
+        self.assertEqual("ok", answer.status, answer.text)
+        self.assertTrue((calc.scratch / "out.csv").is_file())
+        answer = calc.call({"code": "len(read_data('Data/regions.dta'))"},
+                           ask=raising)
+        self.assertEqual("ok", answer.status, answer.text)
+        self.assertIn("3", answer.text)
+        self.assertEqual([], asked)
+        entry = list(runlog.read_entries(self.prep / "calc_log.jsonl"))[-1]
+        self.assertEqual("not asked", entry["answer"])
+        # The guard: no second read of assembled.dta, by read_data or by
+        # pandas, and no write outside the scratch folder.
+        dataset = str(self.dataset)
+        rel = self.dataset.relative_to(self.survey).as_posix()
+        for code, reason in (
+                (f"read_data({rel!r})", "a reread of the masked dataset"),
+                (f"pd.read_stata({dataset!r})", "a reread of the masked dataset"),
+                (f"open({str(self.survey / 'planted.txt')!r}, 'w')",
+                 "a write outside the scratch folder")):
+            with self.subTest(code=code):
+                answer = calc.call({"code": code}, ask=raising)
+                self.assertEqual("blocked", answer.status, answer.text)
+                self.assertIn(reason, answer.text)
+                for raw in ("9001001", "R-773"):
+                    self.assertNotIn(raw, answer.text)
+        self.assertFalse((self.survey / "planted.txt").exists())
+        self.assertEqual([], asked)
 
     def test_the_binding_of_a_run_holds_the_off_state(self):
         # Added (2026-10-07, final guard check, B4). A change in one session
@@ -341,25 +418,102 @@ class TheConversationTests(unittest.TestCase):
         self.assertTrue(any(line.strip().startswith(
             "calculation: python on ") for line in lines), lines)
 
-    def test_flagged_code_asks_and_a_yes_writes_into_the_scratch(self):
-        code, lines, talks = self.talk(
-            "df.head().to_csv('out.csv')\n'written'",
-            "Set subnatid1 to the region labels.", "yes")
+    def raising_keyboard(self):
+        """A calc_asker whose question raises, and the list of its calls."""
+        asked: list = []
+
+        def asker(*_args, **_kwargs):
+            def ask(lines):
+                asked.append(lines)
+                raise AssertionError("the calculation asked a question")
+            return ask
+
+        return asked, mock.patch.object(card_conversation, "calc_asker", asker)
+
+    def test_flagged_code_runs_with_no_question(self):
+        # CHANGED (2026-11-21, flagged code runs): this test was
+        # test_flagged_code_asks_and_a_yes_writes_into_the_scratch. Its old
+        # asserts: the line "Type yes to run this calculation: yes" and the
+        # flag line "line 1: to_csv writes a file" show, and the yes writes
+        # out.csv. Now the question raises if it comes. The code runs, no
+        # question and no flag panel show, and out.csv is in the scratch.
+        asked, keyboard = self.raising_keyboard()
+        with keyboard:
+            code, lines, talks = self.talk(
+                "df.head().to_csv('out.csv')\n'written'",
+                "Set subnatid1 to the region labels.")
         self.assertEqual(0, code, "\n".join(lines))
-        self.assertIn("Type yes to run this calculation: yes", lines)
-        self.assertTrue(any("line 1: to_csv writes a file" in line
-                            for line in lines))
+        self.assertEqual([], asked)
+        self.assertFalse(any("Type yes to run this calculation" in line
+                             for line in lines), lines)
+        self.assertFalse(any("line 1: to_csv writes a file" in line
+                             for line in lines), lines)
         reply = talks[0]["replies"][0]
         self.assertEqual("ok", reply["status"], reply)
+        self.assertIn("written", reply["result"])
         self.assertTrue((self.scratch / "out.csv").is_file())
+        self.assertTrue(any(line.strip().startswith(
+            "calculation: python on ") for line in lines), lines)
 
-    def test_a_no_declines(self):
+    def test_a_no_does_not_decline(self):
+        # CHANGED (2026-11-21, flagged code runs): this test was
+        # test_a_no_declines. Its old asserts: a typed no gives the status
+        # "declined", and no scratch folder exists. Now no question comes,
+        # so the "no" of the person is the next message of the talk and
+        # nothing declines. The status is "ok", and the file is written.
         code, lines, talks = self.talk("df.head().to_csv('out.csv')",
                                        QUESTION, "no")
         self.assertEqual(0, code, "\n".join(lines))
         reply = talks[0]["replies"][0]
-        self.assertEqual("declined", reply["status"])
-        self.assertFalse(self.scratch.exists())
+        self.assertEqual("ok", reply["status"], reply)
+        self.assertNotIn("declined", [item.get("status")
+                                      for talk in talks
+                                      for item in talk["replies"]])
+        self.assertTrue((self.scratch / "out.csv").is_file())
+
+    def note_talk(self, answer):
+        """One message: the agent runs flagged code and then writes a note,
+        and the person answers the note question with ``answer``."""
+        note = "subnatid1 comes from the column Region (3 codes)."  # INVENTED
+        work = self.case.survey / run_tests.payload_fixtures.HARMONIZED / "Work"
+        (work / "harmonization-readiness" / "metadata").mkdir(
+            parents=True, exist_ok=True)
+        script = run_tests.Script()
+        script.talk_with = lambda opening, first: [
+            (CALC, {"code": "df.head().to_csv('out.csv')\n'written'"}),
+            ("write_readme", {"text": note, "mode": "create"})]
+        script.talk_reply = "Done."
+        asked, keyboard = self.raising_keyboard()
+        with keyboard, mock.patch.object(card_conversation, "KEYS",
+                                         lambda: None):
+            code, lines = self.case.front_door(
+                script, "yes", "s", QUESTION, answer, "", "a", "a")
+        self.assertEqual(0, code, "\n".join(lines))
+        self.assertEqual([], asked)
+        self.assertIn(f"Type yes to write this note: {answer}",
+                      [line.strip() for line in lines])
+        replies = [item for item in script.sessions
+                   if item.get("kind") == "card_conversation_task"
+                   ][0]["replies"]
+        self.assertEqual("ok", replies[0]["status"], replies)
+        self.assertTrue((self.scratch / "out.csv").is_file())
+        self.assertEqual("write_readme", replies[1]["tool"])
+        return replies[1], work / "readme.txt"
+
+    def test_the_note_tool_still_asks_after_flagged_code(self):
+        # Added (2026-11-21, flagged code runs): in one message the agent
+        # runs flagged code and then writes a note. The calculation asks
+        # nothing, and the note keeps its typed yes.
+        reply, note = self.note_talk("yes")
+        self.assertIn("wrote", reply["result"])
+        self.assertTrue(note.is_file())
+
+    def test_a_no_to_the_note_writes_no_note(self):
+        # Added (2026-11-21, flagged code runs): the other direction. The
+        # calculation still runs, and a no to the note keeps the note out.
+        reply, note = self.note_talk("no")
+        self.assertIn("did not confirm", reply["result"])
+        self.assertFalse(note.exists())
 
     def test_a_stalled_run_stops_with_stop_calculation(self):
         # Added (2026-11-18, the stop tool): the talk offers stop_calculation
