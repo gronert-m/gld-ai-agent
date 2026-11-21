@@ -298,7 +298,10 @@ def examine(view: Any, pairs: list[fd.PairDifference], *, keyboard: bool,
         return examined
     for item in left:
         judge(adapter, item)
-    examined.sent = prep_screen._calls_of(adapter) or count
+    # The call budget counts the calls that left. Only an adapter with no
+    # budget falls back to one call for each pair.
+    calls = prep_screen._calls_of(adapter)
+    examined.sent = count if calls is None else calls
     view.fact("sent", f"{examined.sent:,} (billable)")
     view.fact("time", prep_screen.took(time.perf_counter() - started) or "")
     return examined

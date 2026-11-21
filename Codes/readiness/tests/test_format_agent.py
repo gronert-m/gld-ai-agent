@@ -194,6 +194,15 @@ class TestTheRequests(unittest.TestCase):
                           "wage": (fa.REVIEW, fa.BY_MODEL),
                           "hours": (fa.NEGLIGIBLE, fa.BY_MODEL)}, verdicts)
 
+    def test_a_budget_that_counts_no_call_shows_0_sent(self):
+        pairs = invented_pairs(self, negligible=True, review=2)
+        runner = Runner()
+        runner.budget = SimpleNamespace(used=0)
+        examined, shown, _, _, _ = run_examine(
+            self, pairs, ["yes"], runner=runner)
+        self.assertEqual(0, examined.sent)
+        self.assertIn("sent            0 (billable)", shown)
+
     def test_the_request_text_holds_no_value_of_the_data(self):
         pairs = invented_pairs(self, negligible=True, review=2)
         runner = Runner()

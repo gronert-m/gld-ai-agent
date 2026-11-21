@@ -75,12 +75,14 @@ NUMBER = "number"
 TEXT = "text"
 DATE = "date"
 
-# Two numbers of one cell agree within this tolerance. A Stata float holds
-# about seven digits, so a number that went through a float and back can
-# change in the eighth digit. The tolerance of the profiles
-# (dataset_profile.NUMERIC_RTOL) is for means and is too wide for one cell.
-CELL_RTOL = 1e-6
-CELL_ATOL = 1e-9
+# Two numbers of one cell agree only when they are equal. The one
+# exception is a column that a file stores as a Stata float (single
+# precision). A float holds about seven digits, so the decimal 0.1 of a
+# .csv is 0.100000001490116 in a float .dta. Such a cell agrees when the
+# float of the other value is the float of the cell. An integer never takes
+# this exception: a float cannot hold an integer above 16,777,216, and an
+# ID that a float changed is another value. The owner, 2026-11-19: a
+# difference other than the small kinds "should flag".
 
 # The texts that pandas reads as missing in a delimited file. data-check
 # reads a .csv with pandas and its default missing texts, so this module
@@ -228,6 +230,9 @@ class Table:
     frame: pd.DataFrame
     types: dict[str, str]
     decimal: str = "."
+    # The number columns that the file stores as a float (single
+    # precision). Only a .dta holds such columns.
+    single: frozenset[str] = frozenset()
 
 
 def _type_of(series: pd.Series) -> str:
@@ -376,14 +381,17 @@ def read_table(path: Path | str) -> Table:
         raise NotRead(f"read_failed:{type(error).__name__}") from None
     frame.columns = [str(name) for name in frame.columns]
     types = {}
+    single = set()
     for name in frame.columns:
         kind = _type_of(frame[name])
         types[name] = kind
         if kind == TEXT:
             frame[name] = _as_text(frame[name])
         elif kind == NUMBER:
+            if frame[name].dtype == np.float32:
+                single.add(name)
             frame[name] = frame[name].astype(float)
-    return Table(frame, types)
+    return Table(frame, types, single=frozenset(single))
 
 
 # ---------------------------------------------------------------------------
@@ -450,9 +458,22 @@ def _count(mask: pd.Series | np.ndarray) -> int:
     return int(np.asarray(mask, dtype=bool).sum())
 
 
-def _close(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    with np.errstate(invalid="ignore"):
-        return np.isclose(a, b, rtol=CELL_RTOL, atol=CELL_ATOL)
+def _same(a: np.ndarray, b: np.ndarray, *, single_a: bool = False,
+          single_b: bool = False) -> np.ndarray:
+    """True for each cell where the two numbers are the same value.
+
+    Two numbers are the same value when they are equal. When only one
+    column is a float (single precision), a cell of it is also the same
+    as a value that is not an integer and that a float stores as that
+    cell: the decimal 0.1 against the float 0.1."""
+    with np.errstate(invalid="ignore", over="ignore"):
+        same = a == b
+        if single_a == single_b:
+            return same
+        stored, other = (a, b) if single_a else (b, a)
+        as_float = other.astype(np.float32).astype(float)
+        integer = np.isfinite(other) & (np.floor(other) == other)
+        return same | ((as_float == stored) & ~integer)
 
 
 def _numbers(series: pd.Series) -> np.ndarray:
@@ -463,10 +484,12 @@ def _texts(series: pd.Series) -> pd.Series:
     return series.astype(object).where(series.notna(), "").astype(str)
 
 
-def _compare_numbers(a: pd.Series, b: pd.Series) -> tuple[dict[str, int], int]:
+def _compare_numbers(a: pd.Series, b: pd.Series, *, single_a: bool = False,
+                     single_b: bool = False) -> tuple[dict[str, int], int]:
     va, vb = _numbers(a), _numbers(b)
     miss_a, miss_b = np.isnan(va), np.isnan(vb)
-    same = (miss_a & miss_b) | (~miss_a & ~miss_b & _close(va, vb))
+    same = (miss_a & miss_b) | (~miss_a & ~miss_b & _same(
+        va, vb, single_a=single_a, single_b=single_b))
     differ = ~same
     one = differ & (miss_a ^ miss_b)
     return ({MISSING_IN_ONE: _count(one), OTHER_VALUES: _count(differ & ~one)},
@@ -492,9 +515,11 @@ def _compare_texts(a: pd.Series, b: pd.Series) -> tuple[dict[str, int], int]:
 
 
 def _compare_number_text(numbers: pd.Series, texts: pd.Series,
-                         decimal: str) -> tuple[dict[str, int], int]:
+                         decimal: str, *, single: bool = False
+                         ) -> tuple[dict[str, int], int]:
     """A number column against a text column. The type differs in each
-    row that holds a value in both files, so each such row differs."""
+    row that holds a value in both files, so each such row differs.
+    ``single`` is True when the number column is a float."""
     value = _numbers(numbers)
     text = _texts(texts)
     trimmed = text.str.rstrip(" ")
@@ -507,7 +532,8 @@ def _compare_number_text(numbers: pd.Series, texts: pd.Series,
     no_number = np.isnan(value)
     no_text = (trimmed == "").to_numpy()
     both_missing = no_number & no_text
-    matched = ~no_number & ~np.isnan(parsed) & _close(parsed, value)
+    matched = ~no_number & ~np.isnan(parsed) & _same(parsed, value,
+                                                     single_b=single)
     explained = both_missing | matched
     spaces = explained & (trimmed.str.len() != text.str.len()).to_numpy()
     zeros = matched & (bare.str.len() != trimmed.str.len()).to_numpy()
@@ -550,13 +576,16 @@ def _as_type(series: pd.Series, kind: str) -> pd.Series:
 
 
 def compare_columns(a: pd.Series, type_a: str, b: pd.Series, type_b: str,
-                    *, decimal_a: str = ".", decimal_b: str = "."
+                    *, decimal_a: str = ".", decimal_b: str = ".",
+                    single_a: bool = False, single_b: bool = False
                     ) -> tuple[dict[str, int], int]:
     """(the rows of each kind, the rows that differ) in one pair of
     columns of equal length.
 
-    A column with no value at all fits any type, so it takes the type of
-    the other column and adds no "type" difference."""
+    ``single_a`` and ``single_b`` are True for a number column that its
+    file stores as a float (single precision). A column with no value at
+    all fits any type, so it takes the type of the other column and adds
+    no "type" difference."""
     a = a.reset_index(drop=True)
     b = b.reset_index(drop=True)
     if type_a != type_b and _empty(a, type_a):
@@ -564,14 +593,17 @@ def compare_columns(a: pd.Series, type_a: str, b: pd.Series, type_b: str,
     elif type_a != type_b and _empty(b, type_b):
         b, type_b = _as_type(b, type_a), type_a
     if type_a == type_b == NUMBER:
-        found, rows = _compare_numbers(a, b)
+        found, rows = _compare_numbers(a, b, single_a=single_a,
+                                       single_b=single_b)
     elif type_a == type_b == TEXT:
         found, rows = _compare_texts(a, b)
     elif {type_a, type_b} == {NUMBER, TEXT}:
         if type_a == NUMBER:
-            found, rows = _compare_number_text(a, b, decimal_b)
+            found, rows = _compare_number_text(a, b, decimal_b,
+                                               single=single_a)
         else:
-            found, rows = _compare_number_text(b, a, decimal_a)
+            found, rows = _compare_number_text(b, a, decimal_a,
+                                               single=single_b)
     else:
         found, rows = _compare_other(a, b, type_a == type_b)
     return {kind: count for kind, count in found.items() if count}, rows
@@ -597,7 +629,8 @@ def compare_tables(a: Table, b: Table, result: PairDifference, *,
         kinds, differ = compare_columns(
             a.frame[name_a].iloc[:rows], type_a,
             b.frame[name_b].iloc[:rows], type_b,
-            decimal_a=a.decimal, decimal_b=b.decimal)
+            decimal_a=a.decimal, decimal_b=b.decimal,
+            single_a=name_a in a.single, single_b=name_b in b.single)
         if kinds:
             result.columns.append(ColumnDifference(
                 name_a=name_a, name_b=name_b, type_a=type_a, type_b=type_b,

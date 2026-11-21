@@ -19,6 +19,7 @@ import unittest
 from dataclasses import asdict
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 HERE = Path(__file__).resolve().parent
@@ -195,6 +196,94 @@ class TestEqualFiles(unittest.TestCase):
             pd.Series([float("nan")] * 2), fd.NUMBER,
             pd.Series(["", ""], dtype=object), fd.TEXT)
         self.assertEqual(({}, 0), (kinds, rows))
+
+
+# INVENTED IDs. A float holds an integer exactly only up to 16,777,216, so
+# 12 IDs of 12 digits become fewer distinct values in a float .dta.
+LONG_IDS = [101020304050 + i for i in range(12)]
+SHORT_IDS = [1234567, 2345678, 3456789]
+CODES = ["018", "019", "020"]
+
+
+class TestTheNumbersOfOneCell(Folder):
+    """A changed number is another value. Only a decimal that a float
+    .dta stores in single precision is the same as its exact text."""
+
+    def test_ids_that_a_float_dta_changed_are_other_values(self):
+        write_dta(self.stata / "hh.dta",
+                  {"hhid": np.array(LONG_IDS, dtype=np.float32),
+                   "code": [CODES[i % 3] for i in range(12)]})
+        write_csv(self.original / "hh.csv", ["hhid", "code"],
+                  [[LONG_IDS[i], 18 + i % 3] for i in range(12)])
+        stored = pd.read_stata(self.stata / "hh.dta")["hhid"]
+        self.assertLess(stored.nunique(), len(LONG_IDS))
+        [result] = fd.examine(report_of(self.folder, self.root))
+        self.assertEqual(fd.REVIEW, result.status)
+        self.assertFalse(result.negligible)
+        hhid = next(column for column in result.columns
+                    if column.name_a == "hhid")
+        self.assertEqual({fd.OTHER_VALUES: 12}, hhid.kinds)
+
+    def test_ids_that_differ_by_one_are_other_values(self):
+        write_dta(self.stata / "pid.dta",
+                  {"pid": [float(value) for value in SHORT_IDS],
+                   "code": CODES})
+        write_csv(self.original / "pid.csv", ["pid", "code"],
+                  [[SHORT_IDS[i] + 1, 18 + i] for i in range(3)])
+        [result] = fd.examine(report_of(self.folder, self.root))
+        self.assertEqual(fd.REVIEW, result.status)
+        self.assertEqual({fd.OTHER_VALUES: {"columns": 1, "rows": 3}},
+                         result.left)
+
+    def test_ids_that_differ_by_one_in_a_float_column_are_other_values(self):
+        kinds, rows = fd.compare_columns(
+            pd.Series(np.array(SHORT_IDS, dtype=np.float32).astype(float)),
+            fd.NUMBER,
+            pd.Series([str(value + 1) for value in SHORT_IDS], dtype=object),
+            fd.TEXT, single_a=True)
+        self.assertEqual(({fd.OTHER_VALUES: 3}, 3), (kinds, rows))
+
+    def test_decimals_of_a_float_dta_are_the_same_as_their_text(self):
+        wages = [0.1, 0.2, 1234.56, 3.3]
+        write_dta(self.stata / "wage.dta",
+                  {"wage": np.array(wages, dtype=np.float32),
+                   "code": CODES + ["021"]})
+        write_csv(self.original / "wage.csv", ["wage", "code"],
+                  [[wages[i], 18 + i] for i in range(4)])
+        stored = pd.read_stata(self.stata / "wage.dta")["wage"]
+        self.assertNotEqual(0.1, float(stored.iloc[0]))
+        [result] = fd.examine(report_of(self.folder, self.root))
+        self.assertEqual(fd.NEGLIGIBLE, result.status)
+        self.assertEqual({}, result.left)
+        self.assertEqual(["code"], [column.name_a
+                                    for column in result.columns])
+
+    def test_a_float_column_still_flags_a_changed_decimal(self):
+        stored = np.array([0.1, 0.2], dtype=np.float32).astype(float)
+        kinds, rows = fd.compare_columns(
+            pd.Series([0.1, 0.3]), fd.NUMBER, pd.Series(stored), fd.NUMBER,
+            single_b=True)
+        self.assertEqual(({fd.OTHER_VALUES: 1}, 1), (kinds, rows))
+
+    def test_a_double_column_compares_each_decimal_exactly(self):
+        kinds, rows = fd.compare_columns(
+            pd.Series([0.1, 0.2]), fd.NUMBER,
+            pd.Series([0.1, 0.2000001]), fd.NUMBER)
+        self.assertEqual(({fd.OTHER_VALUES: 1}, 1), (kinds, rows))
+
+
+class TestLeadingZerosOfTwoTexts(unittest.TestCase):
+    def test_leading_zeros_between_two_text_columns_are_negligible(self):
+        kinds, rows = fd.compare_columns(
+            pd.Series(["0731", "0045", "Ruvolaxen"], dtype=object), fd.TEXT,
+            pd.Series(["731", "45", "Ruvolaxen"], dtype=object), fd.TEXT)
+        self.assertEqual(({fd.LEADING_ZEROS: 2}, 2), (kinds, rows))
+
+    def test_another_text_after_the_zeros_is_another_value(self):
+        kinds, _ = fd.compare_columns(
+            pd.Series(["0731"], dtype=object), fd.TEXT,
+            pd.Series(["732"], dtype=object), fd.TEXT)
+        self.assertEqual({fd.OTHER_VALUES: 1}, kinds)
 
 
 class TestNoValueLeaves(Folder):
