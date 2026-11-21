@@ -132,10 +132,20 @@ def read_choice(answer, count: int) -> tuple[str, list[int]]:
         first, dash, last = token.partition("-")
         if not dash:
             last = first
-        if not (first.isdigit() and last.isdigit()):
+        # CHANGED (2026-11-21, check of release 26): isdecimal replaces
+        # isdigit. "²" passes isdigit, but int("²") raises ValueError. The
+        # key "²" is on the French AZERTY keyboard. int also raises
+        # ValueError on a number of more than 4300 digits, so the except
+        # catches that case too.
+        if not (first.isdecimal() and last.isdecimal()):
             return "invalid", []
-        low, high = int(first), int(last)
-        if low > high:
+        try:
+            low, high = int(first), int(last)
+        except ValueError:
+            return "invalid", []
+        # A range past the list is invalid here, before the set holds it,
+        # so "1-999999999" does not fill the memory.
+        if low > high or low < 1 or high > count:
             return "invalid", []
         numbers.update(range(low, high + 1))
     if not numbers or min(numbers) < 1 or max(numbers) > count:

@@ -328,6 +328,21 @@ class TestTheNumberedList(MapCase):
         self.assertEqual({FORM: "outline_only", LABOUR: "outline_only",
                           ROSTER: "outline_only"}, self.statuses(survey))
 
+    def test_a_superscript_two_asks_again_and_maps_nothing(self):
+        # Added (2026-11-21, check of release 26): "\u00b2" (a key of the
+        # French AZERTY keyboard) ended the run with a ValueError traceback.
+        # It now gives the flag line and asks again.
+        screen, script, survey, built = self.run_clean(["y", "\u00b2", ""],
+                                                       more=True)
+        wrong = ("The answer is all, numbers from 1 to 3 like 1-3,7, or Enter. "
+                 "Type it again.")
+        self.assertEqual(1, " ".join(screen.split()).count(wrong))
+        self.assertNotIn("Traceback", screen)
+        self.assertEqual([CHOICE] * 2, script.prompts[-2:])
+        self.assertEqual([], built)
+        self.assertEqual({FORM: "outline_only", LABOUR: "outline_only",
+                          ROSTER: "outline_only"}, self.statuses(survey))
+
     def test_the_consent_entry_names_the_chosen_files(self):
         import runlog  # noqa: PLC0415
 

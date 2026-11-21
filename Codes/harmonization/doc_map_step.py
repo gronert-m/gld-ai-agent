@@ -315,6 +315,7 @@ def choose_maps(survey: Path, screen: Any, plan: Any) -> Any:
     answer that is not on the list gives one flag line, and the prompt asks
     again. The consent entry names the chosen files."""
     import docmap_view  # noqa: PLC0415
+    import theme  # noqa: PLC0415 - Codes/readiness
 
     mapper = _mapper()
     offers = mapper.offers(plan)
@@ -323,7 +324,10 @@ def choose_maps(survey: Path, screen: Any, plan: Any) -> Any:
     for row in table[1:]:
         screen.line(row, 4)
     while True:
-        answer = screen.ask(docmap_view.CHOICE_PROMPT + " ")
+        # CHANGED (2026-11-21, check of release 26): the question has the
+        # question color, as every other screen.ask of harmonization.
+        answer = screen.ask(docmap_view.CHOICE_PROMPT + " ",
+                            color=theme.QUESTION_COLOR)
         if answer is None:
             meaning, numbers = "none", []
             break

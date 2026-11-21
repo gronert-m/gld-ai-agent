@@ -456,6 +456,16 @@ class TheListTests(MapperCase):
         for wrong in ("4", "0", "1 4", "yes", "y", "3-1", "1-", "two", "1.5", "-1"):
             with self.subTest(wrong=wrong):
                 self.assertEqual(("invalid", []), read(wrong, 3))
+        # Added (2026-11-21, check of release 26): "\u00b2" passes isdigit, but
+        # int("\u00b2") raises ValueError. A number of more than 4300 digits
+        # also raises ValueError in int. A long range past the list is invalid
+        # before the set holds it.
+        for wrong in ("\u00b2", "1-\u00b2", "\u00b2-3", "1 \u00b2", "\u00b9",
+                      "9" * 5000, "1-999999999"):
+            with self.subTest(wrong=wrong):
+                self.assertEqual(("invalid", []), read(wrong, 3))
+        # The other direction: a decimal digit of another script is a number.
+        self.assertEqual(("some", [3]), read("\u0663", 3))
         # The prompt is the prompt of the label list of harmonization-prep.
         import prep_screen  # noqa: PLC0415
 

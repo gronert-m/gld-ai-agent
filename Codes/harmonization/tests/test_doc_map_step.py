@@ -835,6 +835,22 @@ class TheListTests(Settings):
         self.assertEqual({name: store.OUTLINE_ONLY for name in self.FILES},
                          self.statuses())
 
+    def test_a_superscript_two_asks_again_and_maps_nothing(self):
+        # Added (2026-11-21, check of release 26): "\u00b2" (a key of the
+        # French AZERTY keyboard) gave a ValueError, and the step failed with
+        # no new prompt. It now gives the flag line and asks again.
+        _page, lines, _recorder = self.run_list("\u00b2", "")
+        wrong = ("flag  The answer is all, numbers from 1 to 3 like 1-3,7, or "
+                 "Enter. Type it again.")
+        self.assertEqual(1, lines.count(wrong))
+        self.assertEqual([self.CHOICE + "\u00b2", self.CHOICE],
+                         [line for line in lines if line.startswith(self.CHOICE)])
+        said = " ".join(lines)
+        self.assertNotIn("the map step failed", said)
+        self.assertEqual([], self.events)
+        self.assertEqual({name: store.OUTLINE_ONLY for name in self.FILES},
+                         self.statuses())
+
     def test_a_wrong_number_then_a_right_one_maps_only_that_one(self):
         _page, lines, _recorder = self.run_list("0", "3", files=["gamma.pdf"])
         self.assertEqual(["adapter", "map call"], self.events)
