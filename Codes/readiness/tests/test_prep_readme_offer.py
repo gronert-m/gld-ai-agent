@@ -91,10 +91,12 @@ class TestTheReadmeOfferAtThePrepGate(Case):
                 mock.patch.object(doc_check, "_today",
                                   return_value=FAKE_DAY), \
                 skip, contextlib.redirect_stdout(output):
+            # --no-stages (2026-11-21): the ReadMe offer belongs to the
+            # gate of the old order. The asserts stay.
             code = prep.main([str(s.survey), "--no-profile", "--no-labels",
                               "--no-classify", "--no-assemble",
                               "--no-chat", "--no-install",
-                              "--no-short-paths"])
+                              "--no-short-paths", "--no-stages"])
         self.assertEqual([], seq, "not every answer was asked for")
         return code, output.getvalue()
 

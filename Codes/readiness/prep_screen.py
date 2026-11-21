@@ -81,6 +81,18 @@ WRITE_PROMPT = "Type yes to write them (Enter skips):"
 YES_NO_PROMPT = "Type y or n:"
 # The one dim line of a paid step and of a Stata save (the back feature).
 PAID_KEPT = "Back cannot undo this step: the model calls are spent."
+# The one typed yes before the model steps of data prep: the
+# classification, the key search and the joins.
+DATA_PREP_TITLE = "data prep"
+DATA_PREP_QUESTION = "billable step: data prep"
+NEEDS_DATA_YES = "It needs the yes to the billable step data prep."
+SAVED_KEPT = ("The saved results of an earlier run stay as they are, and "
+              "harmonization can use them.")
+# The prompts that get no answer when no person is at the keyboard: each
+# billable step, the label fill and each agent. "Type yes to open it" is
+# the prompt of blocks.AGENT_PROMPT.
+NO_KEYBOARD_PROMPTS = (BILLABLE_PROMPT, LABELS_PROMPT,
+                       "Type yes to open it (Enter skips):")
 SAVE_KEPT = "Back cannot undo the save: Stata replaces the assembled dataset."
 
 # The two lines before an agent opens. The plan page of the harmonization
@@ -512,6 +524,37 @@ class PilotView:
         self.b.dim(PAID_KEPT)
         self.b._last_question = f"billable step: {title}"
         return self.typed_yes(BILLABLE_PROMPT, back=back, why_not=why_not)
+
+    def data_prep_box(self, datasets: int, sends: int | None
+                      ) -> tuple[bool, str]:
+        """The DATASETS block and the one box before the model steps of
+        data prep. ``sends`` is the most sends of the key search and the
+        joins, or None when the number is not known."""
+        self.open("DATASETS", self.count(datasets, "dataset"))
+        calls = ("It makes 6 model calls and "
+                 f"{sends:,} sends at most." if sends is not None
+                 else "It makes 6 model calls for the classification.")
+        return self.billable(DATA_PREP_TITLE, [
+            "It finds the function of each dataset, the keys and the "
+            "joins.",
+            calls,
+            "It sends names, labels and counts. It sends no data value."])
+
+    def no_keyboard(self) -> None:
+        """No person is at the keyboard. Each question that starts a model
+        call or opens an agent shows its prompt and reads the end of input,
+        so it gets no yes, even from a pipe that holds text. A free
+        question, such as a keep rule, still reads its line, because a
+        batch run gives the keep rules on its input."""
+        before = self._reader
+
+        def read(shown: str) -> str:
+            if any(prompt in shown for prompt in NO_KEYBOARD_PROMPTS):
+                self.screen.emit(shown.rstrip())
+                raise EOFError
+            return (before or read_line)(shown)
+
+        self._reader = read
 
     def declined_step(self, area: str, step: str, how: str) -> None:
         """The open item of a step that the person did not run."""
@@ -2091,20 +2134,25 @@ def _join_words(cell: str) -> str:
 
 def closing(view: PilotView, *, done: bool,
             not_run: Iterable[tuple[str, str]] = (),
-            open_agent: Callable[[], int] | None = None) -> int:
+            open_agent: Callable[[], int] | None = None,
+            first: Iterable[tuple[str, str]] = ()) -> int:
     """The verdict of the run, its open items, next and details, and the
     prep agent question. Returns the exit code of the prep agent, or 0.
 
     ``done`` is progress.prep_done: harmonization can use the run. The
-    stops of the run, the steps that did not run (``not_run``, as (area,
-    reason) pairs), the --force point and the open items of the steps are
-    the numbered items. The verdict and the items go into the prep log
-    word for word."""
+    open items of doc prep and data prep (``first``), the stops of the
+    run, the steps that did not run (``not_run``, as (area, reason)
+    pairs), the --force point and the open items of the steps are the
+    numbered items. The verdict and the items go into the prep log word
+    for word."""
     b = _blocks()
     v = view
     v.stop_live()
     v._flush()
     items: list[tuple[str, str]] = []
+    for item in first:
+        if item not in items:
+            items.append(item)
     for text in v.stops:
         items.append(("stop", text))
     for area, reason in not_run:
