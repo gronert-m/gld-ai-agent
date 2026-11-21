@@ -300,6 +300,13 @@ AGENT = "section-run"
 FILLS = "fills"
 CARDS = "cards"
 FILLED = "filled"
+# Added (2026-11-21, the card list of a finished survey): the phase of
+# run_agent that loads the saved payload of the agent and gives each of its
+# cards a review, with no card on the screen, no find, no fill and no write.
+# The card list of a harmonized survey opens after this phase. Owner,
+# 2026-11-16: the command on a finished survey opens the variable card list
+# at once.
+LIST = "list"
 # The limitation text of an unresolved proposal from code, by its origin.
 # CHANGED (2026-09-30, B1 run loop): spec R6 adds four reasons: the find
 # failed, the parent is not approved, the construction cannot run yet, and
@@ -1029,7 +1036,8 @@ def benchmark_table(screen: plan_page.Screen, state: RunState) -> None:
 
 
 def card_lines(state: Any, names: Sequence[str], *,
-               current: Sequence[str] = ()) -> list[str]:
+               current: Sequence[str] = (),
+               words_of: Mapping[str, str] = REVIEW_WORDS) -> list[str]:
     """The lines of a list of cards: the head with the count, then one line
     for each name, in the order of ``names``, with its number and its
     decision (Added 2026-11-20, the review key, from review_question).
@@ -1038,7 +1046,12 @@ def card_lines(state: Any, names: Sequence[str], *,
     it. A name in ``current`` is the card on the screen, so its words start
     with LIST_THIS. A card that an earlier run decided says so after a
     comma. A decision that cannot be read gives "no decision", and the line
-    stays."""
+    stays.
+
+    CHANGED (2026-11-21, the card list of a finished survey): ``words_of``
+    gives the words of each decision. The list of a finished survey uses
+    FINISHED_WORDS, so a card with no decision says "undecided". The other
+    lists keep REVIEW_WORDS."""
     lines = [REVIEW_LIST.format(count=len(names))]
     number_width, name_width = len(str(len(names))), max(map(len, names), default=0)
     for number, name in enumerate(names, 1):
@@ -1047,7 +1060,7 @@ def card_lines(state: Any, names: Sequence[str], *,
             found = item.outcome()
         except Exception:  # noqa: BLE001 - the list still shows the name
             found = "open"
-        words = REVIEW_WORDS.get(found, str(found))
+        words = words_of.get(found, str(found))
         if name in current:
             words = LIST_THIS + ", " + words
         elif item.earlier:
@@ -1280,6 +1293,111 @@ def section_end(screen: plan_page.Screen, state: RunState) -> str:
     if shown:
         review_question(screen, state, prompt=REVIEW_SECTION)
     return "done"
+
+
+# Added (2026-11-21, the card list of a finished survey): the words of the
+# list of a harmonized survey. Owner, 2026-11-19: "when a do file has been
+# created is the only requirement, not every variable card decided", so a
+# card with no decision is on the list as undecided. The answer fresh does
+# what "start fresh" does on the plan page. Owner, 2026-11-19: "dont use
+# again use fresh".
+FINISHED_WORDS = {**REVIEW_WORDS, "open": "undecided"}
+FRESH_WORDS = ("fresh", "start fresh")
+FRESH_LINE = ("Type fresh to harmonize the whole survey from scratch. The saved run "
+              "is set aside, and nothing starts before your yes.")
+NO_CHANGE = "No decision changed. The do-file in Programs stays as it is."
+# The results of finished_review.
+LIST_UNCHANGED = "unchanged"
+LIST_CHANGED = "changed"
+LIST_FRESH = "fresh"
+LIST_FRESH_FAILED = "fresh_failed"
+
+
+def decision_marks(state: Any) -> dict[str, tuple[Any, ...]]:
+    """One mark for each card of the run: its decision, the identity of its
+    approved result and the do-file notes of its decision (Added
+    2026-11-21, the card list of a finished survey).
+
+    Two equal sets of marks mean that no decision changed. A card
+    that the person opens and approves again with the same result keeps
+    its mark, because the identity of a result does not name the attempt.
+    A part that cannot be read gives None, and the mark stays."""
+    marks: dict[str, tuple[Any, ...]] = {}
+    store = getattr(state, "approved", None)
+    for name, item in state.reviews.items():
+        try:
+            found = item.outcome()
+        except Exception:  # noqa: BLE001 - the mark still has the name
+            found = "open"
+        identity = store.identity(name) if store is not None else None
+        notes = None
+        try:
+            attempt = item.attempt() if item.attempt is not None else None
+            if attempt is not None:
+                notes = proposal_review.decision_notes(attempt)
+        except (proposal_review.ProposalReviewError, run_common.RunError,
+                OSError, ValueError):
+            notes = None
+        marks[name] = (found, json.dumps(identity, sort_keys=True, default=str),
+                       json.dumps(notes))
+    return marks
+
+
+def finished_review(screen: plan_page.Screen, state: Any, *,
+                    fresh: Callable[[], str]) -> str:
+    """The card list of a harmonized survey, at the start of the command
+    (Added 2026-11-21, the card list of a finished survey).
+
+    The list holds each card of the run, in run order, with its decision,
+    and a card with no decision says "undecided". A name or a number opens
+    the card with its keys, as at the end of a run, and a new decision
+    runs again the later cards that read it (recalculate). The answer fresh
+    calls ``fresh``: the list of "start fresh" and its typed yes. It gives
+    the status of the fresh question ("moved", "nothing", "kept" or
+    "failed"), and "kept" shows the list again. Before a changed decision
+    the prompt is REVIEW_SECTION. After one it is the prompt of the end of a
+    run (REVIEW_QUESTION).
+
+    The result: LIST_UNCHANGED for Enter, an empty line or the end of
+    input with no changed decision, LIST_CHANGED for the same after a
+    changed decision, LIST_FRESH after the move of the saved run, and
+    LIST_FRESH_FAILED when the move failed. The end of input at a card
+    keeps its decision of before, and the list ends. No request goes to a
+    model, except an [s] that the person types on a card."""
+    start = decision_marks(state)
+    while True:
+        names = [name for name, item in state.reviews.items() if item.has_card()]
+        changed = decision_marks(state) != start
+        screen.blank()
+        for line in card_lines(state, names, words_of=FINISHED_WORDS):
+            screen.line(line)
+        print_folded(screen, REVIEW_HEAD)
+        for piece in _folded(FRESH_LINE):
+            screen.dim(piece)
+        answer = ask_folded(screen, "", REVIEW_QUESTION if changed else REVIEW_SECTION)
+        if answer is None:
+            screen.end_prompt_line()
+        typed = proposal_review._terminal_text(answer or "").strip()
+        if not typed:
+            return LIST_CHANGED if changed else LIST_UNCHANGED
+        if " ".join(typed.split()).casefold() in FRESH_WORDS:
+            status = fresh()
+            if status in ("moved", "nothing"):
+                return LIST_FRESH
+            if status == "failed":
+                return LIST_FRESH_FAILED
+            continue
+        if typed.isdigit() and 1 <= int(typed) <= len(names):
+            typed = names[int(typed) - 1]
+        match = next((name for name in names if name.casefold() == typed.casefold()),
+                     None)
+        if match is None:
+            _hanging(screen, REVIEW_NAMES, names)
+            continue
+        item = state.reviews[match]
+        before = item.identity()
+        if item.again() == "end" or recalculate(state, match, before) == "end":
+            return LIST_CHANGED if decision_marks(state) != start else LIST_UNCHANGED
 
 
 def ask_stop(screen: Any, names: Sequence[str]) -> str | None:
@@ -7928,6 +8046,28 @@ def run_agent(
             fresh.update(stopped)
             held["columns"] = run_common._column_loader(payload)
             return card_pass()
+        # Added (2026-11-21, the card list of a finished survey): the phase
+        # LIST loads the saved payload and builds none. A payload that does
+        # not load raises PayloadBuildError, and the caller decides. Each
+        # card gets its review and counts as passed, so the list of a
+        # finished survey shows it. No card shows, and no find, no fill and
+        # no write runs. The columns load only when a card opens.
+        if phase == LIST:
+            payload = payload_builder.load_current_payload(
+                survey, section=section, confirmation=confirmation)
+            if tuple(payload.task_paths) != tuple(own):
+                raise payload_builder.PayloadBuildError(
+                    f"The saved {section} payload holds other variables.")
+            for name in own:
+                if name not in store:
+                    state.payloads[name] = payload
+                    state.payload_sections[name] = section
+            held["columns"] = run_common._column_loader(payload)
+            register_reviews()
+            for name in variables:
+                state.passed.add(name)
+                state.passed.update(schema_catalog.AUTOMATIC_AFTER.get(name, ()))
+            return "done"
         # CHANGED (2026-10-01, B4a item 1): a rerun whose saved payload is
         # current says "replaying, free". Owner, 2026-10-01: "The replay
         # lines say "replaying, free"."

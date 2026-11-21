@@ -198,6 +198,21 @@ run shows the resume page of today. The retry of a failed find asks no
 question now (run_start.confirm_retry): the yes of the page covers it, as
 the owner decided on 2026-10-26.
 
+CHANGED (2026-11-21, the card list of a finished survey): with no flag, a
+survey whose Programs folder holds its do-file with the standard GLD name
+is harmonized. This is the only test, and the cards need no decision. Then
+the command opens the list of all cards at once, with no plan page, no
+question about the questionnaires or the benchmarks, and no model request.
+A name or a number opens a card. Enter with no changed decision ends with
+exit code 0, and the do-file stays. After a changed decision, Enter runs the
+export of today, which replaces the do-file and the data. The answer fresh
+asks the typed yes of "start fresh", and after the move the plan page
+opens. ``--section``, ``--tier``, ``--plan-only``, ``--fresh`` and
+``--export-do`` keep their pages. Owner, 2026-11-16: the command on a
+finished survey opens the variable card list at once. Owner, 2026-11-19:
+"when a do file has been created is the only requirement, not every
+variable card decided", and "dont use again use fresh".
+
 Added (2026-10-29, evaluation): ``evaluate --list <file> --requests N`` runs
 the evaluation batch (evaluation_batch.py) on the surveys of the list. It
 works on copies of the surveys, so nothing goes into a real survey folder.
@@ -283,6 +298,11 @@ BEGIN_PROMPT = ("Do you want to begin harmonization of {survey}? Type yes to "
                 "to stop: ")
 NOT_STARTED = ('Harmonization did not start. To start it later, run '
                'harmonization "{target}".')
+
+# Added (2026-11-21, the card list of a finished survey): the title word and
+# the status line of the card list of a harmonized survey.
+CARDS_TITLE = "GLD HARMONIZATION · {survey} · cards"
+HARMONIZED = "{survey} is harmonized. Programs holds {name}."
 
 # Added (2026-10-29, evaluation): the first word of the batch command
 # "harmonization evaluate --list <file> --requests N" (evaluation_batch.py).
@@ -666,6 +686,81 @@ def fresh_answer(screen: plan_page.Screen, survey: Path) -> int | None:
     return 1 if outcome.status == "failed" else 0
 
 
+def programs_do_file(survey: Path | str) -> Path | None:
+    """The do-file of the survey in Programs, with its standard GLD name,
+    or None when the folder names give no standard name.
+
+    Added (2026-11-21, the card list of a finished survey). The path is the
+    path that the export writes (export_do: the locals of sections 1.1 and
+    1.2, output_name, and the Programs folder next to path_output). Code
+    reads folder names only. It reads no file and writes nothing."""
+    try:
+        import export_do  # noqa: PLC0415
+        import survey_paths  # noqa: PLC0415
+        import template_locals  # noqa: PLC0415
+
+        survey = Path(survey).resolve()
+        stata_dir = survey_paths.find_stata_dir(survey)
+        if stata_dir is None:
+            return None
+        save_dir = plan_choices.canonical_dataset(survey).parent
+        locals_ = export_do.setup_locals(template_locals.lines(stata_dir, save_dir)[0])
+        name, flag = export_do.output_name(locals_, survey)
+        output = locals_.get("path_output", "")
+    except Exception:  # noqa: BLE001 - no standard name, so no finished survey
+        return None
+    if flag or not output:
+        return None
+    return Path(output).parent.parent / "Programs" / name
+
+
+def finished_survey(survey: Path, screen: plan_page.Screen) -> int | None:
+    """The card list of a harmonized survey, before the plan page.
+
+    Added (2026-11-21, the card list of a finished survey). A survey is
+    harmonized when Programs holds its do-file with the standard GLD name
+    (programs_do_file). The check is free, and it does not count the card
+    decisions. For a harmonized survey, the box with the word "cards" and
+    the status line show, and the list of all cards opens at once
+    (survey_run.cards). None goes on to the plan page of today: the survey
+    is not harmonized, its assembled dataset cannot be read, the saved
+    cards of an agent do not load, or the answer fresh moved the saved run.
+    Otherwise it is the exit code: 0 after Enter with no changed decision,
+    the code of the export after a changed decision, 0 after a no to the
+    fresh question and Enter, 1 for a failure and 130 after a Ctrl-C."""
+    program = programs_do_file(survey)
+    if program is None or not program.is_file():
+        return None
+    try:
+        confirmation = plan_choices.confirmed_dataset_confirmation(survey)
+    except plan_choices.DatasetError:
+        return None
+    import fresh_run  # noqa: PLC0415
+    import survey_run  # noqa: PLC0415
+
+    screen.box(CARDS_TITLE.format(survey=survey.name))
+    screen.blank()
+    screen.mark("done", HARMONIZED.format(survey=survey.name, name=program.name),
+                whole=True)
+
+    def fresh() -> str:
+        # The list and the typed yes of "start fresh" on the plan page.
+        return fresh_run.confirm(survey, screen).status
+
+    found = survey_run.cards(survey, screen=screen, confirmation=confirmation,
+                             fresh=fresh)
+    if found in (survey_run.NOT_LOADED, survey_run.FRESH):
+        return None
+    if found == survey_run.UNCHANGED:
+        return 0
+    if found != 0:
+        return int(found)
+    # After a changed decision the export of today replaces the do-file
+    # and the data. No plan page named the documents step of the preamble,
+    # so the step asks before it.
+    return export_command(survey, screen, ask_documents=True)
+
+
 def continue_with_run(
     survey: Path,
     screen: plan_page.Screen,
@@ -860,7 +955,8 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
         whole_run: bool = False,
         doc_map: Any = None,
         screen: plan_page.Screen | None = None,
-        begin: bool = False) -> int:
+        begin: bool = False,
+        card_list: bool = False) -> int:
     """Show the plan page of one survey and ask the owner's prompt.
 
     ``ask`` reads one typed line (``input`` by default). ``say`` takes
@@ -887,6 +983,12 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
     end of input stops with NOT_STARTED (exit 0). After a yes, the sign-in
     question comes once when this process has no answer (agent_sign_in),
     because main() did not ask it.
+
+    CHANGED (2026-11-21, the card list of a finished survey): ``card_list``
+    checks first whether the survey is harmonized (finished_survey), on
+    the page of the whole run with a next stage. A harmonized survey opens
+    the list of all cards, and the plan page shows only after the answer
+    fresh moved the saved run. main() sets it with no flag of a page.
     """
     if screen is None:
         screen = plan_page.Screen(say=say, ask=ask, stream=stream, plain=plain,
@@ -913,6 +1015,15 @@ def run(survey_dir: Path | str, *, gld_schema: Path | str | None = None,
                         "run " + plan_page.front_door(survey_argument)
                         + " again. Nothing ran.", 4)
             return 1
+        # CHANGED (2026-11-21, the card list of a finished survey): a
+        # harmonized survey opens its card list before the plan page. The
+        # check comes once, so after the answer fresh the plan page of a
+        # first run shows, also with the do-file still in Programs.
+        if card_list and whole_run and not confirmation_only and not begin \
+                and section is None and after_confirmation is not None:
+            stopped = finished_survey(survey, screen)
+            if stopped is not None:
+                return stopped
         while True:
             # The page reads the disk each time it shows: the planning
             # agent can change the assembly.
@@ -1143,7 +1254,11 @@ def main(argv: list[str] | None = None) -> None:
                  confirmation_only=args.plan_only,
                  section=args.section,
                  whole_run=not args.section,
-                 doc_map=doc_map_step.Step()))
+                 doc_map=doc_map_step.Step(),
+                 # CHANGED (2026-11-21, the card list of a finished survey):
+                 # a harmonized survey opens its card list. --fresh starts
+                 # from scratch, so it shows the plan page of today.
+                 card_list=not args.fresh))
 
 
 if __name__ == "__main__":

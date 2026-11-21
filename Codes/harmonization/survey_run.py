@@ -120,6 +120,14 @@ RESUME_LINE = ("This run goes on from saved work, so the agents run one "
                "after the other.")
 # The widest line of the summary, in columns.
 LINE_LIMIT = 99
+# Added (2026-11-21, the card list of a finished survey): the results of
+# cards() that are not an exit code, and the flag line of an agent whose
+# saved payload does not load. Then the plan page of today opens.
+NOT_LOADED = "not_loaded"
+UNCHANGED = section_run.LIST_UNCHANGED
+FRESH = section_run.LIST_FRESH
+NOT_LOADED_LINE = ("The saved cards of {codes} do not load now, so the plan page "
+                   "opens.")
 
 
 def max_requests() -> int:
@@ -340,6 +348,90 @@ def _fills_at_once(survey: Path, screen: plan_page.Screen,
     if any(outcome[code] == ("done", "paused") for code in codes[:started]):
         return "paused"
     return None
+
+
+@payload_builder.leaving_out_unreadable()
+def cards(
+    survey_dir: Path | str,
+    *,
+    screen: plan_page.Screen,
+    confirmation: plan_choices.DatasetConfirmation | None,
+    fresh: Callable[[], str],
+    runner_factory: Callable | None = None,
+    **injectables: Any,
+) -> int | str:
+    """The card list of a harmonized survey (Added 2026-11-21, the card list
+    of a finished survey).
+
+    Code loads the saved approvals (section_run.replay_saved) and the saved
+    payload of each agent (the phase LIST of run_agent), with no find, no
+    fill and no model request. Then the list of all cards opens at once
+    (section_run.finished_review). ``fresh`` is the fresh question of the
+    command, for the answer fresh. Owner, 2026-11-16: the command on a
+    finished survey opens the variable card list at once, and the person
+    types which card to open.
+
+    The result is NOT_LOADED when the saved payload of an agent does not
+    load (one flag line names the agents), FRESH after the move of the saved
+    run, and UNCHANGED after Enter with no changed decision (the line
+    NO_CHANGE). After a changed decision the end of a run of today follows:
+    the agent question, then the summary line, and the result is 0, so the
+    command runs the export. Else it is an exit code: 1 for a failure and
+    130 after a Ctrl-C."""
+    survey = Path(survey_dir).resolve()
+    state = section_run.RunState()
+    import readiness_chat  # noqa: PLC0415 - section_session puts it on the path
+
+    readiness_chat.RUN_STOP.clear()
+    try:
+        section_run.replay_saved(survey, state=state, confirmation=confirmation,
+                                 note=screen.dim)
+        # The reference of the run says no line on this page.
+        section_run.reference_of(survey, state)
+        failed: list[str] = []
+        for agent in schema_catalog.AGENTS:
+            try:
+                section_run.run_agent(
+                    survey, agent.code, screen=screen, state=state,
+                    confirmation=confirmation, runner_factory=runner_factory,
+                    phase=section_run.LIST, **injectables)
+            except payload_builder.PayloadBuildError:
+                failed.append(agent.code)
+        if failed:
+            screen.mark("flag", NOT_LOADED_LINE.format(codes=", ".join(failed)),
+                        whole=True)
+            return NOT_LOADED
+        found = section_run.finished_review(screen, state, fresh=fresh)
+        if found == section_run.LIST_FRESH:
+            return FRESH
+        if found == section_run.LIST_FRESH_FAILED:
+            return 1
+        if found == section_run.LIST_UNCHANGED:
+            screen.line(section_run.NO_CHANGE)
+            return UNCHANGED
+        chat = general_agent.chat_for(survey, runner_factory)
+        if chat is not None and section_run.agent_question(screen, state):
+            chat(screen, state)
+        summary_line(screen, survey, state)
+        return 0
+    except KeyboardInterrupt:
+        if screen.asking:
+            screen.end_prompt_line()
+        screen.asking = False
+        screen.mark("flag", INTERRUPTED_MESSAGE, whole=True)
+        return INTERRUPTED
+    except Exception as error:  # the command must never print a false completion
+        stop = section_run.gateway_stop_text(state, error)
+        if screen.asking:
+            screen.end_prompt_line()
+        screen.asking = False
+        if stop is not None:
+            screen.mark("flag", stop, whole=True)
+            return 1
+        screen.mark("fail", run_common._safe_error(error, run="harmonization"),
+                    whole=True)
+        screen.dim(FAILED_MESSAGE)
+        return 1
 
 
 # CHANGED (2026-10-27, check audit): the run has the switch that leaves an
