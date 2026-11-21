@@ -13,9 +13,12 @@ reading aid, not a new citation or a rule about what the agent may read.
 variable entry, with the variable name, its label and its value codes. The
 block id is the variable name. Only a survey with no file in
 Doc/Questionnaires gets variable blocks. A PDF codebook gets them from the
-paid map, after one typed yes. An Excel, CSV or text codebook gets them from
-code for free. The find and the fill read them with `read_blocks`, and the
-whole pages stay available.
+paid map, after one typed yes. A Word codebook gets them from code for
+free. The find and the fill read them with `read_blocks`, and the whole
+pages stay available. CHANGED (release 26; owner rule of 2026-11-16): an
+Excel, CSV or text codebook gets no variable blocks, because the doc map
+runs only for PDF and Word files. The agents read such a file with the file
+tools.
 
 **Tab block.** A **question block** that holds the rows of one tab of an
 Excel codebook. Code makes tab blocks for free when the workbook has two or
@@ -26,6 +29,10 @@ characters) gets one block for each part, for example `Codes part 2`. The
 map record of such a codebook holds the **document map flag**
 `no_variable_column`. Added on 2026-10-20 (owner: "maybe try, at least by
 tabs, if there are multiple tabs").
+
+CHANGED (release 26): code makes no new tab blocks, because the doc map
+runs only for PDF and Word files. A tab map that code saved before still
+shows in the map views.
 
 **Dense page.** A page whose text is at least the configured token estimate.
 The starting threshold is 1,500 tokens, estimated at four characters per
@@ -129,6 +136,31 @@ A variable can carry two kinds of description:
 
 **Document.** A file in the survey's `Doc` folder: a questionnaire, a
 report, a codebook. The document check names and files these.
+
+**Language version.** One copy of a document in one language. The same
+questionnaire in Mongolian and in English is two language versions of one
+document. When two or more language versions exist, each one gets a
+**language suffix** in its file name.
+
+**Language suffix.** The part of a file name before the extension that names
+the language of a **language version**: a hyphen and the ISO 639-2 code in
+upper case, for example `-ENG` in `MNG_2024_LFS_Q-Main-ENG.pdf` (an invented
+name). A document with one language version has no language suffix. The
+provenance ReadMe never has one. Before release 26 the suffix was the
+two-letter code, for example `-EN`.
+
+**Language list.** The file `Environment Prepping/languages.yaml`, with 401
+ISO 639-2 codes for 404 languages. The script
+`Codes/docreview/make_languages.py` makes it from the sheet
+`Language_Codes_Simple` of `language_schema.xlsx`, which is the source. A
+code that two languages share, such as `bin` for Bini and Edo, is one entry.
+The model names the language as a code, and code checks the code against
+this list.
+
+**License agreement.** The agreement with the data provider that sets the
+rules for the use of the data and names the people who may access it. The
+document type is `license_agreement`, with the prefix `License-Agreement-`,
+in `Doc/Technical`. Added in release 26.
 
 **Archive folder.** A folder that keeps files taken out of use. It sits
 directly inside the folder of the files it holds. A survey can have four
@@ -264,10 +296,25 @@ the other. The data check uses the name for two `.dta` files in
 equal, the variable names correspond, and most numeric summaries agree.
 It is a weaker finding than the strict comparison, which says whether
 two copies agree. It is not a claim that the files are identical. The
-data check lists the files of one group together. It stays in REVIEW
-until a person keeps one file and moves the others to `Data/Stata/Archive`.
+data check lists the files of one group together, in
+`possible_variant_groups`. It stays in REVIEW until a person keeps one file
+and moves the others to `Data/Stata/Archive`. Since release 26, FORMATS of
+harmonization-prep asks a typed yes for each file of the group ("Move
+hh_v2.dta to Data/Stata/Archive?", an invented name). After the last Enter,
+each file stays, and one flag shows. The short name is **possible
+alternates**.
 The conversion step holds back a source that may be one, and names the
 candidate files.
+
+**Identical file.** A file that holds the same bytes (the same sha256) as
+another file of the same Data folder. harmonization-prep moves it to the
+Archive of its folder with no question. One file stays: the file with a
+partner in the other Data folder, then the shorter name, then the first name
+in the alphabet. Code computes both sha256 values again just before the
+move, and it moves only on equal values. One rename moves the file, and code
+adds an entry to `readme.txt` in the Archive and to the data log. With no
+person at the keyboard, or with `--force`, nothing moves and one flag shows.
+Added in release 26.
 
 **Equivalence.** The column of the data check's table that says which
 formats of one dataset hold the same data. `.dta, .csv` means that the
@@ -276,6 +323,27 @@ there is nothing to compare. `not read` means that the check could not
 read a file. `none agree` means that the files differ. The DATA block of
 harmonization-readiness shows the column, and `data_check.md` gives the
 reasons.
+
+**Pair of formats that disagree.** Two files of one dataset name, for
+example `pid.dta` and `pid.csv` (invented names), that data-check compared
+and found not the same. File A is the file that data-check compared the
+other file against: the .dta of Data/Stata when the dataset has one.
+FORMATS of harmonization-prep examines each such pair. Added in release 26.
+
+**Small difference.** A difference between the two files of a **pair of
+formats that disagree** that changes no harmonized value. Code knows three
+kinds: a type only (a number in one file and text with the same number in
+the other file), leading zeros ("018" against 18) and spaces at the end
+("abc  " against "abc"). Two numbers are the same only when they are equal.
+One exception holds: a decimal that a `.dta` stores as a Stata float, against
+the same decimal as text. It never covers an integer above 16,777,216.
+
+**Negligible pair.** A **pair of formats that disagree** whose differences
+are each a **small difference**, or whose cells are the same. The model can
+also call a pair negligible after it reads the counts of the pair, in the
+billable step "examine the formats that disagree". FORMATS recommends to
+move the file that is not the .dta of Data/Stata to the Archive, and it asks
+a typed yes first. Any other pair stays for a review.
 
 **Decimal comma.** A comma that separates the whole part of a number from
 its fraction, as in `1,5` for one and a half. Files with semicolons
@@ -1004,13 +1072,16 @@ about the documents." and sends nothing. Added 2026-10-29.
 
 **Readiness rule.** The one rule that says whether a survey is ready for
 harmonization-prep: `readiness_rule.decide_readiness`. The chat's
-`assess_readiness`, the harmonization-prep gate and the closing lines of
-harmonization-readiness all call it, so they give the same verdict and
-the same reasons. Two things stop harmonization-prep: no .dta in
-`Data/Stata` (not_ready), and two copies of one dataset that data-check
-found, a duplicate file group or a group of possible alternate
-representations (needs_human). Every other open item is a **readiness
-flag**, and the verdict is ready. The verdict gives the reasons, the
+`assess_readiness`, the stages of harmonization-prep, the gate of the order
+of release 25 and the closing lines of `run_readiness.py` all call it, so
+they give the same reasons. They give the same verdict when they give the
+same keyword `copies_stop`. Two things stop harmonization-prep: no .dta in
+`Data/Stata` (not_ready), and a **group of copies** that data-check found
+(needs_human). A caller can give the keyword `copies_stop=False`. Then a
+**group of copies** is a **readiness flag** with the same words, and only a
+missing .dta stops. The readiness chat and the stages of harmonization-prep
+give False. A caller that gives no keyword has the default True. Every other
+open item is a **readiness flag**, and the verdict is ready. The verdict gives the reasons, the
 flags and the next steps. A missing questionnaire is a flag on the doc
 screen and never stops the rule. A scanned questionnaire and a waived
 questionnaire are flags too: the doc check gives no reason for them, and
@@ -1021,13 +1092,22 @@ waivers stopped prep too.
 
 **Readiness flag.** An open item of the **readiness rule** that does not
 stop harmonization-prep: one sentence in the `flags` of the verdict.
-Examples are a data-check run that is not `OK` for a reason other than two
-copies of one dataset, a doc check that is not `PROCEED` or never ran ("the
+Examples are a data-check run that is not `OK` for a reason other than a
+**group of copies**, a **group of copies** when the caller gives
+`copies_stop=False`, a doc check that is not `PROCEED` or never ran ("the
 documents are not classified"), an unfiled document, a change of the
 waivers after the last doc check, a file that changed after its waiver, a
 corrupt `waivers.json` and a run log that the run cannot read. The flags
 that data-check and the doc check write on their run entries are readiness
 flags too, with "data-check:" or "doc check:" in front. Added 2026-10-27.
+
+**Group of copies.** Files of one dataset in the data folders. The
+**readiness rule** reads three kinds: a duplicate file group (files with the
+same bytes), a group of possible alternate representations of one dataset in
+`Data/Stata`, and the counts that the **courtesy check** finds itself when
+data-check leaves no record that the rule can read. The keyword
+`copies_stop` of the rule says if a group of copies is a stop (True, the
+default) or a **readiness flag** (False). Added 2026-11-20.
 
 **Readiness record.** `readiness_assessment.json` in the readiness
 metadata folder. The **readiness rule** writes it on each decision of the
@@ -1076,6 +1156,57 @@ first). A doc check that cannot run is said in one line, and the rule
 decides on the old record. `--force` passes the two stops of the rule.
 When no live doc-review run wrote `live_config.yaml`, the doc check writes
 that file from the classifier defaults and runs (since 2026-10-27).
+
+**The new order.** The order of `harmonization-prep` from release 26:
+**doc prep**, then **data prep**, then one verdict. `--no-stages` gives the
+order of release 25 for one release.
+
+**Doc prep.** The first stage of `harmonization-prep`. It holds the DOCUMENTS
+block (the doc check) and the DOC MAP block. The screen shows it as the stage
+line "DOC PREP". With `--no-docs` the stage line says "DOC PREP NOT RUN".
+
+**Data prep.** The second stage of `harmonization-prep`. It holds the blocks
+FILES, FORMATS, PROFILE, LABELS, DATASETS, KEYS and ASSEMBLY. The screen
+shows it as the stage line "DATA PREP".
+
+**FILES block.** The block of data-check in `harmonization-prep`: its state,
+the table of the datasets, the numbered notes and the time. The screen of
+`run_readiness.py` calls the same block DATA.
+
+**FORMATS block.** The block after FILES in `harmonization-prep`. It moves
+each **identical file** to the Archive, examines each **pair of formats that
+disagree**, asks about each conversion, asks about each group of **possible
+alternates**, and then asks the **data prep agent** question when data-check
+still has a finding.
+
+**Billable step data prep.** The one box before DATASETS in
+`harmonization-prep`. One typed yes there starts the dataset classification,
+the key search and the joins. `--classify-live` and `--assemble-live` give
+the yes with no box. An Enter, a no or no answer keeps each **saved prep
+result**.
+
+**Saved prep result.** A file that an earlier run of **data prep** left in
+`Work/harmonization-prep`: the classification reports, the assembly plan,
+the key findings, `assembly.do` and `assembly/assembled.dta`. An Enter, a no
+or no answer at the **billable step data prep** keeps each one.
+
+**Data prep agent.** The chat that opens on the data check, after a typed
+yes. It reads the data-check reports and can waive a finding, rename a file
+or move a file after a typed yes. In `harmonization-prep` its question comes
+in FORMATS. `readiness_chat.py` opens it with `--stage readiness`. Its old
+name was "data agent" or "readiness chat". The log keys keep the old words.
+
+**Doc prep agent.** The chat that the doc check (doc-review) opens on a yes.
+It shows the next steps of the doc check and starts with the first one.
+`readiness_chat.py` opens it with no `--stage`. Its old name was "doc
+agent".
+
+**End word.** A typed `exit` or `quit`, in any case, with no other text. It
+ends a chat as an empty line does, and it sends no request. The four chats
+of the survey, the wba, the card talk `[s]` and the chat of the general
+agent end on it. No screen text names the words. The list is
+`readiness_chat.END_WORDS`, and `card_conversation.is_end_word` reads it.
+Added in release 26.
 
 **`copy_file`.** The chat's gated copy. It copies one file, data files
 included, into a folder of the survey, after a typed yes. The source does
@@ -1263,6 +1394,15 @@ writes one line to `docmap/recall.jsonl`: the cited pages, the pages
 outside the map, the recall, and each hint or structural absence that the
 find contradicts. The next slice of that agent leaves a contradicted claim
 out. `python3 Codes/docmap/docmap.py <survey> --recall` prints the recall.
+
+**Numbered list of the doc map.** The table of the documents that the paid
+doc map can map. It shows one numbered row for each PDF that has no valid map
+and no map to copy from another survey. Each row gives the pages, the most
+model calls and the tokens of the map of that document alone. The person
+types the numbers of the documents to map, `all`, or Enter to skip. The
+typed numbers are the consent for the paid map of those documents only. The
+DOC MAP block of `harmonization-prep` and the doc map step of `harmonization`
+show the same list. Added in release 26.
 
 ## The variable card and the brief
 
@@ -2195,7 +2335,7 @@ Tier 1 run is kept in a run of its agent, and the other way round.
 **Earlier-decision list.** The list at the end of a section run, a Tier 1
 run and the **whole run** of the cards that showed no card because an
 earlier run decided them: approved, skipped, or stopped with Esc, also a
-**kept card** (2026-10-20; owner, issue 3: "i want the option to revisit
+**kept card** (2026-10-20; owner: "i want the option to revisit
 it rather than it being no card", design B). Each line gives the number,
 the variable, the decision, the run mode and the date, for example "3
 icls_v   skipped, tier 1 run, 2026-10-19". A skipped **waiting card** whose
@@ -2765,7 +2905,7 @@ parent is approved now, the talk is the normal talk. On a waiting card of a
 variable that code makes (a version, `hsize`, or `industrycat10` and
 `occup` after their approved detailed variable), `s` showed one line and
 made no request. Since release 25, `s` there opens the talk with the wait
-too. Owner, 2026-10-20, issue 4: "Yes do this". Since
+too. Owner, 2026-10-20: "Yes do this". Since
 2026-10-27 the talk on a waiting card can change the card: the first
 message keeps the wait, the submit runs, and the check of the parent
 decides. The plain line of a change request is gone.
@@ -3233,6 +3373,10 @@ first, under "stored series, computed by code (no tokens)", with one table
 for each source and year, the source line, a flag for a year that is not
 the survey year, and one line for each series with no value.
 
+CHANGED (release 26): a new decision on the weight or the age makes code
+compute the stored comparison of each later approved card again. The
+approval of the card stays.
+
 **Count table.** The first table of the **stored comparison** of `lstatus`,
 `educat7` and `empstat` (2026-10-25, owner: "So can we pull the counts
 instead of the percent"). It shows people, not percents. The total comes
@@ -3593,7 +3737,7 @@ The same holds for `occup`.
 **Derivation fallback.** The card of `industrycat10` or `occup` when code
 cannot derive it from the approved detailed variable, for example when the
 approved `isco_version` is not ISCO-88 or ISCO-08, or when the check refuses
-the code proposal (2026-10-20; owner, issue 2: "Yes"). The card shows the
+the code proposal (2026-10-20; owner: "Yes"). The card shows the
 fill agent's own proposal of the same run, as a free copy with the origin
 `derive_refused`, and a NOTES flag that names the reason: "Code could not
 derive occup from occup_isco: <reason>. This card shows the agent's
@@ -4152,6 +4296,57 @@ occupation and hours of work.
 **Follow-up answer.** A real value in a **follow-up column**. A blank or a
 "not applicable" code is not a follow-up answer.
 
+**Review key** (`[r] review the cards`). The key on each card that the run
+shows in its card order. It leaves the card with no decision and shows the
+**list of the cards**. A card that the key leaves keeps no new record. Its
+decision of before stays. A card that the end of the run opens, and a card
+that runs again after a change, have no review key. Added in release 26.
+
+**List of the cards** (the list of `[r]`). The list that the **review key**
+shows during the card pass of a run. It holds each card that the run already
+showed, with its decision, and then the card on the screen ("this card"). A
+number or a name opens an earlier card. Enter goes back to the card on the
+screen. The list at the end of the run has the same lines.
+
+**Weighted count** (card). The sum of the approved weight of the people of
+one row of NUMBERS or of the route table, on a route card with an approved
+weight. A person counts with a weight above 0. The column "weighted" next to
+it gives the weighted share. A draft weight gives no weighted count. Added
+in release 26.
+
+**Route place** (code). The row of the route table that holds one person of
+a route result: a route, a template line, the residual, a head rule row, "no
+route fits", "could not be decided", or outside the universe. The executor
+keeps the places in memory, so the card can sum the approved weight of each
+row. The places never go to a file.
+
+**Early result.** The result and the checks of the next card, which code
+computes while the person reads the card before it. The next card uses the
+early result only when each input of its computation is the same as the
+input when the card opens. A new decision on an earlier card changes an
+input, so the card then computes again. Code makes no model request for an
+early result and writes no file.
+
+**Harmonized survey.** A survey whose `Programs` folder holds its do-file
+with the standard GLD name (`<_A_GLD folder name>_ALL.do`). This is the only
+test. `harmonization "<folder>"` on a harmonized survey opens the **card list
+of a finished survey** at once. The cards need no decision.
+
+**Card list of a finished survey.** The list of all cards of a **harmonized
+survey**, with the decision of each card. It opens in place of the plan page.
+A card with no decision shows as "undecided". After a changed decision, the
+export makes the do-file again and replaces the one in `Programs`.
+
+**Fresh** (answer). The answer at the **card list of a finished survey** that
+does what "start fresh" does on the plan page. It sets the saved run aside
+after a typed yes, and then the plan page opens.
+
+**Codebook search refusal.** The one refusal that the fill gets for a
+variable when it sends an unresolved proposal that starts with "The codes
+cannot be read", the survey has a codebook, and no search or read of that
+codebook names the column. The refusal names the codebook and the column.
+The next submission of the variable goes on as before.
+
 ## The review loop and the simulator
 
 > Removed on harmonization-2 (2026-09-25). The code that the terms of
@@ -4519,9 +4714,20 @@ candidate, with output redirected into Work. Code compares their datasets
 with the confirmed assembly and approved Python results, aligned by the
 unique assembly key. Only a complete candidate that passes can be copied
 to Programs. Labels and deliberately missing variables are checked too.
-The exact destination is never overwritten. CHANGED (2026-10-27, check
+A program of the same name in Programs is replaced, also when the letter
+case of its name differs, and a flag line names it (CHANGED in release 26;
+before, the exact destination was never overwritten). CHANGED (2026-10-27, check
 audit): a label that differs is a **label flag**, and the candidate still
 passes. Only a candidate with the standard GLD file name goes to Programs.
+
+**Harmonized data run.** The Stata run of the do-file in `Programs` after
+the export publishes it. The do-file saves the harmonized data in the folder
+of its `path_output` local, `Data/Harmonized`, with the name of the do-file
+and `.dta`. A file of that name is replaced, and a flag line names it. Code
+starts Stata only when the sha256 of the do-file in `Programs` equals the
+verification record. The run keeps `run.do`, `run.log` and `run.json` in the
+folder `harmonized-data` beside the draft in Work. A failed run keeps the
+do-file in `Programs`. Added in release 26.
 
 **Label difference.** One line of the export report for a label of the final
 dataset that differs from its expected label. The expected label is the
@@ -4900,6 +5106,13 @@ source only fills what is still empty.
 to run one allowlisted command on one survey. Written by
 `request_run.py`, delivered by git.
 
+**Consent data-prep.** The consent that a **run request** records in its
+field `billable_ok` for the model steps of the data prep. It admits two flags
+of harmonization-prep: `--classify-live` and `--assemble-live`. The flags
+start the dataset classification, the key search and the joins. A person
+records the consent with `request_run.py --allow-billable data-prep`. It is a
+different consent from `labels`, which admits the label flags.
+
 **Watcher.** The small program on the running machine that pulls,
 runs pending requests with no keyboard attached, and pushes the
 results back. Started by the operating system's scheduler, not by a
@@ -4958,12 +5171,15 @@ with a push.
 ## Calculations
 
 **Calculation.** A short Python program that an agent writes and
-`run_calculation` runs on one dataset, read only, in its own process, for at
-most 360 seconds. In the **card conversation** a calculation has no time
-limit (release 25). Every 40 seconds that it still runs, the person sees a
-line, and code checks for a **stall**. The agent gets what the program prints, at most 6,000
-bytes. The readiness chat (its readiness, prep and plan stages), wba and the
-**card conversation** have the tool. The **find session** and the **fill
+`run_calculation` runs on one dataset in the **calculation process**. In each
+chat with a person a calculation has no time limit: the four chats of the
+survey, wba, the **card conversation** and the general agent (since
+release 26; before, the limit was 360 seconds, and 120 seconds in wba). Every
+40 seconds that it still runs, the person sees a line, and code checks for a
+**stall**. The default limit of 360 seconds holds only for a caller that
+gives no check interval. The agent gets what the program prints, at most
+6,000 bytes. The readiness chat (its readiness, prep and plan stages), wba,
+the **card conversation** and the general agent have the tool. The **find session** and the **fill
 session** of a **section run** do not (CHANGED 2026-10-08; owner: "ok yes
 please remove that tool out of find and fill"). In the chats and wba the
 agent names a data file of the survey or the workspace. In the harmonization
@@ -4993,9 +5209,11 @@ many entry points (`OSFile`, `memory_map`, `pyarrow.fs` and each writer
 class). So a calculation cannot write or read a parquet, feather or ORC
 file. In a masked mount (the find, the fill and the [s] card conversation)
 the code reads only the Python installation, and after a typed yes the
-survey. The hook refuses a reread of the dataset file there also after a
-yes, because the file holds the real identifiers and the loaded frame holds
-the numbers 1 to N. The scratch folder is not readable there, because the
+survey. Since release 26 the card conversation and the general agent run
+flagged code with no question, so there the code can read the survey. The
+hook refuses a reread of the dataset file and of its **local copy** there
+in each case, because the file holds the real identifiers and the loaded
+frame holds the numbers 1 to N. The scratch folder is not readable there, because the
 readiness chat writes in it too. The guard stops model mistakes and plain
 injections from survey documents. It is not a sandbox: deliberate,
 obfuscated code can get past an audit hook, and the **calculation log**
@@ -5030,7 +5248,8 @@ while a calculation runs (a normal end, or a Ctrl-C), it kills the
 calculation and reads the files once more. It also waits for a report that a
 worker thread already writes. A signal can end the program with no clean-up
 (a closed terminal window, a kill). Then the calculation ends by itself,
-because its pipe from the program closes. A calculation that has a time
+because its **parent watch** sees that the program is gone (since
+release 26; before, its pipe from the program closed). A calculation that has a time
 limit also ends by itself 10 seconds after the limit, for example when the
 program is stopped. A calculation of the card talk has no time limit. One
 long step in C code delays both ends, up to the time limit plus 10 seconds.
@@ -5048,12 +5267,15 @@ during that run gets no report.
 **Calculation flag.** A line that the **calculation guard** marks before
 the run: a write, a read of another file, another program, the network,
 native code, or an import of a module by its name
-(`import_optional_dependency`, `import_module`). A person at the keyboard sees the code and the flags in the
-red box and can type yes to run it. After a yes the code can also read the
-other files of the survey. With no person (a find or a fill, or a chat with
-no keyboard), the code does not run, and the answer names the line. Code
-with no calculation flag runs with no question, and one dim screen line
-names it.
+(`import_optional_dependency`, `import_module`). CHANGED (release 26;
+owner, 2026-11-15 and 2026-11-16): in each chat with a person, code with a calculation flag runs
+with no question (the option **flagged** "run"), and the calculation log
+keeps the answer "not asked". The code can also read the other files of the
+survey. With the option "ask", a person at the keyboard sees the code and
+the flags in the red box and can type yes to run it. With no person (a find,
+a fill, the second look, or a chat with no keyboard), the code does not run,
+and the answer names the line. Code with no calculation flag runs with no
+question, and one dim screen line names it.
 
 **Calculation scratch folder.** `<Work>/calc_scratch` of a survey, where
 `<Work>` is the survey's Work folder (the Work folder of the newest
@@ -5073,11 +5295,73 @@ password, a token or a key.
 **Last step.** The last step that a calculation finished, for example "data
 loaded". The update line of a calculation and the stalled answer name it.
 
-**Stall.** A calculation of the card conversation that used no processor
-time in two checks in a row, at least 80 seconds. A calculation process
-that gave no report at all in that time is stalled too. The agent then gets
-the answer "stalled" with the last step and the last stack dump. The agent
-stops the calculation or sends new code (`calc.Calculator._watch`).
+**Stall.** A calculation of a chat that used no processor time in two checks
+in a row, at least 80 seconds. A calculation process that gave no report at
+all in that time is stalled too. A calculation that still loads the data is
+not a stall: its update line ends with "The data is loading." The agent then
+gets the answer "stalled" with the last step and the last stack dump. The
+agent ends the calculation with **stop_calculation** or sends new code
+(`calc.Calculator._watch`). A result that ends after the stalled answer comes
+back at the next call.
+
+**Calculation process.** The Python process that runs the code of
+`run_calculation`. It stays open while the program runs. It loads the data
+one time, from the **local copy**, and runs one calculation after another.
+Each calculation gets its own copy of the data and of the labels. Each
+dataset and mask gets its own process. At most two stay open, and the one
+that was used least recently ends first. Escape, the time limit and
+**stop_calculation** end it. Added in release 26.
+
+**Local copy.** A copy of one data file in the **session folder**, in the
+temporary folder of the account, outside the survey folder and OneDrive. The
+**calculation process** loads the local copy, not the file in the survey.
+The program makes it at the first calculation, makes a new one when the file
+changes, and deletes it when the program ends. A crash can leave it, and the
+**sweep** of the next start deletes it. No copy is made when the temporary
+folder lies inside the survey folder, or when the disk has less free space
+than the size of the file plus 200 MB (an invented margin). The module
+`Codes/tools/calc_local.py` makes it. Added in release 26.
+
+**Session folder.** The folder `gld-calc/<survey>/<pid>-<time>` in the
+temporary folder of the account. It holds the **local copies** and the job
+files of one program run. Its name holds the process id of the program (the
+number that the system gives to a running program) and the start time in
+UTC, as YYYYMMDDHHMMSS. Its file `owner.json` holds the process id and the
+start time too. On macOS and Linux it has the mode 0700.
+
+**Sweep.** The check that the calculation tool runs when it starts a
+**session folder**. It deletes each session folder whose program no longer
+runs. A session folder with no readable `owner.json` stays for 24 hours, and
+then the sweep deletes it. The 24 hours is an invented limit.
+
+**Parent watch** (calculation). The thread of the **calculation process**
+that ends the process when the program that started it is gone. It uses the
+process id `parent_pid` of the job file. On Windows it waits on a process
+handle. On macOS and Linux it reads the parent process id every 2 seconds. It
+reads no pipe. Added in release 26.
+
+**Fallback encoding** (calculation). The encoding that the calculation uses
+for a `.dta` whose text is not UTF-8. The order is the default, then cp1252,
+then latin1 (`calc_child.DTA_ENCODINGS`). The log keeps it in the field
+`encoding`, and `read_data` keeps it in `read_encodings`. One dim line names
+it one time for each dataset. A `.sav` file gets no second try.
+
+**Flagged** (calculation option). The rule for a calculation with a
+**calculation flag**. "ask" (the default) asks the person for a typed yes.
+"run" runs the code with no question, and the log keeps the answer "not
+asked". The chats with a person use "run". The **calculation guard** holds
+in both forms.
+
+**`read_data`.** A helper in the code of a calculation. `read_data(path,
+columns=None)` loads another data file of the survey folder or the wba
+workspace by its path inside that folder. It gives a frame of the codes. It
+checks the path before the read, and the **calculation guard** checks each
+read. A find and a fill refuse it.
+
+**`stop_calculation`.** The tool that ends a calculation that stalled. It
+takes no input, and it runs with no typed yes. It returns a result that
+ended after the stalled answer. The four chats of the survey, wba, the card
+conversation and the general agent have it.
 
 **Small cell.** A group or a value that fewer than 5 rows have. It can
 point to one person. The helper `fold_small` puts each such group into
