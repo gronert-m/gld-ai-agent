@@ -15,7 +15,8 @@ opens the chat:
 - A variable name opens its card again for free, as the question of a
   review does, and the later cards that read it run again.
 - Enter, an empty box and the end of input end the chat. The do-file step
-  follows.
+  follows. CHANGED (2026-11-21, the end of a chat): a typed exit or quit
+  ends it too, with no request. No screen text names the two words.
 - Any other text goes to the agent (GeneralSession). It reads the cards,
   the GLD pages, the do-file blocks, the documents and the data, and it
   answers in the same turn. Each message allows GENERAL_REQUESTS requests
@@ -294,7 +295,9 @@ class Chat:
                 self.screen.end_prompt_line()
                 return self.end("done")
             typed = proposal_review._terminal_text(answer).strip()
-            if not typed:
+            # CHANGED (2026-11-21, the end of a chat): a typed end word ends
+            # the chat as an empty box does, with no request.
+            if not typed or card_conversation.is_end_word(typed):
                 return self.end("done")
             try:
                 name = self.name_of(typed)
@@ -553,6 +556,14 @@ class GeneralSession(card_conversation.CardConversation):
         return reply_rules.with_reply_rules(GENERAL_PROMPT.read_text(encoding="utf-8"))
 
     def _session_tools(self, tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The tools of the card talk, less DROPPED.
+
+        CHANGED (2026-11-21, the calculation of the general agent): the
+        card talk version of the tools comes first. So run_calculation has
+        no time limit and a check every 40 seconds, and stop_calculation
+        ends a stalled run. Before, the agent got the tools of the fill, and
+        a run stopped at 360 seconds with no line."""
+        tools = super()._session_tools(tools)
         return [tool for tool in tools if tool.get("name") not in self.DROPPED]
 
     def _person_tools(self) -> list[dict[str, Any]]:

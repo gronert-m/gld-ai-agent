@@ -269,6 +269,10 @@ resolve turn of before (RESOLVE_LINE), and the end of input ends the talk
 with nothing sent. The box says so (RESOLVE_QUESTION, RESOLVE_PLACEHOLDER).
 In every later box an empty line ends the talk.
 
+CHANGED (2026-11-21, the end of a chat). A typed exit or quit, in any case,
+ends the talk in each box with no request (is_end_word). No screen text
+names the two words.
+
 CHANGED (2026-10-27, do-file notes). Owner, 2026-10-27: "in the spawn agent,
 I should be able to say, hey, add this comment on the do file. Not say or
 log that it was done by me." The talk offers set_do_file_notes (NOTES_TOOL)
@@ -658,6 +662,19 @@ def _message_text(message: Any) -> str:
     return text
 
 
+def is_end_word(message: Any) -> bool:
+    """True when the person typed an end word of a chat
+    (readiness_chat.END_WORDS), in any case.
+
+    Added (2026-11-21, the end of a chat). Owner, 2026-11-19: "exit also
+    ends every chat". The card talk and the chat of the general agent end
+    on the word as on an empty line, and they send no request. No screen
+    text names the words, so the person who types one from habit pays for
+    no request."""
+    typed = proposal_review._terminal_text(str(message or "")).strip()
+    return typed.lower() in readiness_chat.END_WORDS
+
+
 def _utc_date() -> str:
     """The UTC date of now, for example 2026-10-27 (Added 2026-10-27, the
     card agent). A test can replace it."""
@@ -862,12 +879,14 @@ class CardConversation(section_session.SectionFillSession):
         # runs write_readme in the main thread during a watched turn.
         self._lock = threading.RLock()
         self._fenced = False
-        # CHANGED (2026-10-07, calculation tool): ``calc_ask`` asks the
-        # person a typed yes for a calculation with a calculation flag
-        # (calc_asker), or None: then such code does not run. It exists
+        # CHANGED (2026-10-07, calculation tool): ``calc_ask`` is the
+        # question of a flagged calculation (calc_asker), or None. It exists
         # before the fill __init__, because _calc_person() reads it there.
-        # ``_calc_lines`` holds the screen line of each calculation of the
-        # current message.
+        # CHANGED (2026-11-21, flagged code runs): with a calc_ask, a person
+        # is at the keyboard, so flagged code runs at once with no typed yes
+        # (section_session.calculator_for). The question never comes then.
+        # With None, flagged code does not run. ``_calc_lines`` holds the
+        # screen line of each calculation of the current message.
         self._calc_ask = calc_ask
         self._calc_lines: list[str] = []
         # CHANGED (2026-10-08, no word triggers): ``compare_ask`` asks the
@@ -1104,8 +1123,9 @@ class CardConversation(section_session.SectionFillSession):
         return tools
 
     def _calc_person(self) -> bool:
-        """Whether the person can type yes to a calculation flag (Added
-        2026-10-07, calculation tool)."""
+        """Whether a person is at the keyboard of the talk (Added
+        2026-10-07, calculation tool). CHANGED (2026-11-21, flagged code
+        runs): then flagged code runs with no typed yes."""
         return self._calc_ask is not None
 
     def _override_card(self, slot: Any) -> dict[str, Any]:
@@ -1535,8 +1555,9 @@ class CardConversation(section_session.SectionFillSession):
             return section_session._canonical_json(
                 {"tool": README_TOOL, "result": result})
         # CHANGED (2026-10-07, calculation tool): run_calculation runs
-        # outside the lock, because a flagged calculation asks in the main
-        # thread, as write_readme does. A cut (the fence) kills the child.
+        # outside the lock, as write_readme does. A cut (the fence) kills
+        # the child. Flagged code runs with no question in the talk, but the
+        # question of a Calculator with "ask" still goes to the main thread.
         if name == section_session.CALC_TOOL and self.calc is not None:
             with self._lock:
                 if self._fenced or self.should_stop():
@@ -3114,6 +3135,12 @@ def talk(
                 _record(transcript, screen, "talk_end", reason="end_of_input")
                 return False
             message = answer.strip()
+            # CHANGED (2026-11-21, the end of a chat): a typed end word ends
+            # the talk with no request, also in the first box of an
+            # unresolved card.
+            if is_end_word(message):
+                _record(transcript, screen, "talk_end", reason="end_word")
+                return False
             # CHANGED (2026-10-04, lstatus fix A1, F5): a message with no
             # printable character (an Escape and Enter) ends the talk as an
             # empty line does.
