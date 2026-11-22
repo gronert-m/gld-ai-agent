@@ -703,23 +703,42 @@ class Screen:
         KeyboardInterrupt only during this call, so the screen can ask the
         question.
         At other times, for example while the agent works on a message,
-        Ctrl+Break stops the run as before."""
+        Ctrl+Break stops the run as before.
+
+        CHANGED (2026-11-19, stop key at the end of a read): on Windows,
+        the console can end the read at Ctrl+Break with the end of input
+        before the handler runs. The handler then waits. Before, it ran in
+        the finally, so the stop question did not show and the handler
+        stayed set. Now _take_stop_key lets a waiting handler run inside
+        the loop, so the screen asks STOP_QUESTION. The finally puts the
+        old handler back also when a waiting handler runs there."""
         caught, previous = _catch_break()
         try:
             while True:
                 try:
-                    return read()
+                    answer = read()
+                    _take_stop_key(caught)
+                    return answer
                 except KeyboardInterrupt:
                     if not self.survey_shown:
                         raise
                     self.end_prompt_line()
                     stop = self._read(self.c(color, STOP_QUESTION)
                                       if self.styled else STOP_QUESTION)
+                    # A second stop key that waits here ends the run.
+                    _take_stop_key(caught)
                     if stop is None or stop.strip().lower() == "yes":
                         raise KeyboardInterrupt from None
         finally:
             if caught:
-                signal.signal(signal.SIGBREAK, previous)
+                # signal.signal runs a waiting handler before it changes
+                # the handler. If that handler raises, the old handler is
+                # not back yet, so the except puts it back.
+                try:
+                    signal.signal(signal.SIGBREAK, previous)
+                except KeyboardInterrupt:
+                    signal.signal(signal.SIGBREAK, previous)
+                    raise
 
     def _read(self, shown: str) -> str | None:
         """Read one answer with the input of the screen. The answer is None
@@ -742,6 +761,20 @@ STOP_QUESTION = ("Stop the run? Your cards are saved. "
 
 def _break_to_interrupt(signum: int, frame: Any) -> None:
     raise KeyboardInterrupt
+
+
+def _take_stop_key(caught: bool) -> None:
+    """Run a Ctrl+Break handler that waits, here and now.
+
+    Added (2026-11-19, stop key at the end of a read). The console read
+    of Windows runs in C. A Ctrl+Break can end that read with the end of
+    input, and the Python handler runs only later. signal.signal runs a
+    waiting handler before it sets the handler, so this call raises the
+    KeyboardInterrupt here. The call sets the same handler again, so it
+    changes nothing else. It does nothing when read_or_stop set no
+    handler."""
+    if caught:
+        signal.signal(signal.SIGBREAK, _break_to_interrupt)
 
 
 def _catch_break() -> tuple[bool, Any]:
@@ -1865,8 +1898,8 @@ class PlanPage:
     def doc_map_lines(self, lines: list[tuple[str, bool]] | None = None) -> None:
         """The lines of the doc map under the documents block: the paid map
         that the run makes before its first find, with its most calls, and
-        the free map of a codebook (doc_map_step.page_lines). The yes of
-        the page covers the paid map. The page reads the plan with no file
+        the free map of a codebook (doc_map_step.page_lines). The numbers
+        typed after the yes cover the paid map. The page reads the plan with no file
         written, and the plan-only page shows the same lines.
 
         Added (2026-10-17, doc map before the find). Owner, 2026-10-17: "ok
@@ -1875,7 +1908,15 @@ class PlanPage:
 
         CHANGED (2026-10-20, one doc map row): ``lines`` are the lines that
         doc_map_page read before the documents block. None reads them
-        here."""
+        here.
+
+        CHANGED (2026-11-16, the numbered list of the doc map). Owner,
+        2026-11-16: "i want to select from the list of proposed codebooks
+        and questionnaire what to create a doc map out of, so like i say 1
+        2... etc". The yes of the page no longer covers the paid map. The
+        paid line says that the person chooses the documents after the yes,
+        and the numbered table of the documents (step.offers) follows it.
+        The table rows are not folded, so their columns stay aligned."""
         step = getattr(self, "doc_map", None)
         if step is None:
             return
@@ -1885,18 +1926,29 @@ class PlanPage:
         for text, paid in lines:
             for piece in textwrap.wrap(text, LINE_LIMIT - 2) or [text]:
                 s.line(s.c("y", piece) if paid else piece)
+            if paid and getattr(step, "offers", None):
+                import docmap_view  # noqa: PLC0415
+
+                table = docmap_view.offer_table(step.offers)
+                s.dim(table[0], 4)
+                for row in table[1:]:
+                    s.line(row, 4)
 
     def doc_map_page(self) -> list[tuple[str, bool]]:
         """The doc map lines of the page (doc_map_step.page_lines), or []
         with no step. The call sets step.named, the sha256 of each file
         whose paid map the page names (Added 2026-10-20, one doc map
-        row)."""
+        row).
+
+        CHANGED (2026-11-16, the numbered list of the doc map): the page
+        asks for the numbered list (``choose``), so the run asks for the
+        numbers after the yes of the page."""
         step = getattr(self, "doc_map", None)
         if step is None:
             return []
         import doc_map_step  # noqa: PLC0415
 
-        return doc_map_step.page_lines(self.tasks.survey, step)
+        return doc_map_step.page_lines(self.tasks.survey, step, choose=True)
 
     def named_maps(self) -> frozenset[str]:
         """The sha256 of each file whose paid map the doc map lines name.

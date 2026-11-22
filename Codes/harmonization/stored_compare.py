@@ -18,6 +18,8 @@ The parts of this module:
   stored series of benchmarks.json. The result goes into the part "stored"
   of comparison.json of the card's attempt. Nothing leaves the machine and
   no model request is made.
+* ``refresh_held`` computes the stored part again for a card that holds
+  one, after a new decision on the weight or the age (Added 2026-11-19).
 * ``lines`` gives the stored part of the COMPARE block: one table for each
   source and year, the source line, the year flag when the year is not the
   survey year, and one line for each series with no value.
@@ -633,6 +635,30 @@ def refresh(survey: Path | str, payload: Any, root: Path | str, *, section: str,
     section_session._atomic_json(root / benchmark_tools.COMPARISON_FILE, record,
                                  root=harmonization)
     return True
+
+
+def refresh_held(survey: Path | str, payload: Any, root: Path | str, *, section: str,
+                 column_loader: Callable[[], Mapping[str, Any]] | None,
+                 before: Mapping[str, Any] | None = None) -> bool:
+    """Compute the stored comparison of a card again, with the approved
+    columns of now, when its comparison.json already holds one. True when
+    the file changed.
+
+    Added (2026-11-19, stored benchmarks after a new weight). Each card
+    computes its stored comparison once, before it shows, with the weight
+    and the age approved at that moment. A later decision on the weight or
+    the age did not reach it. Owner, 2026-11-19: "Yes add that, it should
+    be like recalculate". section_run.recalculate calls this for each later
+    approved card. A card with no stored comparison stays as it is, and
+    the same figures write nothing. Code computes the figures. No model
+    request goes and nothing leaves the machine."""
+    root = Path(root)
+    record = benchmark_tools.read_record(root)
+    stored = record.get(STORED) if isinstance(record, Mapping) else None
+    if not isinstance(stored, Mapping) or stored.get("variable") != root.parent.parent.name:
+        return False
+    return refresh(survey, payload, root, section=section, column_loader=column_loader,
+                   before=before)
 
 
 # ---------------------------------------------------------------------------

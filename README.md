@@ -29,6 +29,22 @@ The system is organized around two layers: a standing context that encodes the G
 
 ## Codes
 
+- `Codes/readiness/run_harmonization_prep.py`: `harmonization-prep
+  "<survey>"` does all the work on one survey before the harmonization. It
+  has two stages. DOC PREP checks, files and maps the documents. DATA PREP
+  checks the data files and converts them to Stata, builds the variable
+  profile and adds labels, finds the keys and the joins, and assembles one
+  dataset. One verdict closes the run: READY for harmonization, or NOT
+  READY with the open items. Each billable step asks a typed yes first.
+  The old command `harmonization-readiness` is now a part of
+  `harmonization-prep`. It only prints a notice with the new command, and
+  it runs nothing. See the [readiness README](Codes/readiness/README.md).
+- In the agents of `harmonization-prep`, a calculation runs at once, with
+  no typed yes and no time limit. One line shows every 40 seconds, and the
+  agent can end a stalled calculation with `stop_calculation`. The tool
+  copies the data one time to a temporary local folder outside OneDrive.
+  A rename, a move, a copy, a waiver, a conversion and a Stata run keep
+  their typed yes. To end a chat, press Enter in the empty chat box.
 - `Codes/harmonization/harmonize.py`: `harmonization "<survey>"` runs the
   survey review, then automatically creates and checks the complete Stata
   do-file after the last variable. `harmonization "<survey>" --export-do`

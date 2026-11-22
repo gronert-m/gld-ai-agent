@@ -72,6 +72,29 @@ def _evidence_summary(result: Any) -> str:
     return " | ".join(parts)
 
 
+def check_language(result: Any, contracts: Any) -> None:
+    """Keep a language code only when it is on the language list.
+
+    The model names an ISO 639-2 code, and code checks it here, before any
+    name is built. A code on the list is kept in its lower-case form. A code
+    that is not on the list counts as no language, and the evidence says so,
+    so the review table shows why the file has no language suffix.
+    """
+    given = getattr(result, "language", None)
+    if given is None:
+        return
+    known = contracts.language_code(given)
+    if known is not None:
+        result.language = known
+        return
+    result.language = None
+    result.evidence = list(getattr(result, "evidence", []) or []) + [{
+        "finding": (f"The model gave the language code {given!r}. The code is "
+                    "not on the language list, so the file has no language."),
+        "decision": "language",
+    }]
+
+
 def _dest_display(bare: str | None) -> str:
     if bare == "Questionnaires":
         return "Doc/Questionnaires"
@@ -267,6 +290,7 @@ def run_read_path(
             rec.name, status, provider, contracts, packet=packets.get(rec.name),
             readability_reason=readability_reason_by_file[rec.name],
         )
+        check_language(classify_results[rec.name], contracts)
 
     # 2.4 build names for classifiable files
     proposed_entries: list[dict[str, Any]] = []
@@ -318,16 +342,12 @@ def run_read_path(
         if aligned:
             name = rec.name
         else:
-            # Honour the model's explicit request for a language suffix: apply
-            # it up front only when it asked AND gave a language. Deterministic
-            # batch-level disambiguation (resolve_batch) can still add a suffix
-            # later even when the model did not ask.
-            apply_language = (
-                bool(result.is_language_suffix_required) and result.language is not None
-            )
-            name = assemble_mod.build_name(
-                survey_id, parts, contracts, ext=rec.ext, apply_language=apply_language
-            )
+            # The name is built with no language suffix. resolve_batch adds
+            # the suffix only when two or more language versions of the
+            # document exist. The hint is_language_suffix_required of the
+            # model alone adds none, because a document with one language
+            # version takes no suffix under the naming convention.
+            name = assemble_mod.build_name(survey_id, parts, contracts, ext=rec.ext)
         proposed_entries.append({
             "file_name": rec.name,
             "type_code": result.type_code,

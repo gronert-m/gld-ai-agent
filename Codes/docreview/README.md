@@ -181,9 +181,9 @@ key is read. Fixture mode reads canned answers and calls nothing.
 
 | Block | What it holds | Contract file |
 |---|---|---|
-| `TAXONOMY` | The 18 type codes with their definition, destination, include and exclude rules, and aliases | `document_taxonomy.yaml` |
+| `TAXONOMY` | The 19 type codes with their definition, destination, include and exclude rules, and aliases | `document_taxonomy.yaml` |
 | `DESTINATIONS` | `Questionnaires` and `Technical` | `document_taxonomy.yaml` |
-| `LANGUAGES` | The 10 language codes, from `en: English` to `hy: Armenian` | `languages.yaml` |
+| `LANGUAGES` | The rule for the language code: the ISO 639-2 code in three lower-case letters, the bibliographic code where two exist, and the number of codes on the list. The names of the 404 languages are not sent. | `languages.yaml` |
 | `CLASSIFICATION_VERSIONS` | The 4 ISIC revisions and the 3 ISCO versions, each with its token | `classification_versions.yaml` |
 | `READABILITY_STATUSES` | The 7 statuses with the meaning of each | `readability_statuses.yaml` |
 | `BLOCKING_FLAGS` | The 5 codes the model is allowed to raise, with the condition for each | `ai_classifier_output.schema.json` and `blocking_conditions.yaml` |
@@ -233,13 +233,9 @@ GEO_2024_LFS_AR-Main.pdf
 
 The prefix `AR-` comes from [`document_taxonomy.yaml`](https://github.com/gronert-m/gld-ai-agent/blob/doc-check/Environment%20Prepping/document_taxonomy.yaml), where the `annual_report` row carries `filename_prefix: "AR-"`. The model was never shown that prefix. The string `filename_prefix` does not appear in the classifier prompt at all. The model chooses the type, and the taxonomy owns the prefix that goes with it. A new type added to the taxonomy therefore works here without a code change.
 
-The language suffix is conditional, and it is off by default. In [`run_read_path.py`](https://github.com/gronert-m/gld-ai-agent/blob/doc-check/Codes/docreview/run_read_path.py) the flag is set by one line:
+The language suffix is conditional, and it is off by default. [`run_read_path.py`](https://github.com/gronert-m/gld-ai-agent/blob/doc-check/Codes/docreview/run_read_path.py) always builds the name with no suffix. Only `resolve_batch` adds one, and only when two or more language versions of one document exist. Then each version gets the suffix, before the extension. The suffix is the ISO 639-2 code in upper case, for example `-ENG` and `-MON`. A document with one language version gets no suffix. The hint `is_language_suffix_required` of the model alone adds no suffix, because the naming convention gives no suffix to a document with one language version. The provenance ReadMe never gets a suffix. With the flag on, the same annual report parts with `language: eng` return `GEO_2024_LFS_AR-Main-ENG.pdf`.
 
-```text
-apply_language = bool(result.is_language_suffix_required) and result.language is not None
-```
-
-Both halves must hold. The model must have asked for a suffix, and it must have given a language. The schema calls `is_language_suffix_required` a hint and says the final decision belongs to code. With the flag on, the same annual report parts return `GEO_2024_LFS_AR-Main-EN.pdf`.
+The model names the language as an ISO 639-2 code, and code checks the code against [`languages.yaml`](https://github.com/gronert-m/gld-ai-agent/blob/doc-check/Environment%20Prepping/languages.yaml) before it builds a name. A code in upper case is accepted. A code that is not on the list, for example the two-letter `en`, counts as no language, and the evidence of the file says so. The list has 401 codes for 404 languages. [`make_languages.py`](https://github.com/gronert-m/gld-ai-agent/blob/doc-check/Codes/docreview/make_languages.py) makes it from the sheet `Language_Codes_Simple` of `language_schema.xlsx`, and the workbook is the source. A row with two codes, such as `per/fas`, keeps the first code. A code that two languages share, such as `bin` for Bini and Edo, is one entry with both names. Run the script again after a change to the workbook. The test `test_languages_list.py` fails when the two differ.
 
 (2) It checks the name. `check_name` returns a `CheckResult` with three booleans.
 
@@ -262,15 +258,15 @@ final_names:  a.pdf -> GEO_2024_LFS_Q-Household.pdf
 collisions:   [{name: GEO_2024_LFS_Q-Household.pdf, files: [a.pdf, b.pdf]}]
 ```
 
-Nothing is fixed. The collision is reported and the blocking stage raises `duplicate_proposed_filename`. Run the same two files with `en` on one and `ka` on the other, and the step fixes it itself:
+Nothing is fixed. The collision is reported and the blocking stage raises `duplicate_proposed_filename`. Run the same two files with `eng` on one and `mon` on the other, and the step fixes it itself:
 
 ```text
-final_names:  a.pdf -> GEO_2024_LFS_Q-Household-EN.pdf
-              b.pdf -> GEO_2024_LFS_Q-Household-KA.pdf
+final_names:  a.pdf -> GEO_2024_LFS_Q-Household-ENG.pdf
+              b.pdf -> GEO_2024_LFS_Q-Household-MON.pdf
 collisions:   []
 ```
 
-Each colliding name is rebuilt with `apply_language=True`, so the names become distinct and no collision is left to report. This only happens when the colliding files carry two or more different languages. Two files with the same language, or with no language, are a real duplicate, and code cannot tell them apart.
+Each version with a language is rebuilt with `apply_language=True`, so the names become distinct and no collision is left to report. This only happens when the versions carry two or more different languages from the list. A kept name that already ends in the suffix of its own language counts as a version, and so does a filed name that ends in a language suffix. Two files with the same language, or with no language, are a real duplicate, and code cannot tell them apart.
 
 The `other` type does not get a name at build time. Called with `type_code: other` on an `.xlsx` file, `build_name` returns a placeholder:
 
@@ -375,11 +371,11 @@ It asks six questions in a fixed order. The first question that lands on the wro
 | 5 | Does the taxonomy price this type? | A type the taxonomy does not price is a type we do not file. |
 | 6 | Does the certainty clear the bar that the type's risk level sets? | The one place where the risk tier decides the answer. |
 
-The tiers live in [`document_taxonomy.yaml`](https://github.com/gronert-m/gld-ai-agent/blob/doc-check/Environment%20Prepping/document_taxonomy.yaml) and not in the code, so moving a type between tiers is a contract edit. The taxonomy declares two levels, `low` and `high`, and it lists 18 types. Sixteen of them carry an `auto_file_risk` value.
+The tiers live in [`document_taxonomy.yaml`](https://github.com/gronert-m/gld-ai-agent/blob/doc-check/Environment%20Prepping/document_taxonomy.yaml) and not in the code, so moving a type between tiers is a contract edit. The taxonomy declares two levels, `low` and `high`, and it lists 19 types. Seventeen of them carry an `auto_file_risk` value.
 
 Three types carry `auto_file_risk: high`. They are `questionnaire`, `industry_classification_isic`, and `occupation_classification_isco`. A high risk type is filed on its own only when the certainty is `sure`.
 
-Thirteen types carry `auto_file_risk: low`. They are `data_layout`, `questionnaire_support`, `annual_report`, `quarterly_report`, `monthly_report`, `methodology`, `sampling`, `manual`, `codebook`, `industry_classification_other`, `occupation_classification_other`, `subnational_classification`, and `other`. A low risk type is filed on its own when the certainty is `sure` and also when it is `review`.
+Fourteen types carry `auto_file_risk: low`. They are `data_layout`, `questionnaire_support`, `annual_report`, `quarterly_report`, `monthly_report`, `license_agreement`, `methodology`, `sampling`, `manual`, `codebook`, `industry_classification_other`, `occupation_classification_other`, `subnational_classification`, and `other`. A low risk type is filed on its own when the certainty is `sure` and also when it is `review`.
 
 The remaining two types carry no risk level at all. `unknown` and `unreadable` carry `auto_file: never` instead, and asking the contract for their risk raises an error.
 

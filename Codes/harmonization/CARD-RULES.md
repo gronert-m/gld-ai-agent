@@ -171,6 +171,29 @@ weight. Code computes the weighted shares before the card shows
 (stored_compare.refresh) and keeps them in memory only. The card of an
 automatic variable has no weighted share yet.
 
+A route card with an approved weight also gives weighted counts (release
+26). Owner, 2026-11-16: "the route table on number of people in numbers
+should have also weighted totals". The owner chose the form from the mockup
+on 2026-11-19. NUMBERS and the route table get the column "weighted count":
+the sum of the approved weight of the people of each row. A person counts
+with a weight above 0, as in the column "weighted". Each route, the people
+outside the universe, each template line, the residual, the head rule rows
+and the row "no route fits" get a weighted count. The lines "people asked",
+"not asked (outside the universe)" and "of which answered anyway" get one
+each. The weighted rows add up as the people rows do. Each figure is a whole
+number with thousands separators. A draft weight gives no weighted count. A
+card with no approved weight, a card with no route table and a card of a
+number route keep the NUMBERS of before. Code computes the weighted counts
+in memory when the card shows and writes them to no file.
+
+A new decision on the weight or the age reaches the approved cards after it
+(release 26). Owner, 2026-11-19: "Yes add that, it should be like
+recalculate". Code computes the stored comparison of each later approved
+card again, in run order, so the COMPARE block and the BENCHMARKS table show
+figures with the new weight and age. No agent runs, and no model request
+goes. Each approval stays. A gap of more than 10 points gets its
+flag, and a gap that is now small loses its flag.
+
 ## 3. The middle of a card follows the data type
 
 - Routes (lstatus): the questionnaire chain and the data logic of each
@@ -701,8 +724,8 @@ pattern sends that variable to the SUR fill batch instead.
   derived `industrycat10` and `occup` cards with the comparison line of a
   broad column; and one LOGIC line for each fixed line of the template
   block.
-- Built on fix/cards-waiting-occup-kept (hash pending, 2026-10-20; owner,
-  issue 2: "Yes"): the derivation fallback. When code cannot derive
+- Built on fix/cards-waiting-occup-kept (hash pending, 2026-10-20; owner:
+  "Yes"): the derivation fallback. When code cannot derive
   `industrycat10` or `occup` from the approved detailed variable, the card
   is a free copy of the fill agent's own proposal (origin
   `derive_refused`) with the NOTES flag "Code could not derive occup from
@@ -787,6 +810,24 @@ pattern sends that variable to the SUR fill batch instead.
 - Built on the branch feat/earlier-years (the earlier years, hash pending):
   the tool `earlier_harmonization` in [s] on every model card, and the
   source line under the reply (section 7, rule 8).
+- Built in release 26: the key `[r] review the cards` on each card of the
+  card order (the card of one variable, of a group, of a local failure,
+  the automatic card and the card that waits for a parent). The key is the
+  last key on the second line of the keys, so the first line does not
+  change. `r` saves nothing and shows the list of the cards of the run: each
+  earlier card with its decision, then the card on the screen with the
+  words "this card". A number or a name opens an earlier card with all its
+  keys. A new decision runs again each later card that reads it. `r` on an
+  opened card closes it with no change, and Enter goes back to the card of
+  before. A card that the end of the run opens, and a card that runs again
+  after a change, have no `[r]`. Owner, 2026-11-15; mockup approved on
+  2026-11-16.
+- Built in release 26: the weighted counts of a route card and the new
+  computation after a new weight or age (section 2).
+- Built in release 26: the card list of a finished survey. When `Programs`
+  holds the do-file with the standard GLD name, `harmonization "<folder>"`
+  opens the list of all cards at once. A card with no decision shows as
+  "undecided".
 - Not built yet: rule 2 (build D), and the rows of rule 4 for `whours_2`
   and the annual hours, whose variables are deferred.
 
@@ -1095,8 +1136,8 @@ unless the rule names a card.
      "waits for" card of industrycat10 or occup whose parents have an
      approval now keeps the note. The card loop derives such a card before
      it shows.
-   - CHANGED (2026-10-20, the waiting cards; owner, issue 4 options A and
-     B: "Yes do this"). [s] on every "waits for" card of a variable that an
+   - CHANGED (2026-10-20, the waiting cards; owner, options A and B:
+     "Yes do this"). [s] on every "waits for" card of a variable that an
      agent fills opens the conversation, the lstatus card included. While
      a parent has no approved result, the conversation answers questions:
      its first message holds `waits_for` (the parents and the route to the
@@ -1115,8 +1156,7 @@ unless the rule names a card.
      wait. No card shows that line now. A "waits for" card of
      industrycat10 or occup whose parents have an approval now gets its
      result from code before it shows.
-   - CHANGED (2026-10-20, the earlier decisions; owner, issue 3, design
-     B). A card that an earlier run decided shows no card, as before. At
+   - CHANGED (2026-10-20, the earlier decisions; owner, design B). A card that an earlier run decided shows no card, as before. At
      the end of the run (a section run, the Tier 1 run or the whole run),
      one list names each such card with the decision, the run mode and the
      date, and asks "Type a number to reopen a card, or press Enter to go

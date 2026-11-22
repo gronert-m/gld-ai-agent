@@ -2767,9 +2767,19 @@ _DIAGNOSTIC_FLAGS = (
 )
 
 
+# The review key of a card. The run gives ``lister`` to the cards that it
+# shows in its card order. On such a card, [r] saves nothing and the card
+# returns LIST_OUTCOME, so the run can show the list of the cards. Owner,
+# 2026-11-15: "i want an option in each variable card to type [r] to show me
+# to main screen where i can see the previous variables harmonized".
+LIST_KEY_WORDS = "review the cards"
+LIST_ANSWERS = frozenset({"r", "review", LIST_KEY_WORDS})
+LIST_OUTCOME = "list"
+
+
 def _key_row(screen: plan_page.Screen, *, approvable: bool,
              code: bool = True, spawn: bool = True,
-             billable: bool = True) -> str:
+             billable: bool = True, lister: bool = False) -> str:
     """The keys that apply: [a] only when the result can be approved.
 
     CHANGED (2026-10-01, B2 new constructions): a card computed by code has
@@ -2783,7 +2793,12 @@ def _key_row(screen: plan_page.Screen, *, approvable: bool,
 
     CHANGED (2026-10-26, set to missing): [m] follows [k] on every card that
     shows [k]. Owner, 2026-10-26: "Please add the set to missing option for
-    every card… a s k c and m for missing… is what i mean"."""
+    every card… a s k c and m for missing… is what i mean".
+
+    CHANGED (2026-11-20, the review key): ``lister`` adds "[r] review the
+    cards" as the last key (list_key_lines). The four decision keys then
+    stay together, and the first line of the keys stays as it is today.
+    False adds nothing."""
     keys = [("a", "approve")] if approvable else []
     if spawn:
         keys.append(("s", "spawn agent" + (" " + screen.c("y", "(billable)")
@@ -2792,8 +2807,25 @@ def _key_row(screen: plan_page.Screen, *, approvable: bool,
     keys.append(("m", "set to missing"))
     if code:
         keys.append(("c", "show the harmonization code"))
-    return key_lines(screen, [screen.c("b", f"[{key}]") + " " + words
-                              for key, words in keys])
+    return list_key_lines(screen, [screen.c("b", f"[{key}]") + " " + words
+                                   for key, words in keys], lister)
+
+
+def list_key_lines(screen: plan_page.Screen, parts: Sequence[str],
+                   lister: bool) -> str:
+    """The keys of a card (key_lines), with "[r] review the cards" last when
+    ``lister`` is True.
+
+    The first line of the keys stays the line of before, so [r] never joins
+    it. It joins a later line when the line has room, else it starts a new
+    line. The mockup of the key, approved on 2026-11-16, shows this form."""
+    row = key_lines(screen, parts)
+    if not lister:
+        return row
+    key = screen.c("b", "[r]") + " " + LIST_KEY_WORDS
+    if "\n" not in row:
+        return row + "\n" + " " * (2 if screen.styled else 0) + key
+    return key_lines(screen, [*parts, key])
 
 
 _ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
@@ -4473,7 +4505,14 @@ def _map_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
 
 def _number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                   result: Mapping[str, Any],
-                  checker: Mapping[str, Any] | None = None) -> list[str]:
+                  checker: Mapping[str, Any] | None = None, *,
+                  root: Path | str | None = None) -> list[str]:
+    """NUMBERS of the lstatus card.
+
+    CHANGED (2026-11-21, weighted route counts): ``root`` is the attempt
+    folder. With the approved weight of its run, a route result gets the
+    column "weighted count" (route_weights). None keeps the card of
+    before."""
     summary = result["summary"]
     diagnostics = result.get("diagnostics")
     diagnostics = diagnostics if isinstance(diagnostics, Mapping) else {}
@@ -4510,6 +4549,10 @@ def _number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     # the flag line counts only the other values (directed_other_rows).
     directed = directed_other_rows(proposal, summary, checker)
     other = _count(summary["unexpected_rows"]) - directed
+    weighted = weighted_numbers(VARIABLE, result)
+    counts = (route_weights(root, VARIABLE, result, proposal, diagnostics, weighted,
+                            missing=missing)
+              if len(codes) == len(categories) else None)
     lines = _universe_numbers(
         screen, proposal, total=summary["total_rows"], diagnostics=diagnostics,
         categories=categories, other=other, directed=directed,
@@ -4518,7 +4561,7 @@ def _number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
         head=_labor_age_lines(screen, proposal,
                               gate if isinstance(gate, Mapping) else {}),
         universe=_scope_words(proposal),
-        weighted=weighted_numbers(VARIABLE, result), codes=codes)
+        weighted=weighted, codes=codes, route_weights=counts)
     if other:
         lines.append(_flagged(screen, unexpected_mark(checker),
                               f"Unexpected labor-status values: "
@@ -4526,7 +4569,7 @@ def _number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     # CHANGED (2026-09-29, card): the owner asked, "I want to see that route
     # result and people table". The route table replaces the line of the
     # route rows.
-    lines += _route_table(proposal, diagnostics)
+    lines += _route_table(proposal, diagnostics, weights=counts)
     for name, label in _DIAGNOSTIC_FLAGS:
         count = _count(diagnostics.get(name))
         if count:
@@ -4727,14 +4770,20 @@ def _weighted_cells(record: Mapping[str, Any], codes: Sequence[Any], other: int,
     and of the row of the values set by the person, from a record of
     weighted_numbers (Added 2026-11-04, benchmark weights). The other values
     are every weighted value outside ``codes``. When the card has both other
-    rows, code cannot split their weight, so both get no share."""
+    rows, code cannot split their weight, so both get no share.
+
+    CHANGED (2026-11-21, weighted route counts): the record also gives the
+    weighted count of each row for the column "weighted count" of a route
+    card: "code_counts", "other_count" and "directed_count", with the same
+    rule as the shares."""
     import benchmark_tools  # noqa: PLC0415
 
     found = record.get("codes") if isinstance(record.get("codes"), Mapping) else {}
     among = record.get("among")
     if not isinstance(among, (int, float)) or isinstance(among, bool) or among <= 0:
         return {"codes": [None] * len(codes), "other": None, "directed": None,
-                "both": None}
+                "both": None, "code_counts": [None] * len(codes),
+                "other_count": None, "directed_count": None}
 
     def percent(part: float) -> float:
         return round(100.0 * part / among, 1)
@@ -4748,7 +4797,10 @@ def _weighted_cells(record: Mapping[str, Any], codes: Sequence[Any], other: int,
             "directed": None if both or not directed else percent(rest),
             # CHANGED (2026-11-04, check round 1): the share of the two rows
             # of other values together, for the line WEIGHTED_OTHERS.
-            "both": percent(rest) if both else None}
+            "both": percent(rest) if both else None,
+            "code_counts": parts,
+            "other_count": None if both or not other else rest,
+            "directed_count": None if both or not directed else rest}
 
 
 def _weighted_lines(screen: plan_page.Screen, record: Mapping[str, Any],
@@ -4797,6 +4849,209 @@ def _weighted_text(value: Any) -> str:
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return f"{value:>10.1f}%"
     return f"{'-':>11}"
+
+
+# Added (2026-11-21, weighted route counts): the weighted count of each row
+# of the route table and of NUMBERS on a route card, with the approved
+# weight. Owner, 2026-11-16: "the route table on number of people in numbers
+# should have also weighted totals". The owner chose on 2026-11-19 from the
+# mockup: the column is "weighted count" in both tables, only the approved
+# weight counts, the lines "people asked" and "of which answered anyway"
+# get one weighted count each, and a card with no route table keeps its
+# NUMBERS. A person counts with a weight above 0, as in the column
+# "weighted" (benchmark_tools.card_tally). Each figure is a whole number.
+NUMBERS_WEIGHTED_COUNT_HEAD = "weighted count"
+
+
+@dataclass(frozen=True)
+class RouteWeights:
+    """The weighted counts of one route card (route_weights): ``rows`` by
+    the key of each row of the route table (_route_rows), the people asked,
+    the people outside the universe, the blank people of the universe and
+    the people outside the universe who answered anyway (None when the card
+    did not count them)."""
+
+    rows: Mapping[Any, float]
+    asked: float
+    not_asked: float
+    blank: float
+    answered: float | None
+
+
+def _weighted_count(value: Any) -> str:
+    """One weighted count as a whole number with thousands separators, or
+    "-" when code has none."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return f"{int(round(value)):,}"
+    return "-"
+
+
+def _approved_weight(root: Path | str | None) -> Sequence[Any] | None:
+    """The approved weight of the run of one attempt folder, or None. Only
+    the store of approved columns counts, never a draft weight."""
+    if root is None:
+        return None
+    try:
+        import benchmark_tools  # noqa: PLC0415
+
+        found = benchmark_tools.context(Path(root).parents[3])
+    except Exception:  # noqa: BLE001 - a folder outside the layout has no weight
+        return None
+    store = getattr(found, "store", None)
+    try:
+        if store is None or "weight" not in store:
+            return None
+        column = store.column("weight")
+    except Exception:  # noqa: BLE001 - the card then shows no weighted count
+        return None
+    return column if column is not None else None
+
+
+# The sums of the last few cards, so that a card that shows again does not
+# sum its weights again. A sum belongs to one record of places and one
+# weight column, and a new approval of the weight gives a new column.
+_SUMS_KEPT = 8
+_SUMS: list[tuple[Any, Any, Any]] = []
+
+
+def _kept_sums(found: Any, weight: Sequence[Any]) -> Any:
+    """_place_sums of one record of places and one weight column, kept."""
+    for record, column, sums in _SUMS:
+        if record is found and column is weight:
+            return sums
+    sums = _place_sums(found.places, weight, (found.answered, found.group_answered))
+    _SUMS.insert(0, (found, weight, sums))
+    del _SUMS[_SUMS_KEPT:]
+    return sums
+
+
+def _place_sums(places: Sequence[int], weight: Sequence[Any],
+                rows: Sequence[Sequence[int]]) -> tuple[dict[int, int], dict[int, float],
+                                                         list[tuple[int, float]]]:
+    """The people and the weighted count of each place, and the people and
+    the weighted count of each group of ``rows``."""
+    import benchmark_tools  # noqa: PLC0415
+
+    people: dict[int, int] = {}
+    sums: dict[int, float] = {}
+
+    def share(row: int) -> float:
+        value = benchmark_tools._number(weight[row])
+        return value if value is not None and value > 0 else 0.0
+
+    for row, place in enumerate(places):
+        people[place] = people.get(place, 0) + 1
+        sums[place] = sums.get(place, 0.0) + share(row)
+    groups = [(len(group), sum(share(row) for row in group)) for group in rows]
+    return people, sums, groups
+
+
+# The route places of proposal_executor hold routes 1 to 50.
+_PLACE_ROUTE_LIMIT = 50
+
+
+def route_weights(root: Path | str | None, variable: Any, result: Mapping[str, Any],
+                  proposal: Mapping[str, Any], diagnostics: Mapping[str, Any],
+                  record: Mapping[str, Any] | None, *, missing: int,
+                  describe: Callable[[Any, Any], str] | None = None,
+                  group_answers: bool = True) -> RouteWeights | None:
+    """The weighted counts of a route card, or None. With None the card
+    keeps the form of before.
+
+    The counts need four things: the record of the column "weighted" of
+    NUMBERS (weighted_numbers) with the state "weighted", the approved
+    weight of the run, the places of the route result (proposal_executor.
+    route_places), and a route table. The people of each place must equal
+    each count of the card: each row of the route table, the people outside
+    the universe and with an unknown scope, the blank people (``missing``
+    is the blank count of the summary) and the people who answered anyway.
+    When one count differs, the places belong to another result, and the
+    card shows no weighted count."""
+    import proposal_executor  # noqa: PLC0415
+
+    if not isinstance(record, Mapping) or record.get("state") != "weighted":
+        return None
+    table = _route_rows(proposal, diagnostics, describe=describe)
+    if not table:
+        return None
+    weight = _approved_weight(root)
+    if weight is None:
+        return None
+    residual_outside = _count(diagnostics.get(_RESIDUAL_OUTSIDE))
+    residual_unknown = _count(diagnostics.get(_RESIDUAL_UNKNOWN))
+    outside = _count(diagnostics.get("out_of_scope_rows"))
+    unknown = _count(diagnostics.get("scope_unknown_rows"))
+    blank = missing - outside - unknown + residual_outside + residual_unknown
+    answered = diagnostics.get(_ANSWERED_ANYWAY)
+    held = diagnostics.get(_TEMPLATE_UNIVERSE) if group_answers else None
+    rule = held.get("rule") if isinstance(held, Mapping) else None
+    group_answered = (_count(held.get("answered"))
+                      if isinstance(rule, list) and len(rule) == 3 else 0)
+    blank_places = {proposal_executor.PLACE_NO_ROUTE, proposal_executor.PLACE_UNDECIDED}
+    wanted: dict[Any, tuple[int, ...]] = {}
+    for key, _label, _text, _cell, _people in table:
+        if isinstance(key, tuple) and key[0] == "route":
+            number = key[1]
+            if isinstance(number, bool) or not isinstance(number, int) \
+                    or not 0 < number <= _PLACE_ROUTE_LIMIT:
+                return None
+            wanted[key] = (number - 1,)
+        elif isinstance(key, tuple) and key[0] == "template":
+            wanted[key] = (proposal_executor.template_place(key[1]),)
+            blank_places.add(wanted[key][0])
+        elif isinstance(key, tuple) and key[0] == "blank":
+            wanted[key] = (proposal_executor.route_blank_place(key[1] - 1),)
+            blank_places.add(wanted[key][0])
+        elif key == ("head", "new_heads"):
+            wanted[key] = (proposal_executor.PLACE_HEAD_NEW,)
+        elif key == ("head", "heads_to_other"):
+            wanted[key] = (proposal_executor.PLACE_HEAD_OTHER,)
+        elif key == ROUTE_KEY_RESIDUAL:
+            wanted[key] = (proposal_executor.PLACE_RESIDUAL,
+                           proposal_executor.PLACE_RESIDUAL_OUTSIDE,
+                           proposal_executor.PLACE_RESIDUAL_UNKNOWN)
+        elif key == ROUTE_KEY_OUTSIDE:
+            wanted[key] = (proposal_executor.PLACE_OUTSIDE,)
+        elif key == ROUTE_KEY_NO_ROUTE:
+            wanted[key] = (proposal_executor.PLACE_NO_ROUTE,)
+        elif key == ROUTE_KEY_UNDECIDED:
+            wanted[key] = (proposal_executor.PLACE_UNDECIDED,)
+        else:
+            # The labor-age row of an old result has no place.
+            return None
+    expected = {key: people for key, _label, _text, _cell, people in table}
+    for found in proposal_executor.route_places(variable, result.get("result_revision")):
+        if len(found.places) != len(weight):
+            continue
+        people, sums, (said, group) = _kept_sums(found, weight)
+        placed = {place for places in wanted.values() for place in places}
+        others = {proposal_executor.PLACE_SCOPE_UNKNOWN: unknown - residual_unknown,
+                  proposal_executor.PLACE_RESIDUAL_OUTSIDE: residual_outside,
+                  proposal_executor.PLACE_RESIDUAL_UNKNOWN: residual_unknown}
+        if any(sum(people.get(place, 0) for place in wanted[key]) != expected[key]
+               for key in wanted) \
+                or any(people.get(place, 0) != count for place, count in others.items()) \
+                or any(count and place not in placed and place not in others
+                       for place, count in people.items()) \
+                or sum(people.get(place, 0) for place in blank_places) != blank:
+            continue
+        counted = _summary_count(answered)
+        if counted and (said[0] != answered or group[0] != group_answered):
+            continue
+        if not counted and group[0] != group_answered:
+            continue
+        outside_places = (proposal_executor.PLACE_OUTSIDE,
+                          proposal_executor.PLACE_RESIDUAL_OUTSIDE)
+        away = (*outside_places, proposal_executor.PLACE_SCOPE_UNKNOWN,
+                proposal_executor.PLACE_RESIDUAL_UNKNOWN)
+        return RouteWeights(
+            rows={key: sum(sums.get(place, 0.0) for place in places)
+                  for key, places in wanted.items()},
+            asked=sum(value for place, value in sums.items() if place not in away),
+            not_asked=sum(sums.get(place, 0.0) for place in outside_places),
+            blank=sum(sums.get(place, 0.0) for place in blank_places),
+            answered=(said[1] + group[1]) if counted else None)
+    return None
 
 
 # CHANGED (2026-10-09, the lstatus group): the words of the people outside
@@ -4878,6 +5133,7 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
                       directed: int = 0,
                       weighted: Mapping[str, Any] | None = None,
                       codes: Sequence[Any] = (),
+                      route_weights: RouteWeights | None = None,
                       ) -> list[str]:
     """The universe block: the fact lines of the universe and the people
     asked, the rows inside the universe, the ``between`` lines, then the
@@ -4935,6 +5191,15 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
     the directed rows before the head rule, so it keeps one row for all of
     them, as before. Owner, 2026-10-26: "Don't add a check on what I'm
     saying."
+
+    CHANGED (2026-11-21, weighted route counts): ``route_weights`` (the
+    record of route_weights, on a route card only) adds the column
+    "weighted count" between "rows" and "weighted", and one weighted count
+    at the end of the lines "people asked", "not asked" and "of which
+    answered anyway", under that column. It needs the column "weighted".
+    None, or a table with the "before" column, keeps the block of before.
+    The label column then has room for 30 characters at most, and a longer
+    label wraps at a word.
     """
     if before is not None and directed:
         other, directed = other + directed, 0
@@ -4988,6 +5253,34 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
     longest = max(len(label) for label, _ in rows)
     width = (_UNIVERSE_WIDTH if longest < _UNIVERSE_WIDTH
              else min(longest + 2, _UNIVERSE_WIDEST))
+    # CHANGED (2026-11-21, weighted route counts): the weighted count of
+    # each row, of the people asked, of "not asked" and of "of which
+    # answered anyway". The column takes its room from the label column.
+    if cells is None or earlier is not None:
+        route_weights = None
+    figures: list[str] = []
+    wide = 0
+    if route_weights is not None:
+        figures = [_weighted_count(part) for part in cells["code_counts"]]
+        if other or (before is not None and before[1]):
+            figures.append(_weighted_count(cells["other_count"] if other else None))
+        if directed:
+            figures.append(_weighted_count(cells["directed_count"]))
+        figures.append(_weighted_count(route_weights.blank))
+        ends = [_weighted_count(route_weights.asked), _weighted_count(route_weights.not_asked),
+                _weighted_count(route_weights.answered)]
+        wide = 2 + max(len(NUMBERS_WEIGHTED_COUNT_HEAD), *map(len, figures + ends))
+        width = min(width, max(_UNIVERSE_WIDTH, _UNIVERSE_WIDEST - wide))
+
+    def weighted_end(line: str, value: Any, shown: int | None = None) -> str:
+        """``line`` with a weighted count at the end of the column "weighted
+        count". ``shown`` is the width of the line on the screen, when a
+        mark makes it differ from its length."""
+        if route_weights is None or value is None:
+            return line
+        text = _weighted_count(value)
+        room = width + 18 + wide - (len(line) if shown is None else shown)
+        return line + f"{text:>{max(room, len(text) + 1)}}"
     # CHANGED (2026-10-04, lstatus fix A3, F24): ``universe`` gives the
     # words of the universe fact in place of _universe_words (the lstatus
     # card names the input of its scope). The route card of every category
@@ -5008,9 +5301,12 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
     # asked are two lines, "universe       everyone" and "people asked
     # 121,665", in place of "universe: everyone · 121,665 people asked".
     # Owner, 2026-10-02: "Card universe line two lines yes".
+    asked_lines = _fact(_asked_name(proposal), f"{asked:,}")
+    if route_weights is not None:
+        asked_lines[0] = weighted_end(asked_lines[0], route_weights.asked)
     lines = _fact("universe", words) \
         + (_fact("", UNIVERSE_PENDING) if pending else []) \
-        + _fact(_asked_name(proposal), f"{asked:,}")
+        + asked_lines
     lines += list(head)
     # CHANGED (2026-11-04, benchmark weights): a weighted card has the column
     # "weighted" after the share of rows, and its share column is "rows".
@@ -5030,11 +5326,13 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
     else:
         if cells is not None:
             lines.append(f"{'':<{width}}{NUMBERS_COUNT_HEAD:>10}{NUMBERS_ROWS_HEAD:>8}"
-                         f"{NUMBERS_WEIGHTED_HEAD:>{extra}}")
-        for (label, count), part in zip(rows, shares):
+                         + (f"{NUMBERS_WEIGHTED_COUNT_HEAD:>{wide}}" if figures else "")
+                         + f"{NUMBERS_WEIGHTED_HEAD:>{extra}}")
+        for index, ((label, count), part) in enumerate(zip(rows, shares)):
             # A label keeps at least one space before its count column.
             lines += _cell_row([(_cell(label, width - 1, _number_hang(label)), width), (
                 [f"{count:>10,}  {_share(count, counted):>5.1f}%"
+                 + (f"{figures[index]:>{wide}}" if figures else "")
                  + (_weighted_text(part) if cells is not None else "")], None)])
     if weighted is not None:
         lines += _weighted_lines(screen, weighted, blank, cells)
@@ -5047,15 +5345,18 @@ def _universe_numbers(screen: plan_page.Screen, proposal: Mapping[str, Any], *,
     # Owner, 2026-10-02: "Yes to the four options in screen report".
     if not (_everyone(proposal) and not applied and outside == 0
             and answered == 0 and _summary_count(answered)):
-        lines.append("-" * (width + 19 + (10 if earlier is not None else 0) + extra))
-        lines.append(f"{_NOT_ASKED}{outside:>8,}")
+        lines.append("-" * (width + 19 + (10 if earlier is not None else 0) + extra + wide))
+        lines.append(weighted_end(f"{_NOT_ASKED}{outside:>8,}",
+                                  route_weights.not_asked if route_weights else None))
+        said = route_weights.answered if route_weights is not None else None
         if not _summary_count(answered):
             lines.append(f"  {_ANSWERED_WORDS}{'not counted':>14}")
         elif answered:
-            lines.append(_flagged(screen, "flag",
-                                  f"{_ANSWERED_WORDS}{answered + group_answered:>14,}"))
+            text = f"{_ANSWERED_WORDS}{answered + group_answered:>14,}"
+            text = weighted_end(text, said, len(screen.marks["flag"]) + 1 + len(text))
+            lines.append(_flagged(screen, "flag", text))
         else:
-            lines.append(f"  {_ANSWERED_WORDS}{group_answered:>14,}")
+            lines.append(weighted_end(f"  {_ANSWERED_WORDS}{group_answered:>14,}", said))
         if group_answered:
             lines += flag_fold(screen, "flag",
                                group_flag_text(proposal, group_code, group_answered),
@@ -5356,7 +5657,8 @@ def _table_widths(texts: Sequence[str], cells: Sequence[str], header: str,
 
 def _route_table(proposal: Mapping[str, Any],
                  diagnostics: Mapping[str, Any], *,
-                 describe: Callable[[Any, Any], str] | None = None) -> list[str]:
+                 describe: Callable[[Any, Any], str] | None = None,
+                 weights: RouteWeights | None = None) -> list[str]:
     """The route table: one row for each route (number, label, people),
     then the people outside the universe, the people that no route fits
     and, above zero, the people for whom a route could not be decided.
@@ -5391,7 +5693,72 @@ def _route_table(proposal: Mapping[str, Any],
     CHANGED (2026-10-08, the same build): no text is cut with "...". The
     result and the GLD cell wrap at words inside their columns, and the
     count stays on the first line of the row. Owner: "we don't like
-    trunctation.... dont put ...", on the cards."""
+    trunctation.... dont put ...", on the cards.
+
+    CHANGED (2026-11-21, weighted route counts): ``weights`` (route_weights)
+    adds the column "weighted count" right of the count, with the approved
+    weight of the people of each row. None keeps the table of before. The
+    rows come from _route_rows."""
+    variable = _terminal_text(proposal.get("variable") or VARIABLE).strip()
+    found = _route_rows(proposal, diagnostics, describe=describe)
+    if found is None:
+        return []
+    rows = [(number, text, cell, count) for _key, number, text, cell, count in found]
+    figures = ([_weighted_count(weights.rows.get(key)) for key, *_rest in found]
+               if weights is not None else [])
+    scope = proposal.get("scope")
+    unit = ("people" if isinstance(scope, Mapping) and scope.get("row_unit") == "person"
+            else "rows")
+    # The count column is right-aligned. The two text columns share the
+    # rest of the table width, with a gap of 2 after each. A text wraps at
+    # words inside its column, and the count stays on the first line.
+    # CHANGED (2026-11-21, weighted route counts): the column "weighted
+    # count" takes its room from the two text columns, which then wrap.
+    count_width = max(len(unit), *(len(f"{count:,}") for *_, count in rows))
+    weighted_width = (max(len(NUMBERS_WEIGHTED_COUNT_HEAD), *map(len, figures))
+                      if figures else 0)
+    extra = weighted_width + 2 if figures else 0
+    header = f"GLD {variable}"
+    texts = [_terminal_text(text).strip() for _, text, _, _ in rows]
+    cells = [cell for _, _, cell, _ in rows]
+    result_width, cell_width = _table_widths(
+        texts, cells, header, _TABLE_WIDTH - 7 - 4 - count_width - extra)
+    lines = ["", f"{'route':<7}{'result':<{result_width + 2}}"
+                 f"{header:<{cell_width + 2}}{unit:>{count_width}}"
+                 + (f"  {NUMBERS_WEIGHTED_COUNT_HEAD:>{weighted_width}}" if figures else "")]
+    for position, ((number, _, _, count), text, cell) in enumerate(zip(rows, texts, cells)):
+        words = _cell_lines(text, result_width)
+        values = _cell_lines(cell, cell_width)
+        lines.append(f"{number:<7}{words[0]:<{result_width + 2}}"
+                     f"{values[0]:<{cell_width + 2}}{count:>{count_width},}"
+                     + (f"  {figures[position]:>{weighted_width}}" if figures else ""))
+        for index in range(1, max(len(words), len(values))):
+            word = words[index] if index < len(words) else ""
+            value = values[index] if index < len(values) else ""
+            lines.append(f"{'':7}{word:<{result_width + 2}}{value}".rstrip())
+    return lines
+
+
+# Added (2026-11-21, weighted route counts): the key of each row of the route
+# table (_route_rows). route_weights gives the weighted count of each key.
+ROUTE_KEY_RESIDUAL = "residual"
+ROUTE_KEY_OUTSIDE = "outside"
+ROUTE_KEY_LABOR_AGE = "labor_age"
+ROUTE_KEY_NO_ROUTE = "no_route"
+ROUTE_KEY_UNDECIDED = "undecided"
+
+
+def _route_rows(proposal: Mapping[str, Any], diagnostics: Mapping[str, Any], *,
+                describe: Callable[[Any, Any], str] | None = None
+                ) -> list[tuple[Any, str, str, str, int]] | None:
+    """The rows of the route table: (key, number, words, GLD cell, count),
+    or None when there are no routes and no route counts.
+
+    Added (2026-11-21, weighted route counts): the rows of _route_table,
+    with no change, and a key for each row. The key of a route is ("route",
+    number), of a template line ("template", its index), of the blank people
+    of a route that takes a column ("blank", number), of a head rule row
+    ("head", its name), else one of the ROUTE_KEY names."""
     variable = _terminal_text(proposal.get("variable") or VARIABLE).strip()
     construction = proposal.get("construction")
     routes = construction.get("routes") if isinstance(construction, Mapping) else None
@@ -5399,21 +5766,22 @@ def _route_table(proposal: Mapping[str, Any],
     counts = [item for item in diagnostics.get("route_counts") or []
               if isinstance(item, Mapping)]
     if not routes and not counts:
-        return []
-    rows: list[tuple[str, str, str, int]] = []
+        return None
+    rows: list[tuple[Any, str, str, str, int]] = []
     for item in counts:
         number = item.get("route")
         route = (routes[number - 1] if isinstance(number, int)
                  and not isinstance(number, bool) and 0 < number <= len(routes)
                  else None)
         value = item.get("assigned_value")
-        rows.append((str(number), (describe or _route_words)(route, value),
+        rows.append((("route", number), str(number), (describe or _route_words)(route, value),
                      _gld_cell(variable, route, value), _count(item.get("rows"))))
     # CHANGED (2026-11-14, lstatus residual): the people that the residual
     # gave 3 get a row after the routes. The row has no flag.
     residual = _count(diagnostics.get(_RESIDUAL_ROWS))
     if residual:
-        rows.append(("-", RESIDUAL_ROW, _gld_cell(variable, None, 3), residual))
+        rows.append((ROUTE_KEY_RESIDUAL, "-", RESIDUAL_ROW, _gld_cell(variable, None, 3),
+                     residual))
     # CHANGED (2026-11-14, residual outside the universe): the row counts
     # only the people outside the universe that stay blank. The residual
     # row above holds the others.
@@ -5426,18 +5794,18 @@ def _route_table(proposal: Mapping[str, Any],
         words = (EDUCATION_AGE_OUTSIDE if words is None
                  else f"{words} or {EDUCATION_AGE_OUTSIDE}")
     if words is not None or outside:
-        rows.append(("-", _UNIVERSE_WORDS if words is None
+        rows.append((ROUTE_KEY_OUTSIDE, "-", _UNIVERSE_WORDS if words is None
                      else f"{_UNIVERSE_WORDS} ({words})", MISSING_CELL, outside))
     head = _head_rule_counts(diagnostics)
     for name, text in HEAD_RULE_WORDS:
         if head[name]:
-            rows.append(("-", text, _gld_cell(variable, None, _HEAD_RULE_CODES[name]),
-                         head[name]))
+            rows.append((("head", name), "-", text,
+                         _gld_cell(variable, None, _HEAD_RULE_CODES[name]), head[name]))
     template_rows = [item for item in diagnostics.get(_TEMPLATE_CLEARED) or []
                      if isinstance(item, Mapping)]
-    for item in template_rows:
-        rows.append(("-", _template_words(item.get("rule")), MISSING_CELL,
-                     _count(item.get("rows"))))
+    for index, item in enumerate(template_rows):
+        rows.append((("template", index), "-", _template_words(item.get("rule")),
+                     MISSING_CELL, _count(item.get("rows"))))
     # CHANGED (2026-10-04, lstatus fix A3, F20): a result whose route counts
     # leave out the rows of the labor-age rule (_AFTER_RULE) shows those rows
     # in their own row, above zero. The rows then add up to the total.
@@ -5450,7 +5818,7 @@ def _route_table(proposal: Mapping[str, Any],
                and isinstance(gate, Mapping) and gate.get("status") == "applied"
                else 0)
     if cleared:
-        rows.append(("-", LABOR_AGE_ROW, MISSING_CELL, cleared))
+        rows.append((ROUTE_KEY_LABOR_AGE, "-", LABOR_AGE_ROW, MISSING_CELL, cleared))
     # CHANGED (2026-10-05, the number routes): the people of a route that
     # takes a column whose value is blank. They have no value, so the route
     # row does not count them.
@@ -5462,39 +5830,17 @@ def _route_table(proposal: Mapping[str, Any],
         assign = routes[number - 1].get("assign") \
             if isinstance(routes[number - 1], Mapping) else None
         column = assign.get("source_id") if isinstance(assign, Mapping) else None
-        rows.append(("-", f"route {number}: no value in "
-                          f"{_terminal_text(column).strip()}", MISSING_CELL,
+        rows.append((("blank", number), "-", f"route {number}: no value in "
+                     f"{_terminal_text(column).strip()}", MISSING_CELL,
                      _count(item["rows"])))
-    rows.append(("-", "no route fits", MISSING_CELL, _count(
+    rows.append((ROUTE_KEY_NO_ROUTE, "-", "no route fits", MISSING_CELL, _count(
         _count(diagnostics.get("no_true_route_rows")) - head["new_heads_no_route"])))
     undecided = _count(_count(diagnostics.get("unresolved_route_rows"))
                        - head["new_heads_undecided"])
     if undecided:
-        rows.append(("-", "could not be decided", MISSING_CELL, undecided))
-    scope = proposal.get("scope")
-    unit = ("people" if isinstance(scope, Mapping) and scope.get("row_unit") == "person"
-            else "rows")
-    # The count column is right-aligned. The two text columns share the
-    # rest of the table width, with a gap of 2 after each. A text wraps at
-    # words inside its column, and the count stays on the first line.
-    count_width = max(len(unit), *(len(f"{count:,}") for *_, count in rows))
-    header = f"GLD {variable}"
-    texts = [_terminal_text(text).strip() for _, text, _, _ in rows]
-    cells = [cell for _, _, cell, _ in rows]
-    result_width, cell_width = _table_widths(
-        texts, cells, header, _TABLE_WIDTH - 7 - 4 - count_width)
-    lines = ["", f"{'route':<7}{'result':<{result_width + 2}}"
-                 f"{header:<{cell_width + 2}}{unit:>{count_width}}"]
-    for (number, _, _, count), text, cell in zip(rows, texts, cells):
-        words = _cell_lines(text, result_width)
-        values = _cell_lines(cell, cell_width)
-        lines.append(f"{number:<7}{words[0]:<{result_width + 2}}"
-                     f"{values[0]:<{cell_width + 2}}{count:>{count_width},}")
-        for index in range(1, max(len(words), len(values))):
-            word = words[index] if index < len(words) else ""
-            value = values[index] if index < len(values) else ""
-            lines.append(f"{'':7}{word:<{result_width + 2}}{value}".rstrip())
-    return lines
+        rows.append((ROUTE_KEY_UNDECIDED, "-", "could not be decided", MISSING_CELL,
+                     undecided))
+    return rows
 
 
 def _route_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
@@ -8709,7 +9055,8 @@ def number_route_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
 
 def route_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
                        result: Mapping[str, Any],
-                       checker: Mapping[str, Any] | None = None) -> list[str]:
+                       checker: Mapping[str, Any] | None = None, *,
+                       root: Path | str | None = None) -> list[str]:
     """NUMBERS of the route card: the universe block with the category rows
     and the people whom no route fits, the route table, then the flags.
 
@@ -8722,7 +9069,12 @@ def route_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     asked are the people of the group, and the people outside it count with
     "not asked" and in the row of the route table of the people outside the
     universe. Owner, 2026-10-08: "the universe for potential_lf and
-    nlfreason should be the out of labor force"."""
+    nlfreason should be the out of labor force".
+
+    CHANGED (2026-11-21, weighted route counts): ``root`` is the attempt
+    folder. With the approved weight of its run, the card gets the column
+    "weighted count" in NUMBERS and in the route table (route_weights).
+    None, or a number result, keeps the card of before."""
     variable = str(proposal.get("variable"))
     summary = result["summary"]
     if summary.get("form") == "numbers":
@@ -8759,16 +9111,24 @@ def route_number_lines(screen: plan_page.Screen, proposal: Mapping[str, Any],
     directed = directed_other_rows(proposal, summary, checker)
     other = _count(summary["unexpected_rows"]) - directed
     # CHANGED (2026-11-04, benchmark weights): the column "weighted".
+    # CHANGED (2026-11-21, weighted route counts): and the column "weighted
+    # count" in NUMBERS and in the route table.
+    codes = [item["code"] for item in summary["distribution"] if item["code"] is not None]
+    weighted = weighted_numbers(variable, result)
+
+    def describe(route: Any, value: Any) -> str:
+        return _route_result_words(variable, route, value)
+
+    counts = (route_weights(root, variable, result, shown, diagnostics, weighted,
+                            missing=missing, describe=describe)
+              if len(codes) == len(categories) else None)
     lines = _universe_numbers(
         screen, shown, total=summary["total_rows"], diagnostics=diagnostics,
         categories=categories, other=other, directed=directed,
         missing=missing, blank_label=blank_label,
         universe=group if status == "applied" else words,
-        weighted=weighted_numbers(variable, result),
-        codes=[item["code"] for item in summary["distribution"]
-               if item["code"] is not None])
-    lines += _route_table(shown, diagnostics, describe=lambda route, value:
-                          _route_result_words(variable, route, value))
+        weighted=weighted, codes=codes, route_weights=counts)
+    lines += _route_table(shown, diagnostics, describe=describe, weights=counts)
     lines += _miss_lines(screen, proposal, diagnostics)
     if other:
         lines.append(_flagged(screen, unexpected_mark(checker),
@@ -9168,7 +9528,7 @@ def _render_variable_review(screen: plan_page.Screen, root: Path,
     if mapped and not (routed and mapped == [_MAP_AGREES]):
         _block(screen, "MAP", mapped)
     _block(screen, "NUMBERS",
-           route_number_lines(screen, proposal, result, checker) if routed
+           route_number_lines(screen, proposal, result, checker, root=root) if routed
            else _variable_number_lines(screen, proposal, result,
                                        checker=checker, root=root))
     # CHANGED (2026-10-02, benchmarks): the comparison with the published
@@ -9833,7 +10193,7 @@ def render_review(screen: plan_page.Screen, attempt_root: Path | str,
     mapped = _map_lines(screen, proposal, root)
     if mapped:
         _block(screen, "MAP", mapped)
-    _block(screen, "NUMBERS", _number_lines(screen, proposal, result, checker))
+    _block(screen, "NUMBERS", _number_lines(screen, proposal, result, checker, root=root))
     # CHANGED (2026-10-03, compare): the lstatus card shows the COMPARE block
     # too, when its attempt has comparison rows. Owner, 2026-10-03: "can you
     # compare our estimates with the official report or ILOSTAT?"
@@ -10978,8 +11338,13 @@ def review_failed_attempt(
     billable: bool = True,
     converse: Callable[[Path], bool] | None = None,
     talk_first: bool = False,
+    lister: bool = False,
 ) -> ReviewDecision:
     """Review a local failure and durably request a retry or skip it for now.
+
+    CHANGED (2026-11-20, the review key): with ``lister``, the keys end with
+    "[r] review the cards". The answer r saves nothing and returns the
+    decision LIST_OUTCOME. False changes nothing.
 
     CHANGED (2026-10-20, the waiting cards): ``billable`` False shows [s]
     with no "(billable)", because the retry of this card makes no model
@@ -11020,7 +11385,8 @@ def review_failed_attempt(
         )
     render_failed_review(screen, root)
 
-    keys = _key_row(screen, approvable=False, code=False, billable=billable)
+    keys = _key_row(screen, approvable=False, code=False, billable=billable,
+                    lister=lister)
     prompt = _key_prompt(screen, _attempt_variable(root))
     # CHANGED (2026-11-02, the general agent): the talk opens first.
     pending = talk_first and converse is not None
@@ -11057,6 +11423,8 @@ def review_failed_attempt(
             screen.end_prompt_line()
             screen.dim("No failure review decision was saved.")
             return ReviewDecision("none", None, failed_attempt=True)
+        if lister and key in LIST_ANSWERS:
+            return ReviewDecision(LIST_OUTCOME, None, failed_attempt=True)
         if key in {"a", "approve"}:
             screen.mark(
                 "fail", "A failed local attempt cannot be approved.", whole=True
@@ -11129,8 +11497,14 @@ def review_attempt(
     pair: VersionPair | None = None,
     billable: bool = True,
     talk_first: bool = False,
+    lister: bool = False,
 ) -> ReviewDecision:
     """Show one checked lstatus routing result and save one typed decision.
+
+    CHANGED (2026-11-20, the review key): with ``lister``, the keys end with
+    "[r] review the cards". The answer r saves nothing, also for the version
+    of a pair, and returns the decision LIST_OUTCOME. The run then shows the
+    list of the cards. False changes nothing.
 
     CHANGED (2026-11-02, the general agent): with ``talk_first`` and a
     ``converse`` callback, the first pass of the keys acts as [s] with no
@@ -11234,7 +11608,8 @@ def review_attempt(
 
     keys = _key_row(screen, approvable=status in {"pass", "review"}
                     and not unresolved, code=not unresolved,
-                    spawn=not by_code or talks, billable=billable)
+                    spawn=not by_code or talks, billable=billable,
+                    lister=lister)
     # CHANGED (2026-11-02, the general agent): the talk opens first.
     pending = talk_first and talks
     while True:
@@ -11279,6 +11654,8 @@ def review_attempt(
             screen.dim("No review decision was saved.")
             return ReviewDecision("none", None)
         answer = answer.strip()
+        if lister and folded in LIST_ANSWERS:
+            return ReviewDecision(LIST_OUTCOME, None)
         if folded in {"c", "code"}:
             if not unresolved:
                 _show_code(screen, root)

@@ -28,7 +28,9 @@ REPOSITORY = "https://github.com/gronert-m/gld-ai-agent.git"
 CHANNEL = "gld-stable"
 COMMANDS = {
     "wba-chat": "Codes/chatbot/launch.py",
-    "harmonization-readiness": "Codes/readiness/run_readiness.py",
+    # The old name stays a command. It prints the harmonization-prep command
+    # with the same arguments and runs nothing.
+    "harmonization-readiness": "Codes/readiness/readiness_notice.py",
     "harmonization-prep": "Codes/readiness/run_harmonization_prep.py",
     "harmonization": "Codes/harmonization/harmonize.py",
     "harmonize-compare": "Codes/harmonization/harmonize_compare.py",
@@ -37,6 +39,9 @@ COMMANDS = {
 }
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.-]+)?\Z")
 MARKER = "GLD managed launcher v1"
+# Scripts that an older GLD launcher can call. A launcher that names one of
+# them belongs to GLD, so the install may replace it.
+RETIRED_SCRIPTS = ("Codes/readiness/run_readiness.py",)
 
 
 class InstallError(Exception):
@@ -305,7 +310,8 @@ def install_launchers(root, target, bootstrap_python):
                 # Existing GLD launchers can be restored on uninstall. Do not
                 # replace an unrelated program with the same command name.
                 if b"setup_shortcuts" not in previous and not any(
-                        p.rsplit("/", 1)[-1].encode() in previous for p in COMMANDS.values()):
+                        p.rsplit("/", 1)[-1].encode() in previous
+                        for p in (*COMMANDS.values(), *RETIRED_SCRIPTS)):
                     raise InstallError(f"{path.name} already belongs to another program.")
                 history.setdefault(str(path), {"backup": previous.hex()})
         history.setdefault(str(path), {"backup": None})
@@ -543,7 +549,7 @@ def install_main(source, argv=None):
             log_event(root, "install", version=manifest["version"])
         print(f"The {len(COMMANDS)} GLD commands are installed.")
         status = configure(release, interactive=not args.non_interactive)
-        print('Next: harmonization-readiness "C:\\path\\to\\survey"')
+        print('Next: harmonization-prep "C:\\path\\to\\survey"')
         print("Use gld doctor to check setup, and gld update when you want a new release.")
         return status
     except (InstallError, OSError, ValueError) as exc:

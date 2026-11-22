@@ -12,8 +12,9 @@ The plan page (plan_page.PlanPage.doc_map_lines, with ``page_lines``):
 * when a document has no valid map and a paid map will run, one line under
   the documents block names the files and the most calls of the estimate,
   for example (invented) "Doc map: codebook.pdf has no map yet. The run
-  makes it first, 3 calls at most (billable).". The yes of the page covers
-  this paid map, so the run asks no other question;
+  makes it first, 3 calls at most (billable).". Before 2026-11-16, the yes
+  of the page covered this paid map. The plan page now shows the numbered
+  list (see the change of 2026-11-16 below);
 * when an Excel, CSV or text codebook gets its free map, one line says so:
   "Doc map: the run makes the map of codebook.xlsx first. It is free.";
 * the page reads the plan with docmap_mapper.prepare(save=False), so it
@@ -36,6 +37,22 @@ the first agent, once per command (also for --section and --tier):
    reason, and the agents read whole pages. A Doc file that cannot be read
    is named, with the OneDrive line when the file attributes say so
    (document_access.online_only).
+
+CHANGED (2026-11-16, the numbered list of the doc map). Owner, 2026-11-16:
+"i want to select from the list of proposed codebooks and questionnaire
+what to create a doc map out of, so like i say 1 2... etc". The plan page
+(``page_lines`` with ``choose`` True) shows OFFER_LINE and one numbered row
+for each PDF of the paid map, with its pages, its most calls and its tokens.
+The yes of the page no longer covers the paid map. After the yes, the step
+shows the table again and asks CHOICE_PROMPT before the first agent
+(``choose_maps``). The typed numbers are the consent for those documents,
+"all" takes each, and Enter or the end of input skips the paid map. A run
+with no person at the keyboard (the mailbox) gets the end of input, so it
+makes no paid map. The free outlines and the free maps are made as before. A
+document that the person did not choose keeps its free outline, so the next
+run offers it again. A direct call of ``page_lines`` with ``choose`` False
+(the evaluation run, which has its own budget check and no person) keeps
+the rule of before: the run maps each file that the lines named.
 
 The finds and the fills of the same run read the new maps:
 document_access.document_set keys its cache on the map folder.
@@ -66,6 +83,15 @@ FREE_LINE = "Doc map: the run makes the {maps} of {names} first. {it} free."
 RUN_LINE = "Doc map: the run maps {names} now, {calls} at most (billable)."
 NO_BACKEND_LINE = ("Doc map: there is no model connection, so the run makes "
                    "no paid map of {names}. The agents read whole pages.")
+# CHANGED (2026-11-16, the numbered list of the doc map): the lines of the
+# plan page and of the question after its yes.
+OFFER_LINE = ("Doc map: these documents have no map yet. After yes, you choose "
+              "the ones that the run maps first (billable):")
+OFFER_ONE_LINE = ("Doc map: this document has no map yet. After yes, you choose "
+                  "if the run maps it first (billable):")
+SKIPPED_LINE = ("You skipped it. No model call was made. The agents read whole "
+                "pages.")
+CONSENT_GIVEN = "the numbers typed after the yes of the plan page"
 NOT_NAMED_LINE = ("Doc map: the plan page did not name {names}, so the run "
                   "makes no paid map now. The agents read whole pages.")
 FAILED_LINE = "Doc map: {name} has no map: {reason}. The agents read whole pages."
@@ -106,13 +132,20 @@ class Step:
     """The doc map step of one harmonization command. ``backend`` gives
     the model route or None, and ``adapter(limit)`` gives the adapter of
     the paid map. ``named`` holds the sha256 of each file whose paid map
-    the plan page named, or None before the page showed."""
+    the plan page named, or None before the page showed.
+
+    CHANGED (2026-11-16, the numbered list of the doc map): ``choose`` is
+    True after the plan page showed the numbered list. The step then asks
+    for the numbers after the yes of the page. ``offers`` holds the rows of
+    the list (docmap_mapper.offers)."""
 
     def __init__(self, *, backend: Callable[[], str | None] = live_backend,
                  adapter: Callable[[int], Any] = live_adapter) -> None:
         self.backend = backend
         self.adapter = adapter
         self.named: frozenset[str] | None = None
+        self.choose = False
+        self.offers: list[Any] = []
 
     def has_backend(self) -> bool:
         try:
@@ -138,6 +171,10 @@ def paid_line(plan: Any) -> str:
     return PAID_LINE.format(names=_and(names), has="has" if one else "have",
                             it="it" if one else "them",
                             calls=_count(plan.max_calls, "call"))
+
+
+def offer_line(plan: Any) -> str:
+    return OFFER_ONE_LINE if len(plan.to_map) == 1 else OFFER_LINE
 
 
 def free_names(plan: Any) -> list[str]:
@@ -177,19 +214,33 @@ def preview(survey: Path | str) -> Any:
         return None
 
 
-def page_lines(survey: Path | str, step: Step | None) -> list[tuple[str, bool]]:
+def page_lines(survey: Path | str, step: Step | None, *,
+               choose: bool = False) -> list[tuple[str, bool]]:
     """The lines of the plan page, each with True for the paid line. The
-    page names the paid files in ``step.named``; the run maps only them."""
+    page names the paid files in ``step.named``; the run maps only them.
+
+    CHANGED (2026-11-16, the numbered list of the doc map): with ``choose``
+    True (the plan page), the paid line is OFFER_LINE, ``step.offers`` holds
+    the rows of the numbered list, and the run asks for the numbers after
+    the yes. With ``choose`` False the paid line and the rule stay as
+    before."""
     if step is None:
         return []
     step.named = frozenset()
+    step.choose = False
+    step.offers = []
     plan = preview(survey)
     if plan is None:
         return []
     lines: list[tuple[str, bool]] = []
     if plan.groups and step.has_backend():
-        lines.append((paid_line(plan), True))
         step.named = frozenset(document.sha256 for document in plan.to_map)
+        if choose:
+            step.choose = True
+            step.offers = _mapper().offers(plan)
+            lines.append((offer_line(plan), True))
+        else:
+            lines.append((paid_line(plan), True))
     free = free_names(plan)
     if free:
         lines.append((free_line(free), False))
@@ -231,21 +282,67 @@ def _show(screen: Any, lines: list[str]) -> None:
             screen.line(line)
 
 
-def record_consent(survey: Path, plan: Any) -> None:
-    """One consent entry in the start log: the yes of the plan page covers
-    the paid map. A record that cannot be written never stops the run."""
+def record_consent(survey: Path, plan: Any, *, answer: str = "yes",
+                   given: str = "the yes of the plan page") -> None:
+    """One consent entry in the start log. A record that cannot be written
+    never stops the run.
+
+    CHANGED (2026-11-16, the numbered list of the doc map): ``answer`` is
+    the typed answer ("1 2", "all", or "" for a skip) and ``given`` says
+    where it came from. A plan with no document to map is a declined
+    consent."""
     try:
         import card_log  # noqa: PLC0415
         import runlog  # noqa: PLC0415
 
         log = runlog.RunLog(card_log.harmonization_root(survey), "start",
                             survey.resolve().name)
-        log.record("consent", actor="person", outcome="done", answer="yes",
-                   question=CONSENT_QUESTION, given="the yes of the plan page",
+        log.record("consent", actor="person",
+                   outcome="done" if plan.to_map else "declined",
+                   answer=answer, question=CONSENT_QUESTION, given=given,
                    files=[document.file for document in plan.to_map],
-                   max_calls=plan.max_calls)
+                   max_calls=plan.max_calls if plan.to_map else 0)
     except Exception:  # noqa: BLE001 - a log never stops a run
         pass
+
+
+def choose_maps(survey: Path, screen: Any, plan: Any) -> Any:
+    """The numbered list after the yes of the plan page, and the typed
+    numbers. It returns the plan of the chosen documents
+    (docmap_mapper.select), or None after Enter or the end of input.
+
+    The table shows again here, because the plan page is far above. An
+    answer that is not on the list gives one flag line, and the prompt asks
+    again. The consent entry names the chosen files."""
+    import docmap_view  # noqa: PLC0415
+    import theme  # noqa: PLC0415 - Codes/readiness
+
+    mapper = _mapper()
+    offers = mapper.offers(plan)
+    table = docmap_view.offer_table(offers)
+    screen.dim(table[0], 4)
+    for row in table[1:]:
+        screen.line(row, 4)
+    while True:
+        # CHANGED (2026-11-21, check of release 26): the question has the
+        # question color, as every other screen.ask of harmonization.
+        answer = screen.ask(docmap_view.CHOICE_PROMPT + " ",
+                            color=theme.QUESTION_COLOR)
+        if answer is None:
+            meaning, numbers = "none", []
+            break
+        meaning, numbers = docmap_view.read_choice(answer, len(offers))
+        if meaning != "invalid":
+            break
+        screen.mark("flag", docmap_view.wrong_line(len(offers)), whole=True)
+    chosen = mapper.select(plan, [offer.document for offer in offers
+                                  if offer.number in numbers])
+    record_consent(survey, chosen, answer=(answer or "").strip(),
+                   given=CONSENT_GIVEN)
+    if not chosen.to_map:
+        screen.dim(SKIPPED_LINE)
+        return None
+    return chosen
 
 
 def before_finds(survey: Path | str, screen: Any, step: Step | None) -> None:
@@ -306,7 +403,13 @@ def _before_finds(survey: Path, screen: Any, step: Step,
                                  for document in plan.to_map):
         screen.mark("flag", NOT_NAMED_LINE.format(names=names), whole=True)
         return
-    record_consent(survey, plan)
+    if step.choose:
+        plan = choose_maps(survey, screen, plan)
+        if plan is None:
+            return
+        names = _and([document.file for document in plan.to_map])
+    else:
+        record_consent(survey, plan)
     said = RUN_LINE.format(names=names, calls=_count(plan.max_calls, "call"))
     for text in textwrap.wrap(said, 95) or [said]:
         screen.line(text)
@@ -364,7 +467,8 @@ def _paid(survey: Path, screen: Any, step: Step, plan: Any) -> None:
                     whole=True)
 
 
-__all__ = ["CONSENT_QUESTION", "FREE_LINE", "PAID_LINE", "Step",
-           "before_finds", "free_line", "free_names", "live_adapter",
-           "live_backend", "page_lines", "paid_line", "preview",
+__all__ = ["CONSENT_QUESTION", "FREE_LINE", "OFFER_LINE", "OFFER_ONE_LINE",
+           "PAID_LINE", "SKIPPED_LINE", "Step", "before_finds", "choose_maps",
+           "free_line", "free_names", "live_adapter", "live_backend",
+           "offer_line", "page_lines", "paid_line", "preview",
            "record_consent", "unread_files"]

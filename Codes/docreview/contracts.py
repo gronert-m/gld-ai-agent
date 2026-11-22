@@ -52,6 +52,7 @@ class Contracts:
     _all_statuses: frozenset[str] = field(default_factory=frozenset)
     _blocking_actions: dict[str, str] = field(default_factory=dict)
     _language_suffixes: dict[str, str] = field(default_factory=dict)
+    _language_names: dict[str, tuple[str, ...]] = field(default_factory=dict)
     _classification_tokens: frozenset[str] = field(default_factory=frozenset)
     _auto_file_risk: dict[str, str] = field(default_factory=dict)
     _auto_file_risk_levels: tuple[str, ...] = ()
@@ -143,11 +144,31 @@ class Contracts:
     def blocking_codes(self) -> frozenset[str]:
         return frozenset(self._blocking_actions)
 
+    def language_code(self, value: Any) -> str | None:
+        """The language code on the list for a value the model gave, or None.
+
+        The model names an ISO 639-2 code. Case and spaces at the ends do not
+        matter, so " ENG" is eng. A value that is not on the list is no
+        language: the caller treats the file as a file with no language.
+        """
+        if not isinstance(value, str):
+            return None
+        code = value.strip().lower()
+        return code if code in self._language_suffixes else None
+
+    def language_names(self, code: str) -> tuple[str, ...]:
+        """The English names of a code on the list. Two rows can share a code."""
+        return self._language_names.get(self.language_code(code) or "", ())
+
+    def language_count(self) -> int:
+        """The number of codes on the list."""
+        return len(self._language_suffixes)
+
     def language_suffix(self, code: str) -> str:
-        suffix = self._language_suffixes.get(code)
-        if suffix is None:
+        known = self.language_code(code)
+        if known is None:
             raise ContractError(f"Unknown language code: {code!r}")
-        return suffix
+        return self._language_suffixes[known]
 
     def classification_tokens(self) -> frozenset[str]:
         return self._classification_tokens
@@ -291,9 +312,26 @@ def load_contracts(contracts_dir: Path | str | None = None) -> Contracts:
     contracts._blocking_actions = blocking
 
     # --- languages ------------------------------------------------------
-    contracts._language_suffixes = {
-        entry["code"]: entry["suffix"] for entry in raw["languages"].get("languages", [])
-    }
+    # make_languages.py writes this file from language_schema.xlsx. Each code
+    # is three lower-case letters, and the suffix is the code in upper case.
+    # A file that breaks this is a contract error, so a hand edit cannot give
+    # a file name a suffix that the naming convention does not allow.
+    suffixes: dict[str, str] = {}
+    names: dict[str, tuple[str, ...]] = {}
+    for entry in raw["languages"].get("languages", []) or []:
+        code = str(entry.get("code", ""))
+        if len(code) != 3 or not code.isascii() or not code.isalpha() or code != code.lower():
+            raise ContractError(f"Language code {code!r} is not a three-letter ISO 639-2 code")
+        if code in suffixes:
+            raise ContractError(f"Language code {code!r} is listed twice")
+        if entry.get("suffix") != f"-{code.upper()}":
+            raise ContractError(
+                f"Language code {code!r} has the suffix {entry.get('suffix')!r}, "
+                f"not {'-' + code.upper()!r}")
+        suffixes[code] = entry["suffix"]
+        names[code] = tuple(str(n) for n in entry.get("names", []) or [])
+    contracts._language_suffixes = suffixes
+    contracts._language_names = names
 
     # --- classification version tokens ----------------------------------
     cv = raw["classification_versions"]

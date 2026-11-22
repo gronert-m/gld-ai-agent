@@ -3,6 +3,22 @@ r"""The profile, label, classification and assembly work for one survey.
 
     harmonization-prep <survey folder>
 
+THE NEW ORDER. CHANGED (2026-11-21, one harmonization-prep): the owner
+approved one command on 2026-11-15. The command runs doc prep (DOCUMENTS,
+DOC MAP), then data prep (FILES, FORMATS, PROFILE, LABELS, DATASETS, KEYS,
+ASSEMBLY), then one verdict (prep_stages.py, _run_blocks). The stages
+replace the readiness gate below: the rule of readiness decides after
+FORMATS and again at the verdict, and the verdict writes the readiness
+record. One box, "billable step: data prep", asks one typed yes before the
+classification, the key search and the joins. --classify-live and
+--assemble-live give that yes. An Enter, a no or no answer starts no model
+call and keeps each saved result of an earlier run. The prep agent
+question comes after each verdict. A run with no person at the keyboard
+gives no answer to a billable question, so it makes no model call.
+--no-stages keeps the order of release 25 below for one release, and the
+long screen (GLD_SCREEN=long) keeps it too. The text below describes that
+old order.
+
 A SEPARATE command from harmonization-readiness, run independently and by
 hand once that one has come out clear. Readiness answers one question,
 whether the survey's data and documents are in order; a label gap is not
@@ -205,6 +221,40 @@ import fresh_checks  # noqa: E402
 # Prep runs independently of readiness, including when main is called twice
 # in one process. Only this run's outcomes may decide its exit status.
 _PREP_BOARD: list[tuple[str, str, str, str]] = []
+
+# The text of --help before the options. The module docstring above is for
+# a person who reads the code, so the help text is a short one of its own.
+HELP_TEXT = """\
+All work on one survey before the harmonization.
+
+    harmonization-prep <survey folder>
+
+The command has two stages.
+
+  DOC PREP   It checks and files the documents, and it maps them.
+  DATA PREP  It checks the data files and converts them to Stata. It
+             builds the variable profile and adds labels. It finds the
+             function of each dataset, the keys and the joins. It
+             assembles one dataset.
+
+One verdict closes the run: READY for harmonization, or NOT READY with
+the open items. Then you can open the prep agent.
+
+Each billable step asks a typed yes first. A run with no person at the
+keyboard makes no model call.
+
+The command moves a data file with no question in one case. Two files
+of one Data folder hold the same bytes. One file stays, and the other
+goes to the Archive of that folder. A readme.txt there gives the reason.
+
+harmonization-readiness is now a part of this command."""
+
+# The two dim lines under the title. They show for one release, so a person
+# who knows the old order learns of the new one and of the way back.
+NEW_ORDER_LINES = (
+    "This command now starts with the doc check and the data check.",
+    "The flag --no-stages gives the old order.",
+)
 
 
 def board_row(mark: str, step: str, finding: str, elapsed: str = "") -> None:
@@ -1546,7 +1596,7 @@ def classify_the_datasets(survey: Path, stata_dir: Path | None,
                           args: argparse.Namespace, *, blocked: str = "",
                           proposed: dict | None = None,
                           categories: bool = False,
-                          view=None) -> dict | None:
+                          view=None, notice: bool = True) -> dict | None:
     """Name every dataset, mark one master, and print the table.
 
     The model says what each dataset IS and whether it is relevant to
@@ -1565,7 +1615,9 @@ def classify_the_datasets(survey: Path, stata_dir: Path | None,
     ``view`` is the short form of the pilot: the required-step notice, the
     live line, the result line and the table of the mock (4.1). A cause
     of a stop that the reports do not name goes to the pilot's stop
-    block (progress.record_stop).
+    block (progress.record_stop). ``notice`` is False when the box of the
+    billable step data prep already said what the step sends, so the
+    notice of the step does not say it again.
     """
     # The table from an earlier run goes first, on every path. A report
     # left on disk reads as today's table, and it can name datasets this
@@ -1608,7 +1660,7 @@ def classify_the_datasets(survey: Path, stata_dir: Path | None,
         approved = step_consent(action, lines, "dataset classification")
     else:
         approved = action == "run"
-        if approved:
+        if approved and notice:
             view.classification_notice(len(datasets), categories)
     if not approved:
         board_row("FAIL" if enabled and backend is None else "skip",
@@ -2298,7 +2350,7 @@ def prep_agent_lines(prep_dir: Path) -> list[str]:
                     else "neither table was written by this run"))
     lines += [
         "",
-        "Type exit in the agent when you are done.",
+        "Press Enter in the empty chat box when you are done.",
         "",
         "This step is BILLABLE.",
     ]
@@ -2379,6 +2431,12 @@ def asks_sign_in(args: argparse.Namespace, backend: str | None) -> bool:
         return True
     labels = (getattr(args, "profile_live", None) is not False
               and getattr(args, "labels_live", None) is not False)
+    # The doc check of the new order is a model step too. A caller that
+    # names no docs_live or no no_stages runs the old order, with no doc
+    # check.
+    if (getattr(args, "no_stages", True) is False
+            and getattr(args, "docs_live", False) is not False):
+        return True
     return not (getattr(args, "no_chat", False)
                 and getattr(args, "classify_live", None) is False
                 and getattr(args, "assemble_live", None) is False
@@ -2423,13 +2481,38 @@ def _find_stata_dir(survey: Path) -> Path | None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("survey_dir", type=Path,
+    parser = argparse.ArgumentParser(
+        prog="harmonization-prep", description=HELP_TEXT,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("survey_dir", type=Path, nargs="?", default=None,
                         help="the survey container folder, e.g. GEO_2024_LFS")
+    parser.add_argument("--configure", action="store_true",
+                        help="run the one-time setup interview (team name, "
+                             "Stata path, model, gateway sign-in) and exit")
+    parser.add_argument("--no-docs", dest="docs_live", action="store_false",
+                        help="skip doc prep; makes no model call and moves "
+                             "no document")
+    parser.add_argument("--docs-live", dest="docs_live", action="store_true",
+                        help="run the doc check against the World Bank "
+                             "gateway with no question. Passing this flag "
+                             "IS the consent")
+    parser.add_argument("--convert", dest="convert", action="store_true",
+                        help="offer to convert what is missing from "
+                             "Data/Stata. On by default; it asks for a typed "
+                             "yes for each file, and needs Stata via "
+                             "STATA_EXE")
+    parser.add_argument("--no-convert", dest="convert", action="store_false",
+                        help="do not offer the conversion at all")
     parser.add_argument("--force", action="store_true",
-                        help="run even when data-check or doc-review's last "
-                             "recorded run was not clean")
+                        help="keep identical files and possible alternates "
+                             "of one dataset with no question; nothing "
+                             "moves, and the verdict shows a flag")
+    parser.add_argument("--no-stages", action="store_true",
+                        help="run the old order of release 25: the "
+                             "readiness gate, then the prep steps. It has no "
+                             "doc prep, no FORMATS block and no question "
+                             "before the model steps. This flag goes away "
+                             "in the next release")
     parser.add_argument("--profile", dest="profile_live", action="store_true",
                         help="answer yes to the question before the profile: "
                              "build the variable and categories profile, "
@@ -2475,18 +2558,18 @@ def main(argv: list[str] | None = None) -> int:
                              "makes no model call")
     parser.add_argument("--classify-live", dest="classify_live",
                         action="store_true",
-                        help="run the required dataset classification "
-                             "(billable). This is already the default; "
-                             "it starts after the labels without asking")
+                        help="run the dataset classification (billable) "
+                             "with no question. Passing this flag IS the "
+                             "consent")
     parser.add_argument("--no-classify", dest="classify_live",
                         action="store_false",
                         help="partial run: skip classification and assembly; "
                              "no assembled dataset will be produced")
     parser.add_argument("--assemble-live", dest="assemble_live",
                         action="store_true",
-                        help="run the required ID key search and assembly "
-                             "(model calls are billable). Already the default; "
-                             "only data decisions such as merge keep rules ask")
+                        help="run the ID key search and the joins (model "
+                             "calls are billable) with no question. Passing "
+                             "this flag IS the consent")
     parser.add_argument("--no-assemble", dest="assemble_live",
                         action="store_false",
                         help="partial run: skip assembly; no assembled "
@@ -2522,8 +2605,15 @@ def main(argv: list[str] | None = None) -> int:
                              "gateway is the only one")
     parser.set_defaults(labels_live=None, classify_live=None,
                         assemble_live=None, profile_live=None,
-                        duplicates_live=None)
+                        duplicates_live=None, docs_live=None, convert=None)
     args = parser.parse_args(argv)
+    if args.configure:
+        import gld_settings  # noqa: PLC0415
+
+        gld_settings.configure()
+        return 0
+    if args.survey_dir is None:
+        parser.error("give the survey folder, or run --configure for setup")
     if args.chat_only and (args.profiles_only or args.no_chat):
         parser.error("--chat-only cannot be combined with --profiles-only or "
                      "--no-chat")
@@ -3280,13 +3370,21 @@ def _pilot_labels_decision(args: argparse.Namespace, view,
 def _pilot_end(args: argparse.Namespace, view, survey: Path,
                durable_out_root: Path, backend: str | None,
                metadata_dir: Path, docreview_dir: Path,
-               prep_dir: Path, not_run=()) -> int:
+               prep_dir: Path, not_run=(), stages=None,
+               keyboard: bool = True) -> int:
     """The closing of the vertical screen: the verdict, the numbered open
     items, next and details, then the prep agent question.
 
     CHANGED (2026-10-02, screens build, option F3): a run that the
     sections cannot use ends on NOT READY with its stops, the steps that
-    did not run and the --force point. Until then it printed nothing."""
+    did not run and the --force point. Until then it printed nothing.
+
+    CHANGED (2026-11-21, one harmonization-prep): with ``stages``, the run
+    of the new order, the rule of readiness decides again here and writes
+    the readiness record. The verdict is READY only when the rule says
+    ready and the sections can use the prep. The open items of doc prep
+    and data prep come first. The prep agent question comes after each
+    verdict, but a run with no person at the keyboard opens no agent."""
     # progress.prep_done takes Work/harmonization and reads the prep
     # files in its sibling Work/harmonization-prep (durable_out_root).
     # Nothing is read or written in Work/harmonization itself.
@@ -3295,15 +3393,111 @@ def _pilot_end(args: argparse.Namespace, view, survey: Path,
         done = bool(view.progress.prep_done(work))
     except Exception:  # noqa: BLE001 - the verdict is then NOT READY
         done = False
+    first: list[tuple[str, str]] = []
+    if stages is not None:
+        readiness = _prep_stages().decide(stages)
+        done = done and bool(getattr(readiness, "ready", False))
+        first = list(stages.items())
     opener = None
-    if done and not args.no_chat and backend is not None \
+    asks = done if stages is None else keyboard
+    if asks and not args.no_chat and backend is not None \
             and not prep_screen.pilot_mode():
         def opener() -> int:
             return subprocess.run(build_chat_command(
                 metadata_dir, docreview_dir, survey, args.provider,
                 prep_dir=prep_dir)).returncode
     return prep_screen.closing(view, done=done, not_run=not_run,
-                               open_agent=opener)
+                               open_agent=opener, first=first)
+
+
+def run_the_stages(args: argparse.Namespace, survey: Path,
+                   readiness_root: Path, metadata_dir: Path,
+                   docreview_dir: Path, *, view, backend: str | None,
+                   keyboard: bool):
+    """Doc prep and the first two blocks of data prep (prep_stages).
+
+    The blocks print on the screen of the run (``view.b``), so the
+    questions keep the words of harmonization-readiness. The checks write
+    their files in Work/harmonization-readiness, as that command does. The
+    lines of the blocks go into the prep log under one block name."""
+    view.stop_live()
+    view._flush()
+    view._block = "DOC PREP, DATA PREP"
+    return _prep_stages().run_stages(args, survey, readiness_root,
+                                     metadata_dir, docreview_dir,
+                                     view=view.b, backend=backend,
+                                     keyboard=keyboard)
+
+
+def _prep_stages():
+    """The stage runner. It loads the readiness blocks, so it is imported
+    only when a run of the new order starts."""
+    import prep_stages  # noqa: PLC0415
+
+    return prep_stages
+
+
+def data_prep_sends(datasets: int) -> int | None:
+    """The most sends of the key search and the joins for ``datasets``
+    datasets, by the formula of the key search, or None when its module
+    cannot load."""
+    module = assembly_module()
+    if module is None:
+        return None
+    caps = module.key_agent
+    joins = max(0, datasets - 1)
+    return ((caps.REQUESTS_PER_DATASET + caps.MAX_TOOL_ROUNDS_PER_TURN)
+            * datasets + caps.MAX_TOOL_ROUNDS_PER_TURN * joins)
+
+
+def data_prep_answer(args: argparse.Namespace, view, backend: str | None,
+                     datasets: int) -> dict:
+    """The one typed yes before the model steps of data prep.
+
+    --classify-live gives the yes to the classification and
+    --assemble-live gives it to the key search and the joins. With both,
+    no box shows. --no-classify and --no-assemble say no to their own
+    step, and no model connection is no model step, so these take no box.
+    Returns {"classify", "assemble", "boxed", "how"}: the two answers,
+    whether the box showed, and how the box was answered."""
+    classify_live = getattr(args, "classify_live", None)
+    assemble_live = getattr(args, "assemble_live", None)
+    answer = {"classify": classify_live is not False,
+              "assemble": assemble_live is not False,
+              "boxed": False, "how": ""}
+    if backend is None or classify_live is False:
+        return answer
+    ask = classify_live is None or assemble_live is None
+    if not ask:
+        return answer
+    approved, how = view.data_prep_box(datasets, data_prep_sends(datasets))
+    _record_answer(view.log, prep_screen.DATA_PREP_QUESTION, approved, how)
+    answer["boxed"], answer["how"] = True, how
+    if classify_live is None:
+        answer["classify"] = approved
+    if assemble_live is None:
+        answer["assemble"] = approved and answer["classify"]
+    if not approved:
+        view.declined(how, "No model call was made.")
+    return answer
+
+
+def kept_or_item(view, durable_out_root: Path, how: str) -> None:
+    """After a no at the box of data prep: the line that the saved results
+    stay, or the open item of the step.
+
+    A survey whose earlier run left a whole prep keeps it, so harmonization
+    can still use it. A survey with no whole prep gets the item that asks
+    for the yes."""
+    work = durable_out_root.parent / "harmonization"
+    try:
+        kept = bool(view.progress.prep_done(work))
+    except Exception:  # noqa: BLE001 - then the item asks for the yes
+        kept = False
+    if kept:
+        view.dim(prep_screen.SAVED_KEPT)
+    else:
+        view.declined_step("datasets", "The data prep step", how)
 
 
 # The block of each step of the board, for the ○ NOT RUN blocks.
@@ -3417,38 +3611,76 @@ def _run_blocks(args: argparse.Namespace, survey: Path, out_root: Path,
                                 + blocks.details_path(durable_out_root)))
         return 1 if failed else 0
 
+    # The new order (2026-11-15): doc prep and the data check come first,
+    # and one typed yes starts the model steps of data prep. --no-stages
+    # keeps the readiness gate of release 25 for one release. A caller
+    # that names no no_stages is a caller of release 25, so it gets the
+    # old order.
+    staged = getattr(args, "no_stages", True) is False
+    if staged:
+        for text in NEW_ORDER_LINES:
+            view.notice(text, "dim")
     backend = detect_model_backend()
     if backend is None:
         view.no_connection()
-    # The courtesy check: a recorded state that is not clean makes both
-    # checks run again first, so the rule decides on fresh records.
-    courtesy = run_courtesy_check(args, survey, metadata_dir, docreview_dir,
-                                  view)
-    # Added (2026-10-09, ReadMe writer): a missing ReadMe can be written
-    # here, and the doc check then runs again before the rule decides.
-    wrote = offer_readme_at_gate(args, survey, metadata_dir, docreview_dir,
-                                 view)
-    readiness = decide_readiness(metadata_dir, survey)
-    view.readiness(readiness, forced=bool(args.force),
-                   recheck=(getattr(courtesy, "lines", []) or []) + wrote)
-    if not readiness.ready and not args.force:
-        return 1
-    if readiness.waivers_used:
-        view.dim(readiness.waiver_line())
-    prep_dir.mkdir(parents=True, exist_ok=True)
-    log = _prep_log(prep_dir, survey)
-    view.attach_log(log)
-    if log is not None and not readiness.ready and args.force:
-        # CHANGED (2026-10-02, screens build, option F4): the prep log
-        # records --force with the reasons it went past.
-        log.record("force", actor="flag", how="--force was given",
-                   reasons=list(readiness.reasons))
-    if backend is not None and not settle_sign_in(args, backend, view=view):
-        return 1
+    stages = None
+    keyboard = True
+    if staged:
+        keyboard = bool(gateway_sign_in.has_keyboard())
+        if not keyboard:
+            # No person can answer, so each question reads the end of
+            # input. A pipe that holds text is no answer either.
+            view.no_keyboard()
+        prep_dir.mkdir(parents=True, exist_ok=True)
+        log = _prep_log(prep_dir, survey)
+        view.attach_log(log)
+        if backend is not None and not settle_sign_in(args, backend,
+                                                      view=view):
+            return 1
+        stages = run_the_stages(args, survey, readiness_root, metadata_dir,
+                                docreview_dir, view=view, backend=backend,
+                                keyboard=keyboard)
+        readiness = stages.readiness
+    else:
+        # The courtesy check: a recorded state that is not clean makes both
+        # checks run again first, so the rule decides on fresh records.
+        courtesy = run_courtesy_check(args, survey, metadata_dir,
+                                      docreview_dir, view)
+        # Added (2026-10-09, ReadMe writer): a missing ReadMe can be
+        # written here, and the doc check then runs again before the rule
+        # decides.
+        wrote = offer_readme_at_gate(args, survey, metadata_dir,
+                                     docreview_dir, view)
+        readiness = decide_readiness(metadata_dir, survey)
+        view.readiness(readiness, forced=bool(args.force),
+                       recheck=(getattr(courtesy, "lines", []) or [])
+                       + wrote)
+        if not readiness.ready and not args.force:
+            return 1
+        if readiness.waivers_used:
+            view.dim(readiness.waiver_line())
+        prep_dir.mkdir(parents=True, exist_ok=True)
+        log = _prep_log(prep_dir, survey)
+        view.attach_log(log)
+        if log is not None and not readiness.ready and args.force:
+            # CHANGED (2026-10-02, screens build, option F4): the prep log
+            # records --force with the reasons it went past.
+            log.record("force", actor="flag", how="--force was given",
+                       reasons=list(readiness.reasons))
+        if backend is not None and not settle_sign_in(args, backend,
+                                                      view=view):
+            return 1
 
     stata_dir = _find_stata_dir(survey)
     datasets = sorted(stata_dir.glob("*.dta")) if stata_dir else []
     not_run: list[tuple[str, str]] = []
+    if not datasets and staged:
+        # FORMATS left no .dta, so data prep has nothing to read.
+        for label in ("PROFILE", "LABELS", "DATASETS", "KEYS", "ASSEMBLY"):
+            view.not_run(label, "There is no .dta in Data/Stata.")
+        return max(_pilot_end(args, view, survey, durable_out_root, backend,
+                              metadata_dir, docreview_dir, prep_dir,
+                              stages=stages, keyboard=keyboard), 1)
     if not datasets:
         view.open("PROFILE", view.b.state_text(blocks.BLOCKED))
         view.stop(["The survey has no .dta file in its Data/Stata folder, "
@@ -3466,7 +3698,9 @@ def _run_blocks(args: argparse.Namespace, survey: Path, out_root: Path,
     # question keeps the number of its questions, so back at the first
     # question of a step goes to the nearest step before that asked one.
     held: dict[str, Any] = {"profiled": False, "profile": None,
-                            "classification": None, "proposed": None}
+                            "classification": None, "proposed": None,
+                            "classify": True, "assemble": True,
+                            "boxed": False, "how": ""}
 
     def profile_step() -> None:
         held.update(profiled=False, profile=None)
@@ -3525,12 +3759,38 @@ def _run_blocks(args: argparse.Namespace, survey: Path, out_root: Path,
     def classify_step() -> None:
         held["proposed"] = (proposed_label_map(prep_dir)
                             if held["profiled"] else None)
+        held.update(classification=None, classify=True, assemble=True,
+                    boxed=False)
+        if staged:
+            answer = data_prep_answer(args, view, backend, len(datasets))
+            held.update(answer)
+            if answer["boxed"] and not answer["classify"]:
+                # No yes, so no model call starts and each saved result
+                # of an earlier run stays as it is.
+                kept_or_item(view, durable_out_root, answer["how"])
+                return
         held["classification"] = classify_the_datasets(
             survey, stata_dir, prep_dir, backend, args,
             proposed=held["proposed"], categories=held["profiled"],
-            view=view)
+            view=view, notice=not held["boxed"])
 
     def assemble_step() -> None:
+        declined = staged and held["boxed"] and (
+            not held["classify"]
+            or (not held["assemble"]
+                and getattr(args, "assemble_live", None) is None))
+        if declined:
+            if held["classify"]:
+                # The classification ran again, so the plan of an earlier
+                # run does not match it. assemble_the_datasets removes the
+                # old plan and the old dataset, and it asks nothing.
+                assemble_the_datasets(survey, stata_dir, prep_dir, backend,
+                                      args, held["classification"],
+                                      blocked=prep_screen.NEEDS_DATA_YES,
+                                      view=view)
+            for label in ("KEYS", "ASSEMBLY"):
+                view.not_run(label, prep_screen.NEEDS_DATA_YES)
+            return
         assemble_the_datasets(survey, stata_dir, prep_dir, backend, args,
                               held["classification"],
                               proposed=held["proposed"], view=view)
@@ -3581,7 +3841,10 @@ def _run_blocks(args: argparse.Namespace, survey: Path, out_root: Path,
     status = 1 if failed else 0
     ended = _pilot_end(args, view, survey, durable_out_root, backend,
                        metadata_dir, docreview_dir, prep_dir,
-                       not_run=_not_run_items(not_run))
+                       not_run=_not_run_items(
+                           not_run, command=("harmonization-prep" if staged
+                                             else "harmonization-readiness")),
+                       stages=stages, keyboard=keyboard)
     if log is not None:
         try:
             written = sorted(
@@ -3595,13 +3858,16 @@ def _run_blocks(args: argparse.Namespace, survey: Path, out_root: Path,
     return status or ended
 
 
-def _not_run_items(not_run: list[tuple[str, str]]) -> list[tuple[str, str]]:
+def _not_run_items(not_run: list[tuple[str, str]], *,
+                   command: str = "harmonization-readiness"
+                   ) -> list[tuple[str, str]]:
     """The open items of the steps that did not run.
 
     A step with no model connection joins the one "model steps" item. A
     step whose reason is "It needs the ..." is the consequence of an
     earlier step that did not run, so it adds no item of its own when an
-    earlier item already stands."""
+    earlier item already stands. ``command`` is the command whose
+    --configure sets the model connection."""
     items: list[tuple[str, str]] = []
     def no_model(area: str, reason: str) -> bool:
         return (area == "model steps"
@@ -3616,8 +3882,8 @@ def _not_run_items(not_run: list[tuple[str, str]]) -> list[tuple[str, str]]:
         step = _STEP_NAMES.get(area, area.capitalize())
         items.append((area, f"{step} did not run. {reason}"))
     if model:
-        items.insert(0, ("model steps", "Run harmonization-readiness "
-                         "--configure, then run harmonization-prep again."))
+        items.insert(0, ("model steps", f"Run {command} --configure, then "
+                         "run harmonization-prep again."))
     return items
 
 

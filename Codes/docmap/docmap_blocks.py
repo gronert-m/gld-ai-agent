@@ -285,20 +285,15 @@ _TEXT_NAME = re.compile(r"(\S+?)(?:\t|  +|\s*[:=]\s|\s+-\s|\s*$)")
 MIN_VARIABLES = 3
 DISTINCT_SHARE = 0.9
 # CHANGED (2026-10-20, codebook tabs): a row codebook with no variable
-# column (row_blocks gives None) gets one code-written flag, and a workbook
-# with two or more tabs gets one tab block for each tab (tab_blocks). Owner,
-# 2026-10-20: "just flag it, but still send it out to the agent, or maybe
-# try, at least by tabs, if there are multiple tabs, we should be able to
-# index that in the doc or variable map".
+# column (row_blocks gives None) gets one code-written flag.
+# CHANGED (2026-11-16, PDF and Word only): only a Word file reaches row_map
+# now, and a Word file has no tabs, so code makes no tab block. A map that
+# code saved by tab before this change keeps the block kind TAB_KIND, and
+# tab_count still reads it.
 NO_VARIABLE_COLUMN = "no_variable_column"
-NO_COLUMN_BY_TAB = ("This codebook has no variable column that code can read. "
-                    "The agents read it by tab.")
 NO_COLUMN_WHOLE = ("This codebook has no variable column that code can read. "
                    "The agents read the whole file.")
 TAB_KIND = "table"
-# A tab longer than this gets one block for each part, so one read gives no
-# more text than one part of the file tool (section_session.FILE_PART_CHARS).
-TAB_PART_CHARS = 20_000
 
 
 def is_codebook(held: dict | None) -> bool:
@@ -386,46 +381,10 @@ def row_blocks(rows: Any) -> list[dict] | None:
     return blocks
 
 
-def tab_blocks(rows: Any) -> list[dict] | None:
-    """One tab block for each tab of a workbook with two or more tabs that
-    hold rows, or None (Added 2026-10-20, codebook tabs).
-
-    Code reads no word. The block id is the tab name, and the block runs
-    from the first row of the tab to its last row. A tab whose rows are
-    longer than TAB_PART_CHARS gets one block for each part, with the ids
-    "<tab> part 1", "<tab> part 2" and so on. Line numbers count the rows of
-    the file from 1, as row_blocks does."""
-    rows = list(rows or ())
-    spans: dict[str, list[int]] = {}
-    for index, row in enumerate(rows):
-        sheet = getattr(row, "sheet", None)
-        if sheet is not None:
-            spans.setdefault(str(sheet), []).append(index)
-    if len(spans) < 2:
-        return None
-    found: list[dict] = []
-    for sheet, indexes in spans.items():
-        parts: list[list[int]] = [[]]
-        size = 0
-        for index in indexes:
-            cost = len(" ".join(str(rows[index].line()).split())) + 1
-            if parts[-1] and size + cost > TAB_PART_CHARS:
-                parts.append([])
-                size = 0
-            parts[-1].append(index)
-            size += cost
-        for number, part in enumerate(parts, 1):
-            found.append({"block_id": sheet if len(parts) == 1 else f"{sheet} part {number}",
-                          "kind": TAB_KIND, "agent": None, "page": 1,
-                          "first_line": part[0] + 1, "end_page": 1,
-                          "last_line": part[-1] + 1, "lines_on_page": len(rows),
-                          "sheet": sheet})
-    return found
-
-
 def tab_count(held: dict | None) -> int:
     """The tabs of a row codebook map that code made by tab, or 0 (Added
-    2026-10-20, codebook tabs). A tab with parts counts once."""
+    2026-10-20, codebook tabs). A tab with parts counts once. Code makes no
+    tab map now, so only a map saved before 2026-11-16 gives a count."""
     if not has_blocks(held) or (held.get("reading") or {}).get("reason") != CODEBOOK_ROWS:
         return 0
     found = held.get("blocks") or []
@@ -456,18 +415,17 @@ def row_map(path: Path, sha: str, *, folder: str = "Technical",
     with no block and its ``problem`` (Added 2026-10-17, codebook map).
 
     CHANGED (2026-10-20, codebook tabs): a file whose rows read but hold no
-    variable column gets one flag (NO_VARIABLE_COLUMN). A workbook with two
-    or more tabs then gets its tab blocks (tab_blocks), so the agents read
-    one tab with read_blocks. A file with one tab keeps no block, and the
-    agents read the whole file. The file stays in the document set in both
-    cases. A file with a variable column keeps its variable blocks."""
+    variable column gets one flag (NO_VARIABLE_COLUMN), no block, and the
+    agents read the whole file. The file stays in the document set. A file
+    with a variable column keeps its variable blocks.
+
+    CHANGED (2026-11-16, PDF and Word only): the callers give a Word file
+    only (docmap_mapper.ROW_EXTENSIONS)."""
     held_outline, problem = outline.rows_outline(path)
-    suffix = Path(path).suffix.lower()
     record = {
         "schema_version": store.SCHEMA_VERSION, "status": store.OUTLINE_ONLY,
         "document": {"sha256": sha, "file": Path(path).name, "folder": folder,
-                     "kind": "workbook" if suffix in {".xls", ".xlsx", ".xlsm"} else "text",
-                     "pages": 0, "doc_type": doc_type},
+                     "kind": "text", "pages": 0, "doc_type": doc_type},
         "outline": held_outline, "features": {},
         "reading": {"mode": "pages", "reason": CODEBOOK_ROWS, "decided_by": "code"},
         "flags": [], "receipt": {"mapped_at": store.now(), "calls": 0},
@@ -480,20 +438,12 @@ def row_map(path: Path, sha: str, *, folder: str = "Technical",
 
         found = survey_tools.document_rows(Path(path))
         blocks = row_blocks(found.rows) if found.problem is None else None
-        tabs = tab_blocks(found.rows) if found.problem is None and not blocks else None
         read = found.problem is None
     except Exception:  # noqa: BLE001 - no rows give no block
-        blocks, tabs, read = None, None, False
+        blocks, read = None, False
     if not blocks and read:
         record["flags"].append({"code": NO_VARIABLE_COLUMN, "agent": None,
-                                "page": None,
-                                "said": NO_COLUMN_BY_TAB if tabs else NO_COLUMN_WHOLE})
-        if tabs:
-            record.update(status=store.MAPPED, blocks=tabs, sections={},
-                          summary=f"A codebook with {len(tabs)} tab blocks and "
-                                  "no variable column.")
-            record["reading"]["mode"] = "blocks"
-            record["receipt"]["prompt_sha256"] = ROWS_KEY
+                                "page": None, "said": NO_COLUMN_WHOLE})
         return record
     if not blocks:
         return record

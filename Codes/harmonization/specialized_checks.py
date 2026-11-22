@@ -81,8 +81,11 @@ def _group_count(run, check, status):
     flag that". The group rule of the run blanks these values (the do-file
     does too), so the count is 0 on a result of the run."""
     code = checker_layer.LSTATUS_GROUP_CODES[check]
-    return sum(not missing(v) and not equal(s, code)
-               for v, s in zip(run.values, status))
+    # CHANGED (2026-11-20, faster checks): each distinct value is tested one
+    # time (checker_layer.value_flags). The count does not change.
+    blank = checker_layer.missing_flags(run.values)
+    other = checker_layer.value_flags(status, lambda s: not equal(s, code))
+    return sum(not b and o for b, o in zip(blank, other))
 
 
 def _employed(run):
@@ -104,7 +107,8 @@ PLAUSIBILITY_CHECKS = ('household_size_positive', 'interval_nonnegative', 'weekl
 
 
 def _range(run, check, low=None, high=None, *, review=False):
-    bad = sum(not missing(v) and (not numeric(v) or low is not None and v < low or high is not None and v > high) for v in run.values)
+    bad = checker_layer.count_values(run.values, lambda v: not missing(v) and (
+        not numeric(v) or low is not None and v < low or high is not None and v > high))
     run.count(check, bad, 'Results checked against the applicable numeric bounds.', review=review)
 
 
@@ -116,13 +120,14 @@ def _age(run):
     # "Dont restrict the age!! Use 200 as the age cap"). type_domain still
     # fails a value that is not a number.
     _range(run, 'age_nonnegative', 0, review=True)
-    run.count('age_integer', sum(numeric(v) and v >= 5 and v != int(v)
-                                 for v in run.values),
+    run.count('age_integer', checker_layer.count_values(
+                  run.values, lambda v: numeric(v) and v >= 5 and v != int(v)),
               'Fractional ages are accepted below five; ages five and older must be completed whole years.',
               review=True)
     cap = ((contract('age') or {}).get('$defs', {}).get('value') or {}).get('maximum')
     if numeric(cap):
-        run.count('age_plausibility', sum(numeric(v) and v > cap for v in run.values),
+        run.count('age_plausibility',
+                  checker_layer.count_values(run.values, lambda v: numeric(v) and v > cap),
                   f'Ages over {cap:g} need source review; no observations are changed.',
                   review=True)
     construction = run.proposal.get('construction') or {}
@@ -749,10 +754,14 @@ def _labor(run):
         # counts, and [a] stays open. They gave fail, which refused [a], also
         # on a coding that the person directed. Owner, 2026-10-26: "Override
         # that! I'm already telling you what to do."
+        # CHANGED (2026-11-20, faster checks): the flags come from the
+        # distinct values and the distinct age pairs. The count does not
+        # change.
+        outside = checker_layer.pair_flags(
+            cols[0], cols[1], lambda a, m: missing(a) or missing(m)
+            or (numeric(a) and numeric(m) and a < m))
         run.count('labor_age_universe', sum(
-            not missing(v) and (missing(a) or missing(m)
-                                or (numeric(a) and numeric(m) and a < m))
-            for v, a, m in zip(run.values, *cols)),
+            not b and o for b, o in zip(checker_layer.missing_flags(run.values), outside)),
             'Labor status must respect the measured labor-module age universe.',
             review=True)
     routes = (run.proposal.get('construction') or {}).get('routes', [])
@@ -903,11 +912,11 @@ def _hours(run):
     # (decision B2-D18). 168 failed no check before: the old bound was
     # inclusive. The owner's band: "168+ impossible (24 x 7)".
     # CHANGED (2026-10-02, lighter checks): a review (PLAUSIBILITY_CHECKS).
-    run.count('weekly_hours', sum(not missing(v) and (not numeric(v) or v < 0 or v >= 168)
-                                  for v in run.values),
+    run.count('weekly_hours', checker_layer.count_values(
+                  run.values, lambda v: not missing(v) and (not numeric(v) or v < 0 or v >= 168)),
               'Weekly hours below 0 or at 168 (24 x 7) or more need review.', review=True)
     run.count('weekly_hours_implausible',
-              sum(numeric(v) and 112 <= v < 168 for v in run.values),
+              checker_layer.count_values(run.values, lambda v: numeric(v) and 112 <= v < 168),
               'Weekly hours from 112 to below 168 (16 x 7) need review.', review=True)
     if 'whours' in run.after and 'whours_2' in run.after:
         bad = sum(numeric(a) and numeric(b) and a + b > 168 for a, b in zip(run.after['whours'], run.after['whours_2']))
@@ -1106,8 +1115,8 @@ def _weight(run):
     # weight is a review line: the weight contract says "Review nonpositive
     # weights". The card shows the period sums (decision B2-D16).
     # CHANGED (2026-10-02, lighter checks): a review (PLAUSIBILITY_CHECKS).
-    run.count('weight_positive', sum(not missing(v) and (not numeric(v) or v < 0) for v in run.values), 'Survey weights below 0 need review.', review=True)
-    run.count('weight_zero', sum(numeric(v) and v == 0 for v in run.values), 'Review the zero weights: the weight contract asks to review nonpositive weights.', review=True)
+    run.count('weight_positive', checker_layer.count_values(run.values, lambda v: not missing(v) and (not numeric(v) or v < 0)), 'Survey weights below 0 need review.', review=True)
+    run.count('weight_zero', checker_layer.count_values(run.values, lambda v: numeric(v) and v == 0), 'Review the zero weights: the weight contract asks to review nonpositive weights.', review=True)
     values = [v for v in run.values if numeric(v)]
     periods = _period_sums(run, run.values)
     run.add('weight_summary', 'pass', 'Local weight aggregates.', nonmissing=len(values), sum=sum(values),
@@ -1237,7 +1246,7 @@ def _hhid_household(run, keys):
 
 
 def _ids(run):
-    run.count('identifier_missing', sum(missing(v) for v in run.values), 'Identifiers and panel fields must have documented missingness.', review=True)
+    run.count('identifier_missing', checker_layer.count_values(run.values, missing), 'Identifiers and panel fields must have documented missingness.', review=True)
     # CHANGED (2026-10-01, B2 new constructions): spec S2, the checks of
     # hhid and pid that code builds from the confirmed key: "pid is unique;
     # hhid is never blank; the members of one household share one hhid".
@@ -1250,7 +1259,7 @@ def _ids(run):
     # block". The blocked line of person_key with no keys does not change.
     household = run.context.get('household_keys')
     if run.variable in ('hhid', 'pid') and household:
-        run.count('identifier_blank', sum(missing(v) for v in run.values),
+        run.count('identifier_blank', checker_layer.count_values(run.values, missing),
                   'Every record must have a nonblank identifier.', review=True)
         if run.variable == 'hhid':
             _hhid_household(run, list(household))
@@ -1292,8 +1301,10 @@ def _ids(run):
     cols = run.columns(*keys, check='person_key')
     if not cols: return
     rows = list(zip(*cols))
-    incomplete = sum(any(missing(v) for v in row) for row in rows)
-    complete = [row for row in rows if not any(missing(v) for v in row)]
+    # One blank flag for each row (checker_layer.missing_flags).
+    blank = [any(row) for row in zip(*(checker_layer.missing_flags(c) for c in cols))]
+    incomplete = sum(blank)
+    complete = [row for row, row_blank in zip(rows, blank) if not row_blank]
     duplicates = sum(n - 1 for n in Counter(complete).values())
     run.count('person_key', incomplete + duplicates, 'Documented person/person-period key must be complete and unique.',
               review=True, duplicate_rows=duplicates, incomplete_rows=incomplete)
@@ -1398,13 +1409,11 @@ def _geography_code_coverage(run):
         return
     codes = [code for row in construction.get('mapping') or []
              if isinstance(row, Mapping) for code in row.get('source_codes') or []]
-    count = 0
-    for row in range(run.n):
-        if run.scope_states[row] is not True:
-            continue
-        value = run.source_value(source, row)
-        if not missing(value) and not _is(value, *codes):
-            count += 1
+    # CHANGED (2026-11-20, faster checks): each distinct stored value is
+    # tested one time (Run.source_flags). The count does not change.
+    unmapped = run.source_flags(source, lambda value: not missing(value)
+                                and not _is(value, *codes))
+    count = sum(run.scope_states[row] is True and unmapped[row] for row in range(run.n))
     run.count('geography_code_coverage', count,
               'In-scope rows hold a stored code that the recode does not map. '
               'Map each stored code, or declare it a missing code.',
@@ -1493,7 +1502,7 @@ def _metadata(run):
     # rows (checker_layer._content_checks). Owner, 2026-10-26: "Don't add a
     # check on what I'm saying."
     if var in expected:
-        run.count('metadata_value', sum(not missing(v) and not equal(v, expected[var]) for v in run.values), 'Metadata compared with the trusted documented value.',
+        run.count('metadata_value', checker_layer.count_values(run.values, lambda v: not missing(v) and not equal(v, expected[var])), 'Metadata compared with the trusted documented value.',
                   review=True, documented=checker_layer._python_scalar(expected[var]))
     elif var in schema_catalog.CODE_DERIVED:
         run.add('metadata_value', 'review', 'No checked document names the version. The full match of the codes set it, or the declared version stands.')
@@ -1552,7 +1561,7 @@ def _automatic(run):
 def _job_count(run):
     # CHANGED (2026-10-02, lighter checks): a review (PLAUSIBILITY_CHECKS).
     _range(run, 'job_count', 0, review=True)
-    run.count('job_count_integer', sum(numeric(v) and v != int(v) for v in run.values), 'A number of jobs that is not a whole number needs review.', review=True)
+    run.count('job_count_integer', checker_layer.count_values(run.values, lambda v: numeric(v) and v != int(v)), 'A number of jobs that is not a whole number needs review.', review=True)
     maximum = (run.proposal.get('domain') or {}).get('documented_maximum')
     if maximum is not None:
         run.count(

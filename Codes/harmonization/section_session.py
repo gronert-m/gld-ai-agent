@@ -253,6 +253,18 @@ FILL_STOPS = {
 LAST_REQUEST_NOTICE = (
     "This is the last request of this fill. Submit a proposal now for every "
     "variable that has none, unresolved with its reason if you must.")
+# Added (2026-11-20, codebook search). Owner, 2026-11-16: "Yes i want that".
+# The fill can give up on the codes of a column before it looks in the
+# codebook. So code refuses the first such proposal of each variable when no
+# search or read of a codebook in the fill names the column. The words equal
+# proposal_review.CODES_UNREADABLE, which the card reads, and the doc-check
+# type equals docmap_mapper.CODEBOOK_TYPES.
+CODES_UNREADABLE = "The codes cannot be read"
+CODEBOOK_DOC_TYPES = frozenset({"codebook"})
+CODEBOOK_SEARCH_REFUSAL = (
+    "Search the {books} {documents} for {column} first. No search or read of "
+    "a codebook in this fill names {column}. If the {books} {verb} not "
+    "explain the codes, send the same proposal again.")
 # CHANGED (2026-10-02, document access): the one refusal of a call of a
 # tool that the session does not offer (owner addition, 2026-10-02). It
 # counts as no progress, as the failed call of before did.
@@ -289,6 +301,35 @@ def unknown_tool_reply(tools: Sequence[Mapping[str, Any]]) -> str:
                       if isinstance(tool, Mapping) and tool.get("name"))
     return _canonical_json({"status": "refused",
                             "reason": UNKNOWN_TOOL.format(names=names)})
+
+
+def codes_unreadable_column(proposal: Mapping[str, Any]) -> str | None:
+    """The column of a proposal whose limitation starts with
+    CODES_UNREADABLE, or None. The column is the first source, and an
+    empty text means that the proposal names no source. The rule is the
+    rule of the card (proposal_review._codes_column). Added (2026-11-20,
+    codebook search)."""
+    for item in proposal.get("limitations") or []:
+        issue = item.get("issue") if isinstance(item, Mapping) else None
+        if isinstance(issue, str) and issue.strip().casefold().startswith(
+                CODES_UNREADABLE.casefold()):
+            for source in proposal.get("sources") or []:
+                if isinstance(source, Mapping) and isinstance(source.get("id"), str):
+                    return source["id"]
+            return ""
+    return None
+
+
+def _strings_of(value: Any) -> list[str]:
+    """Each string of a JSON value, in order. Added (2026-11-20, codebook
+    search)."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, Mapping):
+        return [text for item in value.values() for text in _strings_of(item)]
+    if isinstance(value, list):
+        return [text for item in value for text in _strings_of(item)]
+    return []
 
 
 def fill_stop_text(stop: str, limit: int | None = None) -> str:
@@ -2300,6 +2341,13 @@ def calculator_for(source: Any, shared: Mapping[str, Any], *,
     <Work>/calc_scratch and the log is calc_log.jsonl in
     <Work>/harmonization-prep, beside assembled.dta's own folder.
     ``person`` is False in a find and a fill: flagged code does not run.
+
+    CHANGED (2026-11-21, flagged code runs): with ``person`` True (the card
+    talk and the general agent) the Calculator gets flagged "run". Flagged
+    code then runs with no typed yes, and the survey folder is a read root.
+    The mask stays, so the guard still refuses a second read of
+    assembled.dta and of its local copy. A find and a fill keep "ask" with
+    no person, so their flagged code still does not run.
     """
     payload = getattr(source, "payload", source)
     dataset = getattr(payload, "dataset_path", None)
@@ -2350,6 +2398,7 @@ def calculator_for(source: Any, shared: Mapping[str, Any], *,
                            log_dir=prep, survey_id=survey.name,
                            dataset=dataset, verify=verify, mask=mask,
                            person=person,
+                           flagged="run" if person else "ask",
                            binding=calc.run_of(survey))
 
 
@@ -2551,6 +2600,10 @@ class CrossTabulator:
                 f"{MAX_CROSSTAB_CELLS}. Name fewer columns.")
         columns = self.loader()
         data: list[Sequence[Any]] = []
+        # CHANGED (2026-11-20, faster data tools): the code of a value comes
+        # from one call for each distinct value, and numpy counts the cells
+        # (_cell_counts). The table is the same.
+        groups: list[tuple[Any, Callable[[int], Any]]] = []
         shown_groupings: dict[str, Any] = {}
         for index, name in enumerate(names):
             if name in plans:
@@ -2558,21 +2611,25 @@ class CrossTabulator:
                 labels[index] = dict(variable.labels)
                 shown_groupings[name] = variable.described()
                 data.append(variable.codes)
+                groups.append((data_checks.code_groups(
+                    variable.codes, data_checks.same_code)[0],
+                    variable.codes.__getitem__))
             elif name in self.temporary:
-                data.append(self.temporary[name].codes)
+                codes = self.temporary[name].codes
+                data.append(codes)
+                groups.append((data_checks.code_groups(
+                    codes, data_checks.same_code)[0], codes.__getitem__))
             else:
-                data.append([self._code(value) for value in columns[name]])
+                values = data_checks.row_values(columns[name])
+                data.append(values)
+                groups.append((data_checks.code_groups(values, self._code)[0],
+                               lambda row, values=values: self._code(values[row])))
         total = len(data[0]) if data else 0
         if any(len(column) != total for column in data):
             raise CrossTabRefused("The columns of the table differ in length.")
-        counts: dict[tuple, int] = {}
-        for row in range(total):
-            key = tuple(column[row] for column in data)
-            counts[key] = counts.get(key, 0) + 1
         result = []
-        for key in sorted(counts, key=lambda item: [
-                (value is None, str(value)) for value in item]):
-            count = counts[key]
+        for key, count in sorted(_cell_counts(groups, total), key=lambda item: [
+                (value is None, str(value)) for value in item[0]]):
             result.append({
                 "codes": list(key),
                 "labels": [
@@ -2586,6 +2643,40 @@ class CrossTabulator:
         if shown_groupings:
             answer["groupings"] = shown_groupings
         return answer
+
+
+def _cell_counts(groups: Sequence[tuple[Any, Callable[[int], Any]]],
+                 total: int) -> list[tuple[tuple, int]]:
+    """The cells of a cross-tab and the rows of each, in the order of the
+    first row of each cell.
+
+    ``groups`` holds, for each column, the group number of each row
+    (data_checks.code_groups) and the code of one row. A cell keeps the
+    codes of its first row, as a dict of the code tuples of the rows
+    does."""
+    import numpy  # noqa: PLC0415
+
+    if total == 0:
+        return []
+    joint = numpy.zeros(total, dtype=numpy.int64)
+    span = 1
+    for group_of_row, _code_at in groups:
+        size = int(group_of_row.max()) + 1
+        if span * size >= 2 ** 62:
+            # Number the cells again, so the product of the sizes stays
+            # in an int64.
+            _found, joint = numpy.unique(joint, return_inverse=True)
+            joint = joint.reshape(-1)
+            span = int(joint.max()) + 1
+        joint = joint * size + group_of_row
+        span *= size
+    _found, first, counts = numpy.unique(joint, return_index=True, return_counts=True)
+    cells = []
+    for index in numpy.argsort(first, kind="stable").tolist():
+        row = int(first[index])
+        cells.append((tuple(code_at(row) for _group, code_at in groups),
+                      int(counts[index])))
+    return cells
 
 
 def _crosstab_schema(names: Sequence[str]) -> dict[str, Any]:
@@ -2677,19 +2768,27 @@ def _summary_number(value: float) -> int | float:
     return int(number) if number.is_integer() else number
 
 
-def summary_statistics(numbers: Sequence[float]) -> dict[str, int | float]:
+def summary_statistics(numbers: Sequence[float],
+                       squares: Callable[[float], Iterable[float]] | None = None
+                       ) -> dict[str, int | float]:
     """The mean, the sample SD (n - 1), the minimum, the percentiles and
     the maximum of at least one number, rounded to 2 decimals.
 
     CHANGED (2026-10-04, no 10-person rule): one number gives no SD,
     because the SD needs 2 numbers. One number is its own mean, minimum,
-    maximum and percentiles."""
+    maximum and percentiles.
+
+    CHANGED (2026-11-20, faster data tools): ``squares`` gives the values
+    (number - mean) ** 2 of all numbers for the mean, in any order. fsum
+    gives the exact sum of its values, so the order does not change the
+    SD."""
     ordered = sorted(numbers)
     count = len(ordered)
     mean = math.fsum(ordered) / count
     result: dict[str, int | float] = {"mean": _summary_number(mean)}
     if count > 1:
-        spread = math.fsum((number - mean) ** 2 for number in ordered)
+        spread = math.fsum(squares(mean) if squares is not None else
+                           ((number - mean) ** 2 for number in ordered))
         result["sd"] = _summary_number(math.sqrt(spread / (count - 1)))
     result.update(min=_summary_number(ordered[0]),
                   max=_summary_number(ordered[-1]))
@@ -2776,6 +2875,60 @@ class ColumnSummary:
         return numbers
 
     @staticmethod
+    def _number_array(name: str, values: Sequence[Any]) -> Any:
+        """_numbers as a numpy column, with NaN for None. _numbers reads
+        each distinct value one time. A number of _numbers is finite, so a
+        NaN here is always a missing value."""
+        import numpy  # noqa: PLC0415
+
+        found = data_checks.distinct_rows(values)
+        if found is None:
+            numbers = ColumnSummary._numbers(name, values)
+            return numpy.array([numpy.nan if number is None else number
+                                for number in numbers], dtype=numpy.float64)
+        inverse, first, rows = found
+        table = numpy.array(
+            [numpy.nan if number is None else number for number in
+             ColumnSummary._numbers(name, [rows[row] for row in first])],
+            dtype=numpy.float64)
+        return table[inverse]
+
+    @staticmethod
+    def _line_array(numbers: Any, cuts: Sequence[float]) -> dict[str, Any]:
+        """_line for a numpy column of _number_array."""
+        import numpy  # noqa: PLC0415
+
+        present = numbers[~numpy.isnan(numbers)]
+        line: dict[str, Any] = {"rows": int(len(numbers)),
+                                "missing": int(len(numbers) - len(present))}
+        if not len(present):
+            return line
+        ordered = numpy.sort(present, kind="stable")
+        # The rows of one number get one square of (number - mean). Two
+        # equal numbers give the same square, 0.0 and -0.0 too.
+        starts = numpy.empty(len(ordered), dtype=bool)
+        starts[0] = True
+        starts[1:] = ordered[1:] != ordered[:-1]
+        distinct = ordered[starts].tolist()
+        number_of_row = numpy.cumsum(starts) - 1
+
+        def squares(mean: float) -> list[float]:
+            table = numpy.array([(number - mean) ** 2 for number in distinct],
+                                dtype=numpy.float64)
+            return table[number_of_row].tolist()
+
+        line.update(summary_statistics(ordered.tolist(), squares))
+        if cuts:
+            counts = numpy.bincount(
+                numpy.searchsorted(numpy.array(cuts, dtype=numpy.float64), present,
+                                   side="right"),
+                minlength=len(cuts) + 1).tolist()
+            line["bands"] = [
+                {"band": band, "rows": count} for band, count in zip(
+                    summary_band_names(cuts), [*counts, line["missing"]])]
+        return line
+
+    @staticmethod
     def _line(numbers: Sequence[float | None],
               cuts: Sequence[float]) -> dict[str, Any]:
         """The line of one group: its counts, and its statistics and band
@@ -2826,25 +2979,36 @@ class ColumnSummary:
             # text and a column with more than 40 values are refused.
             labels = self.crosstab.labels(by)
         data = self.crosstab.loader()
-        numbers = self._numbers(column, data[column])
+        # CHANGED (2026-11-20, faster data tools): the numbers and the codes
+        # come from one call for each distinct value, and numpy splits the
+        # rows into the groups. The answer is the same.
+        numbers = self._number_array(column, data[column])
         result: dict[str, Any] = {
             "column": column, "by": by,
             "rule": ("A group with no number gets its row and missing counts "
                      "only. The SD needs 2 numbers. The statistics count "
                      "rows, with no weight."),
-            "all_rows": {"group": "all rows", **self._line(numbers, cuts)},
+            "all_rows": {"group": "all rows", **self._line_array(numbers, cuts)},
         }
         if by is None:
             return result
-        groups: dict[Any, list[float | None]] = {}
-        codes = temporary.codes if temporary is not None else (
-            self.crosstab._code(value) for value in data[by])
-        for code, number in zip(codes, numbers):
-            groups.setdefault(code, []).append(number)
-        if len(groups) > MAX_SUMMARY_GROUPS:
+        import numpy  # noqa: PLC0415
+
+        by_values = data_checks.row_values(
+            temporary.codes if temporary is not None else data[by])
+        # A zip of the codes and the numbers stops at the shorter column.
+        shared = min(len(by_values), len(numbers))
+        group_of_row, codes = data_checks.code_groups(
+            by_values[:shared],
+            data_checks.same_code if temporary is not None else self.crosstab._code)
+        if len(codes) > MAX_SUMMARY_GROUPS:
             raise SummaryRefused(
-                f"{by} gives {len(groups)} groups. The limit is "
+                f"{by} gives {len(codes)} groups. The limit is "
                 f"{MAX_SUMMARY_GROUPS}.")
+        order_of_rows = numpy.argsort(group_of_row, kind="stable")
+        sizes = numpy.bincount(group_of_row, minlength=len(codes))
+        parts = numpy.split(numbers[:shared][order_of_rows],
+                            numpy.cumsum(sizes)[:-1].tolist()) if len(codes) else []
 
         def order(code: Any) -> tuple:
             if code is None:
@@ -2854,10 +3018,11 @@ class ColumnSummary:
             return (0, 1, 0.0, str(code))
 
         result["groups"] = [
-            {"code": code,
-             "label": "missing" if code is None else labels.get(code, ""),
-             **self._line(groups[code], cuts)}
-            for code in sorted(groups, key=order)]
+            {"code": codes[number],
+             "label": "missing" if codes[number] is None
+             else labels.get(codes[number], ""),
+             **self._line_array(parts[number], cuts)}
+            for number in sorted(range(len(codes)), key=lambda item: order(codes[item]))]
         return result
 
 
@@ -5948,8 +6113,10 @@ class SectionFillSession(VariableAgentSession):
         self.shared_payload = first.shared_payload
         # CHANGED (2026-10-07, calculation tool): run_calculation when the
         # column loader carries its payload (run_common._column_loader). A
-        # fill has no person, so flagged code does not run; a card
-        # conversation with a calc_ask asks the person (_calc_person).
+        # fill has no person, so flagged code does not run.
+        # CHANGED (2026-11-21, flagged code runs): a card conversation with
+        # a person (_calc_person) runs flagged code at once, with no typed
+        # yes. Before, it asked the person.
         self.calc = (calculator_for(column_loader, self.shared_payload,
                                     person=self._calc_person())
                      if self.CALC_MOUNTED else None)
@@ -6060,6 +6227,11 @@ class SectionFillSession(VariableAgentSession):
         self._request_variables: list[str] = []
         self._notice_request: int | None = None
         self._last_request = False
+        # Added (2026-11-20, codebook search): the record of the document
+        # calls of this fill, and the variables that got the codebook
+        # refusal (_codebook_refusal).
+        self._document_calls: list[tuple[frozenset[str], str]] = []
+        self._codebook_refused: set[str] = set()
         # CHANGED (2026-10-01, B2 new constructions, stage 3): a batch with
         # industrycat_isic or occup_isco gets the classification tool.
         self.classification_offered = column_loader is not None and any(
@@ -6405,7 +6577,9 @@ class SectionFillSession(VariableAgentSession):
             return self._check_call(name, arguments)
         if self.questionnaire_tools.handles(name):
             self._tell(action=self._action_words(name, arguments))
-            return self._questionnaire_call(name, arguments)
+            reply = self._questionnaire_call(name, arguments)
+            self._note_document_call(name, arguments, reply)
+            return reply
         if name == route_chain.SKIP_TOOL and self.skip_offered:
             self._tell(action=self._action_words(name, arguments))
             try:
@@ -6473,6 +6647,12 @@ class SectionFillSession(VariableAgentSession):
         # of this open variable, and the stop waits for the lock.
         if variable in self._stop_pending:
             return self._stop_refusal(variable)
+        # Added (2026-11-20, codebook search): the one refusal of a variable
+        # whose codes the fill gave up on with no codebook search. It is
+        # neither progress nor no progress, so it never adds to a stop.
+        refusal = self._codebook_refusal(name, variable, arguments)
+        if refusal is not None:
+            return _canonical_json({"status": "refused", "reason": refusal})
         # CHANGED (2026-10-01, B4b item 27): the call reached the slot, so
         # the request log names its variable. A call that the batch
         # refused above adds no name (decision B4b-D18).
@@ -6492,6 +6672,125 @@ class SectionFillSession(VariableAgentSession):
                 self._request_made_progress = True
             if slot._request_stalled:
                 self._request_stalled = True
+
+    def _note_document_call(self, name: str, arguments: Any, reply: Any) -> None:
+        """Keep one document tool call in the record of this fill: the
+        documents that it reached, and its words with the text of its
+        answer. A refused call reached no document, so it is not kept.
+
+        Added (2026-11-20, codebook search). _codebook_searched reads the
+        record. A search with no document ids reached each PDF of the
+        search tool. The record stays after a lost chain, because the
+        fill still made those calls."""
+        if not isinstance(arguments, Mapping):
+            return
+        text = str(reply)
+        try:
+            value = json.loads(text)
+        except ValueError:
+            value = None
+        if isinstance(value, Mapping) and value.get("status") == "refused":
+            return
+        tools = self.questionnaire_tools
+        if name == "search_questionnaire":
+            asked = arguments.get("document_ids")
+            documents = ([item for item in asked if isinstance(item, str)]
+                         if isinstance(asked, list)
+                         else list(tools.tool_document_ids))
+        else:
+            document = arguments.get("document_id")
+            documents = [document] if isinstance(document, str) else []
+        words = [arguments.get(key) for key in ("query", "pattern", "search")]
+        blocks = arguments.get("block_ids")
+        if isinstance(blocks, list):
+            words.extend(blocks)
+        # The texts of a JSON answer are read back from the JSON, because
+        # an escaped line end ("\n" in the JSON text) would join its "n"
+        # to the next word.
+        words.extend(_strings_of(value) if value is not None else [text])
+        calls = getattr(self, "_document_calls", None)
+        if calls is None:
+            calls = self._document_calls = []
+        calls.append((frozenset(documents),
+                      " ".join(item for item in words if isinstance(item, str))))
+
+    def _codebook_documents(self) -> dict[str, str]:
+        """{id: name} of each codebook that the tools of this fill reach.
+        The name holds the file name when the document list knows it.
+
+        Added (2026-11-20, codebook search). A document is a codebook when
+        its doc-check type is a codebook type, when it is a DDI codebook,
+        or when its block map is a codebook map. A file with no doc-check
+        type is no codebook here, so an unknown file never refuses."""
+        tools = self.questionnaire_tools
+        maps = getattr(tools, "block_maps", None) or {}
+        reached = {*tools.tool_document_ids, *tools.file_ids, *maps}
+        found: dict[str, str] = {}
+        for fact in getattr(self.documents, "facts", None) or ():
+            if not isinstance(fact, Mapping):
+                continue
+            document = fact.get("document_id")
+            if (document in reached and (fact.get("kind") == "ddi"
+                                         or fact.get("type") in CODEBOOK_DOC_TYPES)):
+                found[str(document)] = str(fact.get("file") or "")
+        if maps:
+            module = tools._blocks_module()
+            for document, held in maps.items():
+                if module.is_codebook(held):
+                    found.setdefault(str(document), "")
+        return {document: (f"{document} ({file})" if file else document)
+                for document, file in sorted(found.items())}
+
+    def _codebook_searched(self, column: str, documents: Iterable[str]) -> bool:
+        """True when a call of the record reached one of ``documents`` and
+        its words or its answer name ``column`` as a whole word, in any
+        case. Added (2026-11-20, codebook search)."""
+        books = set(documents)
+        pattern = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(column)
+                             + r"(?![A-Za-z0-9_])", re.IGNORECASE)
+        return any(reached & books and pattern.search(text)
+                   for reached, text in getattr(self, "_document_calls", ()))
+
+    def _codebook_refusal(self, name: str, variable: str,
+                          arguments: Mapping[str, Any]) -> str | None:
+        """The refusal text of a submission that gives up on the codes of
+        its column with no codebook search, or None.
+
+        Added (2026-11-20, codebook search). Owner, 2026-11-16: "Yes i want
+        that". The rule refuses an unresolved proposal whose limitation
+        starts with CODES_UNREADABLE, one time for each variable, when the
+        fill has a codebook and no call of the record searched or read it
+        for the column. The column is the first source, as on the card.
+        The next submission of the variable goes on as before. The rule
+        refuses nothing in the last allowed request, because the fill then
+        has no request left to search. A card talk and a second look keep
+        their own rules (FILL_PROCEDURE False), so they get no refusal."""
+        if not self.FILL_PROCEDURE or name != proposal_transport.TOOL_NAME:
+            return None
+        refused = getattr(self, "_codebook_refused", None)
+        if refused is None:
+            refused = self._codebook_refused = set()
+        proposal = arguments.get("proposal")
+        if variable in refused or not isinstance(proposal, Mapping) \
+                or proposal.get("status") != "unresolved":
+            return None
+        column = codes_unreadable_column(proposal)
+        if not column:
+            return None
+        if self.observed_requests + 1 >= self.REQUEST_LIMIT \
+                or self._during_notice_request():
+            return None
+        books = self._codebook_documents()
+        if not books or self._codebook_searched(column, books):
+            return None
+        refused.add(variable)
+        names = list(books.values())
+        listed = names[0] if len(names) == 1 \
+            else ", ".join(names[:-1]) + " and " + names[-1]
+        return CODEBOOK_SEARCH_REFUSAL.format(
+            books="codebook" if len(names) == 1 else "codebooks",
+            documents=listed, column=column,
+            verb="does" if len(names) == 1 else "do")
 
     def runtime_operations(self) -> dict[str, list[str]]:
         """The runtime part executable_operations. Added (2026-11-14, flag

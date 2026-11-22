@@ -21,6 +21,7 @@ runtime adapter.
 """
 from __future__ import annotations
 
+import array
 import copy
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -29,6 +30,7 @@ import json
 import math
 import re
 from numbers import Real
+import threading
 from typing import Any, Mapping, Optional, Sequence
 
 try:
@@ -115,26 +117,55 @@ def _result_revision(values: Sequence[Any], variable: str = "lstatus") -> str:
 
     The byte stream deliberately matches the former canonical JSON document,
     ``{"values":[...],"variable":"lstatus"}``.  Existing revisions therefore
-    keep their meaning while a large result now needs only one scalar-sized
-    temporary allocation at a time.
+    keep their meaning while a large result needs only one chunk of scalars
+    (at most ``_REVISION_CHUNK`` values) at a time.
 
     CHANGED (2026-09-30, GEO section run): the stream ends with the name of
     the result variable. For lstatus the bytes are the same as before.
     """
+    # CHANGED (2026-11-20, result fingerprint speed): a plain int, float or
+    # str skips _json_scalar, and one C encoder call writes a chunk of
+    # _REVISION_CHUNK values. The bytes are the same as one json.dumps call
+    # for each value. An int goes through float, as in _json_scalar. Every
+    # other type still goes through _json_scalar. The tests keep a copy of the
+    # former function and compare the two digests.
     digest = hashlib.sha256()
     digest.update(b'{"values":[')
-    for index, value in enumerate(values):
-        if index:
-            digest.update(b",")
-        encoded = json.dumps(
-            _json_scalar(value, variable),
-            ensure_ascii=False,
-            allow_nan=False,
-            separators=(",", ":"),
-        ).encode("utf-8")
-        digest.update(encoded)
+    encode = json.JSONEncoder(ensure_ascii=False, allow_nan=False,
+                              separators=(",", ":")).encode
+    chunk: list[Any] = []
+    first = True
+    for value in values:
+        kind = type(value)
+        if kind is int:
+            value = int(float(value))
+        elif kind is float:
+            if value != value:
+                value = None
+            elif not math.isfinite(value):
+                raise ProposalExecutionError(
+                    f"The {variable} result contains a non-finite number")
+            elif value.is_integer():
+                value = int(value)
+        elif kind is str:
+            if not value.strip():
+                value = None
+        elif value is not None:
+            value = _json_scalar(value, variable)
+        chunk.append(value)
+        if len(chunk) >= _REVISION_CHUNK:
+            text = encode(chunk)[1:-1]
+            digest.update((text if first else "," + text).encode("utf-8"))
+            first = False
+            chunk.clear()
+    if chunk:
+        text = encode(chunk)[1:-1]
+        digest.update((text if first else "," + text).encode("utf-8"))
     digest.update(b'],"variable":' + json.dumps(variable).encode("utf-8") + b'}')
     return digest.hexdigest()
+
+
+_REVISION_CHUNK = 65_536
 
 
 def _prepare_columns(
@@ -431,6 +462,117 @@ def _head_rule_rows(
             route_counts[chosen[row]] -= 1
             chosen[row] = None
     return found if found["new_heads"] or found["heads_to_other"] else None
+
+
+# Added (2026-11-21, weighted route counts): the place of each person in
+# the route table of one route result, so the card can sum the approved
+# weight of each row of the table. Owner, 2026-11-16: "the route table on
+# number of people in numbers should have also weighted totals". The weight
+# can get its approval after the card ran, so the card sums the weights
+# when it shows, and the executor keeps only the places. A place is a small
+# number for each row. The places stay in memory and never go to a file or
+# into the result revision.
+PLACE_OUTSIDE = -1
+PLACE_SCOPE_UNKNOWN = -2
+PLACE_NO_ROUTE = -3
+PLACE_UNDECIDED = -4
+PLACE_RESIDUAL = -5
+PLACE_RESIDUAL_OUTSIDE = -6
+PLACE_RESIDUAL_UNKNOWN = -7
+PLACE_HEAD_NEW = -8
+PLACE_HEAD_OTHER = -9
+# A row that no part of the route table counts. A card with such a row
+# shows no weighted count.
+PLACE_UNPLACED = -10
+# The places fit in one signed byte: routes 0 to 99, template lines -20 to
+# -69 and the blank rows of a route that takes a column -70 to -119.
+_PLACE_ROUTES = 100
+_PLACE_TEMPLATE = -20
+_PLACE_ROUTE_BLANK = -70
+_PLACE_SPAN = 50
+# The places of the last few results of each variable. A check run or a
+# draft can execute the same variable again, and the card picks the record
+# whose counts agree with its own counts.
+_PLACES_KEPT = 3
+_PLACES: dict[str, list["RoutePlaces"]] = {}
+_PLACES_LOCK = threading.Lock()
+
+
+@dataclass(frozen=True)
+class RoutePlaces:
+    """The place of each row of one route result, and the rows outside the
+    universe that answered anyway (``answered``) or that a route gives a
+    value outside the lstatus group (``group_answered``)."""
+
+    revision: str
+    places: array.array
+    answered: tuple[int, ...]
+    group_answered: tuple[int, ...]
+
+
+def template_place(index: int) -> int:
+    """The place of the people that the template line ``index`` cleared
+    (the order of the template_cleared record)."""
+    return _PLACE_TEMPLATE - index
+
+
+def route_blank_place(index: int) -> int:
+    """The place of the people of route ``index`` (from 0) that takes a
+    column whose value is blank."""
+    return _PLACE_ROUTE_BLANK - index
+
+
+def _new_places(row_count: int, routes: int) -> Optional[array.array]:
+    """An unplaced place for each row, or None when the routes do not fit
+    in one byte (then the card shows no weighted count)."""
+    if routes > _PLACE_SPAN:
+        return None
+    return array.array("b", [PLACE_UNPLACED]) * row_count
+
+
+def _place_template_lines(places: array.array,
+                          cleared_rows: Sequence[tuple[Any, Sequence[int]]]) -> bool:
+    """Give each row that a template line cleared the place of that line,
+    in the order of _template_cleared. False when the lines do not fit."""
+    index = 0
+    for _rule, rows in cleared_rows:
+        if not rows:
+            continue
+        if index >= _PLACE_SPAN:
+            return False
+        for row in rows:
+            places[row] = template_place(index)
+        index += 1
+    return True
+
+
+def _keep_places(variable: str, revision: str, places: Optional[array.array],
+                 answered: Sequence[int], group_answered: Sequence[int]) -> None:
+    """Keep the places of one route result in memory, newest first."""
+    if places is None:
+        return
+    record = RoutePlaces(revision, places, tuple(answered), tuple(group_answered))
+    with _PLACES_LOCK:
+        kept = [item for item in _PLACES.get(variable, [])
+                if not (item.revision == revision and item.places == places
+                        and item.answered == record.answered
+                        and item.group_answered == record.group_answered)]
+        _PLACES[variable] = [record, *kept][:_PLACES_KEPT]
+
+
+def route_places(variable: Any, revision: Any) -> list[RoutePlaces]:
+    """The kept places of the route results of ``variable`` with this
+    result revision, newest first. Empty when no route result of this
+    process has them."""
+    with _PLACES_LOCK:
+        return [item for item in _PLACES.get(str(variable), [])
+                if item.revision == revision]
+
+
+def clear_route_places() -> None:
+    """Forget every kept place (for the tests)."""
+    with _PLACES_LOCK:
+        _PLACES.clear()
 
 
 def _row_count(*column_sets: Mapping[str, Sequence[Any]]) -> int:
@@ -1121,17 +1263,28 @@ def execute_lstatus(
     counted = _answered_anyway_columns(proposal_copy)
     answered_anyway_rows = 0
     in_scope = [False] * row_count
+    # CHANGED (2026-11-21, weighted route counts): the place of each row in
+    # the route table, for the weighted counts of the card (RoutePlaces).
+    places = _new_places(row_count, len(routes)) if routes else None
+    answered_rows: list[int] = []
 
     for row in range(row_count):
         applicable = interpreter.condition(scope, row)
         if applicable is False or applicable is _NOT_APPLICABLE:
             out_of_scope_rows += 1
             outside_rows.add(row)
-            answered_anyway_rows += _answered(counted, base_columns, row)
+            said = _answered(counted, base_columns, row)
+            answered_anyway_rows += said
+            if places is not None:
+                places[row] = PLACE_OUTSIDE
+                if said:
+                    answered_rows.append(row)
             continue
         if applicable is None:
             scope_unknown_rows += 1
             unknown_rows.add(row)
+            if places is not None:
+                places[row] = PLACE_SCOPE_UNKNOWN
             continue
         in_scope[row] = True
         if construction is None:
@@ -1189,12 +1342,18 @@ def execute_lstatus(
             )
             route_counts[index] += 1
             chosen[row] = index
+            if places is not None:
+                places[row] = index
         elif outcome == "unknown":
             unresolved_route_rows += 1
             undecided_rows.add(row)
+            if places is not None:
+                places[row] = PLACE_UNDECIDED
         else:
             no_true_route_rows += 1
             no_route_rows.add(row)
+            if places is not None:
+                places[row] = PLACE_NO_ROUTE
 
     # The official lstatus template applies the labor-age rule after its main
     # construction.  Reproduce that rule only when both inputs are approved
@@ -1229,6 +1388,16 @@ def execute_lstatus(
                         if routes else [])
 
     revision = _result_revision(values)
+    # CHANGED (2026-11-21, weighted route counts): the template lines and
+    # the residual move their people to their own rows of the route table.
+    if places is not None and not _place_template_lines(places, cleared_rows):
+        places = None
+    if places is not None:
+        for row in filled_rows:
+            places[row] = (PLACE_RESIDUAL_OUTSIDE if row in outside_rows
+                           else PLACE_RESIDUAL_UNKNOWN if row in unknown_rows
+                           else PLACE_RESIDUAL)
+    _keep_places("lstatus", revision, places, answered_rows, ())
     after["lstatus"] = values
     result = proposal_runtime.ExecutionResult(
         after=after,
@@ -2579,29 +2748,50 @@ def execute_variable(
         routes, proposal_copy.get("questions", [])) \
         if routed and outside_group is not None else None
     group_answered = 0
+    # CHANGED (2026-11-21, weighted route counts): the place of each row in
+    # the route table, for the weighted counts of the card (RoutePlaces).
+    places = _new_places(row_count, len(routes)) if route_walk is not None else None
+    answered_rows: list[int] = []
+    group_answered_rows: list[int] = []
     for row in range(row_count):
         applicable = interpreter.condition(scope, row)
         if applicable is False or applicable is _NOT_APPLICABLE:
             out_of_scope_rows += 1
-            answered_anyway_rows += _answered(counted, base_columns, row)
+            said = _answered(counted, base_columns, row)
+            answered_anyway_rows += said
+            if places is not None:
+                places[row] = PLACE_OUTSIDE
+                if said:
+                    answered_rows.append(row)
             continue
         if below is not None and below[row]:
             out_of_scope_rows += 1
-            answered_anyway_rows += _answered(counted, base_columns, row)
+            said = _answered(counted, base_columns, row)
+            answered_anyway_rows += said
             age_rule_rows += 1
+            if places is not None:
+                places[row] = PLACE_OUTSIDE
+                if said:
+                    answered_rows.append(row)
             continue
         outside = outside_group is not None and outside_group[row]
         if outside:
             out_of_scope_rows += 1
             group_rows += 1
+            if places is not None:
+                places[row] = PLACE_OUTSIDE
             if applicable is None:
                 continue
             if group_walk is not None:
-                group_answered += _route_gives(group_walk, interpreter, row,
-                                               route_columns)
+                gives = _route_gives(group_walk, interpreter, row, route_columns)
+                group_answered += gives
+                if gives and places is not None:
+                    group_answered_rows.append(row)
                 continue
         elif applicable is None:
             scope_unknown_rows += 1
+            if places is not None:
+                places[row] = PLACE_SCOPE_UNKNOWN
             continue
         in_scope[row] = applicable is True
         if strategy is None:
@@ -2612,22 +2802,32 @@ def execute_variable(
                 value = interpreter.source_value(route_columns[index], row)
                 if value is _UNKNOWN or _missing(value):
                     route_blank[index] += 1
+                    if places is not None:
+                        places[row] = route_blank_place(index)
                 else:
                     values[row] = copy.deepcopy(value)
                     route_counts[index] += 1
                     chosen[row] = index
+                    if places is not None:
+                        places[row] = index
             elif outcome == "assigned":
                 values[row] = copy.deepcopy(
                     route_walk.routes[index]["assign"]["value"])
                 route_counts[index] += 1
                 chosen[row] = index
+                if places is not None:
+                    places[row] = index
             elif outcome == "unknown":
                 unresolved_route_rows += 1
                 missed[row] = "unknown"
+                if places is not None:
+                    places[row] = PLACE_UNDECIDED
             else:
                 no_true_route_rows += 1
                 missed[row] = "no_route"
                 misses.add(interpreter, row)
+                if places is not None:
+                    places[row] = PLACE_NO_ROUTE
             continue
         if operation_row is not None:
             try:
@@ -2737,6 +2937,14 @@ def execute_variable(
         if route_walk is not None:
             head_rows = _head_rule_rows(ruled, values, chosen, missed,
                                         route_counts)
+            # CHANGED (2026-11-21, weighted route counts): a person whose
+            # code the head rule changed has the place of the rule.
+            if places is not None:
+                for row, (old, new) in enumerate(zip(ruled, values)):
+                    if not checker_layer.equal(old, new):
+                        places[row] = (PLACE_HEAD_NEW
+                                       if checker_layer.equal(new, checker_layer.HEAD_CODE)
+                                       else PLACE_HEAD_OTHER)
     # CHANGED (2026-09-30, B1 run loop): the fixed lines of the template
     # block, for example `replace empstat = . if lstatus != 1`. A line whose
     # input is not given stays pending, and the values do not change.
@@ -2748,9 +2956,10 @@ def execute_variable(
     # with a value here has the value of the proposal, which the group rule
     # then blanks.
     if outside_group is not None:
-        group_answered += sum(
-            1 for row in range(row_count)
-            if outside_group[row] and not checker_layer.stata_missing(values[row]))
+        valued = [row for row in range(row_count)
+                  if outside_group[row] and not checker_layer.stata_missing(values[row])]
+        group_answered += len(valued)
+        group_answered_rows += valued
     cleared_rows: list = []
     values, _cleared, _pending = _apply_fixed_rules(
         variable, values, {**dependency_values, **approved_values},
@@ -2759,6 +2968,11 @@ def execute_variable(
                         if route_walk is not None else [])
 
     revision = _result_revision(values, variable)
+    # CHANGED (2026-11-21, weighted route counts): the template lines move
+    # their people to their own rows of the route table.
+    if places is not None and not _place_template_lines(places, cleared_rows):
+        places = None
+    _keep_places(variable, revision, places, answered_rows, group_answered_rows)
     after[variable] = values
     result = proposal_runtime.ExecutionResult(
         after=after,

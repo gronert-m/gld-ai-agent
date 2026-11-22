@@ -14,6 +14,7 @@ import math
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -812,8 +813,15 @@ def verify_export(result, stata_exe: str | None = None, *,
     return report
 
 
-def publish_export(result) -> Path:
-    """Publish the exact verified bytes without replacing an existing program."""
+def publish_export(result, replaced: list | None = None) -> Path:
+    """Publish the exact verified bytes in Programs.
+
+    CHANGED (2026-11-20, overwrite in Programs): a program of the same name
+    is replaced, also when the letter case of its name differs. Before, the
+    publication stopped and kept the old program. Each name that the new
+    do-file replaced goes into ``replaced``, so the screen can name it.
+    Owner, 2026-11-16: "If it already holds a file, then just overwrite."
+    """
     if _get(result, "status") != "ready_for_verification":
         raise ExportVerificationError("The export is a draft with unresolved variables; it remains in Work.")
     # Added (2026-10-27, check audit): only a do-file with the standard GLD
@@ -837,10 +845,15 @@ def publish_export(result) -> Path:
         raise ExportVerificationError("The publication path must be inside this survey's Programs folder.")
     if any(p.is_symlink() for p in [target, *target.parents] if p.is_relative_to(survey)):
         raise ExportVerificationError("The publication path contains a symbolic link.")
-    if target.parent.exists() and any(p.name.casefold() == target.name.casefold()
-                                      for p in target.parent.iterdir()):
-        raise ExportVerificationError("Programs already contains this program; publication will not overwrite it.")
     target.parent.mkdir(parents=True, exist_ok=True)
+    # A name can differ from the target only in its letter case. Windows and
+    # macOS treat such a name as the same file. Other systems keep both, so
+    # the old one goes, and Programs keeps one program of that name.
+    existing = [p for p in target.parent.iterdir()
+                if p.name.casefold() == target.name.casefold()]
+    if any(p.is_symlink() or not p.is_file() for p in existing):
+        raise ExportVerificationError("Programs holds a folder or a link with the name of "
+                                      "this program, so the run did not replace it.")
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".export-", delete=False) as stream:
@@ -850,11 +863,168 @@ def publish_export(result) -> Path:
             os.fsync(stream.fileno())
         if report.get("inputs") != _snapshots(result, text):
             raise ExportVerificationError("An export input changed during publication; verify again.")
-        # A hard link publishes atomically and fails if the destination exists.
-        os.link(temporary, target)
-    except FileExistsError:
-        raise ExportVerificationError("The program appeared during publication; nothing was overwritten.") from None
+        for path in existing:
+            if path.name != target.name:
+                path.unlink()
+        # os.replace puts the new bytes in place in one step. A reader sees
+        # the old program or the new one, never a part of a file.
+        os.replace(temporary, target)
+        temporary = None
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+    if replaced is not None:
+        replaced.extend(path.name for path in existing)
     return target
+
+
+# Added (2026-11-20, harmonized data): after the publication, Stata runs the
+# do-file in Programs, and the do-file saves the harmonized data in the
+# folder of its path_output local. The run has its own folder beside the
+# draft in Work, with run.do, run.log and the receipt run.json.
+# Owner, 2026-11-16: "we need to move the do file to programs and run it and
+# create the data in harmonized."
+HARMONIZED_FOLDER = "harmonized-data"
+# The same time limit as each Stata check of the draft.
+HARMONIZED_TIMEOUT_SECONDS = 1200
+PROGRAM_REPLACED_FLAG = "Programs had {name}. The new do-file replaced it."
+DATA_REPLACED_FLAG = "Data/Harmonized had {name}. The new data replaced it."
+STATA_STOPPED_FLAG = ("Stata stopped with r({code}) in the do-file in Programs, so no new "
+                      "harmonized data was made. The do-file stays in Programs. The log "
+                      "names the line.")
+NO_DATA_FLAG = ("Stata ran the do-file in Programs, but Data/Harmonized has no {name}. "
+                "The log shows where the data went.")
+TIMEOUT_FLAG = ("Stata did not finish the do-file in Programs in {minutes} minutes, so no "
+                "new harmonized data was made. The do-file stays in Programs. The log "
+                "shows where it stopped.")
+NOT_STARTED_FLAG = ("Stata did not start, so no new harmonized data was made. The do-file "
+                    "stays in Programs.")
+OUTSIDE_FLAG = ("The do-file in Programs saves its data outside this survey folder or "
+                "through a link, so Stata did not run it. The do-file stays in Programs.")
+CHANGED_FLAG = ("The do-file in Programs differs from the checked do-file, so Stata did "
+                "not run it.")
+NOT_RUN_FLAG = ("Code could not run the do-file in Programs ({error}), so no new "
+                "harmonized data was made. The do-file stays in Programs.")
+
+
+def _same_name(folder: Path, name: str) -> dict[str, tuple[int, int, int]]:
+    """Each file in ``folder`` with ``name`` in any letter case, with its
+    inode, size and modification time. A file that Stata saves again gets a
+    new time, so the two lists show which file is new."""
+    found = {}
+    if not folder.is_dir():
+        return found
+    for path in folder.iterdir():
+        if path.name.casefold() == name.casefold() and path.is_file() and not path.is_symlink():
+            state = path.stat()
+            found[path.name] = (state.st_ino, state.st_size, state.st_mtime_ns)
+    return found
+
+
+def _counts(path: Path) -> tuple[int | None, int | None]:
+    """The rows and the columns of a .dta file, from its header only."""
+    try:
+        import pyreadstat
+        _, meta = pyreadstat.read_dta(str(path), metadataonly=True)
+    except Exception:  # noqa: BLE001 - the counts only inform the screen
+        return None, None
+    return getattr(meta, "number_rows", None), getattr(meta, "number_columns", None)
+
+
+def make_harmonized(result, program: Path, stata_exe: str | None = None, *,
+                    before_stata: Callable[[dict], None] | None = None) -> dict:
+    """Run the published do-file in Stata, and check its data.
+
+    Added (2026-11-20, harmonized data). The do-file must have the bytes
+    that passed the check, and it must save inside this survey folder. A
+    file of the same name in the output folder is replaced. The record has
+    the status "passed" with data_path, rows, columns and replaced, or
+    "failed" with the flag line. A failed run keeps the do-file in Programs
+    and the data that the output folder had before."""
+    program = Path(program)
+    folder = Path(_get(result, "path")).absolute().parent / HARMONIZED_FOLDER
+    log = folder / "run.log"
+    record: dict[str, Any] = {"status": "started", "program": str(program),
+                              "log_path": str(log),
+                              "started_at": datetime.now(timezone.utc).isoformat()}
+
+    def finish(**fields) -> dict:
+        record.update(fields)
+        try:
+            (folder / "run.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+        except OSError:
+            pass  # The receipt only informs. The screen shows the result.
+        return record
+
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        finish()
+        program_bytes = program.read_bytes()
+        try:
+            checked = json.loads(_report_path(result).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            checked = {}
+        if checked.get("candidate_sha256") != hashlib.sha256(program_bytes).hexdigest():
+            return finish(status="failed", flag=CHANGED_FLAG)
+        import template_locals
+        folders, _ = template_locals.folders(program_bytes.decode("utf-8"))
+        survey = Path(_get(result, "survey")).resolve()
+        output = Path(folders.get("path_output") or "")
+        name = program.stem + ".dta"
+        record.update(output_folder=str(output), data_name=name)
+        inside = (output.is_absolute() and folders.get("path_output")
+                  and output.resolve().is_relative_to(survey))
+        links = [path for path in (output, *output.parents)
+                 if path.resolve().is_relative_to(survey) and path.is_symlink()]
+        if not inside or links:
+            return finish(status="failed", flag=OUTSIDE_FLAG)
+        exe = stata_exe if stata_exe is not None else stata_exec.find_stata_exe()
+        if not exe or not Path(exe).is_file():
+            return finish(status="failed", flag=NOT_STARTED_FLAG)
+        before = _same_name(output, name)
+        (folder / "run.do").write_text(f'do "{program.absolute().as_posix()}"\n', encoding="utf-8")
+        log.unlink(missing_ok=True)
+        if before_stata is not None:
+            before_stata({"log_path": str(log), "program": str(program)})
+        env = dict(os.environ)
+        env["STATATMP"] = str(folder)
+        timed_out = False
+        try:
+            # Batch mode writes run.log in the run folder while Stata runs,
+            # so a stop keeps the log.
+            process = subprocess.Popen(stata_exec._batch_command(str(exe), "run.do"),
+                                       cwd=folder, env=env, stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL)
+        except OSError as error:
+            return finish(status="failed", flag=NOT_STARTED_FLAG, error=type(error).__name__)
+        try:
+            record["exit"] = process.wait(timeout=HARMONIZED_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            stata_exec._kill(process)
+        except KeyboardInterrupt:
+            stata_exec._kill(process)
+            finish(status="interrupted")
+            raise
+        codes = list(dict.fromkeys(stata_exec._r_codes(log)))
+        after = _same_name(output, name)
+        new = [found for found, state in after.items() if before.get(found) != state]
+        record.update(r_codes=codes, timed_out=timed_out)
+        if timed_out:
+            return finish(status="failed", flag=TIMEOUT_FLAG.format(
+                minutes=HARMONIZED_TIMEOUT_SECONDS // 60))
+        if codes:
+            return finish(status="failed", flag=STATA_STOPPED_FLAG.format(code=codes[-1]))
+        if len(new) != 1:
+            return finish(status="failed", flag=NO_DATA_FLAG.format(name=name))
+        # An old file whose name differs only in its letter case stays on a
+        # system that keeps both names. It is the old data, so it goes.
+        for old in before:
+            if old != new[0] and after.get(old) == before[old]:
+                (output / old).unlink()
+        data = output / new[0]
+        rows, columns = _counts(data)
+        return finish(status="passed", data_path=str(data), rows=rows, columns=columns,
+                      replaced=sorted(before))
+    except (OSError, ValueError) as error:
+        return finish(status="failed", flag=NOT_RUN_FLAG.format(error=type(error).__name__))

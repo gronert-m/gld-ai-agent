@@ -2,27 +2,44 @@
 
 The agent writes the code. The tool checks it, runs it in a child process
 (calc_child.py), and gives back what it prints, at most 6,000 UTF-8 bytes.
-A run that waits for the result (the wba, the readiness chat and the
-general agent) ends after 360 seconds. The card talk sets no time limit.
-The owner, 2026-10-07: "We need that for sure and maybe we should
-prioritize that before the others".
+A run with no check interval ends after 360 seconds. A run with a check
+interval (``check_seconds``) has no time limit: the person gets a line at
+each check, and a stalled run waits for stop_calculation. The owner,
+2026-10-07: "We need that for sure and maybe we should prioritize that
+before the others".
 
-The gate (the owner's answer "Reads free, writes ask"):
+The rule of flagged code (``flagged``):
 
 * Code that only reads runs with no question. One dim screen line names
   each run.
-* Code with a calculation flag (a write, a read of another file, another
-  program, the network or native code) asks for a typed yes when a person
-  is at the keyboard (``ask``). With no person (``ask`` is None, or the ask
-  gives None), it does not run, and the answer names the flag.
-* After a yes the code can read the other files of the survey (the owner's
-  answer "a scratch folder in Work") and write only into the calculation
-  scratch folder. The audit hook of the child blocks every other write, a
-  delete, another program, the network and native code, also after a yes.
+* With ``flagged`` "run", code with a calculation flag (a write, a read of
+  another file, another program, the network or native code) also runs
+  with no question, and the root folder is a read root of each run. The
+  log keeps the answer "not asked". The owner, 2026-11-15: "Calculations
+  should just run". The data, doc, prep and plan chats of the survey use
+  this rule (readiness_chat).
+* With ``flagged`` "ask" (the default), such code asks for a typed yes when
+  a person is at the keyboard (``ask``). With no person (``ask`` is None,
+  or the ask gives None), it does not run, and the answer names the flag.
+  After a yes the root folder is a read root of the run.
+* In both forms the code writes only into the calculation scratch folder.
+  The audit hook of the child blocks every other write, a delete, a read
+  outside the root folder, the household list, a file of approved values,
+  another program, the network and native code. The helper read_data(path)
+  of the code loads another data file of the root folder through the same
+  hook.
 
 Each call writes one line into the calculation log (calc_log.jsonl and
 calc_log.md, runlog kind "calc"), refusals included. The log keeps the code
 and a checksum of the reply, never the output.
+
+The calculation process stays open (run_python, the open processes). It
+loads the data one time from a local copy of the data file (calc_local),
+and each later call on the same dataset and mask runs in it. Each run gets
+its own copy of the frame. The copy and the processes end with the program
+(close_processes). A watched run whose code did not start yet is loading,
+not stalled. A run that ended after its stalled answer gives its result at
+the next call of stop_calculation or run_calculation.
 
 At most MAX_PER_TURN calculations run in one turn. The mount calls
 new_turn() when a person sends a message. A session with no person (the
@@ -37,12 +54,16 @@ from __future__ import annotations
 import ast
 import atexit
 import hashlib
+import itertools
 import json
 import os
 import re
+import secrets
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
@@ -61,6 +82,7 @@ import row_values_guard  # noqa: E402
 import pipeline_source  # noqa: E402
 import runlog  # noqa: E402
 import calc_helpers  # noqa: E402
+import calc_local  # noqa: E402
 
 TOOL_NAME = "run_calculation"
 LANGUAGE = "python"
@@ -168,6 +190,9 @@ FLAGGED_NAMES = {
     "input": "input waits for a keyboard",
     "exit": "exit stops the runner",
     "quit": "quit stops the runner",
+    # Added (2026-11-20, read_data): the helper reads another file of the
+    # root folder, so it is a flag like read_csv.
+    "read_data": "read_data reads another data file",
 }
 WRITE_METHODS = frozenset({
     "to_csv", "to_stata", "to_excel", "to_parquet", "to_pickle", "to_json",
@@ -293,8 +318,8 @@ TEXTS = {
     "step": " Last step: {step}.",
     "stalled": ("Status: stalled. The calculation used no processor time in "
                 "{checks} checks in a row, {seconds:.0f} s after its start. "
-                "Last step: {step}. It waits for you. Call run_calculation "
-                "with action \"stop\" to end it, or send new code. New code "
+                "Last step: {step}. It waits for you. Call stop_calculation "
+                "to end it, or call run_calculation with new code. New code "
                 "ends it first."),
     "stopped": "The agent stopped the calculation. The run stopped there.",
     "idle": "No calculation runs now. Nothing to stop.",
@@ -304,6 +329,16 @@ TEXTS = {
     "state_idle": "The code used no processor time since the last check.",
     "state_silent": ("The code gave no report since the last check. A "
                      "library call can hold it."),
+    # Added (2026-11-20, a load is not a stall): the line of a run whose
+    # code did not start yet.
+    "state_loading": "The data is loading.",
+    # Added (2026-11-20, a finished result is never dropped): the first
+    # line of a result that ended after the stalled answer.
+    "ended_before_stop": ("The calculation ended before the stop. This is "
+                          "its result."),
+    "ended_itself": ("The calculation that stalled ended by itself. This "
+                     "is its result. Your new code did not run. Send it "
+                     "again if you still need it."),
     "refused_no_person": ("Not run. The guard flagged line {line}: {reason}. "
                           "No person is here to type yes. Write code that "
                           "only reads the data and prints."),
@@ -322,6 +357,15 @@ TEXTS = {
     "off": ("Not run. The calculation tool is off for this session, because "
             "an earlier calculation changed files of the {place}."),
 }
+# Added (2026-11-19, a .dta that is not UTF-8): the dim line of a dataset
+# that the child read with a fallback encoding (calc_child.read_stata). It
+# shows one time for each dataset in a program (_ENCODING_SHOWN).
+ENCODING_LINE = ("calculation: {path} is not in UTF-8. The tool read its "
+                 "text as {encoding}. A label can show a wrong character.")
+_ENCODING_SHOWN: set[str] = set()
+# INVENTED limit: the files of read_data with a fallback encoding that one
+# result names at most (calc_child.READ_ENCODINGS_KEPT has the same value).
+READ_ENCODINGS_KEPT = 10
 # The run log outcome of each status.
 OUTCOMES = {"ok": "done", "declined": "declined", "blocked": "blocked",
             "refused": "skipped", "refused_no_person": "skipped",
@@ -549,6 +593,8 @@ def _at_exit() -> None:
     for entry in theirs:
         entry["done"].wait(EXIT_WAIT_SECONDS)
         _to_error_stream(entry.get("answer"))
+    # The open processes end, and the local copies go.
+    close_processes()
 
 
 atexit.register(_at_exit)
@@ -628,21 +674,22 @@ def _kill_tree(proc: subprocess.Popen) -> None:
         pass
 
 
-def _read_capped(stream, cap: int, sink: bytearray) -> None:
-    # CHANGED (2026-11-14, read as the output comes): read1 gives what the
-    # pipe holds now. read(65536) waited for 64 KiB or for the end.
-    read = getattr(stream, "read1", stream.read)
-    while True:
-        chunk = read(65536)
-        if not chunk:
-            break
-        if len(sink) < cap:
-            sink.extend(chunk[: cap - len(sink)])
+# The form of an encoding name in a step line: a short name, no data value.
+_ENCODING_NAME = re.compile(r"[A-Za-z0-9_-]{1,20}")
+
+
+def _encoding_of(result: Mapping[str, Any]) -> str | None:
+    """The encoding name of a run result, or None. Code can write its own
+    status line, so only a short name stays."""
+    value = result.get("encoding")
+    return value if isinstance(value, str) and _ENCODING_NAME.fullmatch(
+        value) else None
 
 
 def _phase_info(line: bytes) -> dict | None:
-    """One CALC_PHASE line as {phase, seconds, rows, columns}, or None.
-    Code can write such a line too, so only names and numbers stay."""
+    """One CALC_PHASE line as {phase, seconds, rows, columns, read,
+    encoding}, or None. Code can write such a line too, so only names and
+    numbers stay. The encoding is a short name such as cp1252."""
     try:
         info = json.loads(line[len(b"CALC_PHASE "):].decode("utf-8",
                                                              "replace"))
@@ -655,38 +702,10 @@ def _phase_info(line: bytes) -> dict | None:
         value = info.get(name)
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             kept[name] = value
+    encoding = info.get("encoding")
+    if isinstance(encoding, str) and _ENCODING_NAME.fullmatch(encoding):
+        kept["encoding"] = encoding
     return kept
-
-
-def _read_status(stream, cap: int, sink: bytearray, live: dict,
-                 ready: threading.Event) -> None:
-    """The reader of the error stream, line by line. It keeps the last step
-    in ``live`` and sets ``ready`` at the status line of the child."""
-    while True:
-        line = stream.readline(65536)
-        if not line:
-            break
-        if line.startswith(b"CALC_CPU "):
-            # A report of the processor seconds. It stays out of the sink,
-            # so a long run cannot fill the sink before the status line.
-            try:
-                value = float(line[len(b"CALC_CPU "):])
-            except ValueError:
-                continue
-            count, _, first = live.get("cpu") or (0, value, value)
-            live["cpu"] = (count + 1, value, first)
-            continue
-        if len(sink) < cap:
-            sink.extend(line[: cap - len(sink)])
-        if line.startswith(b"CALC_PHASE "):
-            info = _phase_info(line)
-            if info is not None:
-                live["phase"] = info
-                live.setdefault("phases", []).append(info)
-                if info["phase"] == "loaded":
-                    live["loaded"] = info
-        elif line.startswith(b"CALC_STATUS "):
-            ready.set()
 
 
 def phase_words(live: Mapping[str, Any] | None) -> str:
@@ -695,7 +714,10 @@ def phase_words(live: Mapping[str, Any] | None) -> str:
     last = (live or {}).get("phase") or {}
     name = last.get("phase")
     if name is None:
-        return "no step yet"
+        # CHANGED (2026-11-20, the local copy): a new process starts after
+        # the copy of the data file.
+        return ("copying the data" if (live or {}).get("copying")
+                else "no step yet")
     words = {"started": "Python started", "numpy": "numpy imported",
              "pandas": "pandas imported", "pyreadstat": "pyreadstat imported",
              "loaded": "", "armed": "calculation started",
@@ -753,12 +775,340 @@ def stack_place(dump: str) -> str:
     return ""
 
 
-def _job_path(scratch: Path) -> Path:
-    stem = f"calc_job_{os.getpid()}_{time.strftime('%Y%m%d_%H%M%S')}"
-    number = 0
-    while (scratch / f"{stem}_{number}.json").exists():
-        number += 1
-    return scratch / f"{stem}_{number}.json"
+# --------------------------------------------------------------------------
+# the open processes
+# --------------------------------------------------------------------------
+
+# CHANGED (2026-11-20, one process for each dataset): a calculation process
+# stays open. It imports the libraries and loads the data one time, and each
+# later calculation on the same dataset and mask runs in it. Before, each
+# call started a new process, and on a laptop the imports alone took about
+# 6 s. The data file is copied one time to a local folder (calc_local), and
+# the process loads the copy.
+#
+# The key of a process is the program of the child, the real path of the
+# dataset, the mask columns, the masked flag and the two report intervals.
+# So two card talks of one run share one process, and a masked mount never
+# shares a frame with a mount that is not masked.
+#
+# INVENTED limit: at most this many processes stay open. The one that was
+# used least recently ends first. A process that runs a job never ends for
+# the limit; the pool trims itself when the job is done.
+MAX_PROCESSES = 2
+# The base folder of the local copies. None is the temporary folder of the
+# account (calc_local.base_folder). A test sets its own folder.
+LOCAL_BASE: Path | None = None
+# The job file of a process, in the folder of that process. The child
+# deletes it when it reads it, so one name serves each job in turn.
+JOB_NAME = "job.json"
+
+_POOL_LOCK = threading.RLock()
+# The open processes, the one used least recently first.
+_POOL: list["_Process"] = []
+# One local copy session for each root folder of this program.
+_SESSIONS: dict[str, calc_local.Session] = {}
+_SWEPT = False
+_NUMBER = itertools.count(1)
+
+
+class _Job:
+    """The output, the error lines and the state of one job of a process.
+
+    The child writes the end line "CALC_END <token>" on stdout after the
+    output of the job, and then its status line on stderr. The output of
+    the job is what comes before the end line, so the output of one job
+    never holds a part of another job."""
+
+    def __init__(self, token: str, live: dict) -> None:
+        self.marker = f"CALC_END {token}\n".encode("ascii")
+        self.live = live
+        self.out = bytearray()
+        self.err = bytearray()
+        self.carry = b""
+        self.ended = threading.Event()
+        self.ready = threading.Event()
+        self.wake = threading.Event()
+
+    def _keep(self, data: bytes) -> None:
+        if len(self.out) < STDOUT_CAP_BYTES:
+            self.out.extend(data[: STDOUT_CAP_BYTES - len(self.out)])
+
+    def feed(self, chunk: bytes) -> None:
+        """A part of stdout. The end line can come in two parts, so the
+        last bytes wait in ``carry`` until the next part shows what they
+        are."""
+        if self.ended.is_set():
+            return
+        window = self.carry + chunk
+        at = window.find(self.marker)
+        if at >= 0:
+            self._keep(window[:at])
+            self.carry = b""
+            self.ended.set()
+            self.wake.set()
+            return
+        hold = len(self.marker) - 1
+        if len(window) > hold:
+            self._keep(window[:-hold])
+            self.carry = window[-hold:]
+        else:
+            self.carry = window
+
+    def flush(self) -> None:
+        """The process ended with no end line: the bytes that wait are
+        output too."""
+        if not self.ended.is_set() and self.carry:
+            self._keep(self.carry)
+            self.carry = b""
+
+    def line(self, line: bytes) -> None:
+        """One line of stderr: the step lines, the processor reports and
+        the status line of the child."""
+        live = self.live
+        if line.startswith(b"CALC_CPU "):
+            # A report of the processor seconds. It stays out of the sink,
+            # so a long run cannot fill the sink before the status line.
+            try:
+                value = float(line[len(b"CALC_CPU "):])
+            except ValueError:
+                return
+            count, _, first = live.get("cpu") or (0, value, value)
+            live["cpu"] = (count + 1, value, first)
+            return
+        if len(self.err) < STDERR_CAP_BYTES:
+            self.err.extend(line[: STDERR_CAP_BYTES - len(self.err)])
+        if line.startswith(b"CALC_PHASE "):
+            info = _phase_info(line)
+            if info is not None:
+                live["phase"] = info
+                live.setdefault("phases", []).append(info)
+                if info["phase"] == "loaded":
+                    live["loaded"] = info
+        elif line.startswith(b"CALC_STATUS "):
+            self.ready.set()
+            self.wake.set()
+
+
+class _Process:
+    """One open calculation process and the folder of its files."""
+
+    def __init__(self, key: tuple, folder: Path, source: Path,
+                 load_path: Path, state: tuple | None) -> None:
+        self.key = key
+        self.folder = folder
+        self.job_path = folder / JOB_NAME
+        self.stack_path = folder / (Path(JOB_NAME).stem + "_stack.txt")
+        self.source = source
+        self.load_path = load_path
+        self.state = state
+        self.proc: subprocess.Popen | None = None
+        self.busy = True
+        self.current: _Job | None = None
+        self.lock = threading.Lock()
+        self.readers: list[threading.Thread] = []
+
+    def alive(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def job(self) -> _Job | None:
+        with self.lock:
+            return self.current
+
+    def send(self, job: dict, record: _Job) -> None:
+        """Write the job file. The rename makes the file whole at once, so
+        the child never reads a part of it."""
+        with self.lock:
+            self.current = record
+        part = self.job_path.with_name(JOB_NAME + ".part")
+        with open(part, "w", encoding="utf-8") as handle:
+            json.dump(job, handle)
+        os.replace(part, self.job_path)
+
+    def start(self, report: float, dump: float) -> None:
+        kwargs: dict[str, Any] = {}
+        if os.name == "nt":
+            kwargs["creationflags"] = getattr(subprocess,
+                                              "CREATE_NEW_PROCESS_GROUP", 0)
+        else:
+            kwargs["start_new_session"] = True
+        # The child gets no stdin pipe. When a signal ends this program
+        # with no clean-up, the child sees that its parent is gone and ends
+        # itself (calc_child.own_end).
+        self.proc = subprocess.Popen(
+            [sys.executable, "-B", str(CHILD), str(self.job_path),
+             str(float(report)), str(float(dump))],
+            cwd=str(self.folder), env=_child_env(),
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, **kwargs)
+        self.readers = [
+            threading.Thread(target=self._pump_out, daemon=True),
+            threading.Thread(target=self._pump_err, daemon=True)]
+        for reader in self.readers:
+            reader.start()
+
+    def _pump_out(self) -> None:
+        # CHANGED (2026-11-14, read as the output comes): read1 gives what
+        # the pipe holds now.
+        stream = self.proc.stdout
+        read = getattr(stream, "read1", stream.read)
+        while True:
+            chunk = read(65536)
+            if not chunk:
+                break
+            record = self.job()
+            if record is not None:
+                record.feed(chunk)
+        record = self.job()
+        if record is not None:
+            record.flush()
+            record.wake.set()
+
+    def _pump_err(self) -> None:
+        stream = self.proc.stderr
+        while True:
+            line = stream.readline(65536)
+            if not line:
+                break
+            record = self.job()
+            if record is not None:
+                record.line(line)
+        record = self.job()
+        if record is not None:
+            record.wake.set()
+
+
+def _real(path: Path | str) -> str:
+    return os.path.normcase(os.path.realpath(str(path)))
+
+
+def _source_state(path: Path) -> tuple | None:
+    """The size and the modification time of the source file, or None."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return info.st_size, info.st_mtime_ns
+
+
+def _session_for(folder: Path) -> calc_local.Session:
+    """The copy session of a root folder. The pool lock is held."""
+    key = _real(folder)
+    session = _SESSIONS.get(key)
+    if session is None:
+        session = calc_local.Session(Path(folder).name or "survey",
+                                     root=folder, base=LOCAL_BASE)
+        _SESSIONS[key] = session
+    return session
+
+
+def _end(process: _Process) -> None:
+    """End a process tree, take it out of the pool and delete its folder.
+    A second call does nothing more."""
+    with _POOL_LOCK:
+        if process in _POOL:
+            _POOL.remove(process)
+    proc = process.proc
+    if proc is not None:
+        _kill_tree(proc)
+        with _LIVE_LOCK:
+            _LIVE_PROCS.discard(proc)
+        try:
+            proc.wait(timeout=10)
+        except Exception:  # noqa: BLE001
+            pass
+        for reader in process.readers:
+            reader.join(timeout=5)
+        for stream in (proc.stdout, proc.stderr):
+            try:
+                stream.close()
+            except Exception:  # noqa: BLE001
+                pass
+    shutil.rmtree(process.folder, ignore_errors=True)
+
+
+def _trim() -> list[_Process]:
+    """The idle processes above MAX_PROCESSES, the one used least recently
+    first. They leave the pool here. The pool lock is held."""
+    ending = []
+    idle = [process for process in _POOL if not process.busy]
+    while len(_POOL) > MAX_PROCESSES and idle:
+        process = idle.pop(0)
+        process.busy = True
+        _POOL.remove(process)
+        ending.append(process)
+    return ending
+
+
+def _acquire(key: tuple, source: Path, root: Path, live: dict) -> _Process:
+    """An idle open process of the key, or a new one that is not started.
+
+    An open process whose source file changed since its load ends, and the
+    new process loads a new copy."""
+    global _SWEPT
+    state = _source_state(source)
+    stale: list[_Process] = []
+    with _POOL_LOCK:
+        if not _SWEPT:
+            # A copy that a crash left behind goes at the first calculation
+            # of the program.
+            _SWEPT = True
+            calc_local.sweep(LOCAL_BASE)
+        for process in list(_POOL):
+            if process.key != key or process.busy:
+                continue
+            if state is not None and process.state == state \
+                    and process.alive():
+                process.busy = True
+                _POOL.remove(process)
+                _POOL.append(process)
+                return process
+            process.busy = True
+            _POOL.remove(process)
+            stale.append(process)
+        session = _session_for(root)
+    for process in stale:
+        _end(process)
+    live["copying"] = True
+    copy = session.copy_of(source)
+    folder = session.work_folder(f"process-{next(_NUMBER)}")
+    if folder is None:
+        folder = Path(tempfile.mkdtemp(prefix="gld-calc-"))
+    process = _Process(key, folder, source, copy or source, state)
+    with _POOL_LOCK:
+        _POOL.append(process)
+        ending = _trim()
+    for old in ending:
+        _end(old)
+    return process
+
+
+def _give_back(process: _Process) -> None:
+    """A job is done and the process is well: it waits for the next job."""
+    with process.lock:
+        process.current = None
+    with _POOL_LOCK:
+        process.busy = False
+        ending = _trim()
+    for old in ending:
+        _end(old)
+
+
+def close_processes() -> None:
+    """End each open calculation process and delete the local copies of
+    this program. The end of the program calls it (_at_exit). A later call
+    of run_python starts a new process."""
+    with _POOL_LOCK:
+        processes = list(_POOL)
+        _POOL.clear()
+        sessions = list(_SESSIONS.values())
+        _SESSIONS.clear()
+    for process in processes:
+        _end(process)
+    for session in sessions:
+        try:
+            session.close()
+        except Exception:  # noqa: BLE001 - the program ends anyway
+            pass
 
 
 def run_python(dataset: Path, code: str, scratch: Path, *,
@@ -771,119 +1121,103 @@ def run_python(dataset: Path, code: str, scratch: Path, *,
                cancelled: Callable[[], bool] | None = None,
                live: dict | None = None,
                cpu_every: float | None = None) -> dict:
-    """Run the code in a child process and return what happened.
+    """Run the code in the open process of the dataset and return what
+    happened.
 
     The keys: status (ok, error, blocked, timed_out, cancelled or
     load_error), output, rows, columns, blocked, printed_chars, cut_child,
-    error, seconds, exit and phase (the last step in words). The job file
-    is removed after the run. A ``finally`` kills the process tree on any
-    exception, a Ctrl-C included. ``live`` gets the output so far ("out")
-    and the last step ("phase") while the child runs. The run ends at most
-    READY_GRACE_SECONDS after the status line of the child. With
-    ``time_limit`` None the run has no time limit. With ``cpu_every`` the
-    child reports its processor seconds, and ``live["cpu"]`` holds (the
-    number of reports, the last value, the first value).
+    error, seconds, exit and phase (the last step in words). exit is None
+    while the process stays open. The first call of a dataset copies the
+    file and starts the process. A ``finally`` ends the process tree on any
+    exception, a Ctrl-C included. A timeout, ``cancelled`` and a process
+    that ends with no status end the process too, and the next call starts
+    a new one. ``live`` gets the output so far ("out") and the last step
+    ("phase") while the job runs. The run ends at most READY_GRACE_SECONDS
+    after the status line of the child. With ``time_limit`` None the run
+    has no time limit. ``live["cpu"]`` holds (the number of processor
+    reports of this job, the last value, the first value). ``cpu_every``
+    sets the report interval of a new process.
     """
     live = {} if live is None else live
     scratch = Path(scratch)
     scratch.mkdir(parents=True, exist_ok=True)
-    job_path = _job_path(scratch)
-    job = {"dataset": str(dataset), "columns": columns or None, "code": code,
+    source = Path(dataset)
+    report = float(cpu_every) if cpu_every else float(CPU_REPORT_SECONDS)
+    dump = float(STACK_DUMP_SECONDS)
+    key = (str(CHILD), _real(source), tuple(mask or ()), bool(masked),
+           report, dump)
+    token = secrets.token_hex(16)
+    job = {"code": code, "columns": columns or None,
            "scratch": str(scratch), "read_roots": list(read_roots or []),
-           "mask": list(mask or []), "masked": bool(masked),
-           "root": str(root or ""),
-           "readiness": str(READINESS), "output_cap": CHILD_OUTPUT_CAP,
+           "root": str(root or ""), "output_cap": CHILD_OUTPUT_CAP,
            "child_limit": (None if time_limit is None
                            else time_limit + CHILD_GRACE_SECONDS),
-           "watch_parent": True}
-    # Added (2026-11-14, a hang on a laptop): the stack dumps of the child.
-    stack_path = job_path.with_name(job_path.stem + "_stack.txt")
-    live["stack_path"] = stack_path
-    with open(job_path, "x", encoding="utf-8") as handle:
-        json.dump(job, handle)
-    env = _child_env()
-    kwargs: dict[str, Any] = {}
-    if os.name == "nt":
-        kwargs["creationflags"] = getattr(subprocess,
-                                          "CREATE_NEW_PROCESS_GROUP", 0)
-    else:
-        kwargs["start_new_session"] = True
-    out, err = bytearray(), bytearray()
-    live["out"] = out
-    ready = threading.Event()
+           "token": token}
+    record = _Job(token, live)
+    live["out"] = record.out
     ready_at = None
     outcome = "done"
-    proc = None
-    readers: list[threading.Thread] = []
+    clean = False
+    process: _Process | None = None
+    stack = ""
     started = time.monotonic()
     try:
-        # The parent never writes to stdin. When a signal ends the parent
-        # with no clean-up, the operating system closes the pipe, and the
-        # child ends itself (calc_child.watch_parent).
-        proc = subprocess.Popen(
-            [sys.executable, "-B", str(CHILD), str(job_path),
-             str(float(cpu_every or 0)), str(float(STACK_DUMP_SECONDS))],
-            cwd=str(scratch), env=env, stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs)
+        process = _acquire(key, source,
+                           Path(root) if root else source.parent, live)
+        live["stack_path"] = process.stack_path
+        if process.proc is None:
+            # CHANGED (2026-11-19, a frozen start on Windows): the child
+            # watches this process by its id. It got a stdin pipe before,
+            # and its pending read of the pipe froze it in an import.
+            job.update(dataset=str(process.load_path), source=str(source),
+                       mask=list(mask or []), masked=bool(masked),
+                       readiness=str(READINESS), parent_pid=os.getpid(),
+                       serve=True)
+            process.send(job, record)
+            process.start(report, dump)
+        else:
+            process.send(job, record)
+        proc = process.proc
         with _LIVE_LOCK:
             _LIVE_PROCS.add(proc)
-        readers = [
-            threading.Thread(target=_read_capped,
-                             args=(proc.stdout, STDOUT_CAP_BYTES, out),
-                             daemon=True),
-            threading.Thread(target=_read_status,
-                             args=(proc.stderr, STDERR_CAP_BYTES, err,
-                                   live, ready),
-                             daemon=True)]
-        for reader in readers:
-            reader.start()
         deadline = None if time_limit is None else started + time_limit
         while True:
-            try:
-                proc.wait(timeout=POLL_SECONDS)
+            if record.ended.is_set() and record.ready.is_set():
+                clean = True
                 break
-            except subprocess.TimeoutExpired:
-                pass
+            if proc.poll() is not None:
+                for reader in process.readers:
+                    reader.join(timeout=5)
+                break
             if cancelled is not None and cancelled():
                 outcome = "cancelled"
                 break
-            if ready.is_set():
-                # The result is ready. A child that does not exit soon
-                # after it ends in the finally below.
+            if record.ready.is_set():
+                # The result is ready. A child that does not write its end
+                # line soon after ends in the finally below.
                 ready_at = ready_at or time.monotonic()
                 if time.monotonic() - ready_at >= READY_GRACE_SECONDS:
                     break
-                continue
-            if deadline is not None and time.monotonic() >= deadline:
+            elif deadline is not None and time.monotonic() >= deadline:
                 outcome = "timed_out"
                 break
+            record.wake.wait(POLL_SECONDS)
+            record.wake.clear()
     finally:
-        if proc is not None:
-            _kill_tree(proc)
-            with _LIVE_LOCK:
-                _LIVE_PROCS.discard(proc)
-            try:
-                proc.wait(timeout=10)
-            except Exception:  # noqa: BLE001
-                pass
-            try:
-                proc.stdin.close()
-            except Exception:  # noqa: BLE001
-                pass
-        try:
-            os.remove(job_path)
-        except OSError:
-            pass
-        stack = last_stack(stack_path)
-        try:
-            os.remove(stack_path)
-        except OSError:
-            pass
-    for reader in readers:
-        reader.join(timeout=5)
+        if process is not None:
+            stack = last_stack(process.stack_path)
+            if process.proc is not None:
+                with _LIVE_LOCK:
+                    _LIVE_PROCS.discard(process.proc)
+            if clean and process.alive():
+                _give_back(process)
+            else:
+                _end(process)
+    record.flush()
     seconds = round(time.monotonic() - started, 2)
+    proc = process.proc if process is not None else None
     status: dict = {}
-    for line in err.decode("utf-8", "replace").splitlines():
+    for line in record.err.decode("utf-8", "replace").splitlines():
         if line.startswith("CALC_STATUS "):
             try:
                 status = json.loads(line[len("CALC_STATUS "):])
@@ -893,17 +1227,21 @@ def run_python(dataset: Path, code: str, scratch: Path, *,
             # object counts as no status.
             if not isinstance(status, dict):
                 status = {}
-    output = out.decode("utf-8", "replace")
+    output = record.out.decode("utf-8", "replace")
     if outcome != "done":
         status = {"status": outcome, "printed_chars": len(output),
                   "rows": status.get("rows"), "columns": status.get("columns")}
     elif not status:
-        tail = err.decode("utf-8", "replace").strip()[-300:]
+        tail = record.err.decode("utf-8", "replace").strip()[-300:]
         status = {"status": "error", "printed_chars": len(output),
                   "error": (f"the calculation process ended with no status "
                             f"(exit {proc.returncode if proc else '?'})"
                             + (f": {tail}" if tail else ""))}
         output = (output + "\n" + status["error"]).strip("\n")
+    # A run that did not end keeps the encoding of its load step.
+    loaded = live.get("loaded") or {}
+    if "encoding" not in status and loaded.get("encoding"):
+        status["encoding"] = loaded["encoding"]
     status.update(output=output, seconds=seconds,
                   exit=proc.returncode if proc is not None else None,
                   cut_child=bool(status.get("cut")),
@@ -943,10 +1281,43 @@ FIXED_DESCRIPTION = (
     "Code that writes, deletes, reads another file or starts a program is "
     "flagged and {gate}.")
 GATES = {True: "needs a typed yes", False: "does not run"}
+# Added (2026-11-20, flagged code runs): the rule of the form "run". The
+# text holds the place of the root, so it is formatted with place.
+RUN_RULE = (
+    "Code that writes, deletes or reads another file runs at once, with no "
+    "question. read_data(path, columns=None) loads another data file of "
+    "the {place} by its path inside the {place} and gives a frame of the "
+    "codes. A write lands only in the scratch folder. The guard still "
+    "blocks a write or a delete outside the scratch folder, a read outside "
+    "the {place}, the household list, a file of approved values, another "
+    "program, the network and native code.")
+CHAT_RUN_DESCRIPTION = (
+    "Run a short read-only Python calculation on one dataset and get what it "
+    "prints. The code gets df (the codes), labels and varlabels. "
+    + HELPER_DESCRIPTION + " " + RUN_RULE + " It sends what the code prints "
+    "to the World Bank gateway.")
+FIXED_RUN_DESCRIPTION = (
+    "Run a short read-only Python calculation on the confirmed assembled "
+    "dataset and get what it prints. The code gets df (the codes), labels "
+    "and varlabels. Row keys and identifiers hold the numbers 1 to N. "
+    + HELPER_DESCRIPTION + " Print counts and summaries, never a row or an "
+    "identifier. " + RUN_RULE)
+# The last sentence of the form "run" in a masked mount.
+MASKED_NOTE = " The code cannot read the confirmed dataset again."
+# The two forms of the option flagged of a Calculator.
+FLAGGED_FORMS = ("ask", "run")
 CODE_PROPERTY = {"type": "string",
                  "description": "Python; the last expression prints"}
 COLUMNS_PROPERTY = {"type": "array", "items": {"type": "string"},
                     "description": "load only these columns"}
+# CHANGED (2026-11-18, the stop tool): a stalled run of the talk mode stops
+# with its own tool. The schema of run_calculation has no action property,
+# and code is required again. With action in that schema, a call with code
+# and action "stop" ran no code.
+STOP_TOOL_NAME = "stop_calculation"
+STOP_DESCRIPTION = ("Stop the run_calculation run that stalled. It takes no "
+                    "input. Use it only after a run_calculation answer with "
+                    "status stalled.")
 
 
 @dataclass(frozen=True)
@@ -977,7 +1348,11 @@ class Calculator:
     whether ``ask`` is given. ``place`` names the root in the panel.
     ``binding`` is the RunBinding of a run with several sessions (run_of):
     its off state holds for each Calculator of the run, and its ``warn``
-    shows the WARNING line.
+    shows the WARNING line. ``flagged`` is "ask" (the default) or "run".
+    With "run", flagged code runs with no question and ``ask`` is never
+    called. The root folder is then a read root of each run, and the log
+    keeps the answer "not asked". A masked mount takes "run" too: the
+    guard still refuses a read of the dataset and of its local copy.
     """
 
     def __init__(self, root: Path | str, *, scratch: Path | str,
@@ -992,7 +1367,12 @@ class Calculator:
                  time_limit: float = TIME_LIMIT_SECONDS,
                  per_turn: int = MAX_PER_TURN,
                  binding: RunBinding | None = None,
-                 check_seconds: float | None = None) -> None:
+                 check_seconds: float | None = None,
+                 flagged: str = "ask") -> None:
+        if flagged not in FLAGGED_FORMS:
+            raise ValueError(f"flagged must be one of {FLAGGED_FORMS}, not "
+                             f"{flagged!r}")
+        self.flagged = flagged
         self.root = Path(root).resolve()
         self.scratch = Path(scratch)
         self.log_dir = Path(log_dir)
@@ -1015,7 +1395,8 @@ class Calculator:
         # check_seconds the run has no time limit. Every check_seconds the
         # person gets an update line, and code checks the processor time of
         # the child. The call returns at the result, an error, a stall or
-        # Escape. A stalled child waits for action "stop" or new code.
+        # Escape. A stalled child waits for stop_calculation (stop_call) or
+        # new code.
         # None keeps one run per call with time_limit (the wba).
         self.check_seconds = check_seconds
         self._pending: dict | None = None
@@ -1046,8 +1427,11 @@ class Calculator:
 
     def schema(self) -> dict:
         """The neutral schema: {name, description, input_schema}."""
+        run = self.flagged == "run"
         if self.dataset is None:
-            return {"name": TOOL_NAME, "description": CHAT_DESCRIPTION,
+            description = (CHAT_RUN_DESCRIPTION.format(place=self.place)
+                           if run else CHAT_DESCRIPTION)
+            return {"name": TOOL_NAME, "description": description,
                     "input_schema": {
                         "type": "object",
                         "properties": {"path": {"type": "string"},
@@ -1055,22 +1439,30 @@ class Calculator:
                                        "columns": dict(COLUMNS_PROPERTY)},
                         "required": ["path", "code"],
                         "additionalProperties": False}}
+        if run:
+            description = FIXED_RUN_DESCRIPTION.format(place=self.place) + (
+                MASKED_NOTE if self.mask else "")
+        else:
+            description = FIXED_DESCRIPTION.format(gate=GATES[self.person])
         schema = {"name": TOOL_NAME,
-                  "description": FIXED_DESCRIPTION.format(
-                      gate=GATES[self.person]),
+                  "description": description,
                   "input_schema": {
                       "type": "object",
                       "properties": {"code": dict(CODE_PROPERTY),
                                      "columns": dict(COLUMNS_PROPERTY)},
                       "required": ["code"],
                       "additionalProperties": False}}
-        if self.check_seconds is not None:
-            # A stop call sends no code.
-            schema["input_schema"]["properties"]["action"] = {
-                "type": "string", "enum": ["stop"],
-                "description": "stop the calculation that stalled"}
-            schema["input_schema"]["required"] = []
         return schema
+
+    def stop_schema(self) -> dict | None:
+        """The schema of stop_calculation in the talk mode, else None. A
+        chat form with no fixed dataset gets it too, because a run of a
+        chat can stall as well."""
+        if self.check_seconds is None:
+            return None
+        return {"name": STOP_TOOL_NAME, "description": STOP_DESCRIPTION,
+                "input_schema": {"type": "object", "properties": {},
+                                 "additionalProperties": False}}
 
     # -- the calls -------------------------------------------------------
 
@@ -1089,13 +1481,33 @@ class Calculator:
         arguments = arguments if isinstance(arguments, Mapping) else {}
         return self.run(arguments.get("path"), arguments.get("code"),
                         arguments.get("columns"), ask=ask,
-                        cancelled=cancelled, action=arguments.get("action"),
-                        progress=progress)
+                        cancelled=cancelled, progress=progress)
+
+    def stop_call(self) -> Answer:
+        """The call of stop_calculation. It does not count against the
+        cap of the turn. A run that ended by itself after its stalled
+        answer gives its result, after one line that says so."""
+        pending = self._pending
+        if pending is None:
+            return Answer(TEXTS["idle"], "refused")
+        answer = self.stop("agent")
+        if answer is None:
+            return Answer(TEXTS["stopped"], "cancelled")
+        return self._lead(pending, answer, "ended_before_stop")
+
+    @staticmethod
+    def _lead(pending: dict, answer: Answer, text: str) -> Answer:
+        """``answer`` with the line ``text`` first when its run ended by
+        itself, else ``answer``."""
+        if not pending.get("ended_itself"):
+            return answer
+        return Answer(TEXTS[text] + "\n" + answer.text, answer.status,
+                      answer.key)
 
     def stop(self, by: str = "person") -> Answer | None:
         """End the run that goes on after its call, if there is one, and
         report it. ``by`` is "person" (Escape, the end of the message) or
-        "agent" (action stop)."""
+        "agent" (stop_calculation)."""
         pending = self._pending
         if pending is None:
             return None
@@ -1106,11 +1518,16 @@ class Calculator:
 
     def _check(self, pending: dict, last: tuple | None) -> tuple:
         """One check of the processor time of the child: (state, sample).
-        The state is "idle", "working" or "silent". Silent is no report
-        since the last check: a library call can hold the interpreter, and
-        then the report thread waits. Silent does not count as idle. A
-        child with no report at all is idle: the report thread is its first
-        action, so its Python code did not start."""
+        The state is "loading", "idle", "working" or "silent". Loading is a
+        run whose code did not start yet (no step "armed" in this job): the
+        imports and the load of the data are not a stall. Silent is no
+        report since the last check: a library call can hold the
+        interpreter, and then the report thread waits. Neither counts as
+        idle. A run with no report at all after its code started is
+        idle."""
+        phases = pending["live"].get("phases") or []
+        if not any(item.get("phase") == "armed" for item in phases):
+            return "loading", last
         sample = pending["live"].get("cpu")
         if sample is None:
             return "idle", last
@@ -1190,6 +1607,9 @@ class Calculator:
             "status": "cancelled", "output": "",
             "seconds": round(time.monotonic() - pending["started"], 2),
             "phase": phase_words(pending["live"])}
+        # A stop gives the status cancelled only. Any other status is a run
+        # that ended by itself, and its result counts as it is.
+        pending["ended_itself"] = result.get("status") != "cancelled"
         if result.get("status") == "cancelled" and pending.get("by") == "agent":
             result["status"] = "stopped"
         try:
@@ -1201,17 +1621,18 @@ class Calculator:
     def run(self, path: Any = None, code: Any = None, columns: Any = None, *,
             ask: Any = _ASK,
             cancelled: Callable[[], bool] | None = None,
-            action: Any = None, progress: Any = None) -> Answer:
+            progress: Any = None) -> Answer:
         """One call, from the turn cap to the record."""
         if self.check_seconds is not None:
-            # A stop call does not count against the cap.
-            if action == "stop":
-                if self._pending is None:
-                    return Answer(TEXTS["idle"], "refused")
-                return self.stop("agent") or Answer(TEXTS["stopped"],
-                                                    "cancelled")
-            # A call with code ends a stalled run first.
-            self.stop("agent")
+            # A call with code ends a stalled run first. CHANGED
+            # (2026-11-20, a finished result is never dropped): a stalled
+            # run that ended by itself gives its result, and the new code
+            # does not run.
+            pending = self._pending
+            previous = self.stop("agent")
+            if previous is not None and pending is not None \
+                    and pending.get("ended_itself"):
+                return self._lead(pending, previous, "ended_itself")
         asker = self.ask if ask is _ASK else ask
         code = code if isinstance(code, str) else ""
         # Look for a secret shape before the first refusal. Then no log
@@ -1274,7 +1695,11 @@ class Calculator:
                               TEXTS["secret"].format(kind=kind),
                               answer="refused")
         call["flags"] = flags
-        if flags:
+        # CHANGED (2026-11-20, flagged code runs): with "run" the code runs
+        # with no question, and the log keeps the answer "not asked". The
+        # owner, 2026-11-16: "rc25 should change all involving calculation,
+        # so thats for all chats!!"
+        if flags and self.flagged != "run":
             answer = None
             if asker is not None:
                 try:
@@ -1313,7 +1738,7 @@ class Calculator:
         try:
             result = run_python(
                 target, code, self.scratch, columns=call["columns"],
-                read_roots=[str(self.root)] if call["answer"] == "yes" else [],
+                read_roots=self._read_roots(call),
                 mask=self.mask, masked=bool(self.mask), root=self.root,
                 time_limit=self.time_limit, cancelled=cancelled)
         except BaseException:
@@ -1338,6 +1763,13 @@ class Calculator:
         finally:
             _release(key)
 
+    def _read_roots(self, call: dict) -> list[str]:
+        """The read roots of one run: the root folder with "run", or after
+        a typed yes, else none."""
+        if self.flagged == "run" or call["answer"] == "yes":
+            return [str(self.root)]
+        return []
+
     def _start(self, call: dict, target: Path, mode: str, before: dict,
                key: int, cancelled: Any) -> dict:
         """Start run_python in a thread. The child can go on after this
@@ -1354,8 +1786,7 @@ class Calculator:
                 box["result"] = run_python(
                     target, call["code"], self.scratch,
                     columns=call["columns"],
-                    read_roots=([str(self.root)] if call["answer"] == "yes"
-                                else []),
+                    read_roots=self._read_roots(call),
                     mask=self.mask, masked=bool(self.mask), root=self.root,
                     time_limit=None, cancelled=ended, live=live,
                     cpu_every=CPU_REPORT_SECONDS)
@@ -1428,10 +1859,63 @@ class Calculator:
                   "network and native code."]
         return lines
 
+    def _encoding_line(self, call: dict, result: dict) -> None:
+        """The dim line of a dataset that is not UTF-8, one time for each
+        dataset in a program. A Calculator with no screen shows nothing,
+        and a later one with a screen still shows the line."""
+        encoding = _encoding_of(result)
+        target = call.get("target")
+        if encoding in (None, "default") or self.show is None \
+                or not isinstance(target, Path):
+            return
+        self._encoding_once(target, call["rel"] or target.name, encoding)
+
+    def _encoding_once(self, target: Path, rel: str, encoding: str) -> None:
+        key = os.path.normcase(str(target.resolve()))
+        with _LIVE_LOCK:
+            if key in _ENCODING_SHOWN:
+                return
+            _ENCODING_SHOWN.add(key)
+        self._say(ENCODING_LINE.format(path=rel, encoding=encoding))
+
+    def _read_encodings(self, result: Mapping[str, Any]) -> list[list[str]]:
+        """The files that read_data read with a fallback encoding, as
+        [path inside the root, encoding]. Code can write its own status
+        line, so only a short encoding name and a path inside the root
+        stay."""
+        kept: list[list[str]] = []
+        items = result.get("read_encodings")
+        for item in items if isinstance(items, list) else []:
+            if not (isinstance(item, list) and len(item) == 2
+                    and all(isinstance(part, str) for part in item)):
+                continue
+            rel, encoding = item
+            if encoding == "default" or not _ENCODING_NAME.fullmatch(
+                    encoding) or len(rel) > 200:
+                continue
+            try:
+                safety.resolve_inside_workspace(self.root, rel)
+            except Exception:  # noqa: BLE001 - a path outside, or refused
+                continue
+            kept.append([rel, encoding])
+            if len(kept) >= READ_ENCODINGS_KEPT:
+                break
+        return kept
+
+    def _read_encoding_lines(self, result: Mapping[str, Any]) -> None:
+        """The dim line of each file that read_data read with a fallback
+        encoding, one time for each file in a program."""
+        if self.show is None:
+            return
+        for rel, encoding in self._read_encodings(result):
+            self._encoding_once(self.root / rel, rel, encoding)
+
     def _ran(self, call: dict, result: dict) -> Answer:
         changes = result.get("changed") or []
         if changes:
             return self._changed(call, result, changes)
+        self._encoding_line(call, result)
+        self._read_encoding_lines(result)
         status = result.get("status", "error")
         if status == "load_error":
             return self._done(call, "load_error", TEXTS["load_error"].format(
@@ -1548,6 +2032,8 @@ class Calculator:
             "changed": (result.get("changed") or [])[:50] or None,
             "phase": result.get("phase"),
             "stack": result.get("stack") or None,
+            "encoding": _encoding_of(result),
+            "read_encodings": self._read_encodings(result) or None,
         }
         runlog.RunLog(self.log_dir, "calc", self.survey_id,
                       run_id=self.run_id).record(

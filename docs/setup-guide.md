@@ -9,15 +9,18 @@ access before you start. The tools make no model call without it.
 The examples use an invented survey, `ABC_2024_LFS`, and invented paths. Put
 your own names and paths in their place.
 
-## The three commands
+## The two commands
 
-You run three commands, in this order, on one survey folder:
+You run two commands, in this order, on one survey folder:
 
 | Command | What it does | Where it writes |
 |---|---|---|
-| `harmonization-readiness` | It checks the data files and the documents of a delivery. It converts data files to Stata and files the documents. | `Work\harmonization-readiness` |
-| `harmonization-prep` | It builds the variable profile and adds labels. It finds the unique IDs and the joins, and it assembles one dataset in Stata. | `Work\harmonization-prep` |
+| `harmonization-prep` | It runs two stages, one after the other. Doc prep checks the documents, files them and maps them. Data prep checks the data files and converts them to Stata. It also builds the variable profile and adds labels. It finds the unique IDs and the joins, and it assembles one dataset in Stata. | `Work\harmonization-prep` and `Work\harmonization-readiness` |
 | `harmonization` | It runs ten agents on the assembled dataset, one agent for each group of variables. The command shows one card per variable with the proposed harmonization code. | `Work\harmonization` |
+
+`harmonization-readiness` is now a part of `harmonization-prep`. The old
+command runs nothing. It only prints a notice with the `harmonization-prep`
+command and the same arguments.
 
 The `Work` folder is in the harmonized folder of the survey. Part 2 shows the
 folder layout. Each command asks before it starts billable work. In
@@ -26,11 +29,15 @@ all ten agents. A billable step uses model tokens, and the gateway bills them
 to your team. A file in the `Data` or `Doc` folders moves or changes only after
 you type `yes`.
 
-The commands also offer helper agents, for example the data agent and the
-prep agent. A helper agent is a chat with the model, and it is billable. Most
-helper agents open only after a question. Two open with no question first:
-the readiness chat opens after the verdict, and the planning agent opens when
-you type an answer other than `yes` at the `harmonization` plan page. In this
+There is one exception. Two files of one `Data` folder can hold the same bytes.
+Then `harmonization-prep` moves one of them to the `Archive` folder of that
+`Data` folder with no question. It deletes no file.
+
+The commands also offer helper agents. In `harmonization-prep`, they are the
+data prep agent, the doc prep agent and the prep agent. A helper agent is a
+chat with the model, and it is billable. Most helper agents open only after a
+question. One opens with no question first: the planning agent opens when you
+type an answer other than `yes` at the `harmonization` plan page. In this
 guide, "the code" is the code in the repository, and "harmonization code" is
 the Stata code of a card.
 
@@ -194,9 +201,9 @@ You can wait until you get such a survey.
 python -m pip install "nesstar-converter>=1.0.7,<2"
 ```
 
-`harmonization-readiness` and `harmonization-prep` check their packages at
-each run and install the missing ones. `harmonization` does not do this.
-Install the packages here, so that all three commands find them.
+`harmonization-prep` checks its packages at each run and installs the missing
+ones. `harmonization` does not do this. Install the packages here, so that
+both commands find them.
 
 A pip warning that a program "is installed in '...' which is not on PATH" is
 harmless. The tools do not run those programs. If pip cannot reach the package
@@ -205,7 +212,7 @@ index, ask IT how to use the World Bank package index.
 ### Step 6. Answer the setup questions
 
 ```powershell
-python Codes\readiness\run_readiness.py --configure
+python Codes\readiness\run_harmonization_prep.py --configure
 ```
 
 This is the setup command. It asks seven questions, one at a time. Press Enter
@@ -242,10 +249,10 @@ Questions 2, 4 and 7 need more explanation:
   question at each run. It is also the sign-in of a run with no person at the
   keyboard. If you have both kinds of access, also give the token scope at
   question 6.
-- **Question 7.** This question adds only the folders of
-  `harmonization-readiness` and `wba` to your PATH. It does not add
-  `harmonization`. Step 8 adds all the short commands with one script, so type
-  `no` here. The setup command then shows `Left your PATH alone.`
+- **Question 7.** This question adds only the folders `Codes\readiness` and
+  `wba` to your PATH. It does not add `harmonization`. Step 8 adds all the
+  short commands with one script, so type `no` here. The setup command then
+  shows `Left your PATH alone.`
 
 After question 6, the setup command shows
 `Saved to C:\Users\<you>\.gld-readiness\config.json`. It can also show lines
@@ -364,9 +371,8 @@ shows `ModuleNotFoundError: No module named 'itsai'`, ask IT to install
 `itsai` that is in a different Python on the laptop.
 
 Do this check now. A run checks `itsai` at the first step that signs in to the
-gateway. In readiness, that step is the data agent, doc-review or the chat.
-The chat opens after the verdict and asks nothing first. The error line then
-contains `the itsai package is not installed`.
+gateway. In `harmonization-prep`, that step is the first billable step that
+you start. The error line then contains `the itsai package is not installed`.
 
 ### Step 8. Add the short commands
 
@@ -380,7 +386,7 @@ The script writes six launcher files into
 `harmonize-compare.bat`, `survey-board.bat` and `wba.bat`. Windows puts that
 folder on your PATH by default. Each launcher holds the full path of the
 Python that ran the script. So all the commands use the same Python and the
-same packages.
+same packages. The launcher `harmonization-readiness.bat` only prints a notice.
 
 The script ends with
 `Open a NEW window (PowerShell or cmd); the commands are on the PATH.` Close
@@ -390,7 +396,7 @@ Then check the commands:
 
 ```powershell
 Set-Location "$env:USERPROFILE\GitHub\gld-ai-agent"
-where.exe harmonization harmonization-prep harmonization-readiness
+where.exe harmonization harmonization-prep
 ```
 
 Each line of the result must end in `\Microsoft\WindowsApps\` and the name of
@@ -410,8 +416,8 @@ If `where.exe` finds nothing, the folder is not on your PATH. Add it by hand:
 4. Select **OK** in each window, then open a new PowerShell window.
 
 Until the short commands work, type the launchers with their folder, in the
-repository folder: `Codes\readiness\harmonization-readiness.bat`,
-`Codes\readiness\harmonization-prep.bat` and `bin\harmonization.bat`.
+repository folder: `Codes\readiness\harmonization-prep.bat` and
+`bin\harmonization.bat`.
 `bin\harmonization.bat` starts `py -3` first, and that can be a different
 Python from the Python of step 5. If it shows `ModuleNotFoundError`, finish
 step 8 and type the short command.
@@ -428,10 +434,9 @@ These checks are free. None of them makes a model call. Type them in the
 repository folder, because check 2 and the App check of step 7 use the path
 `Codes\readiness`.
 
-1. Check the three short commands. Each command shows its options and stops.
+1. Check the two short commands. Each command shows its options and stops.
 
    ```powershell
-   harmonization-readiness --help
    harmonization-prep --help
    harmonization --help
    ```
@@ -486,10 +491,10 @@ Make sure that the survey folder follows these rules:
 - **The harmonized folder exists.** No tool makes it. Without it, the data
   check stops with `No harmonized *_A_GLD folder found in <path>`. The tools
   make the `Work` folder inside it.
-- **The data is in `Data\Original` or `Data\Stata`.** Readiness offers to
+- **The data is in `Data\Original` or `Data\Stata`.** Data prep offers to
   convert the files in `Data\Original` that are not in Stata format.
 - **New documents are at the top of `Doc`.** Doc-review, the document step of
-  readiness, classifies the files that sit directly in `Doc`. It also takes
+  doc prep, classifies the files that sit directly in `Doc`. It also takes
   the files in `Doc\Questionnaires` and `Doc\Technical` whose names break the
   naming rule.
 - **The ReadMe is in `Doc\Technical`.** Its name is exactly
@@ -505,13 +510,13 @@ the address bar of File Explorer. This guide writes it as
 PowerShell, a quoted path with spaces that ends with `\"` reaches the command
 with a quote at its end, and the command shows `not a folder:`.
 
-If you give the master folder or the harmonized folder,
-`harmonization-readiness` and `harmonization-prep` use its parent and say so.
-`harmonization` does not do this. Give it the survey folder.
+If you give the master folder or the harmonized folder, `harmonization-prep`
+uses its parent and says so. `harmonization` does not do this. Give it the
+survey folder.
 
 ### Answer the questions
 
-- Type `yes` in full to say yes. Most readiness and prep questions also
+- Type `yes` in full to say yes. Most questions of `harmonization-prep` also
   accept `y`. The `harmonization` plan page accepts only `yes`. The doc-review
   question `Classify the <n> new file(s)?` also accepts only `yes`. It reads
   `y` as no, and the files wait for the next run. In `harmonization`, the
@@ -520,46 +525,54 @@ If you give the master folder or the harmonized folder,
   billable step.
 - Press Enter to skip a step. At the `harmonization` plan page, Enter shows
   the question again.
-- Type `back` to return to the question before, on the readiness and prep
-  screens. Back cannot undo a conversion or a billable step.
+- Type `back` to return to the question before, on the `harmonization-prep`
+  screen. Back cannot undo a conversion or a billable step.
 - Read the screen before each yes. A billable step shows in a yellow box, or
   its question says that it is billable. The question of a helper agent shows
   the agent name and `Type yes to open it (Enter skips):`. When data files
-  are still open, the line says `data agent about <files>`. Every helper
+  are still open, the line says `data prep agent about <files>`. Every helper
   agent is billable.
 
-### Run harmonization-readiness
+### Run harmonization-prep
 
 Start with a free run. It makes no model call and asks no sign-in question.
 
 ```powershell
-harmonization-readiness "C:\path\to\ABC_2024_LFS" --no-docs --no-chat
+harmonization-prep "C:\path\to\ABC_2024_LFS" --no-docs --no-chat --no-profile --no-classify --no-assemble
 ```
 
 This run installs any missing package. It checks the data files and offers to
 convert the files that are not in Stata format. A conversion is free and runs
-on this laptop. If this run works, Python, the packages of readiness and the
-folder layout are ready. The run ends with `NOT READY for harmonization-prep`
-and the open item `Classify the documents. Run again without --no-docs.`
+on this laptop. If this run works, Python, the packages of
+`harmonization-prep` and the folder layout are ready. The run ends with
+`NOT READY for harmonization` and open items for the steps that did not run.
 This is the expected result of the free run.
 
 The free run tests the Stata path only if a data file needs Stata for its
 conversion. If the survey has only `.dta` files, the first Stata run is
-ASSEMBLY in `harmonization-prep`. The setup command of step 6 shows a `NOTE:`
-line if the Stata path does not exist.
+ASSEMBLY in the full run. The setup command of step 6 shows a `NOTE:` line if
+the Stata path does not exist.
 
 Then do the full run:
 
 ```powershell
-harmonization-readiness "C:\path\to\ABC_2024_LFS"
+harmonization-prep "C:\path\to\ABC_2024_LFS"
 ```
+
+The command runs two stages, one after the other: doc prep, then data prep. One
+verdict closes the run.
+
+Two lines under the title name the new order and the flag `--no-stages`. This
+flag runs the order of release 25 for one release. This guide describes the new
+order.
 
 The screen goes through these steps:
 
-1. **The sign-in question.** It comes only when a model step is possible. Type
-   `a` for App or `d` for Desktop, and press Enter. Enter alone keeps your
-   answer to setup question 4. The last word of the prompt is that answer, so
-   after `app` at question 4 the prompt ends with `Enter keeps App:`.
+1. **The sign-in question.** It comes first, and only when a model step is
+   possible. Type `a` for App or `d` for Desktop, and press Enter. Enter alone
+   keeps your answer to setup question 4. The last word of the prompt is that
+   answer, so after `app` at question 4 the prompt ends with
+   `Enter keeps App:`.
 
    ```text
    App works only on the World Bank network. It does not work outside the World Bank network, even on the VPN.
@@ -567,122 +580,138 @@ The screen goes through these steps:
    Type a or d. Enter keeps Desktop:
    ```
 
-2. **DATA.** The data check runs. For each file that is not in Stata format,
-   the screen asks `Convert <file> to Stata?`. If you say no, it asks whether
-   to move the file to `Data\Original\Archive`.
-3. **The data agent.** The data agent is a model chat about the data files.
-   The screen offers it only when the data check finds a problem. The data
-   agent is billable.
-4. **DOCUMENTS.** This is doc-review, the classification of the documents. A
+2. **DOC PREP.** The screen shows `DOC PREP` and `stage 1 of 2`. This stage
+   checks the documents, files them and maps them. The flag `--no-docs` skips
+   it.
+3. **DOCUMENTS.** This is doc-review, the classification of the documents. A
    box titled `billable step: classify the documents` shows how many
-   documents go to the model and the maximum number of model calls. The
-   model proposes a name for each document. Doc-review is billable.
-5. **Filing.** The screen asks about each proposed action, one at a time, for
+   documents go to the model and the maximum number of model calls. The model
+   proposes a name for each document. Doc-review is billable.
+4. **Filing.** The screen asks about each proposed action, one at a time, for
    example `File 1? (y/n):`. Filing is free. The screen can also offer the
-   `doc agent`, which is billable. Then the screen asks
+   `doc prep agent`, which is billable. Then the screen asks
    `Copy Doc into the adaptation folder?`. The adaptation folder is the
    harmonized folder.
-6. **The verdict.** The screen shows `READY for harmonization-prep` or
-   `NOT READY`, with the open items. A ready survey also gets a `next` line
-   with the command to run.
-7. **The chat.** The chat opens with a box for your message. Without the box,
-   the prompt is `you>`. You can ask about the survey and its reports. Each
-   answer is billable. Type `exit` to leave.
-   In every chat and in the [s] talk of a card, you type the message in a
-   box, as in Claude Code. The box grows as you type, and a long line wraps
-   inside it. A grey line under the box names the main keys. Enter sends the
-   message. A paste keeps its lines. The table gives the other keys. The
-   keys need the `prompt_toolkit` package. The installer of
-   [windows-install.md](windows-install.md) installs it. In a checkout of
-   step 4, type `python -m pip install prompt_toolkit==3.0.51`. Without the
-   package, each message is one line.
+5. **DOC MAP.** This step works on PDF and Word files, after the doc check. It
+   saves a free outline of each document. If a PDF has no map, a box that
+   starts with `billable step: map` shows the cost. A table lists the PDF files
+   of the paid map. Type `all`, numbers such as `1-3,7`, or press Enter to
+   skip. The paid map is billable.
+6. **DATA PREP.** The screen shows `DATA PREP` and `stage 2 of 2`. This stage
+   prepares the data files and the dataset.
+7. **FILES.** The data check runs. The screen shows a table of the datasets
+   with their formats, their equivalence and their issues. This step is free.
+8. **FORMATS.** This step deals with the formats of the data files. It does
+   these things, in this order:
+   - **Identical files.** If two files of one `Data` folder hold the same
+     bytes, the screen moves one of them to the `Archive` folder of that `Data`
+     folder. That folder is `Data\Original\Archive` or `Data\Stata\Archive`. The
+     screen asks no question and deletes no file. A `readme.txt` in the
+     `Archive` folder gives the reason, and the screen shows a `flag` line. To
+     put the file back, move it by hand. The flag `--force` keeps both files.
+   - **Formats that disagree.** For each pair of formats that disagree, such
+     as `pid.dta` and `pid.csv`, code compares both files on this laptop. The
+     screen shows one line for each pair with a recommendation: move one file
+     to the `Archive`, or review the pair. If code cannot explain a pair, a box
+     titled `billable step: examine the formats that disagree` asks for one
+     `yes`. A `yes` sends names, types and counts, and no data value. The model
+     step is billable. A move to the `Archive` asks for its own `yes`.
+   - **Conversion.** For each file that is not in Stata format, the screen asks
+     `Convert <file> to Stata?`. If you say no, it asks whether to move the
+     file to `Data\Original\Archive`.
+   - **Possible alternates.** Two `.dta` files in `Data\Stata` can hold one
+     dataset in two forms. For each file of such a group, the screen asks
+     `Move <file> to Data/Stata/Archive?`, one file at a time. A `yes` moves
+     the file. An Enter keeps the file and asks about the next file. After the
+     last Enter, each file stays and the screen shows a `flag` line.
+   - **The data prep agent.** The data prep agent is a model chat about the
+     data files. The screen offers it only when the data check still has a
+     finding. The data prep agent is billable.
+9. **PROFILE.** The screen asks `Build the variable profile workbook?`. This
+   step is free. It reads the `.dta` files on this laptop.
+10. **LABELS.** If a variable has no label, the screen asks
+    `Add the labels from the documents?`. This step is billable. Before it
+    writes the chosen labels, it asks again. If every variable has a label,
+    LABELS asks nothing.
+11. **DATASETS.** A box titled `billable step: data prep` shows the maximum
+    number of model calls and sends. One `yes` starts three steps: the
+    classification of the datasets, the key search and the joins. An Enter, a
+    `no` or no answer starts no model call. These steps are billable.
+12. **KEYS.** The key search runs after the `yes` at DATASETS. It has no box of
+    its own. The step sends column names, labels and counts, and no data value.
+    If datasets have duplicate IDs, a second box asks to resolve them. This box
+    is billable too.
+13. **ASSEMBLY.** Stata runs on this laptop, and this step is free. Before
+    each of the two Stata runs, the screen asks
+    `Type yes to run Stata (Enter skips):`. A first Stata run counts the rows
+    of each merge. For each merge, the screen shows the counts and a
+    suggestion. Then you type what to keep: `3`, `1 3`, `2 3` or `1 2 3`. The
+    screen explains each number, and each number is a value of `_merge`.
 
-   | Key | What it does |
-   |---|---|
-   | Enter | It sends the message. |
-   | Shift+Enter, Ctrl+J | It starts a new line. Shift+Enter works in Windows Terminal. Ctrl+J works in every terminal. |
-   | `\` then Enter | It starts a new line, and the `\` goes away. This works in every terminal. |
-   | Ctrl+A, Home | It goes to the start of the line. |
-   | Ctrl+E, End | It goes to the end of the line. |
-   | Alt+B, Ctrl+Left | It goes one word back. |
-   | Alt+F, Ctrl+Right | It goes one word forward. |
-   | Ctrl+K | It deletes the text from the cursor to the end of the line. |
-   | Ctrl+U | It deletes the text from the cursor to the start of the line. Press it again to delete the earlier lines. |
-   | Ctrl+W | It deletes the text back to the previous space. |
-   | Ctrl+Backspace | It deletes the previous word. |
-   | Alt+D | It deletes the text to the end of the word. |
-   | Ctrl+Y | It pastes the text that Ctrl+K, Ctrl+U or Ctrl+W deleted last. |
-   | Ctrl+_ (Ctrl+Shift+-), Ctrl+Z | It undoes the last change. Ctrl+Z undoes on Windows only. |
-   | Shift+Left, Shift+Right, Shift+Home, Shift+End, Ctrl+Shift+Left, Ctrl+Shift+Right | It selects text. Typing replaces the selection, and Backspace or Delete removes it. On many laptops, Fn+Shift+Left is Shift+Home. |
-   | Up, Down | It moves between the lines of the message. Then it goes through your earlier messages of this chat. |
-   | Ctrl+R | It searches your earlier messages. |
-   | Esc Esc, Ctrl+C | It clears the message, and Up gives it back. In the box, Ctrl+C does not stop the chat. Type `exit` to leave a chat. |
-   | Ctrl+D | It deletes the character after the cursor. In an empty box, it ends the chat or the talk. |
-   | Ctrl+L | It draws the box again. |
+    A second Stata run saves the assembled dataset. Each Stata run has a limit
+    of 20 minutes. If the Stata path is wrong, Stata does not run, and prep
+    saves no assembled dataset.
+14. **The verdict.** One verdict closes the run: `READY for harmonization`, or
+    `NOT READY for harmonization` with numbered open items. Each verdict has a
+    `next` line with the command to run. If you say no to a step, the verdict
+    lists it as an open item, with the text
+    `did not run: you said no. Run harmonization-prep again and answer yes.`
+    After Enter, the text says `did not run: you skipped it.` in place of
+    `you said no`.
+15. **The prep agent.** After each verdict, the screen shows `AGENT` and
+    `prep agent`, and it asks `Type yes to open it (Enter skips):`. The flag
+    `--no-chat` skips the question. The prep agent is billable. It opens a chat
+    with the model about the results of the run. Press Enter in the empty chat
+    box to end the chat.
 
-The results are in `Work\harmonization-readiness` in the harmonized folder.
-The `metadata` folder holds the data check reports. The `docreview` folder
-holds the results of doc-review.
+The results are in `Work\harmonization-prep` in the harmonized folder. The
+assembled dataset is `Work\harmonization-prep\assembly\assembled.dta`. The
+reports of the checks are in `Work\harmonization-readiness`. Its `metadata`
+folder holds the data check reports. Its `docreview` folder holds the results
+of doc-review.
 
 The `next` line shows only the folder name, for example
-`harmonization-prep "ABC_2024_LFS"`. Type the full path, or type the command
-in the folder that holds the survey folder.
+`harmonization "ABC_2024_LFS"`. Type the full path, or type the command in the
+folder that holds the survey folder.
 
-### Run harmonization-prep
+### Use the chat box
 
-```powershell
-harmonization-prep "C:\path\to\ABC_2024_LFS"
-```
+Each agent opens a chat with a box for your message. Without the box, the
+prompt is `you>`. You can ask about the survey and its reports. Each answer is
+billable. Press Enter in the empty chat box to end the chat.
 
-Prep runs only after readiness says `READY`. Otherwise prep shows
-`NOT READY for harmonization-prep` and `Nothing ran.` Then run readiness again
-and close its open items.
+In every chat and in the [s] talk of a card, you type the message in a box, as
+in Claude Code. The box grows as you type, and a long line wraps inside it. A
+grey line under the box names the main keys. Enter sends the message. A paste
+keeps its lines. The table gives the other keys.
 
-The screen goes through these steps:
+The keys need the `prompt_toolkit` package. The installer of
+[windows-install.md](windows-install.md) installs it. In a checkout of step 4,
+type `python -m pip install prompt_toolkit==3.0.51`. Without the package, each
+message is one line.
 
-1. **READINESS.** The screen shows the result of readiness for the data and
-   the documents. This step is free when the last data check and doc check
-   of readiness are clean. If one is not clean, READINESS runs both checks
-   again. A doc check that needs model calls first asks
-   `Run the doc check again? It is billable, and back cannot undo it.`, and
-   the sign-in question comes after a yes.
-2. **The sign-in question.** It comes after READINESS, and it works as in
-   readiness.
-3. **PROFILE.** The screen asks `Build the variable profile workbook?`. This
-   step is free. It reads the `.dta` files on this laptop.
-4. **LABELS.** If a variable has no label, the screen asks
-   `Add the labels from the documents?`. This step is billable. Before it
-   writes the chosen labels, it asks again. If every variable has a label,
-   LABELS asks nothing.
-5. **DATASETS.** A box titled `billable step: describe the <n> datasets`
-   asks about this step. With one dataset, the title ends with
-   `describe the dataset`. The step is billable.
-6. **KEYS.** A box titled `billable step: find the unique IDs and the joins`
-   asks about this step. With one dataset, the title ends with
-   `find the unique ID of the dataset`. The step sends column names, labels
-   and counts, and no data value.
-   If datasets have duplicate IDs, a second box asks to resolve them. Both
-   boxes are billable.
-7. **ASSEMBLY.** Stata runs on this laptop, and this step is free. Before
-   each of the two Stata runs, the screen asks
-   `Type yes to run Stata (Enter skips):`. A first Stata run counts the rows
-   of each merge. For each merge, the screen shows the counts and a
-   suggestion. Then you type what to keep: `3`, `1 3`, `2 3` or `1 2 3`. The
-   screen explains each number, and each number is a value of `_merge`.
-
-   A second Stata run saves the assembled dataset. Each Stata run has a limit
-   of 20 minutes. If the Stata path is wrong, Stata does not run, and prep
-   saves no assembled dataset.
-8. **The verdict.** The screen shows `READY for harmonization` and offers the
-   prep agent. The prep agent is billable.
-
-If you say no to a step, the verdict lists it as an open item, with the text
-`did not run: you said no. Run harmonization-prep again and answer yes.`
-After Enter, the text says `did not run: you skipped it.` in place of
-`you said no`.
-
-The results are in `Work\harmonization-prep`. The assembled dataset is
-`Work\harmonization-prep\assembly\assembled.dta`.
+| Key | What it does |
+|---|---|
+| Enter | It sends the message. |
+| Shift+Enter, Ctrl+J | It starts a new line. Shift+Enter works in Windows Terminal. Ctrl+J works in every terminal. |
+| `\` then Enter | It starts a new line, and the `\` goes away. This works in every terminal. |
+| Ctrl+A, Home | It goes to the start of the line. |
+| Ctrl+E, End | It goes to the end of the line. |
+| Alt+B, Ctrl+Left | It goes one word back. |
+| Alt+F, Ctrl+Right | It goes one word forward. |
+| Ctrl+K | It deletes the text from the cursor to the end of the line. |
+| Ctrl+U | It deletes the text from the cursor to the start of the line. Press it again to delete the earlier lines. |
+| Ctrl+W | It deletes the text back to the previous space. |
+| Ctrl+Backspace | It deletes the previous word. |
+| Alt+D | It deletes the text to the end of the word. |
+| Ctrl+Y | It pastes the text that Ctrl+K, Ctrl+U or Ctrl+W deleted last. |
+| Ctrl+_ (Ctrl+Shift+-), Ctrl+Z | It undoes the last change. Ctrl+Z undoes on Windows only. |
+| Shift+Left, Shift+Right, Shift+Home, Shift+End, Ctrl+Shift+Left, Ctrl+Shift+Right | It selects text. Typing replaces the selection, and Backspace or Delete removes it. On many laptops, Fn+Shift+Left is Shift+Home. |
+| Up, Down | It moves between the lines of the message. Then it goes through your earlier messages of this chat. |
+| Ctrl+R | It searches your earlier messages. |
+| Esc Esc, Ctrl+C | It clears the message, and Up gives it back. In the box, Ctrl+C does not stop the chat. Press Enter in the empty chat box to end the chat. |
+| Ctrl+D | It deletes the character after the cursor. In an empty box, it ends the chat or the talk. |
+| Ctrl+L | It draws the box again. |
 
 ### Run harmonization
 
@@ -734,7 +763,7 @@ Choose either `--section` or `--tier`, not both.
 
 The whole-survey command goes through these steps:
 
-1. **The sign-in question.** It comes, as in readiness.
+1. **The sign-in question.** It comes, as in `harmonization-prep`.
 2. **The plan page.** A box shows the title: `GLD HARMONIZATION`, the survey
    name and `plan`. Under it, the rule `what this run does` lists five steps,
    and it marks each step free or billable. Only the third step,
@@ -803,8 +832,7 @@ for finalization from saved approvals with `--export-do`.
 
 | Command | Free | Billable |
 |---|---|---|
-| `harmonization-readiness` | DATA (the data check and the conversion), the move to the archive, the filing | The data agent, DOCUMENTS (doc-review), the `doc agent`, the chat, a new doc check after the data agent or the chat changes the survey (it asks first) |
-| `harmonization-prep` | READINESS (the check of the readiness result), PROFILE, the second LABELS question (it writes the chosen labels), ASSEMBLY | A new doc check at READINESS (it asks first), the first LABELS question, DATASETS, KEYS, the prep agent |
+| `harmonization-prep` | FILES (the data check), FORMATS (the move of an identical file, the code part of the check of formats that disagree, the conversion, the move to the archive), the filing, the free outline of DOC MAP, PROFILE, the second LABELS question (it writes the chosen labels), ASSEMBLY | DOCUMENTS (doc-review), the paid map of DOC MAP, the model step of the check of formats that disagree, the data prep agent, the `doc prep agent`, the first LABELS question, DATASETS and KEYS (one `yes` at the box `billable step: data prep`, and a second box for the duplicates), the prep agent, a new doc check after the data prep agent changes the survey (it asks first) |
 | `harmonization` | The plan page, the input that the run builds for each agent, the checks, the keys `a`, `k` and `c`, the benchmark fetch, initial do-file generation and Stata tests | The find and the fill of each agent, missing prerequisites' sessions, the planning agent, the key `s`, automatic code repair after failed finalization checks |
 
 Each message in an `s` conversation can make up to 10 model calls. An agent
@@ -814,9 +842,9 @@ repair drafts. These requests are outside the harmonization-session ceiling.
 
 ### Stop and resume a run
 
-To stop `harmonization-readiness` or `harmonization-prep`, press Ctrl+C. If
-Windows asks `Terminate batch job (Y/N)?`, type `y`. To run it again, type the
-same command. Doc-review saves each answer in `classifier_answers.json`, and a
+To stop `harmonization-prep`, press Ctrl+C. If Windows asks
+`Terminate batch job (Y/N)?`, type `y`. To run it again, type the same
+command. Doc-review saves each answer in `classifier_answers.json`, and a
 rerun uses the saved answers.
 
 To stop `harmonization`, press Ctrl+Break. In this command, Ctrl+C copies text
@@ -911,7 +939,7 @@ Press Enter to keep each value that is correct. Type `no` at question 7 again.
 
 ```powershell
 Set-Location "$env:USERPROFILE\GitHub\gld-ai-agent"
-python Codes\readiness\run_readiness.py --configure
+python Codes\readiness\run_harmonization_prep.py --configure
 ```
 
 Two settings have no setup question: `MAIFACTORY_BASE_URL` and `WB_AUTH_ENV`.
@@ -954,12 +982,13 @@ status mark. The mark depends on the window, so the tables leave it out.
 | `packages installed but still not importable: <names>. Open a fresh terminal and run again.` | The running Python did not see the new packages. | Open a new window and type the command again. |
 | `ModuleNotFoundError: No module named '<name>'` | A package is missing from the Python of the launchers. `harmonization` does not install packages. If the name is `wb_auth` or `gld_settings`, you typed a check of step 7 or step 9 outside the repository folder. | Do step 5 with the Python of the launchers. `Get-Content "$env:LOCALAPPDATA\Microsoft\WindowsApps\harmonization.bat"` shows its path. In PowerShell, type that path with `&` in front, for example `& "<path>\python.exe" -m pip install -r Codes\readiness\requirements.txt pywin32`. For `wb_auth` or `gld_settings`, go to the repository folder (step 4). Then type the check again. |
 | `... is installed in '...' which is not on PATH` | pip installed a program into a folder that is not on the PATH. | No fix is necessary. The tools do not run those programs. |
+| `harmonization-readiness is now a part of harmonization-prep. Nothing ran.` | You typed the old command. It prints this notice and runs nothing. | Type the command in the second line of the notice. It is `harmonization-prep` with the same arguments. |
 
 #### Settings and sign-in
 
 | You see | Cause | Fix |
 |---|---|---|
-| `The model connection is not set up on this machine. Run harmonization-readiness --configure.` or `WB_TEAM_NAME is not set, so no model call was made; ...` | The tools find no team name. `config.json` has no `WB_TEAM_NAME`, or the file is not valid JSON. | Do step 6 and type the team name. |
+| `The model connection is not set up on this machine. Run harmonization-readiness --configure.` or `WB_TEAM_NAME is not set, so no model call was made; ...` | The tools find no team name. `config.json` has no `WB_TEAM_NAME`, or the file is not valid JSON. | Do step 6 and type the team name. Both messages name the old command, which only prints a notice. Use step 6 in its place. |
 | `The App sign-in cannot start: <problems>. No model call was made. ...` | You chose App, and something is missing. The next four rows explain each problem. The run stops before its first billable step. | Correct each problem, or answer `d` for Desktop. |
 | `the credentials file <path> cannot be read (FileNotFoundError)` | No file has that name. The name can have a hidden `.txt` at the end. | Show the file name extensions in File Explorer, and rename the file to `credentials.env`. |
 | `AZURE_CLIENT_SECRET is missing` (or `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`) | The line is not in the file, or the name has a spelling mistake. | Add the line `NAME=value` to `credentials.env`. |
@@ -967,28 +996,28 @@ status mark. The mark depends on the window, so the tables leave it out.
 | `the azure-identity package is not installed (pip install azure-identity)` | The package is missing. | Type `python -m pip install azure-identity`. |
 | `The credentials file is inside a OneDrive folder. It can be committed or synced. Move it to <path>.` | The file is in a OneDrive folder or in a git folder. The warning shows at each sign-in question, also before a Desktop answer. The run goes on. | Move the file to the path in the message. Then type the setup command, and type that path at question 5. |
 | `the App sign-in failed (<class>), so no model call was made. ...` | The laptop is outside the World Bank network or on the VPN. Or a value in `credentials.env` or the token scope is wrong. | Connect the laptop to the World Bank network in the office. Compare the values with your access details. Or answer `d` for Desktop. |
-| The screen shows a line with `the itsai package is not installed`. In doc-review, the line starts with `ERROR: the classifier failed; nothing was filed:`, and `doc-review exited with code 3.` comes after it. In the data agent and in the chat, the line starts with `company access failed:`. | You chose Desktop, and `itsai` is not in this Python. A run finds this at the first step that signs in to the gateway. | Ask IT to install `itsai` into the Python of the launchers, or use App. |
+| The screen shows a line with `the itsai package is not installed`. In doc-review, the line starts with `ERROR: the classifier failed; nothing was filed:`, and `doc-review exited with code 3.` comes after it. In the data prep agent, in the doc prep agent and in the other chats, the line starts with `company access failed:`. | You chose Desktop, and `itsai` is not in this Python. A run finds this at the first step that signs in to the gateway. | Ask IT to install `itsai` into the Python of the launchers, or use App. |
 | `the bank sign-in failed (<class>: <text>). Check that you are on the bank network and that WB_AUTH_ENV ('DEV_DESKTOP') is an environment DesktopToken accepts.` | The Desktop sign-in failed. | Make sure that the laptop is on the World Bank network. If you set `WB_AUTH_ENV`, check its value with IT. |
 | `The sign-in question got no a or d, so no model call was made.` | Three answers were not `a` or `d`. The answer `y` does not count. | Type the command again. Then type `a` or `d`, or press Enter. |
 | `WB_AUTH_METHOD must be app or desktop, so no model call was made; ...` | The setting holds a different word. | Type the setup command, and type `app` or `desktop` at question 4. |
 | `MAIFACTORY_BASE_URL was refused and no model call was made: ...` | The gateway address is not an `https` address on `worldbank.org`. | Remove `MAIFACTORY_BASE_URL` from `config.json` to use the default, or type the address that IT gave you. |
-| `Reason: the find stopped with CompanyAuthError.` in `harmonization` | The cause is a sign-in problem or a missing team name. This screen names only the kind of error. | Do the checks of step 7 and step 9. If they pass, run `harmonization-readiness` with the same sign-in. Its doc-review step shows the full reason. |
+| `Reason: the find stopped with CompanyAuthError.` in `harmonization` | The cause is a sign-in problem or a missing team name. This screen names only the kind of error. | Do the checks of step 7 and step 9. If they pass, run `harmonization-prep` with the same sign-in. Its DOCUMENTS step shows the full reason. |
 
 #### The survey folder and Stata
 
 | You see | Cause | Fix |
 |---|---|---|
 | `not a folder: <path>` | The path is wrong, or it ends with a backslash. | Copy the path from the address bar of File Explorer, and put it in quotes. Remove a backslash at the end of the path. |
-| `<script>.py: error: unrecognized arguments: <part of the path>`. The script is `run_readiness`, `run_harmonization_prep` or `harmonize`. | The path has spaces and no quotes. | Put the path in quotes. |
+| `<script>.py: error: unrecognized arguments: <part of the path>`. The script is `run_harmonization_prep` or `harmonize`. | The path has spaces and no quotes. | Put the path in quotes. |
 | `The survey folder <path> does not exist.` and `Check the path and the quotes. Nothing ran.` | `harmonization` got a wrong path. | Copy the path from the address bar of File Explorer, and put it in quotes. |
 | `No raw *_M folder found in <path>` or `No harmonized *_A_GLD folder found in <path>` | The path is not the survey folder, or a folder is missing, or a folder name does not follow the pattern. | Give the survey folder. Make the harmonized folder. Correct the names. The run can leave a `Work` folder with empty subfolders in the folder that you gave. You can delete it. |
 | `conversion: Stata was not found. Point STATA_EXE at your Stata executable, for example:` | `STATA_EXE` is not set. A run does not look for Stata. Only the setup command looks for it. | Type the setup command, and give the Stata path at question 2. |
 | `conversion: STATA_EXE points at <path>, which does not exist` | The Stata path is wrong, or it has quotes. | Type `(Get-ChildItem "C:\Program Files\Stata*\Stata*.exe").FullName` to find your Stata. Then give that path, without quotes, at setup question 2. |
 | `Stata saved no assembled dataset.` in `harmonization-prep` | ASSEMBLY did not save its dataset. A wrong Stata path is the usual cause. | Do check 2 of step 9. If the Stata path is wrong, give the correct path at setup question 2. Then run `harmonization-prep` again. |
-| `No ReadMe. Write Where is this data from - ReadMe.txt and put it in Doc/Technical. Nothing is filed until it is there.` | The ReadMe file is missing. | Write the ReadMe file, put it in `Doc\Technical`, and run readiness again. |
+| `No ReadMe. Write Where is this data from - ReadMe.txt and put it in Doc/Technical. Nothing is filed until it is there.` | The ReadMe file is missing. | Write the ReadMe file, put it in `Doc\Technical`, and run `harmonization-prep` again. |
 | `the Nesstar converter is not installed; run: pip install "nesstar-converter>=1.0.7,<2", then run this step again` | The survey has a `.Nesstar` file. | Type the Nesstar command of step 5. |
 | `Run: pip install pywin32, then run this again. Or save them by hand.` | Old Office files (`.doc`, `.xls` or `.ppt`) wait for doc-review, and `pywin32` is missing. | Type `python -m pip install pywin32`, or save the files in a newer format by hand. |
-| `NOT READY for harmonization-prep` and `Nothing ran.` | Readiness did not pass. | Run `harmonization-readiness` and close its open items. |
+| `NOT READY for harmonization` and numbered open items | The run did not finish a step, or a check found a problem. | Read each open item and close it. Then run `harmonization-prep` again. |
 | `There is no assembled dataset to confirm, so nothing was saved.` | `harmonization` found no assembled dataset. | Run `harmonization-prep` until its verdict says `READY for harmonization`. |
 | `The assembled dataset <path> is missing. Run harmonization-prep on this survey first.` | Prep made the assembled dataset, but the file `assembled.dta` is not in its folder now. | Run `harmonization-prep` again until its verdict says `READY for harmonization`. |
 | `Long paths are off in Windows on this machine. The run works through a short drive letter, and the files stay in <path>.` | A Windows setting causes it. The run goes on. | No fix is necessary. |
@@ -998,8 +1027,8 @@ status mark. The mark depends on the window, so the tables leave it out.
 | You see | Cause | Fix |
 |---|---|---|
 | `The <agent> <step> stopped: the gateway gave HTTP 429. Run the command again to retry it.`, for example `The DEM find stopped: the gateway gave HTTP 429. Run the command again to retry it.` A rare form starts with `The run stopped:`. The fault can also be `HTTP 500`, `HTTP 502`, `HTTP 503`, `HTTP 504`, `a timeout` or `a connection error`. | 429 means too many model calls in a short time. `HTTP 500` to `HTTP 504` mean a fault on the gateway. A timeout comes from the network or the gateway; the program itself sets no time limit on a model call (since 2026-10-08). A connection error means a network fault. | Wait a few minutes. Then type the same command again. |
-| `ERROR: the classifier failed; nothing was filed: transport failure after 3 attempt(s): ...` | Doc-review got one of these faults on all 3 tries. | Run readiness again later. |
-| `[error] <class>: <text>` and `If this is a 401, the bank token has expired - restart the chat to sign in again.` | One chat answer failed. | Type the question again. If it fails again, type `exit` and type the command again. |
+| `ERROR: the classifier failed; nothing was filed: transport failure after 3 attempt(s): ...` | Doc-review got one of these faults on all 3 tries. | Run `harmonization-prep` again later. |
+| `[error] <class>: <text>` and `If this is a 401, the bank token has expired - restart the chat to sign in again.` | One chat answer failed. | Type the question again. If it fails again, end the chat and type the command again. Press Enter in the empty chat box to end the chat. |
 | `NotFoundError: Error code: 404 ...` | The gateway does not serve the model name in `MAIFACTORY_MODEL`. | Ask IT for the model name, and type it at setup question 3. |
-| `REFUSED: cost guard: <n> files would be sent to the model, but cost.max_files_per_run is 50. ...` | More than 50 documents wait for doc-review. The readiness run has no setting that raises this limit. | Report it to the maintainer of the repository. The message also offers to split the folder into smaller runs. |
+| `REFUSED: cost guard: <n> files would be sent to the model, but cost.max_files_per_run is 50. ...` | More than 50 documents wait for doc-review. The `harmonization-prep` run has no setting that raises this limit. | Report it to the maintainer of the repository. The message also offers to split the folder into smaller runs. |
 | Ctrl+C does not stop `harmonization`. | `harmonization` keeps Ctrl+C for copying text. | Press Ctrl+Break. |

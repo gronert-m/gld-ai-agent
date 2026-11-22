@@ -123,6 +123,8 @@ TOOL_STEPS = {
     "analyze_gld_classification": "checking the codes",
     "convert_nesstar_to_dta": "converting the Nesstar file",
     "run_calculation": "calculating",
+    # Added (2026-11-20): the tool that ends a stalled calculation.
+    "stop_calculation": "stopping the calculation",
     # wba
     "list_dir": "listing the folder",
     "read_file": "reading {file}",

@@ -1209,8 +1209,16 @@ KEPT_OLDER = ("This older version writes no plan.json, so harmonization keeps th
 # and "no need to label the categories". The flags are the flags of prep
 # that exist; the prep agent owns its files (PREP-HANDOFF.md).
 PREP_SCRIPT = HERE.parent / "readiness" / "run_harmonization_prep.py"
+# CHANGED (2026-11-20, the one harmonization-prep): the child run gets three
+# more flags. It shares the terminal with this command, and the person gives
+# one yes for the whole comparison. The flag --no-docs skips doc prep. The
+# flag --no-convert turns off the conversion questions. The flag --force
+# keeps each identical file and each possible alternate where it is, so the
+# child run moves no file. The model steps stay under the one yes of this
+# command.
 PREP_FLAGS = ("--profile", "--apply-proposed-labels", "--classify-live",
-              "--assemble-live", "--duplicates-live", "--no-chat")
+              "--assemble-live", "--duplicates-live", "--no-chat",
+              "--no-docs", "--no-convert", "--force")
 NO_DATASET = "{label} has no assembled dataset, so harmonization-prep runs first."
 # The third point says what the label step sends, before the one yes. The
 # flag --profile is the consent of prep to its label proposals, and the

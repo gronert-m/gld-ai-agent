@@ -143,10 +143,17 @@ with the codes of each role. It uses the approved hhid, or the prep key
 before hhid is approved, and it gives counts only.
 <!-- end tool -->
 <!-- tool: run_calculation -->
+Run a calculation that the question needs at once. Do not ask the person
+first.
 When no other data tool answers a question about the data, use
 `run_calculation`. Write a short Python calculation on the assembled
 dataset. Print counts, shares and summaries, never a row. Reply with the
 numbers that it printed.
+A calculation can run as long as it works. The person sees an update
+every 40 seconds, and the call returns the result when it is ready. If
+the answer has the status `stalled`, the code used no processor time.
+Then call `stop_calculation`, which takes no input, and tell the person
+in one line, or send corrected code with `run_calculation`.
 <!-- end tool -->
 <!-- tool: read_questionnaire_pages -->
 Use `search_questionnaire` and `read_questionnaire_pages` to see a page. A
