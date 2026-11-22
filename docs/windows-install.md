@@ -70,7 +70,7 @@ that your account can access the bank gateway. Your first survey command
 checks sign-in and retains the pipeline's normal billable confirmation.
 
 If rc2 installed but document review stopped because `PROMPT_VERSIONS.md` was
-missing, run `gld update`, then rerun `harmonization-readiness` for the survey.
+missing, run `gld update`, then rerun `harmonization-prep` for the survey.
 The [dependency audit](installer-dependencies.md) explains what is bundled and
 which applications and credentials the laptop must supply.
 
@@ -84,10 +84,14 @@ silently replaced with a newly calculated result.
 ## Use the commands
 
 ```powershell
-harmonization-readiness "C:\Surveys\GEO_2024_LFS"
 harmonization-prep "C:\Surveys\GEO_2024_LFS"
 harmonization "C:\Surveys\GEO_2024_LFS"
 ```
+
+`harmonization-prep` runs two stages, one after the other: doc prep, then data
+prep. `harmonization-readiness` is now a part of `harmonization-prep`. The
+installer keeps its name as a command, but the command only prints a notice.
+The notice gives the `harmonization-prep` command with the same arguments.
 
 Choose a section or the priority batch when you do not need the whole run:
 

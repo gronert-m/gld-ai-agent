@@ -29,67 +29,120 @@ safety.py            resolve_inside_workspace and is_inside_workspace, the
 calc.py              run_calculation: a short read-only Python calculation
                      on one dataset, with its check, its gate, its reply cap
                      and its log
-calc_child.py        the child process of a calculation: the load, the audit
-                     hook and the run
+calc_child.py        the calculation process: the load, the audit hook, the
+                     parent watch and the runs
+calc_local.py        the local copy of a data file in the temporary folder
+                     of the account, and the sweep of old session folders
 ```
 
 Three packs. `gld_pack` mounts the three read-only audits. `nesstar_pack`
-mounts the one conversion tool. `calc_pack` mounts `run_calculation`.
+mounts the one conversion tool. `calc_pack` mounts `run_calculation`, and
+with `check_seconds` also `stop_calculation`.
 
 ## The calculation tool
 
-`run_calculation` runs a short Python calculation on one dataset in a child
-process and sends what the code prints, at most 6,000 UTF-8 bytes per call.
-`df` holds the codes, `labels` the value labels and `varlabels` the
-variable labels. The child stops after 360 seconds, and at most 5
-calculations run in one turn. In the card conversation of the harmonization
-run, a calculation has no time limit. Every 40 seconds that it still runs,
-one line shows its last step, and code compares the processor time of the
-child. The call returns at the result, an error, Escape or a stall: no
-processor time in two checks in a row. The stall answer holds the last
-stack dump of the child (code places only). Code that only reads asks nothing and shows
-one dim line. Code with a **calculation flag** (a write, a read of another
-file, another program, the network or native code) shows the red box and
-asks for a typed yes; with no person it does not run. After a yes the code
-can read the other files of the survey and write into the **calculation
-scratch folder** only. The audit hook of the child blocks every other
-write, a delete, another program, the network, native code and the
-household list, also after a yes. The readers and writers that open a file
-in C (PyTables and ReadStat, through pandas and pyreadstat, and
-`read_html`) check their path by the same rule, because the hook sees no
-open event of theirs. The child does not load pyarrow, lxml, h5py, polars
-or duckdb at all, because they open files in C through many entry points.
-So a calculation cannot write or read a parquet, feather or ORC file. In
-a masked mount (the find, the fill and the [s] card conversation) the code
-reads only the Python installation, and after a yes the survey. Each call
-writes one line into
-calc_log.jsonl. The pack is not gated, because code that only reads asks
-nothing; the tool asks its own yes. `tests/test_calc.py` holds the correct
-work and the blocks, and `tests/test_calc_windows.py` holds the checks for a
-WB laptop. The guard stops model mistakes and plain injections. It is not a
-sandbox: code that attacks the guard itself can get past it. So `calc.py`
-compares the survey folder before and after each run, in the main program
-where the code cannot reach (the calculation change check). Folders named
-Work do not count, but the dataset file does. At a normal end or after a
-Ctrl-C, the program kills a calculation that still runs and reads the files
-once more. When a signal ends the program with no clean-up (a closed
-terminal window, a kill), the child ends by itself because its stdin pipe
-closes, and nothing reads the files once more. A run that has a time limit
-also keeps a limit of its own for the child, `CHILD_GRACE_SECONDS` (10)
-after the time limit. A calculation of the card talk has no time limit. With
-a time limit, one long step in C code delays both ends until that limit.
-For each file
-it compares the size, the modification time, the mode, the inode and (on
-macOS and Linux) the change time. A change shows a WARNING, goes into the
-log, and turns the tool off for the session. In a harmonization run the
-tool is off for the rest of the run (`calc.bind_run`). The check reports a
-change also after a Ctrl-C and after a false status line, but a Ctrl-C in
-the moment of the after scan can lose the report. It has limits: it
-does not undo a change, it does not see a change outside the folder, above
-`MAX_WATCHED` (100,000) entries it reads only the folder of the dataset, and
-it does not see a change that a process left behind by the code makes after
-the run. On Windows it does not see a rewrite with the same size that puts
-the old modification time back.
+`run_calculation` runs a short Python calculation on one dataset and sends
+what the code prints, at most 6,000 UTF-8 bytes per call. `df` holds the
+codes, `labels` the value labels and `varlabels` the variable labels. At
+most 5 calculations run in one turn.
+
+### The calculation rule of release 26
+
+- **No time limit.** Each chat with a person gives a check interval of 40
+  seconds (`check_seconds`): the four chats of the survey, wba, the card
+  conversation and the general agent. A run with a check interval has no
+  time limit. The default limit of 360 seconds (`TIME_LIMIT_SECONDS`) holds
+  only for a caller that gives no check interval.
+- **The 40 second line.** Every 40 seconds that a run still goes on, one dim
+  line shows its last step, and code compares the processor time of the
+  calculation process. A run whose code did not start yet is loading, not
+  stalled, and its line ends with "The data is loading." The call returns at
+  the result, an error, Escape or a stall: no processor time in two checks
+  in a row. The stall answer holds the last stack dump of the process (code
+  places only).
+- **stop_calculation.** The agent ends a stalled run with the tool
+  `stop_calculation`, or it sends new code. The tool takes no input and asks
+  no typed yes. A run that ended by itself after the stall answer is not
+  lost: `stop_calculation` returns its result, and `run_calculation` with new
+  code also returns that result and does not run the new code. Escape, the
+  time limit and `stop_calculation` end the calculation process.
+- **One calculation process.** The process stays open for each dataset and
+  mask, and at most two stay open (`MAX_PROCESSES`). It imports the
+  libraries and loads the data one time. Each calculation gets its own copy
+  of the data and of the labels, and a new set of names. The process gets no
+  stdin pipe. It gets the process id of the program in its job file and ends
+  itself when the program is gone (the parent watch). On Windows it waits on
+  a process handle. On macOS and Linux it reads its parent process id every
+  2 seconds.
+- **The local copy.** At the first calculation, `calc_local.py` copies the
+  data file to `gld-calc/<survey>/<pid>-<time>/` in the temporary folder of
+  the account, outside the survey folder and OneDrive. The process loads the
+  copy. The job files and the stack file are in the same folder. The copy is
+  deleted when the program ends, and the sweep of the next start deletes a
+  copy that a crash left. A changed data file gets a new copy and a new
+  process. No copy is made when the temporary folder lies inside the survey
+  folder, or when the disk has less free space than the size of the file
+  plus 200 MB (`FREE_SPACE_MARGIN`, an invented margin). Then the process
+  reads the file in place.
+- **The encoding rule.** A `.dta` loads with the default encoding first. At
+  a decode error it loads again as cp1252, and then as latin1
+  (`calc_child.DTA_ENCODINGS`). When the encoding is not the default, one
+  dim line shows one time for each dataset: "calculation: <path> is not in
+  UTF-8. The tool read its text as <encoding>. A label can show a wrong
+  character." The log keeps the field `encoding`. `read_data` uses the same
+  rule and keeps `read_encodings`. A `.sav` file gets no second try.
+- **Flagged code.** Code that only reads asks nothing and shows one dim
+  line. Code with a **calculation flag** (a write, a read of another file,
+  another program, the network or native code) follows the option
+  `flagged`. "run" runs it with no question, and the log keeps the answer
+  "not asked". Each chat with a person uses "run". "ask" (the default) shows
+  the red box and asks for a typed yes, and with no person the code does not
+  run. In both forms the code can read the other files of the survey (with
+  the helper `read_data(path, columns=None)`) and write into the
+  **calculation scratch folder** only.
+
+### The guard of a calculation
+
+The audit hook of the calculation process blocks every other write, a
+delete, a read outside the survey folder, another program, the network,
+native code, the household list and a file of approved values. The readers
+and writers that open a file in C (PyTables and ReadStat, through pandas and
+pyreadstat, and `read_html`) check their path by the same rule, because the
+hook sees no open event of theirs. The process does not load pyarrow, lxml,
+h5py, polars or duckdb at all, because they open files in C through many
+entry points. So a calculation cannot write or read a parquet, feather or
+ORC file. In a masked mount (the [s] card conversation and the general
+agent) the guard refuses a second read of the dataset and of its local copy.
+Each call writes one line into calc_log.jsonl. The pack is not gated,
+because code that only reads asks nothing. `tests/test_calc.py` holds the
+correct work and the blocks, `tests/test_calc_windows.py` holds the checks
+for a WB laptop, and `tests/test_calc_local.py` holds the checks of the
+local copy.
+
+The guard stops model mistakes and plain injections. It is not a sandbox:
+code that attacks the guard itself can get past it. The open process also
+keeps the state of a loaded module, so code that changes a function of
+pandas or numpy changes it for the later calculations of that process. So
+`calc.py` compares the survey folder before and after each run, in the main
+program where the code cannot reach (the calculation change check). Folders
+named Work do not count, but the dataset file does. At a normal end or after
+a Ctrl-C, the program ends a calculation that still runs, reads the files
+once more, ends the calculation processes and deletes the local copies. When
+a signal ends the program with no clean-up (a closed terminal window, a
+kill), the process ends by itself through its parent watch, and nothing
+reads the files once more. A run that has a time limit also keeps a limit of
+its own for the process, `CHILD_GRACE_SECONDS` (10) after the time limit.
+For each file the check compares the size, the modification time, the mode,
+the inode and (on macOS and Linux) the change time. A change shows a
+WARNING, goes into the log, and turns the tool off for the session. In a
+harmonization run the tool is off for the rest of the run
+(`calc.bind_run`). The check reports a change also after a Ctrl-C and after
+a false status line, but a Ctrl-C in the moment of the after scan can lose
+the report. It has limits: it does not undo a change, it does not see a
+change outside the folder, above `MAX_WATCHED` (100,000) entries it reads
+only the folder of the dataset, and it does not see a change that a process
+left behind by the code makes after the run. On Windows it does not see a
+rewrite with the same size that puts the old modification time back.
 
 The three GLD tools are read-only static audits. They were ported from the
 Codex-like agent scaffold and adapted: flat imports, the folder parser pulled

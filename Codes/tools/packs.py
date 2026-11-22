@@ -4,8 +4,10 @@ A pack binds tools to a workspace and registers them. The GLD pack carries the
 three post-harmonization audit tools, all read-only, so they need no gate. The
 Nesstar pack carries the one tool that writes, so it is gated: the agent's own
 red confirmation box stands between the model and the disk. The calculation
-pack carries run_calculation. It is not gated: code that only reads asks
-nothing, and the tool asks its own typed yes for code with a calculation flag.
+pack carries run_calculation, and with a check interval stop_calculation.
+They are not gated: code that only reads asks nothing, and the tool itself
+asks its own typed yes for code with a calculation flag, or runs such code
+with no question (the option flagged "run").
 """
 from __future__ import annotations
 
@@ -217,20 +219,30 @@ def calc_pack(
     show=None,
     survey_id: str = "",
     place: str = "survey",
+    check_seconds: float | None = None,
+    flagged: str = "ask",
 ) -> calc.Calculator:
     """Mount run_calculation, confined to ``workspace``. Returns the tool.
 
     Added (2026-10-07, calculation tool). The tool is registered with
-    gated=False, because code that only reads asks nothing. It asks
-    ``ask(lines)`` itself for code with a calculation flag, and with no
-    ``ask`` such code does not run. ``scratch`` is the calculation scratch
-    folder and ``log_dir`` the folder of calc_log.jsonl; both are bound here
-    and not in the schema, so the model cannot move them. The registry's
+    gated=False, because code that only reads asks nothing. With
+    ``flagged`` "ask" (the default) it asks ``ask(lines)`` itself for code
+    with a calculation flag, and with no ``ask`` such code does not run.
+    With ``flagged`` "run" such code runs with no question
+    (calc.Calculator). ``scratch`` is the calculation scratch folder and
+    ``log_dir`` the folder of calc_log.jsonl; both are bound here and not
+    in the schema, so the model cannot move them. The registry's
     new_turn() starts the cap of a turn again.
+
+    CHANGED (2026-11-20, a calculation runs to its end): with
+    ``check_seconds`` a run has no time limit, and the person gets a line
+    at each check. The pack then also registers stop_calculation, with
+    gated=False, so the agent can end a stalled run.
     """
     tool = calc.Calculator(workspace, scratch=scratch, log_dir=log_dir,
                            survey_id=survey_id, ask=ask, show=show,
-                           place=place)
+                           place=place, check_seconds=check_seconds,
+                           flagged=flagged)
     schema = tool.schema()
     registry.register(
         name=schema["name"],
@@ -240,4 +252,13 @@ def calc_pack(
         gated=False,
         on_turn=tool.new_turn,
     )
+    stop = tool.stop_schema()
+    if stop is not None:
+        registry.register(
+            name=stop["name"],
+            function=lambda **_arguments: tool.stop_call().text,
+            description=stop["description"],
+            parameters=stop["input_schema"],
+            gated=False,
+        )
     return tool

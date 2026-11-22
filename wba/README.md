@@ -30,7 +30,9 @@ refused.
   two exceptions are `run_command` (below) and `gld_folder_rules`, which
   reads one fixed reference file that ships with the agent.
 - **Gated**: every write, move, copy, and command runs only after you type
-  `yes` into a red confirmation box showing exactly what will happen.
+  `yes` into a red confirmation box showing exactly what will happen. A
+  calculation (`run_calculation`, below) asks nothing, because it writes
+  only into `.wba\calc_scratch`.
 - **Nothing destroyed**: overwrites are backed up to `.wba\backups` first,
   moves and copies refuse existing targets, and there is no delete tool.
 - **Recorded**: every action lands in `.wba\actions.json` in the workspace.
@@ -129,12 +131,18 @@ by themselves, so there is no flag to remember:
   and the report says they were skipped;
 - `run_calculation`, a short read-only Python calculation on one data file
   of the workspace. It sends what the code prints, at most 6,000 bytes per
-  call, so it can send any value or row of that file. Code that only reads
-  asks nothing, and one dim line names each run. Code that writes, deletes,
-  reads another file or starts a program shows the red box and waits for
-  your typed yes. After a yes it writes into `.wba\calc_scratch` only. A
-  run stops after 120 seconds, at most 5 run in one message, and each call
-  goes into `.wba\calc_log.jsonl` and `.wba\calc_log.md`.
+  call, so it can send any value or row of that file. A calculation runs at
+  once, with no question, and the agent does not ask you first. One dim
+  line names each run. Code that writes or reads another file of the
+  workspace also runs with no question: it writes into `.wba\calc_scratch`
+  only, and `read_data(path)` loads another data file of the workspace. The
+  guard still blocks a write outside `.wba\calc_scratch`, a read outside
+  the workspace, another program, the network and native code. A run has
+  no time limit. A line shows every 40 seconds while it runs. If a run
+  stalls, the agent ends it with `stop_calculation`. At most 5 run in one
+  message, and each call goes into `.wba\calc_log.jsonl` and
+  `.wba\calc_log.md`. The log keeps the answer "not asked" for code that
+  writes or reads another file.
 
 Nothing a pack adds costs anything until it is called, and the audits change
 nothing. Two switches narrow it: `--pack gld` mounts only that one (the
@@ -157,3 +165,6 @@ wba> write a stata do-file that tabulates marital status, save as tab_marital.do
 wba> move the old report into archive/
 wba> open the data folder
 ```
+
+Type `usage` to see the tokens of the day. Press Enter on an empty message
+to end the chat. The end sends no request and shows the token line.

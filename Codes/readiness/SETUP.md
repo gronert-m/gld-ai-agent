@@ -1,4 +1,4 @@
-# Setting up the harmonization readiness pipeline
+# Setting up harmonization-prep
 
 For the full setup, follow [docs/setup-guide.md](../../docs/setup-guide.md).
 This file is the older, shorter guide. Where the two differ, follow the
@@ -94,7 +94,7 @@ check the files later without converting anything, run that script with
 ## Step 5 - The one-time setup interview (replaces steps 5 and 6)
 
 ```
-python Codes\readiness\run_readiness.py --configure
+python Codes\readiness\run_harmonization_prep.py --configure
 ```
 
 It asks six questions and writes the answers to
@@ -123,15 +123,15 @@ Windows only finds a command in the folders on its PATH, and this repo is
 not one of them, so out of the box you have to type the folder in front:
 
 ```
-Codes\readiness\harmonization-readiness.bat "C:\path\to\GEO_2024_LFS"
+Codes\readiness\harmonization-prep.bat "C:\path\to\GEO_2024_LFS"
 ```
 
-Answer yes and the setup adds two folders to your own PATH, the one holding
-`harmonization-readiness` and the one holding `wba`. Close the terminal,
-open a new one, and from then on you type just:
+Answer yes and the setup adds two folders to your own PATH:
+`Codes\readiness`, which holds `harmonization-prep`, and the one holding
+`wba`. Close the terminal, open a new one, and from then on you type just:
 
 ```
-harmonization-readiness "C:\path\to\GEO_2024_LFS"
+harmonization-prep "C:\path\to\GEO_2024_LFS"
 wba "C:\path\to\any\folder" --pack gld
 ```
 
@@ -169,19 +169,18 @@ echo $env:WB_TEAM_NAME
 It must print your team name. The bank gateway is the only model route, so
 the team name is also the switch for every model step. Without it, data-check
 and the conversion still run, every model step is skipped, the agent and the
-chat do not open, and each command says this one sentence:
-
-```
-WB_TEAM_NAME is not set, so no model call was made; set it as Codes/readiness/SETUP.md explains, or run harmonization-readiness --configure.
-```
+chat do not open, and each command says one sentence. The sentence starts
+with "WB_TEAM_NAME is not set, so no model call was made", and it points to
+this guide. Its last words still name the old command with `--configure`.
+That command now only prints a notice, so use `harmonization-prep
+--configure` in its place.
 
 No personal API key is read, and no key can stand in for the team name.
 
 ## Step 5c - The gateway sign-in: App or Desktop
 
-Every launch of `harmonization-readiness`, `harmonization-prep` and
-`harmonization` that can make a model call asks this, once, before any
-model step:
+Each `harmonization-prep` and `harmonization` command that can make a
+model call asks this, once, before any model step:
 
 ```
 App works only on the World Bank network. It does not work outside the World Bank network, even on the VPN.
@@ -198,8 +197,8 @@ Type a or d. Enter keeps Desktop:
 
 Enter takes `WB_AUTH_METHOD` from your settings (Desktop when it is not
 set). The answer holds for the whole run and for every program the run
-starts (the readiness chat, doc-review, the prep agent, the planning
-agent), so nothing asks twice.
+starts (doc-review, the data prep agent, the doc prep agent, the
+harmonization-prep agent and the planning agent), so nothing asks twice.
 
 - `--sign-in app` or `--sign-in desktop` answers the question with no
   prompt, for example in a script.
@@ -208,9 +207,10 @@ agent), so nothing asks twice.
   settings, Desktop when it is not set, and prints one line that says which
   sign-in it used and why.
 - A run that cannot make a model call does not ask: `--configure`,
-  `--help`, a run with no team name, `harmonization-readiness --no-docs
-  --no-chat`, `harmonization-prep --profiles-only`, a prep run that the
-  readiness gate stops, a prep run with every billable step off,
+  `--help`, a run with no team name, the old command
+  `harmonization-readiness` (it only prints a notice),
+  `harmonization-prep --profiles-only`, a prep run that the readiness
+  gate of `--no-stages` stops, a prep run with every billable step off,
   `harmonization --plan-only` (it asks only if your answer opens the
   planning agent), and a survey folder that does not exist.
 
@@ -325,7 +325,7 @@ Then CLOSE the window and open a new one. A window reads PATH when it opens,
 so the window you ran it from still has the old one.
 
 You can skip this step. Everything below also works if you type the long form,
-`Codes\readiness\harmonization-readiness.bat`, from the `gld-ai-agent` folder.
+`Codes\readiness\harmonization-prep.bat`, from the `gld-ai-agent` folder.
 
 If your machine blocks the script, it prints how to add the folder by hand
 through the Windows settings screen, which always works.
@@ -335,13 +335,16 @@ through the Windows settings screen, which always works.
 From any folder:
 
 ```
-harmonization-readiness "C:\path\to\GEO_2024_LFS" --convert --docs-live
+harmonization-prep "C:\path\to\GEO_2024_LFS"
 ```
 
-That is the whole command. Every step runs by default, so there are no flags
-to remember. If you said no to the last setup question, type the folder in
-front of it:
-`Codes\readiness\harmonization-readiness.bat "C:\path\to\GEO_2024_LFS"`.
+That is the whole command. If you said no to the last setup question, type
+the folder in front of it:
+`Codes\readiness\harmonization-prep.bat "C:\path\to\GEO_2024_LFS"`.
+
+The old command `harmonization-readiness` is now a part of
+`harmonization-prep`. It only prints a notice. The notice gives the
+`harmonization-prep` command with the same arguments, and nothing runs.
 
 Three things about the path:
 
@@ -351,67 +354,99 @@ Three things about the path:
   address bar, and copying.
 - Always wrap it in quotes. Bank paths contain spaces.
 
-You do not need any flag. Every step is on by default, and the two that have
-a side effect ask you first, so the plain command above does the whole run.
+You do not need any flag. Every step is on by default, and each step with a
+side effect or a cost asks you first, so the plain command above does the
+whole run.
 
 | Flag | What it changes |
 |---|---|
-| (none) | every step, asking before it converts and before it spends |
-| `--convert` | your consent up front for the conversion. It still asks |
-| `--docs-live` | your consent up front for the model calls. It does NOT ask |
+| (none) | every step, asking before it converts, moves a file or spends |
+| `--convert` | the conversion questions are on. This is the default. Each file still asks |
 | `--no-convert` | never offer the conversion |
-| `--no-docs` | never call a model, and never move a document |
-| `--no-chat` | run the checks and stop |
+| `--docs-live` | your consent up front for the doc check. It does NOT ask |
+| `--no-docs` | skip doc prep. It makes no model call for the documents and moves no document |
+| `--classify-live`, `--assemble-live` | your consent up front for the classification, and for the key search and the joins. With both, the box "billable step: data prep" does not show |
+| `--force` | keep identical files and possible alternates with no question. Nothing moves, and the verdict shows a flag |
+| `--no-chat` | run the steps and stop. No agent opens |
+| `--no-stages` | for one release, run the old order: the readiness gate, then the prep steps |
 | `--sign-in app` or `--sign-in desktop` | answer the sign-in question of step 5c with no prompt |
+| `--configure` | run the setup interview of step 5 and stop |
 
-Two steps cost something, so both are gated:
+Each billable step asks its own typed yes first: the doc check, the doc map,
+the check of the formats that disagree, the profile and the labels, the box
+"billable step: data prep", the duplicate step and each agent. If you skip a
+question, no call is made. Each conversion runs Stata and writes a `.dta`
+file, so it also waits for your typed yes.
 
-- The conversion runs Stata and writes `.dta` files. It shows the plan and
-  waits for you to type yes. It does not ask at all when the plan says
-  nothing is left to convert.
-- Doc-review sends the documents to the model, and those calls are
-  billable. It asks its own question first, which says what will be sent.
-  If you skip the question, no call is made.
-
-Pass `--docs-live` when you already know you want the model calls and do not
-want the question, for example in a script. A run whose input is closed, as a
-scheduled run's usually is, skips the billable steps. A scheduled run should
-pass `--no-docs` (or `--docs-live`) so it never has to ask.
+Pass a consent flag such as `--docs-live` when you already know you want the
+model calls and do not want the question, for example in a script. A run
+with no person at the keyboard, as a scheduled run usually is, gives no
+answer to a billable question, so it makes no model call.
 
 ## Step 9 - What a full run does, in order
 
-1. **data-check** compares every dataset's copies and reports what needs
-   converting. Report-only; touches nothing.
-2. **conversion plan** prints what would convert (free, no Stata needed),
-   then stops: `Type yes to run this conversion for real:`. Anything but
-   `yes` converts nothing.
-3. **conversion** runs Stata, saves the do-file record in `Programs`, and
-   then **data-check re-runs** to verify each fresh .dta against its source.
-4. **doc-review** classifies the documents through the bank gateway
-   (billable calls, one or more per document) and writes the review table.
-   It asks first, in a box titled `billable step: classify the documents`.
-   `--docs-live` answers that question. If you skip the question, no call
-   is made.
-   It takes the new files at the top of `Doc`, and the files in
-   `Doc\Questionnaires` and `Doc\Technical` whose names break the naming
-   rule, where they are. It proposes a name and a folder for each file,
-   and nothing moves before you answer yes. Correctly named files and the
-   provenance ReadMe never move.
-5. **the status board** prints one line per step, then the verdict box.
-6. **the chat** opens. Ask it things:
+The run has two stages, DOC PREP and DATA PREP, and then one verdict.
+
+1. **DOCUMENTS** (doc prep). doc-review classifies the documents through
+   the bank gateway (billable calls, one or more per document) and writes
+   the review table. It asks first, in a box titled `billable step:
+   classify the documents`. `--docs-live` answers that question. If you
+   skip the question, no call is made. It takes the new files at the top of
+   `Doc`, and the files in `Doc\Questionnaires` and `Doc\Technical` whose
+   names break the naming rule, where they are. It proposes a name and a
+   folder for each file, and nothing moves before you answer yes. Correctly
+   named files and the provenance ReadMe never move.
+2. **DOC MAP** (doc prep). Code saves the free outline of each
+   questionnaire PDF. A map of a document asks one typed yes first.
+3. **FILES** (data prep). data-check compares every dataset's copies and
+   reports what needs converting. Report-only; touches nothing.
+4. **FORMATS** (data prep), in this order:
+   - Two files of one Data folder that hold the same bytes are identical.
+     One file stays, and the other goes to the Archive of that folder with
+     no question. A `readme.txt` in the Archive gives the reason.
+   - For each pair of formats that disagree, code compares the cells. A
+     billable box asks one typed yes for the pairs that code cannot
+     explain. Each pair gets a recommendation: the Archive, or a review.
+   - Each file to convert asks its own question: `Convert income.csv to
+     Stata?` A yes runs Stata, saves the do-file record in `Programs`, and
+     then **data-check runs again** to verify the fresh .dta against its
+     source. A no asks whether to move the file to the Archive.
+   - Each group of possible alternates asks about each file until one file
+     stays.
+   - The data prep agent question comes when data-check still has a
+     finding.
+5. **PROFILE, LABELS, DATASETS, KEYS, ASSEMBLY** (data prep). The profile
+   workbook, the labels, the dataset classification, the keys, the joins
+   and the assembled dataset. The box "billable step: data prep" asks one
+   typed yes before the classification, the key search and the joins.
+6. **the verdict** says READY for harmonization, or NOT READY with the
+   numbered open items.
+7. **the prep agent** question comes after the verdict. A yes opens the
+   harmonization-prep agent. The data prep agent and the doc prep agent
+   open from their own questions in FORMATS and DOCUMENTS. Ask an agent
+   things:
 
 ```
 you> what are the problems?
 you> assess readiness
 you> tabulate the marital column in Data/Stata/LFS_Demographic_ENG_2024.dta
 you> waive the refusal sheet, it is not relevant to GLD
-you> exit
 ```
 
-The chat can read everything in the survey and can waive, rename, and move
-files. Every one of those actions prints exactly what will happen and waits
-for you to type `yes`. It can never overwrite, delete, convert data, or
-touch the provenance ReadMe.
+Press Enter in the empty chat box to end the chat. Each agent of the run
+ends the same way.
+
+The data prep agent can read everything in the survey and can waive,
+rename, and move files. Every one of those actions prints exactly what will
+happen and waits for you to type `yes`. It can never overwrite, delete,
+convert data, or touch the provenance ReadMe.
+
+A calculation in an agent runs at once, with no typed yes and no time
+limit. The agent does not ask you first. While it runs, one line shows
+every 40 seconds. When a calculation stalls, the agent can end it with
+`stop_calculation`. At the first calculation, the tool copies the data one
+time to a temporary local folder outside OneDrive. A rename, a move, a
+copy, a waiver, a conversion and a Stata run keep their typed yes.
 
 ## Where everything lands
 
@@ -422,11 +457,14 @@ touch the provenance ReadMe.
   docreview\    review tables, doc-review audit log
 ```
 
-The variable completeness check and the label proposals run in
-`harmonization-prep`. Their files are in `Work\harmonization-prep`.
+The profile, the variable completeness check, the label proposals, the
+classification and the assembly write their files in
+`Work\harmonization-prep`.
 
 Nothing is ever written into `Data` or `Doc` except what you confirmed:
-conversions after a typed yes, and file moves after a typed yes.
+conversions after a typed yes, and file moves after a typed yes. One move
+has no question: an identical file goes to the Archive of its own Data
+folder, and the `readme.txt` there gives the reason.
 
 ## Troubleshooting
 
@@ -443,7 +481,7 @@ Every entry below is an error someone actually hit.
 | `MAIFACTORY_BASE_URL was refused` | The gateway address is not `https` on `worldbank.org` | Remove the variable to use the DEV gateway, or set the `https://...worldbank.org/...` address the platform team gave you |
 | `conversion skipped: Stata was not found` | The window cannot see `STATA_EXE` | Step 6; remember the new-window rule |
 | `404 ... deployment not found` | The gateway does not serve that model name | Sign-in worked; set `$env:MAIFACTORY_MODEL` to a name the gateway serves |
-| `401` during the chat | The bank token expired | Exit and rerun; it signs in again |
+| `401` during the chat | The bank token expired | Press Enter in the empty chat box to end the chat, then run the command again; it signs in again |
 | `The App sign-in cannot start: ... is missing` | App was chosen and a value is not set | Step 5c: put the value in your `.env` file or run `--configure`; or answer `d` for Desktop |
 | `the azure-identity package is not installed (pip install azure-identity)` | App was chosen on a machine without the package | `pip install azure-identity` |
 | `the App sign-in failed (ClientAuthenticationError)` or another class name | The bank refused the application credential, or the machine is not on the World Bank network | App works only on the World Bank network, not on the VPN. Check the three `AZURE_` values and `WB_AUTH_SCOPE`, or answer `d` for Desktop |

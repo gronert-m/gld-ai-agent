@@ -193,3 +193,39 @@ forbids the two versioned types for such a table.
 to one or two words, so the example is `NCO1968-NCO2004`. The years in it name
 the classification editions. They are not the survey year that section 7.4
 keeps out of the descriptor, and the prompt says so.
+
+## The injected blocks of 2026-11-20, with the label p4
+
+The label stays p4, because `classifier_prompt.txt` did not change. The label
+and its sha256 pin the text of that file alone. The blocks below are injected
+from the contracts at call time, and the answer cache key follows a
+fingerprint of the contracts, so a changed contract asks each document again.
+The model sees three changes.
+
+**The language block asks for the ISO 639-2 code.** `{{LANGUAGES}}` was a list
+of ten two-letter codes with their names, from `en: English` to
+`hy: Armenian`. The list is now the 404 languages of the sheet
+`Language_Codes_Simple` of `Environment Prepping/language_schema.xlsx`, as 401
+codes in `languages.yaml`. Each name in every prompt would cost tokens on
+every file, so the block does not list them. It asks for the ISO 639-2 code in
+three lower-case letters, and for the bibliographic code where ISO 639-2 has
+two. It names the examples `eng`, `mon`, `fre`, `ger` and `per`, each only
+when the list holds it, and it says how many codes the list holds. Code checks
+the answer against the list. A code that is not on the list counts as no
+language, and the evidence of the file says so. Section 8 of the prompt still
+reads true: a language with no code on the list is null, and the model names
+it in the evidence.
+
+**The output schema has no language enum.** `{{OUTPUT_SCHEMA}}` listed the ten
+two-letter codes as an enum. A code outside the enum failed validation and
+sent the file to a person. The field is now a string or null, and its
+description asks for the ISO 639-2 code. The description of
+`is_language_suffix_required` says that the hint alone never adds a suffix.
+
+**The taxonomy has the type `license_agreement`.** `{{TAXONOMY}}` and the
+`type_code` enum of the schema name it. The Doc folder naming convention gives
+it the prefix `License-Agreement-` and the folder Technical.
+
+The suffix rule changed in code, not in the prompt. A suffix is added only
+when two or more language versions of one document exist, and then on each
+version. The hint of the model alone no longer adds a suffix to a single file.

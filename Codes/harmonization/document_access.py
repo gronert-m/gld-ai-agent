@@ -48,9 +48,12 @@ save_hashes False (the resume scan) save no hashes, so the plan page and
 CHANGED (2026-10-17, codebook map): when the payload lists no questionnaire
 file, the variable blocks of the Doc/Technical codebooks go into
 ``block_maps`` (``codebook_maps``): the saved paid map of a PDF codebook,
-and the free blocks of an Excel, CSV or text codebook, which code builds in
-memory (codebook_file_info). A survey with a questionnaire ignores codebook
-maps. ``codebook_rows`` gives the rows of the plan page and writes no file.
+and the free blocks of a Word codebook, which code builds in memory
+(codebook_file_info). A survey with a questionnaire ignores codebook maps.
+``codebook_rows`` gives the rows of the plan page and writes no file.
+
+CHANGED (2026-11-16, PDF and Word only): an Excel, CSV or text codebook
+gets no blocks. The agents read it with the file tools.
 """
 from __future__ import annotations
 
@@ -472,10 +475,16 @@ def codebook_file_info(survey: Path, path: Path, sha: str) -> dict:
     codebook map): its free variable blocks (docmap_blocks.row_map), built
     in memory once per file. A file whose doc-check type is not a codebook
     type gets {}. The stored map is not needed, so a survey that passed
-    readiness before this build gets the blocks too. Never raises."""
+    readiness before this build gets the blocks too. Never raises.
+
+    CHANGED (2026-11-16, PDF and Word only): only a Word file gets blocks.
+    An Excel, CSV or text file gets {}, and the agents read it with the
+    file tools."""
     try:
         docmap_blocks = _docmap("docmap_blocks")
         mapper = _docmap("docmap_mapper")
+        if Path(path).suffix.lower() not in mapper.ROW_EXTENSIONS:
+            return {}
         review = _review_of(Path(survey), sha) or (None, None)
         if not mapper.is_codebook_file(path, review[0]) or review[0] in mapper.MODEL_TYPES:
             return {}
@@ -602,14 +611,12 @@ def _codebook_row(survey: Path, path: Path, sha: str | None, reviews: Mapping,
             return unread(name, path)
         # CHANGED (2026-10-20, codebook tabs): a codebook with no variable
         # column is a flag row with the flag of its map record as a dim
-        # line. A workbook with two or more tabs is read by tab.
+        # line. CHANGED (2026-11-16, PDF and Word only): an Excel, CSV or
+        # text file gets no map (codebook_file_info gives {}), so it gets no
+        # row.
         docmap_blocks = _docmap("docmap_blocks")
         held = info.get("held") or {}
         flag = docmap_blocks.no_column_flag(held)
-        tabs = docmap_blocks.tab_count(held)
-        if tabs:
-            return CodebookRow("⚑ " + name, f"by tab   {tabs:,} tabs", True,
-                               (flag,) if flag else ())
         if info.get("by_blocks"):
             return CodebookRow(name, f"by variable   {info['mapped']:,} mapped")
         if info and flag:

@@ -70,6 +70,7 @@
         "annual_report",
         "quarterly_report",
         "monthly_report",
+        "license_agreement",
         "methodology",
         "sampling",
         "manual",
@@ -90,12 +91,11 @@
       "pattern": "^[A-Za-z0-9-]+$"
     },
     "language": {
-      "description": "The document language as a code from the frozen languages list. It is included only when relevant, and it is null otherwise. Deterministic code decides whether a language suffix is actually added to the filename, and it adds one only when two otherwise equal files differ by language.",
-      "type": ["string", "null"],
-      "enum": ["en", "es", "fr", "ar", "hi", "bn", "id", "am", "ka", "hy", null]
+      "description": "The ISO 639-2 code of the document language: three lower-case letters, for example eng for English or mon for Mongolian. Where ISO 639-2 has two codes for one language, it is the bibliographic code, for example fre, ger or per. It is null when the language is not clear. Deterministic code checks the code against the frozen languages list, and a code that is not on that list counts as no language. Code adds a language suffix to the filename only when two or more language versions of one document exist.",
+      "type": ["string", "null"]
     },
     "is_language_suffix_required": {
-      "description": "The model's provisional view on whether a language suffix is needed to tell this file apart from another. This is only a hint. The final decision is made by deterministic code after it has seen the whole batch. It is null when the model has no view.",
+      "description": "The model's provisional view on whether another file holds the same document in another language. This is only a hint. The final decision is made by deterministic code after it has seen the whole batch, and the hint alone never adds a suffix to a file. It is null when the model has no view.",
       "type": ["boolean", "null"]
     },
     "classification_version": {
@@ -182,6 +182,7 @@
             "annual_report",
             "quarterly_report",
             "monthly_report",
+            "license_agreement",
             "methodology",
             "sampling",
             "manual",

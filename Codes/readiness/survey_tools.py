@@ -5242,12 +5242,19 @@ class SurveyTools:
         (readiness_rule.write_record), so the chat and the closing of
         harmonization-readiness write the same record. The
         owner: "checks flag, never block".
+
+        CHANGED (2026-11-20, identical files): the chat gives
+        copies_stop=False. A group of copies in Data is a flag in the
+        answer, and "unresolved" does not name it. The person settles the
+        group, and the answer still gives the steps. The owner said on
+        2026-11-15, about identical files: "Then flag to the person".
         """
         if self.metadata_dir is None:
             return "no metadata folder was given."
         survey = survey_folder_of(self.root)
         result = readiness_rule.decide_readiness(
-            self.metadata_dir, survey, doc_dir=self.doc_dir, record=True)
+            self.metadata_dir, survey, doc_dir=self.doc_dir, record=True,
+            copies_stop=False)
         return json.dumps(readiness_rule.record_of(result, survey), indent=2)
 
     # -- deeper data and document tools -----------------------------------

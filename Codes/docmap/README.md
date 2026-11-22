@@ -36,21 +36,23 @@ the variable name.
   calls stays. A codebook map is valid only for the codebook prompt
   (`codebook_prompt_sha256`). The output estimate assumes 150 tokens a page,
   3,000 at least for each call (A).
-- **An Excel, CSV or text codebook** gets its blocks from code for free
+- **A Word (`.docx`) codebook** gets its blocks from code for free
   (`docmap_blocks.row_map`), with no call and no question. Code decides the
-  name column by structure: the leftmost column with at least 3 distinct
-  names that do not repeat. A block runs from a row with a name to the row
-  before the next name, in the same sheet. The harmonization run builds the
-  same blocks in memory, so a survey that passed readiness before this build
-  gets them too.
-- **A row codebook with no name column** (for example a long layout, where
-  the name repeats on each value row) gets the flag `no_variable_column` in
-  its record. A workbook with two or more tabs then gets one tab block for
-  each tab (`docmap_blocks.tab_blocks`), with the tab name as the block id,
-  and one block for each part of a tab longer than 20,000 characters. The
-  find's slice lists the ids under `tabs`. A file with one tab gets no block,
-  and the agents read the whole file. The plan page shows the flag. Added on
-  2026-10-20.
+  names by structure (`docmap_blocks.row_blocks`): at least 3 distinct names
+  that do not repeat. A block runs from a line with a name to the line before
+  the next name. The harmonization run
+  builds the same blocks in memory, so a survey that passed readiness before
+  this build gets them too.
+- **A Word codebook with no name column** (for example a long layout, where
+  the name repeats on each value line) gets the flag `no_variable_column` in
+  its record and no block. The agents read the whole file. The plan page
+  shows the flag. Added on 2026-10-20.
+- **An Excel, CSV or text file** gets no map. The doc map runs only for PDF
+  and Word files (owner rule of 2026-11-16). Such a file gets no free
+  outline, no free blocks and no line in the DOC MAP box. The agents read it
+  with the file tools. A Doc/Questionnaires file of these types still counts
+  as a questionnaire. The tab blocks of a workbook are gone with this rule. A
+  tab map that code saved before the rule still shows in the map views.
 
 The find and the fill both get `read_blocks` for the codebooks, with the
 codebook words and the codebook ids. A name is found in any case. A file

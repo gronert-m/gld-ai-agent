@@ -16,19 +16,27 @@ The screen of one run, in order:
   the time (2026-10-26). For each file that
   needs converting, the conversion flow of the owner (2026-10-02): convert
   it to Stata? If no, move it to Data/Original/Archive? If no, it stays an
-  open item, and the data agent question names it;
-* the data agent question, only when data-check has a finding (option
-  B2): "data agent" and "Type yes to open it (Enter skips):";
+  open item, and the data prep agent question names it;
+* the data prep agent question, only when data-check has a finding
+  (option B2): "data prep agent" and "Type yes to open it (Enter skips):";
 * DOCUMENTS: the billable box of the doc-review, with the count of every
   file it sends, the subfolder files included (option F2). doc-review runs
   with GLD_SCREEN=blocks, so its result, its numbered actions (before the
   agent question, option B5) and its questions print inside the block;
 * DOC MAP (added 2026-10-06, document map): code saves the free
-  outline of each questionnaire, and one billable box asks a typed yes to
-  map the documents that have no map (ask_map). It never blocks readiness;
+  outline of each questionnaire, and one billable box states the cost of
+  the map of the documents that have no map (ask_map). A numbered table
+  lists them, and the typed numbers choose the documents of the paid map
+  (CHANGED 2026-11-16, the numbered list). It never blocks readiness;
 * one verdict over data and documents from the readiness rule (option
-  B4), the numbered open items, next and details;
-* the readiness chat, when it can open.
+  B4), the numbered open items, next and details.
+
+The screen ends with the verdict. It had a CHAT block after the verdict
+that opened the chat again. The owner asked on 2026-11-19 to remove it.
+
+The stage runner of the one harmonization-prep (prep_stages.py) calls
+the functions of this file in its own order: doc prep first, then data
+prep. This screen keeps its order and its lines.
 
 The answer "back" at a question returns to the question before and undoes
 its answer when it can: a move to Data/Original/Archive goes back. A
@@ -156,8 +164,7 @@ def _run(cmd: list[str], *, quiet: bool, env: dict | None = None
 
 
 def _open_chat(command: list[str]) -> int:
-    """Open the readiness chat (the data agent or the chat after the
-    verdict) and return its exit code."""
+    """Open the data prep agent and return its exit code."""
     sys.stdout.flush()
     return subprocess.run(command).returncode
 
@@ -372,14 +379,22 @@ def _data_log(run: Run) -> Any:
         return None
 
 
-def _consent(run: Run, question: str, approved: bool) -> None:
-    """One consent entry in the data log, as the long screen writes it."""
+def _consent(run: Run, question: str, approved: bool, *,
+             answer: str | None = None,
+             files: list[str] | None = None) -> None:
+    """One consent entry in the data log, as the long screen writes it.
+
+    CHANGED (2026-11-16, the numbered list of the doc map): ``answer`` is
+    the typed answer when it is not a yes, for example "1 2", and ``files``
+    names the files that the answer chose."""
     log = _data_log(run)
     if log is None:
         return
     log.record("consent", actor="person",
                outcome="done" if approved else "declined",
-               answer="yes" if approved else "no", question=question)
+               answer=answer if answer is not None
+               else "yes" if approved else "no", question=question,
+               files=files)
 
 
 # ---------------------------------------------------------------------------
@@ -405,7 +420,8 @@ _STYLE_COLORS = {"bold": "b", "green": "g", "yellow": "y", "bold red": "r",
                  "dim": "dim"}
 
 
-def data_block(run: Run) -> None:
+def data_block(run: Run, *, label: str = "DATA",
+               spaced: bool = False) -> None:
     """The DATA block: the state, the table of the datasets, its numbered
     notes and the time.
 
@@ -416,10 +432,18 @@ def data_block(run: Run) -> None:
     notes under it. Each duplicate, each file to convert, each
     disagreement, each file not checked and each possible alternate has a
     note there. The owner asked for this table back on 2026-10-26, and he
-    approved its mockup."""
+    approved its mockup.
+
+    CHANGED (2026-11-20, one harmonization-prep): ``label`` names the
+    block. The stage runner of harmonization-prep (prep_stages.py) calls
+    it FILES, and this screen keeps DATA. With ``spaced``, one blank line
+    stands between the state line and the table, and one between the
+    table and the notes. The owner, 2026-11-19: "there should eb more
+    white spaces, between FILES REVIEW line and the dataset table, and
+    the footnotes". This screen keeps its lines."""
     view = run.view
     state = _data_state(run)
-    view.label("DATA", view.state_text(state))
+    view.label(label, view.state_text(state))
     if run.report is not None and run.report.get("status") == "no_source_datasets":
         view.line("Nothing is delivered yet: Data/Original and "
                   "Data/Stata are empty.")
@@ -430,7 +454,11 @@ def data_block(run: Run) -> None:
         cells, notes = data_check.review_cells(run.report)
         rows = [[(cell[0], _STYLE_COLORS.get(cell[1])) if isinstance(cell, tuple)
                  else cell for cell in row] for row in cells]
+        if spaced:
+            view.blank()
         view.table(data_check.REVIEW_COLUMNS, rows)
+        if spaced and notes:
+            view.blank()
         for number, note in enumerate(notes, 1):
             mark = f"[{number}] "
             view.line(mark + " ".join(note.split()), hang=len(mark))
@@ -589,13 +617,15 @@ def rerun_hooks(view: blocks.Blocks, why_not: str
 
 
 def ask_agent(run: Run) -> None:
-    """The data agent question, when data-check has a finding (option
-    B2). The name and one prompt line; SECURITY.md keeps the facts."""
+    """The data prep agent question, when data-check has a finding
+    (option B2). The name and one prompt line; SECURITY.md keeps the
+    facts. The consent record keeps its old words, so the log reads the
+    same."""
     view = run.view
     left = _open_files(run)
     about = ", ".join(left[:3]) + (f" and {len(left) - 3} more"
                                    if len(left) > 3 else "")
-    opened = view.agent("data agent", about=about)
+    opened = view.agent("data prep agent", about=about)
     run.agent_asked = True
     _consent(run, "open the data check agent", opened)
     run.answered.append(Answered("agent", "", "yes" if opened else "no"))
@@ -836,7 +866,7 @@ def _doc_review(run: Run, doc_dir: Path, *, free: bool = False) -> int:
         run.stale_doc = False
     changes = fresh_checks.changes_since(run.metadata_dir, marks)
     if changes:
-        run.view.dim(fresh_checks.changes_line(changes, "The doc agent")
+        run.view.dim(fresh_checks.changes_line(changes, "The doc prep agent")
                      + " data-check runs again.")
         _data_check(run)
     return code
@@ -863,6 +893,45 @@ def map_adapter(limit: int) -> Any:
     return _docmap().build_adapter(limit)
 
 
+def choose_maps(run: Run, plan: Any) -> list[Any]:
+    """The numbered list of the paid map and the typed numbers. It returns
+    the chosen documents, or [] after Enter or the end of input.
+
+    Added (2026-11-16, the numbered list of the doc map). The table has one
+    row for each document of the paid map: the pages, the most calls and
+    the tokens of its map alone. An answer that is not on the list gives
+    one flag line, and the prompt asks again. The consent entry of the data
+    log names the chosen files."""
+    import docmap_view  # noqa: PLC0415
+
+    view = run.view
+    offers = _docmap().offers(plan)
+    view.table(docmap_view.COLUMNS, docmap_view.offer_rows(offers),
+               right=docmap_view.RIGHT)
+    view.dim(DOCS_KEPT)
+    view._last_question = "billable step: map the documents"
+    while True:
+        answer = view.prompt(docmap_view.CHOICE_PROMPT, back=False,
+                             why_not="the documents are filed")
+        if answer is None:
+            meaning, numbers = "none", []
+            break
+        meaning, numbers = docmap_view.read_choice(answer, len(offers))
+        if meaning != "invalid":
+            break
+        view.flag(docmap_view.wrong_line(len(offers)))
+    chosen = [offer.document for offer in offers if offer.number in numbers]
+    _consent(run, "billable model calls: document map", bool(chosen),
+             answer=(answer or "").strip() if chosen else None,
+             files=[document.file for document in chosen])
+    if not chosen:
+        said = ("The run got no answer." if meaning == "none"
+                else "You skipped it.")
+        view.dim(f"{said} No model call was made. The free outline is kept.")
+        run.map_line = "the documents were not mapped"
+    return chosen
+
+
 def ask_map(run: Run, doc_dir: Path | None, backend: str | None) -> None:
     """The DOC MAP block, after the doc check and before the verdict.
 
@@ -872,7 +941,9 @@ def ask_map(run: Run, doc_dir: Path | None, backend: str | None) -> None:
     it contains so the agent knows if it needs to go in there rather than
     waste time". Code builds and saves the free outline of each document
     (docmap_mapper.prepare). When a document has no map, the billable box
-    states the token estimate and asks one typed yes. The step runs only
+    states the token estimate, and the numbered table of choose_maps asks
+    for the documents to map (CHANGED 2026-11-16: it asked one typed yes
+    for all of them). The step runs only
     when doc-review ran this run, so the files are in their final folders.
     A map failure never blocks readiness: the block prints its line, and
     the verdict does not read it."""
@@ -916,19 +987,18 @@ def ask_map(run: Run, doc_dir: Path | None, backend: str | None) -> None:
         return
     view.blank()
     view.box(docmap_view.consent_title(plan), mapper.consent_lines(plan))
-    view.dim(DOCS_KEPT)
-    view._last_question = "billable step: map the documents"
-    answer = view.prompt(prep_screen.BILLABLE_PROMPT, back=False,
-                         why_not="the documents are filed")
-    approved = answer is not None and blocks._is_yes(answer)
-    _consent(run, "billable model calls: document map", approved)
-    if not approved:
-        said = ("You said no." if (answer or "").strip() else
-                "You skipped it." if answer is not None else
-                "The run got no answer.")
-        view.dim(f"{said} No model call was made. The free outline is kept.")
-        run.map_line = "the documents were not mapped"
+    # CHANGED (2026-11-16, the numbered list of the doc map). Owner,
+    # 2026-11-16: "i want to select from the list of proposed codebooks and
+    # questionnaire what to create a doc map out of, so like i say 1 2...
+    # etc". One numbered row for each PDF of the paid map replaces the one
+    # typed yes. The typed numbers are the consent for those documents only.
+    # A document that the person did not choose keeps its free outline, so
+    # the next run offers it again.
+    chosen = choose_maps(run, plan)
+    if not chosen:
         return
+    plan = mapper.select(plan, chosen)
+    view.line(docmap_view.chosen_line(plan))
     started = time.perf_counter()
 
     def hear(event: str, *, number: int, total: int, files: list[str],
@@ -964,19 +1034,27 @@ def ask_map(run: Run, doc_dir: Path | None, backend: str | None) -> None:
 # ---------------------------------------------------------------------------
 
 
-def data_items(run: Run) -> list[tuple[str, str]]:
-    """The open items of the data, from the fresh report and the flow."""
+def data_items(run: Run, *, copies: bool = True,
+               command: str = "harmonization-readiness"
+               ) -> list[tuple[str, str]]:
+    """The open items of the data, from the fresh report and the flow.
+
+    CHANGED (2026-11-20, one harmonization-prep): with ``copies`` False,
+    the identical files and the possible alternates give no item here,
+    because the FORMATS block of prep_stages.py gives its own item for
+    each group. ``command`` is the command that an item tells the person
+    to run again."""
     report = run.report
     items: list[tuple[str, str]] = []
     if not isinstance(report, dict):
         return [("data", "data-check wrote no fresh report this run. Run "
-                         "harmonization-readiness again.")]
+                         f"{command} again.")]
     if report.get("status") == "no_source_datasets":
         items.append(("data", "Nothing is delivered yet: Data/Original and "
                               "Data/Stata are empty."))
     elif not report.get("harmonization_can_begin"):
         items.append(("data", "There is no .dta in Data/Stata yet."))
-    for group in report.get("duplicate_files") or []:
+    for group in (report.get("duplicate_files") or []) if copies else []:
         names = sorted({str(entry.get("name") or "")
                         for entry in group.get("files") or []},
                        key=lambda name: (len(name), name))
@@ -1004,8 +1082,8 @@ def data_items(run: Run) -> list[tuple[str, str]]:
                 items.append(("data", _comparison_words(comparison)
                               + f" Check it against {entry.get('filename')}"
                                 "."))
-    for number, group in enumerate(report.get("possible_variant_groups")
-                                   or [], 1):
+    for number, group in enumerate((report.get("possible_variant_groups")
+                                    or []) if copies else [], 1):
         items.append(("data", _rr()._variant_item(group, number)))
     if run.held_back:
         items.append(("data", f"{run.held_back} source file(s) are held "
@@ -1025,17 +1103,19 @@ def _and(names: list[str]) -> str:
     return ", ".join(names[:-1]) + " and " + names[-1]
 
 
-def doc_items(run: Run, doc_dir: Path | None) -> list[tuple[str, str]]:
+def doc_items(run: Run, doc_dir: Path | None, *,
+              command: str = "harmonization-readiness"
+              ) -> list[tuple[str, str]]:
     """The open items of the documents, from the doc-check screen that
-    this run wrote, or why the documents were not classified."""
+    this run wrote, or why the documents were not classified.
+    ``command`` is the command that an item tells the person to run."""
     rr = _rr()
     items: list[tuple[str, str]] = []
     if not run.ran_docs:
         why = run.docs_skip or "it did not run"
         if why == "no model backend":
             items.append(("documents", "Classify the documents. Run "
-                                       "harmonization-readiness --configure "
-                                       "first."))
+                                       f"{command} --configure first."))
         elif why == "--no-docs was given":
             items.append(("documents", "Classify the documents. Run again "
                                        "without --no-docs."))
@@ -1050,7 +1130,7 @@ def doc_items(run: Run, doc_dir: Path | None) -> list[tuple[str, str]]:
         elif run.doc_code not in (0, 1, None) and run.docs_done:
             items.append(("documents", f"doc-review exited with code "
                                        f"{run.doc_code}. Run "
-                                       "harmonization-readiness again."))
+                                       f"{command} again."))
         else:
             items.append(("documents", f"Classify the documents: {why}."))
         return items
@@ -1164,7 +1244,28 @@ def verdict(run: Run, doc_dir: Path | None) -> Any:
     # 2026-10-27, check audit).
     readiness = decide_readiness(run.metadata_dir, run.survey,
                                  doc_dir=doc_dir, record=True)
-    items = data_items(run) + doc_items(run, doc_dir)
+    items = verdict_items(run, doc_dir, readiness)
+    run.view.verdict(
+        readiness.ready, "harmonization-prep", items,
+        next_command=("harmonization-prep "
+                      + blocks.survey_argument(run.survey)
+                      if readiness.ready else ""),
+        details=blocks.details_path(run.out_root))
+    return readiness
+
+
+def verdict_items(run: Run, doc_dir: Path | None, readiness: Any, *,
+                  copies: bool = True, extra: Any = (),
+                  command: str = "harmonization-readiness"
+                  ) -> list[tuple[str, str]]:
+    """The numbered open items of the verdict.
+
+    CHANGED (2026-11-20, one harmonization-prep): the items came from
+    ``verdict``. The stage runner of harmonization-prep reads them too.
+    It gives ``copies`` False and the items of its FORMATS block as
+    ``extra``. They come after the other data items."""
+    items = (data_items(run, copies=copies, command=command) + list(extra)
+             + doc_items(run, doc_dir, command=command))
 
     def sentence(reason: str) -> str:
         return (reason[0].upper() + reason[1:]
@@ -1199,13 +1300,7 @@ def verdict(run: Run, doc_dir: Path | None) -> Any:
         shown = {same(text) for _, text in items}
         items += [("readiness", sentence(flag)) for flag in readiness.flags
                   if same(flag) not in shown]
-    run.view.verdict(
-        readiness.ready, "harmonization-prep", items,
-        next_command=("harmonization-prep "
-                      + blocks.survey_argument(run.survey)
-                      if readiness.ready else ""),
-        details=blocks.details_path(run.out_root))
-    return readiness
+    return items
 
 
 # ---------------------------------------------------------------------------
@@ -1244,8 +1339,8 @@ def _undo_last(run: Run) -> bool:
         view.undone(said or f"back to the archive question of {last.name}")
     elif last.kind == "agent":
         run.agent_asked = False
-        view.undone("back to the data agent question. What the agent "
-                    "changed stays.")
+        view.undone("back to the data prep agent question. What the "
+                    "agent changed stays.")
     elif last.kind == "docs":
         # A paid step: its model calls are spent, and its answers stay in
         # the cache of the classifier. The question asks again.
@@ -1274,20 +1369,21 @@ def next_question(run: Run) -> str:
     return ""
 
 
-def run_blocks(args: argparse.Namespace, survey: Path, out_root: Path,
-               metadata_dir: Path, docreview_dir: Path) -> int:
-    """harmonization-readiness on the vertical screen. Returns the exit
-    code of the chat, or 0."""
+def sign_in(run: Run) -> str | None:
+    """The line about no model connection, or the SIGN-IN block. Returns
+    the model backend, or None when the run makes no model call.
+
+    CHANGED (2026-11-20, one harmonization-prep): this part of run_blocks
+    is its own function, so the stage runner (prep_stages.py) signs in
+    the same way. The lines stay the same."""
     rr = _rr()
-    screen = child_screen.Screen(sys.stdout)
-    view = blocks.Blocks(screen)
-    run = Run(args, survey, out_root, metadata_dir, docreview_dir, view)
-    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
-    view.title(f"GLD READINESS · {survey.name} · {stamp}")
+    view = run.view
+    args = run.args
     rr._MODEL_OFF.clear()
     backend = rr.detect_model_backend()
     if backend is None:
-        screen.emit("  " + view.mark_text("flag", child_screen.NO_CONNECTION))
+        view.screen.emit("  " + view.mark_text("flag",
+                                               child_screen.NO_CONNECTION))
     if rr.asks_sign_in(args, backend):
         # CHANGED (2026-10-27, check audit): a sign-in that did not
         # complete ended the run with exit code 1, before the free data
@@ -1310,6 +1406,18 @@ def run_blocks(args: argparse.Namespace, survey: Path, out_root: Path,
 
         if rr.sign_in_or_flag(args, run_settle, view.flag):
             backend = None
+    return backend
+
+
+def run_blocks(args: argparse.Namespace, survey: Path, out_root: Path,
+               metadata_dir: Path, docreview_dir: Path) -> int:
+    """harmonization-readiness on the vertical screen. Returns 0."""
+    screen = child_screen.Screen(sys.stdout)
+    view = blocks.Blocks(screen)
+    run = Run(args, survey, out_root, metadata_dir, docreview_dir, view)
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    view.title(f"GLD READINESS · {survey.name} · {stamp}")
+    backend = sign_in(run)
 
     _data_check(run)
     data_block(run)
@@ -1331,59 +1439,30 @@ def run_blocks(args: argparse.Namespace, survey: Path, out_root: Path,
         except blocks.Back:
             _undo_last(run)
 
-    if run.stale_doc:
-        # The data agent changed something and doc-review did not read the
-        # documents after it. The doc check runs free from the cache.
-        panel, confirm = rerun_hooks(view, "the agent changed the survey")
-        rerun = fresh_checks.rerun_doc_check(
-            doc_dir=doc_dir, docs_dir=docreview_dir, metadata_dir=metadata_dir,
-            survey_id=survey.name, who="harmonization-readiness",
-            confirm=confirm, panel=panel,
-            may_ask=(args.docs_live is not False and backend is not None
-                     and not (run.docs_action == "ask"
-                              and not run.docs_approved)),
-            why_not_ask="the billable doc-review was declined this run")
-        view.dim(rerun.said)
-
+    rerun_stale_docs(run, doc_dir, backend, "harmonization-readiness")
     ask_map(run, doc_dir, backend)
     verdict(run, doc_dir)
-    return _chat(run, doc_dir, backend)
+    return 0
 
 
-def _chat(run: Run, doc_dir: Path | None, backend: str | None) -> int:
-    """The readiness chat after the verdict, when it can open."""
-    args = run.args
+def rerun_stale_docs(run: Run, doc_dir: Path | None, backend: str | None,
+                     who: str) -> None:
+    """The doc check again, when the data prep agent changed something
+    after doc-review read the documents. It runs free from the cache.
+
+    CHANGED (2026-11-20, one harmonization-prep): this part of run_blocks
+    is its own function, so the stage runner calls it too. ``who`` is the
+    command that the record of the doc check names."""
+    if not run.stale_doc:
+        return
     view = run.view
-    if args.no_chat or backend is None:
-        return 0
-    view.blank()
-    view.label("CHAT", "readiness chat")
-    view.dim("Type exit to leave.")
-    command = [sys.executable, str(HERE / "readiness_chat.py"),
-               "--data", str(run.metadata_dir), "--survey", str(run.survey),
-               "--provider", "company", "--stage", "readiness"]
-    if doc_dir is not None and (run.ran_docs or (
-            run.docreview_dir / "live_config.yaml").is_file()):
-        command += ["--docs", str(run.docreview_dir), "--doc-dir",
-                    str(doc_dir)]
-    marks = fresh_checks.log_marks(run.metadata_dir)
-    returncode = _open_chat(command)
-    changes = fresh_checks.changes_since(run.metadata_dir, marks)
-    if not changes:
-        view.dim("The chat changed nothing, so no check runs again.")
-        return returncode
-    view.label("RECHECK", fresh_checks.changes_line(changes, "The chat"))
-    _data_check(run)
-    view.fact("data", view.state_text(_data_state(run)))
-    panel, confirm = rerun_hooks(view, "the chat changed the survey")
+    panel, confirm = rerun_hooks(view, "the agent changed the survey")
     rerun = fresh_checks.rerun_doc_check(
         doc_dir=doc_dir, docs_dir=run.docreview_dir,
-        metadata_dir=run.metadata_dir, survey_id=run.survey.name,
-        who="harmonization-readiness", confirm=confirm, panel=panel,
-        may_ask=args.docs_live is not False,
-        why_not_ask="--no-docs was given")
-    view.fact("documents", rerun.said)
-    run.ran_docs = False
-    run.docs_skip = "the chat changed the survey after the doc check"
-    verdict(run, doc_dir)
-    return returncode
+        metadata_dir=run.metadata_dir, survey_id=run.survey.name, who=who,
+        confirm=confirm, panel=panel,
+        may_ask=(run.args.docs_live is not False and backend is not None
+                 and not (run.docs_action == "ask"
+                          and not run.docs_approved)),
+        why_not_ask="the billable doc-review was declined this run")
+    view.dim(rerun.said)

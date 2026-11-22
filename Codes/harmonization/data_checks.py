@@ -195,6 +195,123 @@ def _part(value: Any) -> tuple:
 
 
 # ---------------------------------------------------------------------------
+# the distinct values of a column
+# ---------------------------------------------------------------------------
+#
+# CHANGED (2026-11-20, faster data tools): count_where, summarize_by and the
+# cross-tab ran a Python test on each row. A column of a survey holds few
+# distinct values, so the tools now run the old test one time for each
+# distinct value, and numpy carries the answer to each row and adds up the
+# counts. Two values of one exact type that compare equal give the same
+# answer in each test, so the key of a value is its type and the value. A
+# float NaN is not equal to itself, so the NaN values of one type join one
+# key here: each test reads a NaN as a blank, whichever NaN it is.
+
+
+def row_values(values: Any) -> Any:
+    """A list, a tuple or a one-dimensional numpy array stays as it is,
+    because an index by row number reads its rows. Another sequence, such
+    as a pandas Series, becomes a list."""
+    if type(values) in (list, tuple) or (
+            type(values).__module__ == "numpy" and getattr(values, "ndim", None) == 1):
+        return values
+    return list(values)
+
+
+def _numeric_array(values: Any) -> bool:
+    return (type(values).__module__ == "numpy" and getattr(values, "ndim", None) == 1
+            and getattr(getattr(values, "dtype", None), "kind", "") in "biuf")
+
+
+def _self_unequal(value: Any) -> bool:
+    try:
+        return bool(value != value)
+    except (TypeError, ValueError):
+        return False
+
+
+_NEVER_NAN = frozenset((type(None), bool, int, str))
+
+
+def distinct_rows(values: Any) -> tuple[Any, list[int], Any] | None:
+    """The distinct values of one column.
+
+    The answer is (inverse, first, rows): ``inverse`` is a numpy array with
+    the number of the distinct value of each row, ``first`` is the first
+    row of each distinct value, and ``rows`` is the column, so
+    ``rows[first[k]]`` is the distinct value number k. The numbers follow
+    the order of the first rows. The answer is None when a value cannot be
+    a dict key: the caller then keeps its loop over the rows."""
+    import numpy  # noqa: PLC0415
+
+    rows = row_values(values)
+    size = len(rows)
+    if size == 0:
+        return numpy.zeros(0, dtype=numpy.intp), [], rows
+    if _numeric_array(rows):
+        _found, first, inverse = numpy.unique(rows, return_index=True,
+                                              return_inverse=True)
+        order = numpy.argsort(first, kind="stable")
+        rank = numpy.empty(len(order), dtype=numpy.intp)
+        rank[order] = numpy.arange(len(order), dtype=numpy.intp)
+        return rank[inverse.reshape(-1)], first[order].tolist(), rows
+    seen: dict[tuple, int] = {}
+    try:
+        numbers = [seen.setdefault(key, len(seen))
+                   for key in zip(map(type, rows), rows)]
+    except TypeError:
+        return None
+    inverse = numpy.fromiter(numbers, dtype=numpy.intp, count=size)
+    # The numbers grow by one at the first row of each value.
+    running = numpy.maximum.accumulate(inverse)
+    starts = numpy.empty(size, dtype=bool)
+    starts[0] = True
+    starts[1:] = running[1:] > running[:-1]
+    first = numpy.flatnonzero(starts)
+    nan_of: dict[type, int] = {}
+    remap = numpy.arange(len(seen), dtype=numpy.intp)
+    folded = False
+    for (kind, value), number in seen.items():
+        if kind not in _NEVER_NAN and _self_unequal(value):
+            if kind in nan_of:
+                remap[number] = nan_of[kind]
+                folded = True
+            else:
+                nan_of[kind] = number
+    if not folded:
+        return inverse, first.tolist(), rows
+    kept = remap == numpy.arange(len(seen), dtype=numpy.intp)
+    renumber = numpy.cumsum(kept) - 1
+    return (renumber[remap][inverse], first[kept].tolist(), rows)
+
+
+def code_groups(values: Any, code: Callable[[Any], Any]) -> tuple[Any, list[Any]]:
+    """The group of each row by the code of its value, and the code of
+    each group. The groups follow the order of their first rows, and each
+    group keeps the code of its first row, as a dict of the codes of the
+    rows does. ``code`` runs one time for each distinct value."""
+    import numpy  # noqa: PLC0415
+
+    found = distinct_rows(values)
+    if found is None:
+        found = distinct_rows([code(value) for value in values])
+        code = same_code
+    if found is None:
+        raise TypeError("a code cannot be a dict key")
+    inverse, first, rows = found
+    groups: dict[Any, int] = {}
+    mapping = numpy.empty(len(first), dtype=numpy.intp)
+    for number, row in enumerate(first):
+        mapping[number] = groups.setdefault(code(rows[row]), len(groups))
+    return mapping[inverse], list(groups)
+
+
+def same_code(value: Any) -> Any:
+    """The code of a value that is a code already."""
+    return value
+
+
+# ---------------------------------------------------------------------------
 # the condition language
 # ---------------------------------------------------------------------------
 
@@ -502,6 +619,15 @@ class DataChecks:
             return self._approved(column.name)
         return list(data()[column.name])
 
+    def _raw(self, column: Column, data: Callable[[], Mapping[str, Any]]) -> Any:
+        """The values of one column with no copy of an assembled column: a
+        numpy column of numbers stays a numpy column."""
+        if column.kind == "temporary":
+            return self.crosstab.temporary[column.name].codes
+        if column.kind == "gld":
+            return self._approved(column.name)
+        return row_values(data()[column.name])
+
     def _key(self, columns: Sequence[Column]) -> tuple:
         """The identity of the inputs of a call: a temporary variable with
         its definition and an approved result with its revision."""
@@ -587,19 +713,58 @@ class DataChecks:
                              if arguments.get("by") is not None else (None, {}))
         data = self._loader()
         values = {column.name if column.kind != "gld" else "gld:" + column.name:
-                  self._values(column, data) for column in columns}
-        by_values = None
-        if by_column is not None:
-            by_values = [self.crosstab._code(value)
-                         for value in self._values(by_column, data)]
+                  self._raw(column, data) for column in columns}
+        by_raw = self._raw(by_column, data) if by_column is not None else None
         lengths = dict(values)
-        if by_values is not None:
-            lengths["by"] = by_values
+        if by_raw is not None:
+            lengths["by"] = by_raw
         rows = self._same_length(lengths)
         before = {column.name: values[column.name] for column in columns
                   if column.kind != "gld"}
         approved = {column.name: values["gld:" + column.name] for column in columns
                     if column.kind == "gld"}
+        conditions = {"scope": condition}
+        if among is not None:
+            conditions["among"] = among
+        states = _distinct_states(conditions, before, approved)
+        if states is None:
+            return self._count_rows(arguments, condition, among, columns, by_column,
+                                    labels, before, approved, by_raw, rows)
+        answer: dict[str, Any] = {"rule": COUNT_RULE}
+        import numpy  # noqa: PLC0415
+
+        answer["all_rows"] = _count_lines(
+            states, numpy.zeros(rows, dtype=numpy.intp), 1)[0]
+        if by_column is not None:
+            group_of_row, codes = code_groups(by_raw, self.crosstab._code)
+            if len(codes) > MAX_BY_GROUPS:
+                raise CheckRefused(f"{by_column.name} gives {len(codes)} groups. "
+                                   f"The limit is {MAX_BY_GROUPS}.")
+            lines = _count_lines(states, group_of_row, len(codes))
+            answer["by"] = by_column.reference
+            answer["groups"] = [
+                {"code": codes[number],
+                 "label": "missing" if codes[number] is None
+                 else labels.get(codes[number], ""),
+                 **lines[number]}
+                for number in sorted(range(len(codes)),
+                                     key=lambda item: _code_order(codes[item]))]
+        key = (COUNT_TOOL, _canonical(dict(arguments)),
+               self._key([*columns, *([by_column] if by_column else [])]))
+        return answer, key
+
+    def _count_rows(self, arguments: Mapping[str, Any], condition: Any, among: Any,
+                    columns: Sequence[Column], by_column: Column | None,
+                    labels: Mapping[Any, str], before: Mapping[str, Any],
+                    approved: Mapping[str, Any], by_raw: Any, rows: int
+                    ) -> tuple[dict[str, Any], tuple]:
+        """count_where with one test of the condition on each row. A column
+        whose values cannot be dict keys takes this way."""
+        before = {name: list(column) for name, column in before.items()}
+        approved = {name: list(column) for name, column in approved.items()}
+        by_values = None
+        if by_raw is not None:
+            by_values = [self.crosstab._code(value) for value in by_raw]
         proposal = {"sources": [{"id": name, "kind": "raw_answer",
                                  "missing_codes": []} for name in before]}
         import proposal_executor  # noqa: PLC0415
@@ -848,6 +1013,159 @@ def _count_line(indices: Any, readings: Mapping[str, list[Any]]) -> dict[str, An
             "count": meet, "percent": _percent(meet, len(among)),
             "unknown": sum(1 for row in among if strict[row] is None)}
     return line
+
+
+# The three states of a condition in a numpy column: true, false, unknown.
+_TRUE, _FALSE, _OPEN = 1, 0, -1
+
+
+class _RowLoop(Exception):
+    """The distinct values cannot carry this condition: the caller keeps
+    its loop over the rows."""
+
+
+def _distinct_states(conditions: Mapping[str, Any], before: Mapping[str, Any],
+                     approved: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The scope reading and the strict reading of each condition, as numpy
+    columns of _TRUE, _FALSE and _OPEN, or None for the loop over the rows.
+
+    Each test runs in the interpreter of a scope (and in the strict
+    interpreter) one time for each distinct value of its column, or for
+    each distinct pair of values of a test of two columns. The tests then
+    join with all, any and not in numpy, as the interpreter joins them on
+    one row. The keys of the answer are the keys of ``conditions`` and the
+    same keys with "_strict"."""
+    import numpy  # noqa: PLC0415
+    import proposal_executor  # noqa: PLC0415
+
+    distinct: dict[tuple[str, str], tuple | None] = {}
+    tested: dict[int, tuple[Any, Any]] = {}
+
+    def column_of(reference: Mapping[str, Any]) -> tuple[str, str]:
+        if "gld_variable" in reference:
+            return ("gld", reference["gld_variable"])
+        return ("source", reference["source_id"])
+
+    def factor(key: tuple[str, str]) -> tuple:
+        if key not in distinct:
+            values = approved[key[1]] if key[0] == "gld" else before[key[1]]
+            distinct[key] = distinct_rows(values)
+        if distinct[key] is None:
+            raise _RowLoop
+        return distinct[key]
+
+    def leaf(test: Mapping[str, Any]) -> tuple[Any, Any]:
+        if id(test) in tested:
+            return tested[id(test)]
+        keys = list(dict.fromkeys(column_of(reference) for reference in _inputs(test)))
+        if not keys or len(keys) > 2:
+            raise _RowLoop
+        if len(keys) == 1:
+            inverse, first, rows = factor(keys[0])
+            picks = {keys[0]: [rows[row] for row in first]}
+            size = len(first)
+        else:
+            left, right = factor(keys[0]), factor(keys[1])
+            pairs = left[0].astype(numpy.int64) * max(len(right[1]), 1) + right[0]
+            _found, first, inverse = numpy.unique(pairs, return_index=True,
+                                                  return_inverse=True)
+            inverse = inverse.reshape(-1)
+            picks = {key: [found[2][row] for row in first.tolist()]
+                     for key, found in zip(keys, (left, right))}
+            size = len(first)
+        small_before = {name: picks[(kind, name)] for kind, name in picks
+                        if kind == "source"}
+        small_approved = {name: picks[(kind, name)] for kind, name in picks
+                          if kind == "gld"}
+        proposal = {"sources": [{"id": name, "kind": "raw_answer",
+                                 "missing_codes": []} for name in small_before]}
+        readers = (proposal_executor._Interpreter(proposal, small_before, small_approved),
+                   _strict_class()(proposal, small_before, small_approved))
+        found = []
+        for reader in readers:
+            states = numpy.empty(size, dtype=numpy.int8)
+            for number in range(size):
+                state = reader.condition(test, number)
+                if state is True:
+                    states[number] = _TRUE
+                elif state is False:
+                    states[number] = _FALSE
+                elif state is None:
+                    states[number] = _OPEN
+                else:
+                    raise _RowLoop
+            found.append(states[inverse])
+        tested[id(test)] = (found[0], found[1])
+        return tested[id(test)]
+
+    def join(node: Any, strict: bool) -> Any:
+        if not isinstance(node, Mapping) or node.get("always") is True \
+                or node.get("unresolved") is True:
+            raise _RowLoop
+        for key in ("all", "any"):
+            if key in node:
+                parts = [join(child, strict) for child in node[key]]
+                if not parts:
+                    raise _RowLoop
+                if key == "all":
+                    decided = numpy.logical_or.reduce([part == _FALSE for part in parts])
+                    result = numpy.full(len(parts[0]), _TRUE, dtype=numpy.int8)
+                else:
+                    decided = numpy.logical_or.reduce([part == _TRUE for part in parts])
+                    result = numpy.full(len(parts[0]), _FALSE, dtype=numpy.int8)
+                result[numpy.logical_or.reduce([part == _OPEN for part in parts])] = _OPEN
+                result[decided] = _FALSE if key == "all" else _TRUE
+                return result
+        if "not" in node:
+            part = join(node["not"], strict)
+            return numpy.where(part == _OPEN, _OPEN, 1 - part).astype(numpy.int8)
+        if "operator" not in node:
+            raise _RowLoop
+        return leaf(node)[1 if strict else 0]
+
+    try:
+        answer = {}
+        for name, condition in conditions.items():
+            answer[name] = join(condition, False)
+            answer[name + "_strict"] = join(condition, True)
+    except _RowLoop:
+        return None
+    return answer
+
+
+def _count_lines(states: Mapping[str, Any], group_of_row: Any,
+                 size: int) -> list[dict[str, Any]]:
+    """The count line of each group (_count_line), from the numpy states of
+    _distinct_states and the group number of each row."""
+    import numpy  # noqa: PLC0415
+
+    def tally(flags: Any) -> list[int]:
+        return numpy.bincount(group_of_row[flags], minlength=size).tolist()
+
+    rows = numpy.bincount(group_of_row, minlength=size).tolist()
+    meets = states["scope"] == _TRUE
+    unknown = states["scope_strict"] == _OPEN
+    count, open_rows, held = tally(meets), tally(unknown), tally(meets & unknown)
+    if "among" in states:
+        among = states["among"] == _TRUE
+        among_rows, among_open = tally(among), tally(states["among_strict"] == _OPEN)
+        among_meet, among_unknown = tally(among & meets), tally(among & unknown)
+    lines = []
+    for number in range(size):
+        line: dict[str, Any] = {
+            "rows": rows[number], "count": count[number],
+            "percent": _percent(count[number], rows[number]),
+            "unknown": open_rows[number]}
+        if held[number]:
+            line["unknown_in_count"] = held[number]
+        if "among" in states:
+            line["among"] = {
+                "rows": among_rows[number], "unknown_rows": among_open[number],
+                "count": among_meet[number],
+                "percent": _percent(among_meet[number], among_rows[number]),
+                "unknown": among_unknown[number]}
+        lines.append(line)
+    return lines
 
 
 def _households(key_columns: Sequence[Sequence[Any]], rows: int

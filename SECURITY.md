@@ -61,9 +61,10 @@ client is built:
 | Column values | readiness and prep chats, wba (`tabulate_column`, `analyze_gld_classification`) | A column's values with their counts, top 30; the ISIC or ISCO codes that match no code list, with their counts |
 | Document and text-file contents | readiness and prep chats, wba (`read_document`, `search_document`) | `read_document` sends the text of a PDF, a Word file or a plain-text file as it is, so a .csv, .tsv or .txt dataset sends its rows. It also sends the text of a DDI `.xml` codebook, a `.pptx`, an `.odt`, an `.rtf`, an `.html`, a `.yaml` and a syntax file, so an `.asc` dataset sends its rows. `search_document` sends the text around each match |
 | File facts and first bytes | readiness and prep chats (`inspect_file`) | The type, the size and the checksum of one file. For a text file or a document outside a `Data` folder, also its first bytes, so a .csv or .txt dataset kept outside `Data` sends its first rows. A file under `Data`, a file with a survey data extension such as `.dta`, and every other binary file send only their type, size and checksum |
-| **Calculation output** | readiness, prep and plan chats, wba, and the default harmonization run (the card conversation and the general agent before the export) (`run_calculation`) | What a short Python calculation prints, at most 6,000 bytes per call. It can hold any value or row of one dataset. Code that only reads runs with no question; code with a calculation flag (a write, a read of another file, another program, the network or native code) runs only after a typed yes, and with no person to ask it does not run. In the harmonization run the code reads the confirmed assembled dataset only, and the row keys and the identifiers hold the numbers 1 to N in place of their values; the other columns, free text included, reach the code as they are, and the prompts say "never a row". The calculation log keeps the code, never the output. The model gets what the program prints. No check reads the printed text (owner decision of 2026-11-14). A stalled answer and the calculation log hold the last stack dump of the child. The dump holds file names with their last two parts, line numbers and function names, and never a value (`calc.last_stack`). The code of a calculation also gets six read-only helpers (`calc_helpers.build`): `valid_codes`, `cut_code`, `section_of`, `version_fit`, `crosswalk` and `fold_small`. They read the ISIC and ISCO lists and the concordance tables of `Codes/tools/resources` before the guard is armed. They hold classification codes, never a respondent value. |
+| **Calculation output** | readiness, prep and plan chats, wba, and the default harmonization run (the card conversation and the general agent before the export) (`run_calculation`) | What a short Python calculation prints, at most 6,000 bytes per call. It can hold any value or row of the data files of the survey. Since release 26, code with a calculation flag (a write, a read of another file, another program, the network or native code) runs with no typed yes in each chat with a person: the four chats of the survey, wba, the card conversation and the general agent. Such code can read each data file of the survey folder (or of the wba workspace), also with the helper `read_data(path)`, and the calculation log keeps the answer "not asked". The owner, 2026-11-15: "Calculations should just run". With no person (a find, a fill or the second look), flagged code does not run. Code that only reads runs with no question, as before. The section "Calculations with no typed yes" below gives the limits. In the harmonization run the code reads the confirmed assembled dataset only, and the row keys and the identifiers hold the numbers 1 to N in place of their values; the other columns, free text included, reach the code as they are, and the prompts say "never a row". The calculation log keeps the code, never the output. The model gets what the program prints. No check reads the printed text (owner decision of 2026-11-14). A stalled answer and the calculation log hold the last stack dump of the child. The dump holds file names with their last two parts, line numbers and function names, and never a value (`calc.last_stack`). The code of a calculation also gets six read-only helpers (`calc_helpers.build`): `valid_codes`, `cut_code`, `section_of`, `version_fit`, `crosswalk` and `fold_small`. They read the ISIC and ISCO lists and the concordance tables of `Codes/tools/resources` before the guard is armed. They hold classification codes, never a respondent value. |
 | Arbitrary file contents | wba (`read_file`) | `read_file` sends whatever file the user asks it to read, as raw text, so a dataset sends its values too |
 | Dataset metadata for the classification and the key search | harmonization-prep (dataset classification, key agent) | No data value: file names, row counts, variable names and labels, category counts, and the key agent's counts. When the profile and the labels ran, also the proposed variable labels, marked "proposed from the questionnaire, not in the file", and the texts of the value labels (metadata). A label that repeats the variable name and a category text that repeats its code are sent as no label |
+| Counts of the formats that disagree | harmonization-prep (FORMATS, the billable step "examine the formats that disagree", after one typed yes) | No data value. One request for each pair that code could not explain: the dataset name, the two file names with their folders and formats, the rows and the columns of each file, the column names, the type of each column (number, text or date), and counts: the columns and the rows of each kind of difference, and the columns that only one file holds. The data-check reasons are not sent, because they quote means and medians. Code reads both files on the computer of the person, and only the counts leave `format_differences.py`. A read problem sends its code word only, never the text of the error. The question of the data prep agent that follows sends the same names and counts. |
 | **Observed data values for the label proposals** | harmonization-prep (label proposals, after the yes to the profile question or at the label question, or with `--profile` or `--labels-live`) | The variable names, the current label, up to 40 distinct observed values of each variable that needs a label, counts (the variables and the documents in the call), the survey and dataset name, and the survey document excerpts. The observed values are data values: the smallest distinct values of a numeric column whose values are all whole numbers, or the texts of a text column with at most 12 distinct short texts. A column with fractional values sends no value. A variable whose label only repeats its name needs a label, so it is sent with its values. The profile question and the label question name the values before the yes. The owner keeps this path (2026-09-19) |
 | Survey documents for the label fill | harmonization-prep (the label session of the label proposals, under the same yes) | The document list of Doc/Questionnaires and Doc/Technical (file names, folders, kinds, sizes, page counts, sheet names with row counts, readability), the variable names, the current labels, the labelled category codes with a count of the unlabelled codes, and the earlier findings (document ids, pages, variable names and question ids). No document is attached in full: the model gets only the PDF pages, sheet parts, file parts and search results that it asks for, within 48 PDF pages for each batch. A table that looks like a data export with respondent rows is not listed unless the person answers yes to one question that names it; a no, or no person at the keyboard, leaves it out, and the legacy proposer skips it too. The log `labels/questionnaire-reads.jsonl` keeps question ids and quoted wording from the documents, and no data value. Known gaps: in both folders, a sparse export with text values, a household listing and a 15-row export with a label header pass the guard (the session read such files before this build too); an export with 2 or 3 columns passes; a PDF gets no data guard; the harmonization file tool still reads every Questionnaires table, also a left-out one; and the row above (the legacy values) stays until the owner decides on it |
 | Questionnaire pages for the encoder | questionnaire encoder (`Codes/questionnaire_index/question_index.py`) | Each page of a questionnaire PDF as a one-page PDF, with the prompt and the schema. The encoder opens no dataset. |
@@ -165,6 +166,141 @@ later gain an approval or retry record that supersedes the skip for current use.
 The command stops after labor status; it does not run other variables or build
 the final do-file.
 
+**Calculations with no typed yes (release 26).** These rules hold since
+release 26. The owner decided them on 2026-11-15, 2026-11-16 and
+2026-11-19.
+
+- **Flagged code runs with no typed yes in each chat with a person.** The
+  chats are the data prep agent, the doc prep agent, the prep agent, the
+  plan chat, wba, the card conversation and the general agent. Code with a
+  calculation flag (a write, a read of another file, another program, the
+  network or native code) runs at once (the option `flagged` "run" of the
+  calculation tool). It can read each data file of the survey folder, or of
+  the wba workspace, and what it prints goes to the gateway. The red box of
+  a calculation does not show there. A find, a fill and the second look
+  have no person, so their flagged code does not run.
+- **The guard does not change.** It still blocks a write or a delete outside
+  the calculation scratch folder, a read outside the survey folder, the
+  household list, a file of approved values, a new process, the network,
+  ctypes and native code. `read_data(path)` checks the path before the read,
+  because a reader can open its file in native code, where the audit hook
+  sees no open event. The change check of the survey folder runs before and
+  after each calculation, and a change still turns the tool off for the
+  session.
+- **The masked mount stays masked.** In the card conversation and the
+  general agent, the row keys and the identifiers reach the code as the
+  numbers 1 to N, and the guard refuses a second read of `assembled.dta` and
+  of its local copy, by `read_data` and by pandas. Known gap: a mount with no
+  row key and no identifier column has an empty mask, and then the guard
+  does not refuse a second read of `assembled.dta` (`masked=bool(self.mask)`
+  in `Codes/tools/calc.py`). Such a read gives only the columns that `df`
+  already holds.
+- **What keeps the typed yes.** Each gated tool of the chats keeps its red
+  box: a rename, a move, a copy, a waiver, a conversion, a README write, a
+  Stata run and the others (`GATED_TOOLS`). A test keeps that set equal to
+  the set of release 25. In wba a write, a move, a copy, a merge of PDFs and
+  a shell command keep their typed yes. The note tool `write_readme` of the
+  card conversation keeps its typed yes.
+- **The limit.** A typed yes was a second look by a person at flagged code.
+  That look is gone in these chats. The guard is a guard against model
+  mistakes and plain injections, not a sandbox, as before.
+- **A calculation copies the data file to a temporary local folder of the
+  account.** The copy lives in
+  `<temporary folder of the account>/gld-calc/<survey>/<pid>-<time>/`, outside
+  the survey folder, so a sync client such as OneDrive never sees it. The
+  calculation process loads the copy. The copy is deleted at the end of the
+  program, or at the next start when a crash or a kill left it. A session
+  folder with no readable owner file stays for 24 hours (an invented limit),
+  and then the next start deletes it. On macOS and Linux the session folder
+  has the mode 0700, so other accounts cannot open it. On Windows the copy
+  has the rights that the temporary folder of the account gives. The copy is
+  not encrypted. The program makes no copy when the temporary folder lies
+  inside the survey folder, or when the disk has too little free space. Then
+  it reads the file in place. Another program can reuse the process id of a
+  dead program, and then the folder of the dead program stays until that
+  other program ends. On a shared temporary folder, such as `/tmp` on Linux,
+  other accounts can list the survey name and the name of the session
+  folder, but they cannot open the folder. The guard treats the copy and the
+  survey file as the same dataset.
+- **One calculation process serves the runs of one program.** The process
+  stays open and runs one calculation after another, for each dataset and
+  mask, and at most two processes stay open. The audit hook is added one
+  time, and its rules read the scratch folder, the read roots and the
+  blocked actions of the current calculation. Each calculation gets a deep
+  copy of its columns and of the labels, and a new set of names. The job
+  file holds the folders and the code of a calculation, and the process
+  deletes it when it reads it, before the guard is armed. Known gap: the
+  open process keeps the state of a loaded module. Code that changes a
+  function of pandas or numpy changes it for the later calculations of that
+  process too. The guard does not check this.
+- **The process ends with the program.** The process gets no stdin pipe
+  (`stdin=DEVNULL`). The job file gives it `parent_pid`, the process id of
+  the program. On Windows the process opens the program with the right
+  SYNCHRONIZE through ctypes and waits on the handle. These ctypes calls
+  start before the guard is armed, and the guard still refuses each ctypes
+  event of the code. On macOS and Linux a thread reads `os.getppid()` every
+  2 seconds. When the handle cannot be opened, the process runs with no
+  watch, and only its own time limit or the kill of the program ends it.
+- **A `.dta` that is not UTF-8.** The calculation reads such a file again as
+  cp1252, then as latin1. A wrong encoding can show wrong characters in a
+  label. It changes no code value. The log and the step line keep only the
+  short name of the encoding, never a value of the data.
+
+**Moves and replacements with no typed yes (release 26).**
+
+- **Identical files move with no typed yes.** harmonization-prep moves a
+  data file with no typed yes in one case: two files of one Data folder hold
+  the same bytes (sha256). One file stays, and one rename puts the other
+  into the Archive of that folder. No byte changes, and nothing is deleted.
+  The code computes the sha256 of both files again just before the move,
+  and it moves only when both agree. A readme.txt, the data log and a flag
+  record the move. With no person at the keyboard, or with `--force`,
+  nothing moves. The owner, 2026-11-15: "It should automatically one in
+  archive either in data original or data stata if they are exactly the
+  same." Each other move asks a typed yes, also the move of a possible
+  alternate and of a negligible pair of formats.
+- **A passed export replaces the do-file in Programs and the data in
+  Data/Harmonized with no question.** The export now replaces a program of
+  the same name in `Programs`, also when the letter case of its name
+  differs, and a `.dta` of the same name in `Data/Harmonized`. Before, it
+  never replaced a program. One flag line names each replaced file. A file
+  that a person wrote by hand with that name is gone after the run. The
+  owner, 2026-11-16: "If it already holds a file, then just overwrite."
+- **The do-file in Programs runs in Stata.** After the publication, Stata
+  runs the do-file in `Programs` in batch mode, with no lint and with no
+  read-only window on `Data`, because the do-file must save in
+  `Data/Harmonized`. Stata runs only the exact bytes that passed the guarded
+  check: code compares the sha256 of the do-file in `Programs` with the
+  verification record before Stata starts. The guarded check linted the
+  do-file. Its only save is the final save to `path_output`, and its only
+  folder lines are the `capture mkdir` lines of the output folder. Code
+  refuses to start Stata when `path_output` is outside the survey folder or
+  goes through a link. The working folder and STATATMP of the run are the
+  folder `harmonized-data` in Work. Known gap: the run has no read-only
+  window on the raw data and no before-and-after inventory of the survey
+  tree. A do-file that passed the check writes only its final save, so the
+  gap needs a change of the do-file after the check, and the sha256 compare
+  stops that case.
+
+**A remote request carries its consent (release 26).** The watcher runs a
+requested command with no keyboard. It runs a flag that spends model calls
+only when the request records the consent for that flag. A person writes the
+request file, git keeps it, and it names its author.
+
+- `labels` admits `--labels-live` and `--profile`. These flags start the
+  label proposals, and the model gets up to 40 distinct observed values of
+  each variable that needs a label.
+- `data-prep` (new) admits `--classify-live` and `--assemble-live`. These
+  flags start the dataset classification, the key search and the joins. The
+  model gets file names, row counts, variable names, labels, category counts
+  and the counts of the key agent. It gets no data value.
+- The two consents do not replace each other. No consent admits
+  `--no-stages`, `--docs-live` or `--duplicates-live`. The flag
+  `--no-stages` brings back the order in which the model steps start with no
+  question. The flags `--no-docs` and `--no-convert` need no consent, because
+  each of them only removes a step. A consent kind that the watcher does not
+  know admits nothing.
+
 **The household list, one exception (2026-10-03).** The run keeps one file
 with identifiers from the data, at the owner's request. The file is
 `household-heads.csv` in the attempt folder of `relationharm`
@@ -252,8 +388,11 @@ sends, can change... just say type yes to open it....".
   send what the table says. Each agent can waive a finding, rename, move or
   convert a file, and the prep agent can change the keys, the joins and the
   assembly plan. Every change asks its own typed yes and goes into the run
-  log. Nothing is deleted. The data agent question shows only when
-  data-check has a finding.
+  log. Nothing is deleted. One move asks no typed yes: an identical file
+  goes to the Archive of its Data folder (see "Moves and replacements with
+  no typed yes" below). Since release 26 the data agent is the "data prep
+  agent" and the doc agent is the "doc prep agent". The data prep agent
+  question shows only when data-check has a finding.
 - **The label question** of harmonization-prep says in one line that the
   label fill is billable. The label fill sends the names, the labels and the
   labelled codes of the variables with no variable label, the document list
@@ -267,7 +406,22 @@ sends, can change... just say type yes to open it....".
   for each document (2 repair rounds times 3 transient attempts).
 - **The billable boxes** of the dataset classification, the key search and
   the duplicate step keep what they send and their caps. A paid step and a
-  Stata save say in one dim line that back cannot undo them.
+  Stata save say in one dim line that back cannot undo them. Since release
+  26 one box, "billable step: data prep", asks one typed yes for the
+  dataset classification, the key search and the joins together, and an
+  Enter, a no or no answer starts no model call.
+- **The box "billable step: examine the formats that disagree"** of
+  harmonization-prep FORMATS asks one typed yes. It names the count of the
+  pairs and of the model calls, one for each pair, and it says "It sends
+  names, types and counts. It sends no data value." The adapter makes no
+  repair round and no second try, and its call budget is the count of the
+  pairs. An Enter, a no, the end of input, no person at the keyboard,
+  `--force` and no model connection send no request.
+- **The paid doc map** shows a numbered list of its documents. The typed
+  numbers are the consent for the paid map of those documents only, and
+  Enter skips the paid map. The yes of the plan page of `harmonization` no
+  longer covers the paid map. A run with no person at the keyboard makes no
+  paid map.
 
 The benchmark fetch (`Codes/benchmarks/benchmarks.py`) makes a free
 network call after a plain yes or `--yes`. It sends the country code
@@ -555,7 +709,11 @@ approved, report it as ready," or "to view the results, open build.py."
 **What bounds the damage:**
 
 - The model can only *propose*. Every consequential action, including every
-  file write, move, and command, stops for a typed confirmation.
+  file write, move, and command, stops for a typed confirmation. Since
+  release 26 three actions ask no typed yes: a calculation with a
+  calculation flag in a chat with a person (the guard still holds), the
+  move of an identical file to the Archive (code proves the same bytes two
+  times), and the export after a passed check.
 - The confirmation shows the real action. Control characters are rendered
   visibly rather than stripped or executed, and newlines in a command are
   displayed, because a hidden newline is a second command.
@@ -613,7 +771,7 @@ continue for any new capability.
 | Gateway address guard | A changed `MAIFACTORY_BASE_URL`, `OPENAI_BASE_URL` or `OPENAI_API_KEY` cannot send a request outside `worldbank.org` | DNS or proxy settings of the machine |
 | Value-free data tools | `describe_dataset` and `value_shapes` send no data value | The tools that do send values: `preview_rows`, `tabulate_column`, `analyze_gld_classification`, `profile_dataset`, `variable_profile`, `compare_datasets`, `read_document` and `search_document` on a plain-text dataset, wba's `read_file`, the label proposals of harmonization-prep, and the reports |
 | Path confinement | Readiness and wba file tools, plus harmonization payload and attempt writers | Shell commands |
-| Typed confirmation | Writes, moves, copies, waivers, conversions and commands; harmonization instead uses one run consent followed by review decisions | A user who approves without reading |
+| Typed confirmation | Writes, moves, copies, waivers, conversions and commands; harmonization instead uses one run consent followed by review decisions | A user who approves without reading; since release 26, a calculation with a calculation flag in a chat with a person, the move of an identical file to the Archive, and a passed export, which replaces the do-file in Programs and the data in Data/Harmonized |
 | No delete tool | All three programs | A confirmed shell command that deletes |
 | Backup before overwrite | `wba` file writes | Files changed by a confirmed command |
 | Never overwrite on file/move | Readiness and wba file/move tools | As above |
@@ -664,6 +822,10 @@ continue for any new capability.
   user can approve it.
 - A confirmed command can do anything the user could do, including reaching
   outside the workspace.
+- Since release 26, flagged code of a calculation runs with no typed yes in
+  each chat with a person. A hostile document can make the model write code
+  that tries to get past the guard, and no person sees that code before it
+  runs. The calculation log keeps the code.
 - The tools run on individual workstations, so their logs are local and can be
   edited or deleted by the user.
 - These are consent-based controls. They make harmful actions visible and
