@@ -782,7 +782,7 @@ files only.
 
 What you will see: no doc map line for a workbook, a CSV or a text file.
 
-### The guides describe the one harmonization-prep (commits: to stamp at the join)
+### The guides describe the one harmonization-prep (commits: 55d3e870, a932e694)
 
 Three guides now describe the one command `harmonization-prep`, its two
 stages DOC PREP and DATA PREP, and the one verdict. The guides are
@@ -810,6 +810,53 @@ approval-based").
 
 What you will see: no program changes. The guides match what the programs
 do.
+
+### The setup guides describe the one harmonization-prep (commits: e05ad895, 5500d4d3)
+
+The setup guide `docs/setup-guide.md` and the guide
+`docs/windows-install.md` now describe the one command `harmonization-prep`.
+
+- The setup guide names two commands, `harmonization-prep` and
+  `harmonization`. It named three. The two guides say that
+  `harmonization-readiness` is now a part of `harmonization-prep`, and that
+  the old command only prints a notice.
+- Part 2 of the setup guide has one section for `harmonization-prep`. It
+  lists the steps of the screen: the sign-in question, doc prep (DOCUMENTS,
+  filing and DOC MAP), data prep (FILES, FORMATS, PROFILE, LABELS, DATASETS,
+  KEYS and ASSEMBLY), the verdict and the prep agent. The sections for
+  `harmonization-readiness` and for the readiness gate are gone, because the
+  one command has no gate.
+- The free first run is now `harmonization-prep "<survey folder>"
+  --no-docs --no-chat --no-profile --no-classify --no-assemble`. The three
+  new flags keep the run free, because the profile, the labels, the
+  classification and the key search are now steps of the same command. The
+  run ends with `NOT READY for harmonization`.
+- The setup guide says that an identical file in a Data folder moves to the
+  Archive with no question. Before, it said that a file in Data or Doc moves
+  only after you type `yes`. The guide now gives this one exception.
+- The setup guide names the data prep agent and the doc prep agent. It said
+  "data agent" and "doc agent".
+- The setup guide no longer tells the reader to type `exit`. It says: "Press
+  Enter in the empty chat box to end the chat." The keys of the chat box
+  moved to a new section, "Use the chat box", because the chat after the
+  readiness verdict is gone.
+- The setup command in step 6 and in "Change a setting" is now
+  `python Codes\readiness\run_harmonization_prep.py --configure`. It was
+  `python Codes\readiness\run_readiness.py --configure`. The two scripts ask
+  the same seven questions.
+- The table "Know what is billable" has one row for `harmonization-prep`.
+  The row names the paid map of DOC MAP, the model step of the check of
+  formats that disagree, and the box `billable step: data prep`.
+- The troubleshooting tables lose the row for `NOT READY for
+  harmonization-prep` with `Nothing ran.` They get a row for `NOT READY for
+  harmonization` and a row for the notice of the old command.
+
+Why: the owner approved one command on 2026-11-15 ("Yes just say use
+harmonization prep what is run"). The owner named the two prep agents on
+2026-11-19, and decided on 2026-11-19 that every chat ends the same way.
+
+What you will see: no program changes. The setup guides match what the
+programs do.
 
 ### Doc review follows the new Doc folder naming convention (commit: 76f628a8)
 
