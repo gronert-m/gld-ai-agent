@@ -127,6 +127,24 @@ types:
     # the file is still where a reader would look for it.
     auto_file_risk: low
 
+  # The agreement with the data provider that sets the rules for using the data
+  # and names the people allowed to use it. It comes straight from the GFFS rules.
+  - type_code: license_agreement
+    filename_prefix: "License-Agreement-"
+    destination: Technical
+    definition: >
+      A license agreement, data sharing agreement, or confidentiality notice
+      with the data provider. It sets out the rules for using the licensed
+      material and names the people authorised to access it.
+    include_when: It states terms of use, access, or confidentiality for the survey data or documentation, and it is signed or meant to be signed.
+    exclude_when: It only describes how to request or download the data, without terms that bind the user.
+    aliases: [license agreement, data sharing agreement, confidentiality notice, terms of use]
+    filename_examples: [GEO_2024_LFS_License-Agreement-DataUse.pdf]
+    # Nothing downstream is built from this label. Calling a methodology note a
+    # license agreement, or the other way round, leaves the file in the Technical
+    # folder and costs a rename.
+    auto_file_risk: low
+
   # This document explains how the survey was designed and carried out.
   # To be confirmed. This name is not in the GFFS rules yet. GFFS keeps
   # methodology in the Technical folder but gives it no prefix, so we added this

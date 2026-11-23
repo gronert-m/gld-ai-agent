@@ -1,54 +1,60 @@
 # This is the list of languages the document review supports. Each language has
-# a short code and a filename suffix, such as -EN or -AM. We add a suffix to a
+# a short code and a filename suffix, such as -ENG or -AMH. We add a suffix to a
 # filename only when two otherwise equal files differ by language, for example
 # the same household questionnaire in English and in Amharic. When there is only
 # one version, we add no suffix. The rest of the filename, the descriptor part,
 # always uses English labels, so only the suffix tells us the language.
+#
+# The suffix follows the Doc folder naming convention: a hyphen and the
+# three-letter code from the ISO 639-2 column of the Language_Codes_Simple sheet
+# in language_schema.xlsx, written in uppercase. Where ISO 639-2 has two codes,
+# that sheet keeps the bibliographic one (FRE, GEO, ARM). The short code is the
+# value the classifier returns in its language field. It is not part of the
+# filename.
 
-# To be confirmed. The workplan leaves the first language set as an open
-# decision, so this is a starting set: English, plus the languages of surveys
-# the project is likely to reach soon. Trim it down to the languages you
-# actually meet, or add ones that are missing, once the target surveys are set.
+# The list is not fixed to a set of countries. Add a language when a survey
+# needs it: take its suffix from the Language_Codes_Simple sheet, and add its
+# short code to the language enum in ai_classifier_output.schema.json.
 
 version: 1
 
 languages:
   - code: en
     name: English
-    suffix: "-EN"
+    suffix: "-ENG"
 
   - code: es
     name: Spanish
-    suffix: "-ES"
+    suffix: "-SPA"
 
   - code: fr
     name: French
-    suffix: "-FR"
+    suffix: "-FRE"
 
   - code: ar
     name: Arabic
-    suffix: "-AR"
+    suffix: "-ARA"
 
   - code: hi
     name: Hindi
-    suffix: "-HI"
+    suffix: "-HIN"
 
   - code: bn
     name: Bengali
-    suffix: "-BN"
+    suffix: "-BEN"
 
   - code: id
     name: Indonesian
-    suffix: "-ID"
+    suffix: "-IND"
 
   - code: am
     name: Amharic
-    suffix: "-AM"
+    suffix: "-AMH"
 
   - code: ka
     name: Georgian
-    suffix: "-KA"
+    suffix: "-GEO"
 
   - code: hy
     name: Armenian
-    suffix: "-HY"
+    suffix: "-ARM"

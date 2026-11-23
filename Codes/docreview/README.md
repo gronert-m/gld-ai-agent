@@ -239,7 +239,7 @@ The language suffix is conditional, and it is off by default. In [`run_read_path
 apply_language = bool(result.is_language_suffix_required) and result.language is not None
 ```
 
-Both halves must hold. The model must have asked for a suffix, and it must have given a language. The schema calls `is_language_suffix_required` a hint and says the final decision belongs to code. With the flag on, the same annual report parts return `GEO_2024_LFS_AR-Main-EN.pdf`.
+Both halves must hold. The model must have asked for a suffix, and it must have given a language. The schema calls `is_language_suffix_required` a hint and says the final decision belongs to code. With the flag on, the same annual report parts return `GEO_2024_LFS_AR-Main-ENG.pdf`.
 
 (2) It checks the name. `check_name` returns a `CheckResult` with three booleans.
 
@@ -265,8 +265,8 @@ collisions:   [{name: GEO_2024_LFS_Q-Household.pdf, files: [a.pdf, b.pdf]}]
 Nothing is fixed. The collision is reported and the blocking stage raises `duplicate_proposed_filename`. Run the same two files with `en` on one and `ka` on the other, and the step fixes it itself:
 
 ```text
-final_names:  a.pdf -> GEO_2024_LFS_Q-Household-EN.pdf
-              b.pdf -> GEO_2024_LFS_Q-Household-KA.pdf
+final_names:  a.pdf -> GEO_2024_LFS_Q-Household-ENG.pdf
+              b.pdf -> GEO_2024_LFS_Q-Household-GEO.pdf
 collisions:   []
 ```
 
@@ -375,11 +375,11 @@ It asks six questions in a fixed order. The first question that lands on the wro
 | 5 | Does the taxonomy price this type? | A type the taxonomy does not price is a type we do not file. |
 | 6 | Does the certainty clear the bar that the type's risk level sets? | The one place where the risk tier decides the answer. |
 
-The tiers live in [`document_taxonomy.yaml`](https://github.com/gronert-m/gld-ai-agent/blob/doc-check/Environment%20Prepping/document_taxonomy.yaml) and not in the code, so moving a type between tiers is a contract edit. The taxonomy declares two levels, `low` and `high`, and it lists 18 types. Sixteen of them carry an `auto_file_risk` value.
+The tiers live in [`document_taxonomy.yaml`](https://github.com/gronert-m/gld-ai-agent/blob/doc-check/Environment%20Prepping/document_taxonomy.yaml) and not in the code, so moving a type between tiers is a contract edit. The taxonomy declares two levels, `low` and `high`, and it lists 19 types. Seventeen of them carry an `auto_file_risk` value.
 
 Three types carry `auto_file_risk: high`. They are `questionnaire`, `industry_classification_isic`, and `occupation_classification_isco`. A high risk type is filed on its own only when the certainty is `sure`.
 
-Thirteen types carry `auto_file_risk: low`. They are `data_layout`, `questionnaire_support`, `annual_report`, `quarterly_report`, `monthly_report`, `methodology`, `sampling`, `manual`, `codebook`, `industry_classification_other`, `occupation_classification_other`, `subnational_classification`, and `other`. A low risk type is filed on its own when the certainty is `sure` and also when it is `review`.
+Fourteen types carry `auto_file_risk: low`. They are `data_layout`, `questionnaire_support`, `annual_report`, `quarterly_report`, `monthly_report`, `license_agreement`, `methodology`, `sampling`, `manual`, `codebook`, `industry_classification_other`, `occupation_classification_other`, `subnational_classification`, and `other`. A low risk type is filed on its own when the certainty is `sure` and also when it is `review`.
 
 The remaining two types carry no risk level at all. `unknown` and `unreadable` carry `auto_file: never` instead, and asking the contract for their risk raises an error.
 
@@ -413,7 +413,7 @@ The decision for one file does not change when the batch halts. An `annual_repor
 
 **Important note: a low risk type is filed on its own even when the model asks for a review.** This is the rule that does most of the work, and it is the one that looks wrong at first reading.
 
-What it buys is the 13 types where nothing downstream reads the label. Those files go through without a person. If we sent every `review` to a human, the queue would fill with codebooks and quarterly reports, and the three documents that matter would wait behind them.
+What it buys is the 14 types where nothing downstream reads the label. Those files go through without a person. If we sent every `review` to a human, the queue would fill with codebooks and quarterly reports, and the three documents that matter would wait behind them.
 
 What it costs is that some low risk files get a name we would not have chosen. A person fixes each one with a rename, in the folder where the file already sits. We accepted that trade because the file is never lost, and because a person's time is the expensive part.
 

@@ -88,7 +88,7 @@ folder_tree:
       - path: Doc/Questionnaires
         contents: The questionnaire and documents needed to understand questionnaire design and survey flow.
       - path: Doc/Technical
-        contents: All other supporting documentation, including the mandatory ReadMe file.
+        contents: All other supporting documentation, including license agreements with the data provider and the mandatory ReadMe file.
       - path: Doc/Questionnaires/Archive
         contents: >-
           Documents retired from Doc/Questionnaires: the original of a
@@ -187,7 +187,7 @@ doc_filing_destinations:
   - path: Doc/Questionnaires
     files_here: The questionnaire and documents about questionnaire design and survey flow.
   - path: Doc/Technical
-    files_here: Reports, classification schemes, and the mandatory ReadMe file.
+    files_here: Reports, classification schemes, license agreements, and the mandatory ReadMe file.
 
 # The file naming patterns GFFS sets out, folder by folder.
 file_naming:
@@ -218,12 +218,32 @@ file_naming:
     example: ARM_2014_LFS_V01_M_V01_A_GLD.do
 
   # Files in the two Doc subfolders. They share one base pattern. The detail
-  # segment differs by subfolder and is set out under doc_naming below.
+  # segment differs by subfolder and is set out under doc_naming below. The
+  # mandatory provenance README is the one exception (see mandatory_file).
   doc_files:
     applies_to: [Doc/Questionnaires, Doc/Technical]
     base_pattern: "CCC_YYYY_SurveyName_[FurtherDetails]"
     further_details_characters: "[A-Za-z0-9-]"
     extension: Reflects the actual file format.
+    # A document available in more than one language carries a language suffix
+    # on every version, right before the extension. A document in one language
+    # carries none.
+    language_suffix:
+      pattern: "-[LanguageCode]"
+      position: Immediately before the file extension.
+      code_source: >-
+        The three-letter code in the ISO 639-2 column of the
+        Language_Codes_Simple sheet in language_schema.xlsx, written in
+        uppercase and without brackets.
+      required_when: The same document is available in more than one language. Every language version takes the suffix and keeps the same base name.
+      single_language: No suffix is required.
+      examples:
+        - name: MNG_2024_LFS_Q-Main.pdf
+          meaning: The only language version.
+        - name: MNG_2024_LFS_Q-Main-MON.pdf
+          meaning: Mongolian version of a document that also exists in English.
+        - name: MNG_2024_LFS_Q-Main-ENG.pdf
+          meaning: English version of the same document.
 
   # The folders GFFS leaves without a naming rule. A filing step should not
   # enforce a name pattern in these places.
@@ -265,6 +285,11 @@ doc_naming:
         description: Quarterly report.
       - prefix: "MR-"
         description: Monthly report.
+      - prefix: "License-Agreement-"
+        description: >-
+          License agreement with the data provider that sets out the rules for
+          using the licensed material and names the people authorised to access
+          it. Typically a word-processing document or a PDF.
       - prefix: "ISIC-R#-"
         description: "ISIC industry classification. # is the revision, decimals allowed, for example ISIC-R3.1- or ISIC-R4-."
       - prefix: "Ind-Class-"
@@ -277,11 +302,12 @@ doc_naming:
         description: Any subnational geographic or administrative classification.
 
     # The one file that breaks the naming pattern. Every Technical folder must
-    # hold exactly one file with this fixed name. It is never renamed or given a
-    # prefix. A filing step should check it is present and flag it if missing.
+    # hold exactly one file with this fixed name. It is always in English, so it
+    # is never renamed, given a prefix, or given a language suffix. A filing step
+    # should check it is present and flag it if missing.
     mandatory_file:
       name: "Where is this data from - ReadMe.txt"
-      rule: Exactly one per Technical folder. Never renamed and never prefixed.
+      rule: Exactly one per Technical folder. Always in English. Never renamed, never prefixed, and never given a language suffix.
       if_absent: Flag as a missing mandatory file.
 
 # Points the source does not fully settle. A filing step should treat these with

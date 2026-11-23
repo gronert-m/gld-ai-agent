@@ -20,6 +20,37 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## The doc review names license agreements and uses three-letter language codes (hash: this commit)
+
+What changed: the doc review has a new document type, `license_agreement`.
+It is a license agreement, a data sharing agreement or a confidentiality
+notice from the data provider. It goes to `Doc/Technical` with the prefix
+`License-Agreement-`, for example `THA_2024_LFS_License-Agreement-DataUse.pdf`.
+A wrong choice of this type costs only a rename in the same folder, so it
+has the low auto-file risk. The taxonomy now lists 19 types.
+
+The language suffix is now the three-letter ISO 639-2 code in capital
+letters: `-ENG`, `-SPA`, `-FRE`, `-ARA`, `-HIN`, `-BEN`, `-IND`, `-AMH`,
+`-GEO` and `-ARM`. It was two letters: `-EN`, `-ES` and so on. The codes come
+from the Language_Codes_Simple sheet of `language_schema.xlsx`. The short
+code the model returns (`en`, `es` and so on) does not change.
+
+The GFFS guide, `gffs_folder_schema.yaml` and the `gld_folder_structure`
+skill now state the same rules as the Doc folder naming convention: the
+`License-Agreement-` prefix, the language suffix, and the provenance README
+as the one file that takes no prefix and no language suffix.
+
+Why: the Doc folder naming convention added the license agreement prefix
+and the three-letter language suffix (commit 63369d55). The other guides,
+the schema and the doc review still had the old rules.
+
+What you will see: a license agreement in a survey's `Doc` folder gets a
+`License-Agreement-` name in `Doc/Technical`. Before, no type fitted it.
+When two versions of a document differ only by language, the names end in
+`-ENG.pdf` and `-GEO.pdf` rather than `-EN.pdf` and `-KA.pdf`.
+
+---
+
 ## Release 25: 0.1.0-rc25
 
 These entries are for 0.1.0-rc25. Each entry names the merge commit of its

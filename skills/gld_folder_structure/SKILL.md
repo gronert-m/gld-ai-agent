@@ -150,10 +150,11 @@ When organizing documentation as part of folder setup, use these GFFS rules:
 
 - Files in `Doc/Questionnaires/` and `Doc/Technical/` should generally follow `COUNTRY_YEAR_SURVEY_Further-Details`.
 - Actual questionnaire files should use a `Q-` detail prefix, for example `COUNTRY_YEAR_SURVEY_Q-Main.pdf`.
-- Technical reports and classification files should use clear detail prefixes when renaming is requested or needed: `AR-` for annual reports, `QR-` for quarterly reports, `MR-` for monthly reports, `ISIC-R#-` for ISIC classifications, `Ind-Class-` for non-ISIC industry classifications, `ISCO-YYYY-` for ISCO classifications, `Occ-Class-` for non-ISCO occupation classifications, and `Subnat-Class-` for subnational classifications.
+- Technical reports, license agreements and classification files should use clear detail prefixes when renaming is requested or needed: `AR-` for annual reports, `QR-` for quarterly reports, `MR-` for monthly reports, `License-Agreement-` for license agreements with the data provider, `ISIC-R#-` for ISIC classifications, `Ind-Class-` for non-ISIC industry classifications, `ISCO-YYYY-` for ISCO classifications, `Occ-Class-` for non-ISCO occupation classifications, and `Subnat-Class-` for subnational classifications.
+- When the same document exists in more than one language, add a language suffix right before the extension on every version, for example `COUNTRY_YEAR_SURVEY_Q-Main-ENG.pdf` and `COUNTRY_YEAR_SURVEY_Q-Main-MON.pdf`. Use the uppercase three-letter ISO 639-2 code from the `Language_Codes_Simple` sheet in `Environment Prepping/language_schema.xlsx`. A document in only one language takes no suffix.
 - If files are loose directly under `Doc/`, classify them into `Questionnaires/` or `Technical/` based on content. Flag uncertainty rather than forcing a rename.
 - Preserve the original file extension.
-- Do not rename `Where is this data from - ReadMe.txt`.
+- Do not rename `Where is this data from - ReadMe.txt`, and never give it a prefix or a language suffix. It is always written in English.
 
 ## Checks Before Finishing
 

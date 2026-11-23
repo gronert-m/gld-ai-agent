@@ -67,7 +67,7 @@ Programs/
 | `Data/Original/Archive` | Files retired from `Data/Original`. Created on demand. The pipeline files nothing there. See the [archive folders](#the-archive-folders) section below. |
 | `Data/Stata/Archive` | Files retired from `Data/Stata`. Created on demand. The pipeline files nothing there. See the [archive folders](#the-archive-folders) section below. |
 | `Doc/Questionnaires` | The questionnaire and all documents needed to understand questionnaire design and survey flow. See the [Doc folder](#the-doc-folder) section below for the full naming convention. |
-| `Doc/Technical` | All other supporting documentation: reports, classification schemes, and the mandatory `Where is this data from - ReadMe.txt` file. See the [Doc folder](#the-doc-folder) section below for the full naming convention. |
+| `Doc/Technical` | All other supporting documentation: reports, classification schemes, license agreements with the data provider, and the mandatory `Where is this data from - ReadMe.txt` file. See the [Doc folder](#the-doc-folder) section below for the full naming convention. |
 | `Doc/Questionnaires/Archive` | Documents retired from `Doc/Questionnaires`. Created on demand, never a filing destination. See the [archive folders](#the-archive-folders) section below. |
 | `Doc/Technical/Archive` | Documents retired from `Doc/Technical`, and documents whose folder is not known yet, such as the original of a document converted at the top of `Doc`. Created on demand, never a filing destination. See the [archive folders](#the-archive-folders) section below. |
 | `Programs` | Any code that operates on the raw data — for example, code that reads from `Data/Original`, converts the files, and writes to `Data/Stata`. |
@@ -195,7 +195,7 @@ The `Doc` folder appears in both the master and harmonized folder structures and
 
 ### General Naming Pattern
 
-All files in both subfolders follow the same base pattern:
+Except for the mandatory provenance README, files in both subfolders follow the same base pattern:
 
 ```
 CCC_YYYY_[Survey-Name]_[Further-Details]
@@ -209,6 +209,17 @@ Where:
 - **[Further-Details]** describes the specific file. Permitted characters: `[A-Za-z0-9-]`. The structure of this segment differs by subfolder and is described in the sections below.
 
 File extensions are unrestricted and should reflect the actual file format (e.g., `.pdf`, `.xlsx`, `.docx`).
+
+#### Language suffix
+
+When the same document is available in more than one language, append `-[Language-Code]` immediately before the file extension on every language version. Keep the same base name across versions. Use the three-letter code from the **ISO 639-2** column of the **Language_Codes_Simple** sheet in [language_schema.xlsx](./language_schema.xlsx), written in uppercase and without brackets.
+
+If a document is available in only one language, no suffix is required. The mandatory provenance README always keeps its fixed filename.
+
+**Examples:**
+
+- One language version: `MNG_2024_LFS_Q-Main.pdf`.
+- Two language versions: `MNG_2024_LFS_Q-Main-MON.pdf` (Mongolian) and `MNG_2024_LFS_Q-Main-ENG.pdf` (English).
 
 ---
 
@@ -241,7 +252,7 @@ The `[Further-Details]` segment is free-form text using `[A-Za-z0-9-]` character
 
 #### Purpose
 
-This folder contains all other documents that support understanding of the survey. This includes reports (results, methodology, etc.) and classification schemes used in the survey (industry, occupation, region, etc.).
+This folder contains all other survey documentation. This includes reports (results, methodology, etc.), classification schemes used in the survey (industry, occupation, region, etc.), and license agreements with the data provider.
 
 #### Mandatory file: `Where is this data from - ReadMe.txt`
 
@@ -251,7 +262,7 @@ Every `Technical` folder **must** contain exactly one file with the fixed filena
 Where is this data from - ReadMe.txt
 ```
 
-This file is the single exception to the general naming convention — it is not renamed or prefixed. Its name is always identical regardless of country, year, or survey. The file records the data classification, the date that classification was last assigned or reviewed, the access route to the data, and any additional free-form context.
+This file is the single exception to the general naming convention. It is always written in English and follows its own template. Its name is identical regardless of country, year, or survey: do not rename it, add a prefix, or add a language suffix. The file records the data classification, the date that classification was last assigned or reviewed, the access route to the data, and any additional free-form context.
 
 The file follows this structure:
 
@@ -290,6 +301,7 @@ The `[Further-Details]` segment must begin with one of the standardised short-co
 | `AR-` | Annual report |
 | `QR-` | Quarterly report |
 | `MR-` | Monthly report |
+| `License-Agreement-` | License agreement with the data provider that sets out the rules for using the licensed material and names the people authorised to access it. Typically a word-processing document (e.g., Microsoft Word `.docx`) or a PDF. |
 | `ISIC-R#-` | Industry classification using the International Standard Industrial Classification (ISIC). `#` denotes the revision number and may include decimals, e.g., `ISIC-R3.1-` or `ISIC-R4-` (used in GLD `industry*` variables). |
 | `Ind-Class-` | Any other industry classification not based on ISIC (used in GLD `industry*` variables). |
 | `ISCO-[0-9]{4}-` | Occupation classification using the International Standard Classification of Occupations (ISCO). The four-digit suffix is the version year, e.g., `ISCO-1988-` or `ISCO-2008-` (used in GLD `occup*` variables). |
@@ -305,6 +317,7 @@ The `[Further-Details]` segment must begin with one of the standardised short-co
 | File | Meaning |
 |------|---------|
 | `ETH_2022_LFS_AR-MainFindings.pdf` | Annual report — main findings |
+| `ETH_2022_LFS_License-Agreement-DocumentationUse.docx` | License agreement for use of the survey documentation |
 | `ETH_2022_LFS_ISIC-R4-CodeList.xlsx` | ISIC Revision 4 industry code list used in the survey |
 | `ETH_2022_LFS_ISCO-2008-OccupationCodes.pdf` | ISCO 2008 occupation classification reference |
 | `ETH_2022_LFS_Subnat-Class-RegionCodes.xlsx` | Subnational region classification codes |
@@ -362,9 +375,9 @@ When files are deposited into Doc (and not the corresponding subfolders) without
 1. **Extract metadata from context**: Identify the country (→ `CCC`), year (→ `YYYY`), and survey name (→ `[SurveyName]`) from the name of the survey folder one level above `Doc`.
 2. **Determine the target subfolder**:
    - If the file is a questionnaire or directly describes survey flow or variable-to-question mapping → assign to `Questionnaires`.
-   - If the file is a report, methodology document, or a classification scheme (industry, occupation, geographic) → assign to `Technical`.
+   - If the file is a report, methodology document, classification scheme (industry, occupation, geographic), or license agreement → assign to `Technical`.
    - Use the known short-code prefixes as strong signals for `Technical` assignment. A `Q-` prefix is the signal for a questionnaire file within `Questionnaires`.
-3. **Construct the filename** following the `CCC_YYYY_[Survey-Name]_[Further-Details]` pattern, selecting the appropriate short-code prefix where applicable.
+3. **Construct the filename** following the `CCC_YYYY_[Survey-Name]_[Further-Details]` pattern, selecting the appropriate short-code prefix where applicable. If multiple language versions of the same document exist, append the appropriate language suffix to each version before its extension.
 4. **Preserve the original file extension.**
 
 #### Mandatory file check
