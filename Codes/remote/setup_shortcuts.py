@@ -45,11 +45,12 @@ def commands() -> dict[str, list[str]]:
     # at the old paid pipeline. The mailbox commands stay as they are.
     # survey-scribe is a paid mailbox batch; a person runs
     # run_survey_scribe.py by hand, so it gets no launcher either.
+    # The answer key is a paid mailbox command too.
     return {name: launcher for name, launcher in _launchers().items()
             if name not in MAINTENANCE_COMMANDS
             and name not in {"verify-folder-alias", "profile-identity-check",
                              "harmonization", "harmonization-diagnose",
-                             "survey-scribe"}}
+                             "survey-scribe", "answer-key"}}
 
 
 def bat_text(exe: str, script: str) -> str:

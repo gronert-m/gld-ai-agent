@@ -177,6 +177,11 @@ def _launchers() -> dict[str, list[str]]:
         "survey-scribe":
             [_scribe_python(),
              str(codes / "survey_scribe" / "batch_survey_scribe.py")],
+        # Added (2026-11-30): the answer key. The SVIS harness of the Survey
+        # Scribe fork encodes each questionnaire PDF with mAI Factory. It is
+        # billable, so it runs only with the recorded consent "answer-key".
+        "answer-key":
+            [_scribe_python(), str(codes / "answer_key" / "run_answer_key.py")],
     }
 
 
@@ -203,17 +208,19 @@ FILE_SURVEY_COMMANDS = frozenset({"survey-scribe-check"})
 # argument and an instant error.
 NO_CHAT_EXEMPT = frozenset({"survey-board", "verify-folder-alias",
                             "profile-identity-check", "survey-scribe",
+                            "answer-key",
                             "harmonization",
                             "harmonization-diagnose"}) | MAINTENANCE_COMMANDS
 
 # These commands get an --out folder inside the result, so their own
 # reports ride back with the console.
 OUT_SUBDIR = {"survey-board": "board", "calc-check": "calc-check",
-              "read-check": "read-check", "survey-scribe": "artifacts"}
+              "read-check": "read-check", "survey-scribe": "artifacts",
+              "answer-key": "artifacts"}
 
 # The --out folder of these commands is pushed with each progress
 # snapshot, so finished parts of a long batch arrive during the run.
-LIVE_OUT_COMMANDS = frozenset({"survey-scribe"})
+LIVE_OUT_COMMANDS = frozenset({"survey-scribe", "answer-key"})
 
 # Under --status-only the --out folder goes under this name inside the
 # result. The .gitignore line runs/results/**/local_reports/ keeps it
@@ -227,9 +234,11 @@ LOCAL_REPORTS = "local_reports"
 # target path. The board carries back only its own --out files.
 # The diagnosis prints everything it reads, so its console is the whole
 # result.
+# The answer key writes its own copies into its --out folder, artifacts/.
 NO_ARTIFACT_COPY = MAINTENANCE_COMMANDS | frozenset({"survey-board", "verify-folder-alias", "profile-identity-check",
                                                      "survey-scribe",
-                                                     "harmonization-diagnose"})
+                                                     "harmonization-diagnose",
+                                                     "answer-key"})
 
 
 # The flags a request may carry, per command. A remote run can look
@@ -280,7 +289,16 @@ ALLOWED_REQUEST_FLAGS = {
     # the recorded billable_ok entry survey-scribe, never a flag.
     "survey-scribe": frozenset({"--workers", "--deadline", "--limit",
                                 "--max-output-tokens", "--redo"}),
+    # The answer key runs only with the consent "answer-key" (see
+    # BILLABLE_COMMANDS). These flags choose how many PDFs run, how, and
+    # until when. --redo runs a PDF again that already has an SVIS.
+    "answer-key": frozenset({"--workers", "--deadline", "--limit", "--redo"}),
 }
+
+# A command that spends money in each run. It runs ONLY when the request
+# records the consent of the same name in billable_ok. The watcher then adds
+# --consent-recorded, and the command refuses to start without that flag.
+BILLABLE_COMMANDS = {"answer-key": "answer-key"}
 
 
 def _identity_args_error(request: dict, extra: list[str]) -> str | None:
@@ -1285,6 +1303,15 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
     elif _identity_args_error(request, extra):
         status["exit_code"] = None
         status["refused"] = _identity_args_error(request, extra)
+    elif (str(request.get("command")) in BILLABLE_COMMANDS
+          and BILLABLE_COMMANDS[str(request.get("command"))]
+          not in _recorded_consents(request, "billable_ok")):
+        kind = BILLABLE_COMMANDS[str(request.get("command"))]
+        status["exit_code"] = None
+        status["refused"] = (
+            f"{request.get('command')} makes billable model calls, so the "
+            f"request must record the consent {kind!r} in billable_ok "
+            f"(request_run.py --allow-billable {kind}). No model call was made.")
     else:
         command = [*launcher, str(survey), *extra]
         name = str(request.get("command") or "")
@@ -1307,6 +1334,9 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
                 status["refused"] = ("survey-scribe is paid; the request records no "
                                      "consent for it (--allow-billable survey-scribe)")
                 return
+            command.append("--consent-recorded")
+        if name in BILLABLE_COMMANDS:
+            # Only a request with the recorded consent gets here.
             command.append("--consent-recorded")
         if name == "harmonization-diagnose":
             # The free, read-only diagnosis: the chain status, the

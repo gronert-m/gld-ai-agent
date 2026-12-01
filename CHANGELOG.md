@@ -17,6 +17,42 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-11-30: a mailbox command that makes answer keys for questionnaire PDFs (hash pending)
+
+What changed: the mailbox has a new command, `answer-key`. The survey
+slot is a folder that holds questionnaire PDFs under `<CCC>\<YEAR>\`. The
+command makes an answer key (an SVIS file) for each PDF with the SVIS
+harness of the Survey Scribe fork. The model calls go to mAI Factory
+through the bank sign-in of `wb_auth`, with a new token after 20 minutes.
+The fork is a wheel in `Codes/answer_key/wheels/`. The command installs
+it one time into `~/.gld-answer-key/` on the laptop, outside the
+repository, and uses the installed survey-scribe 0.1.3 for the other
+packages. The command is billable. The watcher refuses it unless the
+request records the consent `answer-key`
+(`request_run.py --allow-billable answer-key`).
+
+The order is round-robin across the countries, with the newest year
+first. Two PDFs run at the same time. A PDF that already has its SVIS is
+skipped. The runs stop at 23:40, laptop time. `--arg=--workers=N`,
+`--arg=--deadline=HH:MM`, `--arg=--limit=N` and `--arg=--redo` change
+this. One failed PDF does not stop the others. The model may refuse page
+images or a strict JSON schema. The harness then sends the page text
+only, or asks for a plain JSON object, and records the change in
+`gateway.json`.
+
+Why: the answer key is the reference for the comparison of Survey Scribe
+runs. The harness can now use mAI Factory, so the laptop can make the
+keys with no person at the keyboard.
+
+What you will see: on the laptop, each PDF gets a folder `answer-key\`
+beside it, with the harness run, the log and the SVIS. In the result,
+`artifacts/<CCC>/<YEAR>/<pdf stem>/answer-key/` holds the SVIS, the run
+record, the run state, the person queue, the gateway record and the log.
+No page image rides back. `artifacts/summary.json` lists the state of
+each PDF. The console ends with a line such as "RESULT: 3 done, 1
+waiting". A run that stops at the deadline stays "waiting", and the next
+request goes on with it.
+
 ## 2026-11-30: a paid mailbox batch that runs Survey Scribe on many questionnaires (hash pending)
 
 What changed: the mailbox has a new command, `survey-scribe`. It runs
@@ -45,7 +81,6 @@ come at the end, up to 50 MB for one PDF and 100 MB for one request. The
 console ends with one table of all PDFs. survey-scribe gets no desktop
 launcher. If easyocr is not installed, the batch stops before the first
 PDF and prints the pip command, because each conversion would fail.
-
 ## 2026-11-30: a mailbox check that shows why a questionnaire PDF does not convert (hash pending)
 
 What changed: the mailbox has a new command, `survey-scribe-check`. The

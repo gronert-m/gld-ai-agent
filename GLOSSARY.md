@@ -534,6 +534,16 @@ waive it, open the agent, or leave it.
 
 ## The question index
 
+**SVIS.** The JSON file in which Survey Scribe encodes one questionnaire
+PDF: its sections, its questions, their options and their skips. The
+file name ends in `_svis.json`.
+
+**Answer key.** An SVIS that the SVIS harness of the Survey Scribe fork
+makes for one questionnaire PDF, with code checks, a second reading and a
+queue of open questions for a person. It is the reference for the
+comparison of Survey Scribe runs. The mailbox command `answer-key` makes
+answer keys with mAI Factory.
+
 **Question index.** One questionnaire document, encoded as one JSON
 file, `Work/harmonization/question_index/<document-slug>.json`. A
 survey often has several questionnaires, and each encoded document

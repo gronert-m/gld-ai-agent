@@ -20,4 +20,6 @@
 *.docx binary
 *.pptx binary
 *.pyc binary
+# A Python wheel is a zip file. A line-ending change breaks it.
+*.whl binary
 *.bat text eol=crlf

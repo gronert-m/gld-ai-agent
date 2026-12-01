@@ -76,6 +76,18 @@ It needs --allow-billable survey-scribe. The flags --workers=N (default 3),
 (default 32768) and --redo set the pace and the size:
 
     python3 request_run.py "C:/path/to/Questionnaire_compilation" --command survey-scribe --allow-billable survey-scribe --arg=--limit=40
+
+answer-key is billable. It makes an answer key (an SVIS) for each
+questionnaire PDF under <CCC>/<YEAR>/ of the survey folder, with the SVIS
+harness of the Survey Scribe fork and mAI Factory. It sends the page text and
+the page images of each PDF to mAI Factory. The watcher refuses it without
+--allow-billable answer-key. --arg=--workers=N (default 2),
+--arg=--deadline=HH:MM (default 23:40, laptop time), --arg=--limit=N and
+--arg=--redo change the batch. Each PDF writes <pdf folder>/answer-key/ on
+the laptop. The SVIS, the run record and the person queue ride back under
+artifacts/<CCC>/<YEAR>/<pdf stem>/answer-key/:
+
+    python3 request_run.py "C:/path/to/Questionnaire_compilation" --command answer-key --allow-billable answer-key --arg=--limit=4
 """
 from __future__ import annotations
 
@@ -99,7 +111,8 @@ COMMANDS = ("harmonization-readiness", "harmonization-prep",
             "setup-harmonization-2",
             "verify-folder-alias", "profile-identity-check",
             "fastapi-check", "kb-dry-run", "calc-check", "read-check",
-            "survey-scribe-check", "survey-scribe")
+            "survey-scribe-check", "survey-scribe",
+            "answer-key")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -116,7 +129,8 @@ def main(argv: list[str] | None = None) -> int:
                              "e.g. --arg=--no-docs or --arg=--profiles-only.")
     parser.add_argument("--note", default="", help="Why this run, in words.")
     parser.add_argument("--allow-billable", action="append", default=[],
-                        choices=["labels", "harmonization", "survey-scribe"],
+                        choices=["labels", "harmonization", "survey-scribe",
+                                 "answer-key"],
                         help="Record YOUR consent for a billable step in "
                              "the request itself (repeatable). The watcher "
                              "then accepts the matching flag; without this "
@@ -130,7 +144,10 @@ def main(argv: list[str] | None = None) -> int:
                              "to the gateway, and the section and variable "
                              "model calls. 'survey-scribe' admits the paid "
                              "Survey Scribe batch: the text of each "
-                             "questionnaire PDF goes to mAI Factory.")
+                             "questionnaire PDF goes to mAI Factory. 'answer-key' admits "
+                             "the command answer-key: the SVIS harness "
+                             "sends the pages of each questionnaire PDF "
+                             "(text and images) to mAI Factory.")
     parser.add_argument("--allow-file-change", action="append", default=[],
                         choices=["fresh-workbook", "apply-proposed-labels"],
                         help="record consent for the matching prep workbook flag. "
