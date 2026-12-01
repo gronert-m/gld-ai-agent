@@ -1,0 +1,6 @@
+== Python ==
+executable: C:\WBG\Python313\python.exe
+version: 3.13.7 (tags/v3.13.7:bcee1c3, Aug 14 2025, 14:15:11) [MSC v.1944 64 bit (AMD64)]
+platform: Windows-11-10.0.26200-SP0
+survey-scribe: 0.1.3
+docling: 2.155.0
