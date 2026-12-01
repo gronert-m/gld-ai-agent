@@ -1,0 +1,41 @@
+{
+  "run_id": "key",
+  "survey_id": "GEO_2020_LFS--Main-Questionnaire",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "inputs": {
+    "pdf": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\GEO\\2020\\LFS--Main-Questionnaire.pdf",
+    "survey_id": "GEO_2020_LFS--Main-Questionnaire",
+    "country_code": "GEO",
+    "year": 2020,
+    "survey_name": "LFS--Main-Questionnaire"
+  },
+  "settings": {
+    "roles": {
+      "survey": {
+        "model": "claude-opus-5-5",
+        "effort": "high"
+      },
+      "rules": {
+        "model": "claude-opus-5-5",
+        "effort": "high"
+      },
+      "reader": {
+        "model": "claude-sonnet-5-5",
+        "effort": "high"
+      },
+      "verifier": {
+        "model": "claude-opus-5-5",
+        "effort": "high"
+      }
+    },
+    "command": "survey-scribe-harness",
+    "max_repairs": 2,
+    "survey_pages": 10,
+    "group_pages": 4
+  },
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "created": "2026-11-30T23:00:42",
+  "updated": "2026-11-30T23:00:42"
+}
