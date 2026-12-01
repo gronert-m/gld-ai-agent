@@ -1,0 +1,41 @@
+{
+  "run_id": "key",
+  "survey_id": "LBR_2010_Liberia_LFS_2010_Questionnaire",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "inputs": {
+    "pdf": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\LBR\\2010\\Liberia LFS 2010 Questionnaire.pdf",
+    "survey_id": "LBR_2010_Liberia_LFS_2010_Questionnaire",
+    "country_code": "LBR",
+    "year": 2010,
+    "survey_name": "Liberia LFS 2010 Questionnaire"
+  },
+  "settings": {
+    "roles": {
+      "survey": {
+        "model": "claude-opus-5-5",
+        "effort": "high"
+      },
+      "rules": {
+        "model": "claude-opus-5-5",
+        "effort": "high"
+      },
+      "reader": {
+        "model": "claude-sonnet-5-5",
+        "effort": "high"
+      },
+      "verifier": {
+        "model": "claude-opus-5-5",
+        "effort": "high"
+      }
+    },
+    "command": "survey-scribe-harness",
+    "max_repairs": 2,
+    "survey_pages": 10,
+    "group_pages": 4
+  },
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "created": "2026-11-30T22:54:03",
+  "updated": "2026-11-30T22:54:03"
+}
