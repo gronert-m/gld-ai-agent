@@ -3,7 +3,7 @@
   "machine": "PCACL-9BKHST3",
   "platform": "Windows-11-10.0.26200-SP0",
   "started_at": "2026-12-01T03:22:09.843052+00:00",
-  "updated_at": "2026-12-01T03:22:09.985056+00:00",
+  "updated_at": "2026-12-01T03:23:10.637956+00:00",
   "state": "running",
   "watcher_pid": 26888,
   "push_logs": true,
@@ -22,8 +22,10 @@
     "C:\\Users\\wb510859\\GitHub\\gld-ai-agent\\runs\\results\\20261201-030118-survey-scribe\\artifacts"
   ],
   "pid": 26424,
-  "elapsed_seconds": 0.114,
-  "console_bytes": 0,
-  "last_output_at": null,
-  "output_scan_truncated": false
+  "elapsed_seconds": 60.765,
+  "console_bytes": 38438,
+  "last_output_at": "2026-12-01T03:22:17+00:00",
+  "output_scan_truncated": false,
+  "last_output": "start 3: ARM/2024/99565948 (1.4 MB)",
+  "last_output_truncated": false
 }
