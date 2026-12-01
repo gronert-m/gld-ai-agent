@@ -1,0 +1,41 @@
+{
+  "run_id": "key",
+  "survey_id": "GHA_2015_LFS_QUEST_25_05_17",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "inputs": {
+    "pdf": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\GHA\\2015\\LFS QUEST_25_05_17.pdf",
+    "survey_id": "GHA_2015_LFS_QUEST_25_05_17",
+    "country_code": "GHA",
+    "year": 2015,
+    "survey_name": "LFS QUEST_25_05_17"
+  },
+  "settings": {
+    "roles": {
+      "survey": {
+        "model": "claude-opus-5-5",
+        "effort": "high"
+      },
+      "rules": {
+        "model": "claude-opus-5-5",
+        "effort": "high"
+      },
+      "reader": {
+        "model": "claude-sonnet-5-5",
+        "effort": "high"
+      },
+      "verifier": {
+        "model": "claude-opus-5-5",
+        "effort": "high"
+      }
+    },
+    "command": "survey-scribe-harness",
+    "max_repairs": 2,
+    "survey_pages": 10,
+    "group_pages": 4
+  },
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "created": "2026-11-30T22:57:52",
+  "updated": "2026-11-30T22:57:52"
+}

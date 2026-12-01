@@ -1,0 +1,14 @@
+
+=== 2026-11-30T22:57:51 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\GHA\\2015\\answer-key\\harness-runs\\GHA_2015_LFS_QUEST_25_05_17\\key",
+  "run_id": "key",
+  "survey_id": "GHA_2015_LFS_QUEST_25_05_17",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}

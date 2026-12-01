@@ -1,0 +1,41 @@
+{
+  "run_id": "key",
+  "survey_id": "EGY_2020_Egypt_2020-_Questionnaire_Machine_translated_EN",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "inputs": {
+    "pdf": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\EGY\\2020\\Egypt 2020- Questionnaire (Machine translated EN).pdf",
+    "survey_id": "EGY_2020_Egypt_2020-_Questionnaire_Machine_translated_EN",
+    "country_code": "EGY",
+    "year": 2020,
+    "survey_name": "Egypt 2020- Questionnaire (Machine translated EN)"
+  },
+  "settings": {
+    "roles": {
+      "survey": {
+        "model": "claude-opus-5-5",
+        "effort": "high"
+      },
+      "rules": {
+        "model": "claude-opus-5-5",
+        "effort": "high"
+      },
+      "reader": {
+        "model": "claude-sonnet-5-5",
+        "effort": "high"
+      },
+      "verifier": {
+        "model": "claude-opus-5-5",
+        "effort": "high"
+      }
+    },
+    "command": "survey-scribe-harness",
+    "max_repairs": 2,
+    "survey_pages": 10,
+    "group_pages": 4
+  },
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "created": "2026-11-30T22:57:50",
+  "updated": "2026-11-30T22:57:50"
+}
