@@ -1,0 +1,17 @@
+{
+  "id": "20261201-041016-answer-key",
+  "command": "answer-key",
+  "survey": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation",
+  "args": [
+    "--workers=3",
+    "--deadline=23:45",
+    "--redo"
+  ],
+  "note": "Answer key again with the pypdfium2 fallback",
+  "billable_ok": [
+    "answer-key"
+  ],
+  "file_changes_ok": [],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-12-01T04:10:16.341773+00:00"
+}
