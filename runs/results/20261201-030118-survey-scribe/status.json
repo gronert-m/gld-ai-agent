@@ -1,0 +1,29 @@
+{
+  "id": "20261201-030118-survey-scribe",
+  "machine": "PCACL-9BKHST3",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "started_at": "2026-12-01T03:22:09.843052+00:00",
+  "updated_at": "2026-12-01T03:22:09.985056+00:00",
+  "state": "running",
+  "watcher_pid": 26888,
+  "push_logs": true,
+  "billable_ok": [
+    "survey-scribe"
+  ],
+  "requested_by": "angelosantos",
+  "command": [
+    "C:\\WBG\\Python313\\python.exe",
+    "C:\\Users\\wb510859\\GitHub\\gld-ai-agent\\Codes\\survey_scribe\\batch_survey_scribe.py",
+    "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation",
+    "--workers=3",
+    "--deadline=22:50",
+    "--consent-recorded",
+    "--out",
+    "C:\\Users\\wb510859\\GitHub\\gld-ai-agent\\runs\\results\\20261201-030118-survey-scribe\\artifacts"
+  ],
+  "pid": 26424,
+  "elapsed_seconds": 0.114,
+  "console_bytes": 0,
+  "last_output_at": null,
+  "output_scan_truncated": false
+}
