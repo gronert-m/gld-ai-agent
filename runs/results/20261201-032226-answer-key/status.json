@@ -3,8 +3,8 @@
   "machine": "PCACL-9BKHST3",
   "platform": "Windows-11-10.0.26200-SP0",
   "started_at": "2026-12-01T03:53:12.029624+00:00",
-  "updated_at": "2026-12-01T04:06:19.409515+00:00",
-  "state": "running",
+  "updated_at": "2026-12-01T04:07:06.117014+00:00",
+  "state": "failed",
   "watcher_pid": 6348,
   "push_logs": true,
   "billable_ok": [
@@ -22,10 +22,12 @@
     "C:\\Users\\wb510859\\GitHub\\gld-ai-agent\\runs\\results\\20261201-032226-answer-key\\artifacts"
   ],
   "pid": 21916,
-  "elapsed_seconds": 787.331,
-  "console_bytes": 188853,
-  "last_output_at": "2026-12-01T04:06:19+00:00",
+  "elapsed_seconds": 834.016,
+  "console_bytes": 200388,
+  "last_output_at": "2026-12-01T04:07:06+00:00",
   "output_scan_truncated": false,
-  "last_output": "PSE_2010_Questionnaire_10: start (C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\PSE\\2010\\Questionnaire_10.pdf)",
-  "last_output_truncated": false
+  "last_output": "RESULT: 3 error, 600 failed",
+  "last_output_truncated": false,
+  "exit_code": 1,
+  "finished_at": "2026-12-01T04:07:06.117014+00:00"
 }

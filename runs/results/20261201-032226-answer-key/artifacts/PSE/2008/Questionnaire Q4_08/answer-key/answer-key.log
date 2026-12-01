@@ -1,0 +1,29 @@
+
+=== 2026-11-30T23:06:24 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\W{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\PSE\\2008\\answer-key\\harness-runs\\PSE_2008_LFS_Questionnaire_2008\\key",
+  "run_id": "key",
+  "survey_id": "PSE_2008_LFS_Questionnaire_2008",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}
+
+=== 2026-11-30T23:06:27 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\PSE\\2008\\answer-key\\harness-runs\\PSE_2008_Questionnaire_Q4_08\\key",
+  "run_id": "key",
+  "survey_id": "PSE_2008_Questionnaire_Q4_08",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}
