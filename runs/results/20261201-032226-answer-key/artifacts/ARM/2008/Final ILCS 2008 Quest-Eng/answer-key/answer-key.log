@@ -1,0 +1,56 @@
+
+=== 2026-11-30T23:04:30 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\ARM\\2008\\answer-key\\harness-runs\\ARM_2008_2008_d\\key",
+  "run_id": "key",
+  "survey_id": "ARM_2008_2008_d",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}
+
+=== 2026-11-30T23:04:34 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\ARM\\2008\\answer-key\\harness-runs\\ARM_2008_2008_q\\key",
+  "run_id": "key",
+  "survey_id": "ARM_2008_2008_q",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}
+
+=== 2026-11-30T23:04:45 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\ARM\\2008\\answer-key\\harness-runs\\ARM_2008_Armenia_ILCS_Diary\\key",
+  "run_id": "key",
+  "survey_id": "ARM_2008_Armenia_ILCS_Diary",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}
+
+=== 2026-11-30T23:04:48 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\ARM\\2008\\answer-key\\harness-runs\\ARM_2008_Final_ILCS_2008_Quest-Eng\\key",
+  "run_id": "key",
+  "survey_id": "ARM_2008_Final_ILCS_2008_Quest-Eng",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}
