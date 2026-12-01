@@ -181,15 +181,11 @@ def _launchers() -> dict[str, list[str]]:
 
 
 def _scribe_python() -> str:
-    """The Python of the repository's .venv, which holds survey-scribe.
+    """The Python that runs the Survey Scribe batch.
 
-    The runner tells a person to use .venv\\Scripts\\python.exe. Without
-    a .venv, the watcher's own Python runs the batch.
+    On the laptop, survey-scribe is installed for the watcher's own Python
+    (the survey-scribe-check result of 2026-11-30 shows it).
     """
-    for candidate in (REPO / ".venv" / "Scripts" / "python.exe",
-                      REPO / ".venv" / "bin" / "python"):
-        if candidate.is_file():
-            return str(candidate)
     return sys.executable
 
 

@@ -22,6 +22,7 @@ batch. After the deadline the script starts no new PDF.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -443,6 +444,13 @@ def main(argv: list[str] | None = None) -> int:
     except ImportError as error:
         print(f"The runner cannot start in {sys.executable}: {error}. "
               "Install survey-scribe in the .venv of this repository. Nothing was sent.")
+        return 1
+    # Survey Scribe 0.1.3 reads each PDF page with EasyOCR. Without it every
+    # conversion fails, so the batch stops before the first PDF.
+    if importlib.util.find_spec("easyocr") is None:
+        print(f"easyocr is not installed for {sys.executable}. Each PDF conversion "
+              "would fail with SOURCE_CONVERSION_FAILED. Install it with: "
+              f'"{sys.executable}" -m pip install --user easyocr. Nothing was sent.')
         return 1
     models = args.ocr_models or runner.default_models_folder()
     models = Path(os.path.abspath(models.expanduser()))

@@ -109,6 +109,7 @@ FAKE_PACKAGE = {
                              _Ref(gen / f"{result.survey_id}_sidecar.json")])
     ''',
     "sources/__init__.py": "",
+    "../easyocr/__init__.py": "",
     "sources/ocr.py": '''
         APPROVED_OCR_ARTIFACTS = ()
 
@@ -204,6 +205,16 @@ class ConsentTest(BatchCase):
         self.assertIn("Nothing was run", text)
         self.assertEqual([], self.converted())
         self.assertFalse((self.root / "AFG" / "2013" / "survey-scribe").exists())
+
+
+class EasyOcrTest(BatchCase):
+    def test_without_easyocr_nothing_is_sent(self):
+        self.pdf("AFG/2013/q.pdf")
+        with mock.patch("importlib.util.find_spec", return_value=None):
+            code, text = self.run_main("--consent-recorded")
+        self.assertEqual(1, code)
+        self.assertIn("easyocr is not installed", text)
+        self.assertEqual([], self.converted())
 
 
 class OrderTest(BatchCase):

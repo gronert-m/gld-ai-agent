@@ -43,7 +43,8 @@ the PDF. The watcher pushes this folder with each progress snapshot, so
 finished PDFs arrive on the Mac while the batch runs. The PDF copies
 come at the end, up to 50 MB for one PDF and 100 MB for one request. The
 console ends with one table of all PDFs. survey-scribe gets no desktop
-launcher.
+launcher. If easyocr is not installed, the batch stops before the first
+PDF and prints the pip command, because each conversion would fail.
 
 ## 2026-11-30: a mailbox check that shows why a questionnaire PDF does not convert (hash pending)
 
