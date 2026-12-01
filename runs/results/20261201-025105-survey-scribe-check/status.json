@@ -3,7 +3,7 @@
   "machine": "PCACL-9BKHST3",
   "platform": "Windows-11-10.0.26200-SP0",
   "started_at": "2026-12-01T02:51:11.979753+00:00",
-  "updated_at": "2026-12-01T02:53:13.261104+00:00",
+  "updated_at": "2026-12-01T02:54:13.877661+00:00",
   "state": "running",
   "watcher_pid": 39196,
   "push_logs": true,
@@ -13,7 +13,7 @@
     "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\AFG\\2013\\ALCS_2013-14_questionnaire.pdf"
   ],
   "pid": 18280,
-  "elapsed_seconds": 121.247,
+  "elapsed_seconds": 181.862,
   "console_bytes": 2380,
   "last_output_at": "2026-12-01T02:52:34+00:00",
   "output_scan_truncated": false,
