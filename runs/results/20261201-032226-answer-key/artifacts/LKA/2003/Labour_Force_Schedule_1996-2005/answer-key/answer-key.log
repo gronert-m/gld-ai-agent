@@ -1,0 +1,14 @@
+
+=== 2026-11-30T23:01:18 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\LKA\\2003\\answer-key\\harness-runs\\LKA_2003_Labour_Force_Schedule_1996-2005\\key",
+  "run_id": "key",
+  "survey_id": "LKA_2003_Labour_Force_Schedule_1996-2005",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}

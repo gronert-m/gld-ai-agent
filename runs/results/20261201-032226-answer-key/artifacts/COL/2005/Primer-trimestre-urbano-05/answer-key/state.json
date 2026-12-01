@@ -5,7 +5,7 @@
   "phase": "prepare",
   "generation": 0,
   "inputs": {
-    "pdf": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\COL\\2005\\FORMULARIOS\\FORMULARIOS\\Primer_trimestre\\Primer-trimestre-urbano-05.pdf",
+    "pdf": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\COL\\2005\\Primer_trimestre\\Primer-trimestre-urbano-05.pdf",
     "survey_id": "COL_2005_Primer-trimestre-urbano-05",
     "country_code": "COL",
     "year": 2005,
@@ -36,6 +36,6 @@
     "group_pages": 4
   },
   "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
-  "created": "2026-11-30T22:59:03",
-  "updated": "2026-11-30T22:59:04"
+  "created": "2026-11-30T23:02:07",
+  "updated": "2026-11-30T23:02:08"
 }
