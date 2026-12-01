@@ -49,8 +49,8 @@ from survey_scribe.sources.ocr import (
 # YOUR SETTINGS. Change the two paths, save the file, and run it.
 # Keep the r before each path.
 # ---------------------------------------------------------------------------
-QUESTIONNAIRE = r"C:\surveys\GEO_2024_LFS\Doc\Questionnaires\LFS--Main-Questionnaire.pdf"
-OUTPUT_FOLDER = r"C:\surveys\survey-scribe-output\GEO_2024"
+QUESTIONNAIRE = r"C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\Questionnaire Master\Questionnaire_compilation\AFG\2013\ALCS_2013-14_questionnaire.pdf"
+OUTPUT_FOLDER = r"C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\Questionnaire Master\Questionnaire_compilation\AFG\2013\survey-scribe"
 GLD_CODE = r""  # empty: use the GLD code of this repository
 OCR_MODELS = r""  # empty: DOCLING_ARTIFACTS_PATH, else survey-scribe-models in your home folder
 # ---------------------------------------------------------------------------
