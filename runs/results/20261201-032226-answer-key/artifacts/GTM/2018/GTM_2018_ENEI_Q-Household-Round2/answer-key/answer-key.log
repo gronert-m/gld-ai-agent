@@ -1,0 +1,28 @@
+
+=== 2026-11-30T22:57:51 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\GTM\\2018\\answer-key\\harness-runs\\GTM_2018_GTM_2018_ENEI_Q-Household-Round1\\key",
+  "run_id": "key",
+  "survey_id": "GTM_2018_GTM_2018_ENEI_Q-Household-Round1",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}
+
+=== 2026-11-30T22:58:32 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\GTM\\2018\\answer-key\\harness-runs\\GTM_2018_GTM_2018_ENEI_Q-Household-Round2\\key",
+  "run_id": "key",
+  "survey_id": "GTM_2018_GTM_2018_ENEI_Q-Household-Round2",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}
