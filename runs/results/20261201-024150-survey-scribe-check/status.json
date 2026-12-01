@@ -3,8 +3,8 @@
   "machine": "PCACL-9BKHST3",
   "platform": "Windows-11-10.0.26200-SP0",
   "started_at": "2026-12-01T02:42:10.344397+00:00",
-  "updated_at": "2026-12-01T02:43:10.505430+00:00",
-  "state": "running",
+  "updated_at": "2026-12-01T02:43:17.049366+00:00",
+  "state": "failed",
   "watcher_pid": 24660,
   "push_logs": true,
   "command": [
@@ -13,10 +13,12 @@
     "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\AFG\\2013\\ALCS_2013-14_questionnaire.pdf"
   ],
   "pid": 38672,
-  "elapsed_seconds": 60.132,
-  "console_bytes": 1791,
-  "last_output_at": "2026-12-01T02:42:36+00:00",
+  "elapsed_seconds": 66.63,
+  "console_bytes": 6173,
+  "last_output_at": "2026-12-01T02:43:17+00:00",
   "output_scan_truncated": false,
-  "last_output": "The conversion runs in this process with a limit of 1800 s.",
-  "last_output_truncated": false
+  "last_output": "RESULT: the conversion does not work.",
+  "last_output_truncated": false,
+  "exit_code": 1,
+  "finished_at": "2026-12-01T02:43:17.049366+00:00"
 }

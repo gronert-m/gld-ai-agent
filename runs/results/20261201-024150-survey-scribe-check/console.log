@@ -39,3 +39,77 @@ OK: torch 2.15.0+cpu from C:\Users\wb510859\AppData\Roaming\Python\Python313\sit
 == conversion ==
 PDF: C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\Questionnaire Master\Questionnaire_compilation\AFG\2013\ALCS_2013-14_questionnaire.pdf (463632 bytes)
 The conversion runs in this process with a limit of 1800 s.
+FAIL: the conversion stopped after 35.7 s:
+Traceback (most recent call last):
+  File "C:\Users\wb510859\AppData\Roaming\Python\Python313\site-packages\docling\models\stages\ocr\easyocr_model.py", line 183, in __init__
+    import easyocr
+ModuleNotFoundError: No module named 'easyocr'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\wb510859\GitHub\gld-ai-agent\Codes\remote\survey_scribe_check.py", line 187, in work
+    outcome["result"] = docling.DoclingConverter()(str(pdf), str(folder))
+                        ~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\wb510859\AppData\Roaming\Python\Python313\site-packages\survey_scribe\sources\docling.py", line 174, in __call__
+    result = converter.convert(path)
+  File "C:\Users\wb510859\AppData\Roaming\Python\Python313\site-packages\pydantic\_internal\_validate_call.py", line 40, in wrapper_function
+    return wrapper(*args, **kwargs)
+  File "C:\Users\wb510859\AppData\Roaming\Python\Python313\site-packages\pydantic\_internal\_validate_call.py", line 137, in __call__
+    res = self.__pydantic_validator__.validate_python(pydantic_core.ArgsKwargs(args, kwargs))
+  File "C:\Users\wb510859\AppData\Roaming\Python\Python313\site-packages\docling\document_converter.py", line 787, in convert
+    first_result = next(all_res, None)
+  File "C:\Users\wb510859\AppData\Roaming\Python\Python313\site-packages\docling\document_converter.py", line 882, in convert_all
+    for conv_res in conv_res_iter:
+                    ^^^^^^^^^^^^^
+  File "C:\Users\wb510859\AppData\Roaming\Python\Python313\site-packages\docling\document_converter.py", line 1021, in _convert
+    for item in map(
+                ~~~^
+        process_func,
+        ^^^^^^^^^^^^^
+        input_batch,
+        ^^^^^^^^^^^^
+    ):
+    ^
+  File "C:\Users\wb510859\AppData\Roaming\Python\Python313\site-packages\docling\document_converter.py", line 1081, in _process_indexed_document
+    conv_res = self._process_document(
+        in_doc, raises_on_error=raises_on_error, progress=progress
+    )
+  File "C:\Users\wb510859\AppData\Roaming\Python\Python313\site-packages\docling\document_converter.py", line 1099, in _process_document
+    conv_res = self._execute_pipeline(
+        in_doc, raises_on_error=raises_on_error, progress=progress
+    )
+  File "C:\Users\wb510859\AppData\Roaming\Python\Python313\site-packages\docling\document_converter.py", line 1132, in _execute_pipeline
+    pipeline = self._get_pipeline(in_doc.format)
+  File "C:\Users\wb510859\AppData\Roaming\Python\Python313\site-packages\docling\document_converter.py", line 1051, in _get_pipeline
+    self.initialized_pipelines[cache_key] = pipeline_class(
+                                            ~~~~~~~~~~~~~~^
+        pipeline_options=pipeline_options
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "C:\Users\wb510859\AppData\Roaming\Python\Python313\site-packages\docling\pipeline\standard_pdf_pipeline.py", line 630, in __init__
+    self._init_models()
+    ~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\wb510859\AppData\Roaming\Python\Python313\site-packages\docling\pipeline\standard_pdf_pipeline.py", line 658, in _init_models
+    self.ocr_model = self._make_ocr_model(art_path)
+                     ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^
+  File "C:\Users\wb510859\AppData\Roaming\Python\Python313\site-packages\docling\pipeline\standard_pdf_pipeline.py", line 752, in _make_ocr_model
+    return factory.create_instance(
+           ~~~~~~~~~~~~~~~~~~~~~~~^
+        options=self.pipeline_options.ocr_options,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<3 lines>...
+        **extra,
+        ^^^^^^^^
+    )
+    ^
+  File "C:\Users\wb510859\AppData\Roaming\Python\Python313\site-packages\docling\models\factories\base_factory.py", line 89, in create_instance
+    return _cls(options=options, **kwargs)
+  File "C:\Users\wb510859\AppData\Roaming\Python\Python313\site-packages\docling\models\stages\ocr\easyocr_model.py", line 185, in __init__
+    raise ImportError(
+    ...<2 lines>...
+    )
+ImportError: EasyOCR is not installed. Please install it via `pip install easyocr` to use this OCR engine. Alternatively, Docling has support for other OCR engines. See the documentation.
+
+RESULT: the conversion does not work.
