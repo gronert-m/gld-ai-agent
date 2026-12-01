@@ -12,3 +12,30 @@ pypdfium2: 5.15.2
 
 == PDF model folder ==
 folder: C:\Users\wb510859\survey-scribe-models (from the default in the home folder)
+present: craft_mlt_25k.zip (77251756 bytes, expected 77251756)
+present: craft_mlt_25k.pth (83152330 bytes)
+present: english_g2.zip (14040947 bytes, expected 14040947)
+present: english_g2.pth (15143997 bytes)
+present: docling-project--docling-layout-heron/ (6 files)
+    .gitattributes (1519 bytes)
+    config.json (3268 bytes)
+    docling_heron_400.png (96925 bytes)
+    model.safetensors (171658996 bytes)
+    preprocessor_config.json (444 bytes)
+    README.md (3219 bytes)
+present: docling-project--docling-models/ (8 files)
+    .gitattributes (1905 bytes)
+    .gitignore (5180 bytes)
+    config.json (41 bytes)
+    model_artifacts/tableformer/accurate/tableformer_accurate.safetensors (212758388 bytes)
+    model_artifacts/tableformer/accurate/tm_config.json (7060 bytes)
+    model_artifacts/tableformer/fast/tableformer_fast.safetensors (145453276 bytes)
+    model_artifacts/tableformer/fast/tm_config.json (7060 bytes)
+    README.md (3413 bytes)
+
+== torch import ==
+OK: torch 2.15.0+cpu from C:\Users\wb510859\AppData\Roaming\Python\Python313\site-packages\torch\__init__.py
+
+== conversion ==
+PDF: C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\Questionnaire Master\Questionnaire_compilation\AFG\2013\ALCS_2013-14_questionnaire.pdf (463632 bytes)
+The conversion runs in this process with a limit of 1800 s.
