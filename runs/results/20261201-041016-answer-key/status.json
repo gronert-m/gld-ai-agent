@@ -1,0 +1,30 @@
+{
+  "id": "20261201-041016-answer-key",
+  "machine": "PCACL-9BKHST3",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "started_at": "2026-12-01T04:11:10.205097+00:00",
+  "updated_at": "2026-12-01T04:11:10.345552+00:00",
+  "state": "running",
+  "watcher_pid": 11232,
+  "push_logs": true,
+  "billable_ok": [
+    "answer-key"
+  ],
+  "requested_by": "angelosantos",
+  "command": [
+    "C:\\WBG\\Python313\\python.exe",
+    "C:\\Users\\wb510859\\GitHub\\gld-ai-agent\\Codes\\answer_key\\run_answer_key.py",
+    "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation",
+    "--workers=3",
+    "--deadline=23:45",
+    "--redo",
+    "--consent-recorded",
+    "--out",
+    "C:\\Users\\wb510859\\GitHub\\gld-ai-agent\\runs\\results\\20261201-041016-answer-key\\artifacts"
+  ],
+  "pid": 38508,
+  "elapsed_seconds": 0.114,
+  "console_bytes": 0,
+  "last_output_at": null,
+  "output_scan_truncated": false
+}
