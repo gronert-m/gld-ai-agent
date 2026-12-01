@@ -1,0 +1,14 @@
+
+=== 2026-11-30T23:02:18 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\MAR\\2000\\answer-key\\harness-runs\\MAR_2000_questionnaire_emploi_fr_2012\\key",
+  "run_id": "key",
+  "survey_id": "MAR_2000_questionnaire_emploi_fr_2012",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}
