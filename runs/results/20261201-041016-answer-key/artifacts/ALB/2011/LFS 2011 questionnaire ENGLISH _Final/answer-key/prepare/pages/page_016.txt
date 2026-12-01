@@ -1,0 +1,48 @@
+ 
+WORK EXPERIENCE ABROAD
+Q95
+1--
+2--
+Have you ever travel abroad to work or seek work?
+-Yes
+-No  Skip to Q99
+Q96
+ 1--
+ 2--
+Have you ever worked abroad?
+-Yes
+-No  Skip to Q99
+Q97
+1--
+2--
+3--
+ 4--
+For how many months did you work abroad the last time?
+Less than 3 months
+3 to less than 6 months
+6 to less than 12 months
+12 months or more
+Q98
+ 1--
+ 2--
+ 3--
+ 4--
+ 5--
+ 6--
+ 7--
+Which is the main reason why you returned to Albania?
+Lost the job and could not find another
+The job was not stable
+The wage was low compared to cost of living
+No contract, health, social insurance, etc
+Job, employment opportunity in Albania
+Other personal or family reasons
+Other (specify)_______________________________
+Q99
+1--
+2--
+3--
+Filter question
+- For persons that Q21=4 or Q22=2 or Q28=3 or Q29=2 or Q30=2 Skip to Q100
+- For persons looking for another job (Q62=1)  Skip to Q112
+- For persons not looking for another job (Q62=2)  Skip to Q119

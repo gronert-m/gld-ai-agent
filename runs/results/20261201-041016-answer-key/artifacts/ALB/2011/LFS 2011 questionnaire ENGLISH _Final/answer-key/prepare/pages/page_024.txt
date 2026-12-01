@@ -1,0 +1,68 @@
+ 
+Q145 
+(Y)
+1--
+2--
+3--
+4--
+In this first job, were you …?
+- Employee 
+------------------------------------------------------------------------------------------ 
+- Self employed with employees 
+- Self employed without employees (own account worker or free-lancer) 
+- Unpaid family worker 
+ 
+Q146 
+(Y)
+What was the main kind of economic activity of the firm, institution, organization or business where 
+you worked? 
+_____________________________________________________
+ _____________________________________________________ Code |__|__| 
+What were the main products or services produced by this firm, institution, organization or 
+business?
+___________________________________________________ 
+Q147 
+(Y)
+What type of work did you usually do in this first job/activity (name of occupation)?
+ ___________________________________________________ 
+ Code: |__|__|__|
+What were your main tasks and duties in this job/activity?
+ ___________________________________________________
+ ___________________________________________________
+Q148 
+(Y)
+1--
+2--
+Filter question: for computer programming: 
+If Q145 =1  Skip to Q149
+If Q145 =2or 3 or 4  Skip to Q154
+Q149 
+(Y)
+1--
+2--
+3--
+In this first job, were you employed on the basis of …?
+- Permanent contract (unlimited duration)  Skip to Q151
+- Temporary contract (limited duration)
+- No contract
+Q150 
+(Y)
+1--
+2--
+3--
+4--
+5--
+Why was your contract or agreement of limited duration (i.e. temporary)?
+- Was a contract covering a period of training, internship,
+- Was a contract for a probationary period 
+- Could not find a permanent job
+- Did not want a permanent job
+- No reason given
+Q151 (Y)
+1--
+2--
+3--
+Did or could you have benefited from paid annual leave or payment for leave not taken?
+- Yes
+- No 
+- Don’t know

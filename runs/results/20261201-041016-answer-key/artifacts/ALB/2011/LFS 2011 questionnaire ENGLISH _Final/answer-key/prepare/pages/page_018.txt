@@ -1,0 +1,69 @@
+ 
+Q105
+ (Y 
+unless stop 
+work in last 
+12 months)
+a). What type of work did you do in your last job/activity (name of occupation)?
+ _____________________________________________________
+ _____________________________________________________ Code: |__|__|__|
+b). What were your main tasks and duties in this job/activity? 
+ _____________________________________________________ 
+ _____________________________________________________ 
+SEARCH FOR EMPLOYMENT
+Q106
+1--
+2--
+3--
+4--
+Skip target: Q100=2, Q101 _A (year) < 2003
+You were not working in the reference week: 
+- But you have already found a new job/arranged for own business to start within 3 months 
+ Skip to Q111
+---------------------------------------------------------------------------------------------------------- 
+- But you have already found a new job/arranged for own business to start after 3 months 
+- But you have a job from which you were temporarily absent
+- None of the above applies to you 
+Q107
+1--
+2--
+In the last 4 weeks did you look for work (even for a minor job of as little as one hour per 
+week) or try to establish your own business or income – generating activity?
+- Yes  Skip to Q111 
+- No 
+Q108 (Y)
+1--
+2--
+3--
+4--
+5--
+6--
+7--
+8--
+9--
+10--
+What is the main reason why you are not looking for work?
+(Interviewer: read the reply options)
+- Looking after children or incapacitated adults  Skip to Q109 
+-----------------------------------------------------------------------
+- Of own illness or disability
+- Of other personal or family responsibilities
+- Of education or training
+- Of retirement
+- Of belief that no work is available
+- Of belies that no well paid job is available
+- Do not want to work
+- Of other reasons 
+- No reason given
+  Skip to Q110 
+Q109 (Y)
+1--
+2--
+3--
+4--
+Need for care facilities:
+- Suitable care services for children are not available or affordable 
+- Suitable care services for ill, disabled, elderly are not available or affordable
+- Suitable care services for both children and ill, disabled and elderly are not available or
+ affordable 
+- Care facilities do not influence decision for not searching for a job 

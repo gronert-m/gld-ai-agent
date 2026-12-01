@@ -1,0 +1,52 @@
+ 
+ 
+ SITUATION ONE YEAR AGO
+Q166
+1--
+2--
+3--
+4--
+5--
+6--
+7--
+8--
+What was your main activity status one year ago?
+- Carrying out a job, including unpaid work for family business or farm, including an 
+apprenticeship or paid traineeship, etc. 
+-------------------------------------------------------------------------------------------------------------
+- Unemployed
+- Pupil, student, in further training, upaid work experience 
+- In retirement or early retirement or has given up business
+- Permanently disabled
+- In compulsory military service
+- Fulfilling domestic tasks (housekeeper)
+- Other inactive person
+.  Skip to Q169
+Q167 (Y)
+1--
+2--
+3--
+4--
+One year ago in your main job, you were an ...
+- Employee 
+- Self employed with employees 
+- Self employed without employees (own account worker or free-lancer) 
+- Unpaid family worker 
+Q168 (Y) a) Name and address of the firm, institution or organisation where you worked in your 
+ main job or business? 
+__________________________________________________
+ __________________________________________________
+b) What main kind of economic activity was undertaken at the firm, institution, 
+ organisation, business?
+__________________________________________________
+ __________________________________________________ Code: |__|__|
+c) What were the main products or services produced at that firm, institution, 
+ organisation, business?
+___________________________________________________ 
+Q169
+1--
+2--
+Skip target: Q166 = 2-8
+Who gave the answers to the questions for this person? 
+- Person himself 
+- Another member of the household 

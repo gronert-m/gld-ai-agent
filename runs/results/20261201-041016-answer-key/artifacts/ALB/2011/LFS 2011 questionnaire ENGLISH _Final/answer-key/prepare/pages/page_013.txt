@@ -1,0 +1,59 @@
+ 
+Q64
+1--
+2--
+3--
+Skip target: Q62=2
+For computer programme only, do not show for interviewer
+Filter question:
+- For persons who work on a farm owned or rented by he/she or a member of his/her 
+household from which the whole production is only for own consumption (Q21=5_A or 
+Q21=5_B) and For other persons that in their main job are upaid workers (Q26 = 4 or Q31 = 
+4)  Skip to Q79
+-If [(Q26=2 or 3) or (Q31=2 or 3)]  Skip to Q74
+- If (Q21=1 or Q21=3) or {(Q21=2 or Q21=4) & (Q26=1 or Q31=1)}  Skip to Q65
+Q65 (Y) How much was your last NET payment or earning in your main job?
+ (If respondent has not yet been paid, ask: what payment would he/she expect). 
+OLD LEKS |__|__|__|__|__|__|__|
+Q66 (Y)
+ 1--
+ 2--
+ 3--
+ 4--
+What period of time does this payment cover?
+Time unit
+ Monthly 
+ 15 days 
+ Weekly 
+ Daily 
+Q67 (Y)
+ 
+How much is your usual NET payment or earning? (Consider time of last 12 months; if 
+you have started the job less than 12 months ago, consider the average since the 
+beginning)
+ 
+OLD LEKS |__|__|__|__|__|__|__|
+Q68 (Y)
+ 1--
+ 2--
+ 3--
+ 4--
+What period of time does this payment cover?
+Time unit
+ Monthly 
+ 15 days 
+ Weekly 
+ Daily 
+Q69 (Y)
+ 
+ 1--
+ 2--
+Did you receive bonuses (such as New Year bonus...) in this work during the last 12 
+months? (DON’T INCLUDE MATERNITY LEAVE)
+- Yes
+- No  Skip to Q72 
+Q70 (Y) How much was your last bonus?
+OLD LEKS |__|__|__|__|__|__|__|__|
+Q71 (Y) How many months usually pass between two bonus payments in this job?
+ 
+Months |__|__|

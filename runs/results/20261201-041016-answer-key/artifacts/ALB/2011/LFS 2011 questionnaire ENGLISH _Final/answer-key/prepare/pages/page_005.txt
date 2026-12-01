@@ -1,0 +1,40 @@
+ 
+For computer programme only, do not show for interviewer
+INDIVIDUAL QUESTIONNARIE
+To be completed for all persons aged 15 years old and over on last day of the reference week (Q11=1)
+and usually present in the household (Q17=1) [in the household members list]
+C1. PERSON NAME_______________________________________Carried from Household Members List, Q2
+C2. PERSON NUMBER: …………….............. |__|__| Carried from Household Members List, Q1(Nr)
+C3. PERSON’S DATE OF BIRTH |__|__| |__|__| |__|__|__|__| Carried from Household Members List, Q9 
+ d d m m y y y y
+C4. ANSWERED THE INDIVIDUAL QUESTIONNAIRE 1 YES 2 NO
+LABOUR STATUS
+*Reference week is defined in question B2 of Basic Survey Data 
+Q21
+1--
+2--
+3--
+4--
+5--
+6--
+During last week, you have:
+- worked in a regular job (at least one hour) for pay (in cash or in kind) for someone who is not a 
+member of your household, for example, a public or private enterprise or company, an NGO or any 
+other individual.
+- worked (at least one hour) on a farm owned or rented by you or a member of your household (even 
+unpaid), from which at least part of production is sold, whether in cultivating crops or in other farm 
+maintenance tasks, or you have cared for livestock belonging to you or a member of your household.
+- worked (at least one hour, even unpaid) in non-agricultural sector for your business or an activity that 
+belongs to you or someone in your family, for example, as trade in the merchant shop, barber, tailor, 
+carpenter, car wash, etc..
+- done any occasional job (at least one hour) for pay or profit such as sold goods in the street, helped 
+someone for his business, sold some homemade products, washed cars, repaired cars, etc. 
+- worked (at least one hour) on a farm owned or rented by you or a member of your household (even 
+unpaid), from which the whole production is only for own consumption, whether in cultivating 
+crops or in other farm maintenance tasks, or you have cared for livestock belonging to you or a 
+member of your household and
+a) this production constitutes an important contribution to the total consumption of the HH
+b) this production does not constitute an important contribution to the total consumption of the HH
+ Skip to Q31
+--------------------------------------------------------------------------------------------------------------------
+- none of 1 to 5 

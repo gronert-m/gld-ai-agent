@@ -1,0 +1,73 @@
+ 
+Q115
+1--
+2--
+ 3--
+ 4--
+5--
+ 6--
+7--
+8--
+9--
+10--
+11--
+12--
+13--
+14--
+What have you done during the last 4 weeks to find work?
+ 
+ (Mark all that apply) 
+- Contacted public employment office to find work
+- Contacted a private employment agency to find work
+- Applied to employers directly
+- Asked friends, relatives 
+- Contacted trade unions
+- Inserted or answered advertisements in newspapers 
+- Studied advertisements in newspapers
+- Took a test, interview 
+- Looked for land, premises or equipment
+- Looked for permits, licences, financial resources
+- Awaiting the results of an application for a job
+- Waiting for a call from a public employment office
+- Awaiting the results of a competition for recruitment to the public sector
+- Other
+  Skip to Q117
+Q116
+1--
+2--
+Skip target: Q110 =2, Q114 = 2
+You are not seeking employment:
+- But would nevertheless like to have work 
+- And you don’t want to have work  Skip to Q119
+Q117
+1--
+2--
+Skip target: Q114 = 1, Q115 = 1-13
+If you would find employment now, would you be able and ready to start working within 
+the next 2 weeks?
+- Yes  Skip to Q119
+- No 
+Q118 
+(Y)
+1--
+2--
+3--
+4--
+5--
+6--
+7--
+Why would you not be able to start working within the next 2 weeks?
+- Person must complete education or training 
+- Person must complete compulsory military service 
+- Person cannot leave present employment within two weeks due to period of notice
+- Of personal or family responsibilities (including maternity leave) 
+- Of own illness or incapacity
+- Of other reasons
+- No reason given
+Q119 (Y)
+1--
+2--
+Skip target: Q99 = 3, Q116 = 2, Q117 = 1
+Are you registered at the public employment office? 
+- Yes  Skip to Q121
+- No 

@@ -1,0 +1,83 @@
+ 
+HOUSEHOLD MEMBERS LIST
+DEMOGRAPHIC CHARACTERISTICS OF HOUSEHOLD MEMBERS
+Note: This part (up to Q18a) will be presented in tabular form for each household member 
+Q1 Q2 Q3 (Q) Q4 (Y) Q5 (Y) Q6 (Y) Q7 (Y) Q8 Q10
+No Name and Surname Change in the 
+composition of the 
+HH
+Relationship to head of household Sequence number of 
+spouse or cohabiting 
+partner in the 
+household
+Sequence 
+number of father 
+in the household
+Sequence 
+number of 
+mother in the 
+household 
+Sex Date of birth in relation to the 
+end of the reference period 
+(For computer programme 
+only, do not show for 
+interviewer) 
+0. No change 
+1. New member 
+2. Left HH 
+3. Died
+1. Head of the household 
+2. Spouse of hh (or cohabiting 
+partner) 
+3. Child of head of household (or of 
+his/her spouse or cohabiting 
+partner)
+4. Father/mother of head of 
+household (or of his/her spouse or 
+cohabiting partner)
+5. Other relative of hh 
+(son/daughter-in-law, grandchild, 
+sister/brother, brother/sister-in-law, 
+niece/nephew, grandfather/mother, 
+etc.)
+6. Other (not relative of hh) 
+(write 99 – in case 
+person has no partner 
+or partner does not 
+belong to this 
+household)
+(write 99 – in 
+case father does 
+not belong to 
+this household)
+(write 99 – in 
+case mother 
+does not belong 
+to this 
+household)
+1. Male
+2. Female
+1. Person's birthday falls 
+between 1 January and the end 
+of the reference week
+2. Person's birthday falls after 
+the end of the reference week
+01 |__| |__||__| |__||__| |__||__| |__| |__|__| |__|__| |__|__|__|__| |__|
+02 |__| |__||__| |__||__| |__||__| |__| |__|__| |__|__| |__|__|__|__| |__|
+03 |__| |__||__| |__||__| |__||__| |__| |__|__| |__|__| |__|__|__|__| |__|
+04 |__| |__||__| |__||__| |__||__| |__| |__|__| |__|__| |__|__|__|__| |__|
+05 |__| |__||__| |__||__| |__||__| |__| |__|__| |__|__| |__|__|__|__| |__|
+06 |__| |__||__| |__||__| |__||__| |__| |__|__| |__|__| |__|__|__|__| |__|
+07 |__| |__||__| |__||__| |__||__| |__| |__|__| |__|__| |__|__|__|__| |__|
+08 |__| |__||__| |__||__| |__||__| |__| |__|__| |__|__| |__|__|__|__| |__|
+09 |__| |__||__| |__||__| |__||__| |__| |__|__| |__|__| |__|__|__|__| |__|
+10 |__| |__||__| |__||__| |__||__| |__| |__|__| |__|__| |__|__|__|__| |__|
+11 |__| |__||__| |__||__| |__||__| |__| |__|__| |__|__| |__|__|__|__| |__|
+12 |__| |__||__| |__||__| |__||__| |__| |__|__| |__|__| |__|__|__|__| |__|
+13 |__| |__||__| |__||__| |__||__| |__| |__|__| |__|__| |__|__|__|__| |__|
+14 |__| |__||__| |__||__| |__||__| |__| |__|__| |__|__| |__|__|__|__| |__|
+15 |__| |__||__| |__||__| |__||__| |__| |__|__| |__|__| |__|__|__|__| |__|
+Q9
+Date of birth
+(Enter day, month, year)
+dd/mm/yyyy

@@ -1,0 +1,71 @@
+ 
+Q120 
+ 1--
+ 2--
+ 3--
+ 4--
+Why you are not registered at the public employment office?
+Has not information for the existence of such office 
+Do not trust in the service quality provided by the public employment office
+There is a lack of staff professionalism in the public employment office
+Other (specify)______________________________________
+Q121 (Y)
+1--
+2--
+Do you receive unemployment benefit?
+- Yes
+- No 
+Q122 (Y)
+1--
+2--
+3--
+4--
+5--
+6--
+7--
+During the last week in which of the following categories would you mainly classify yourself? 
+- Carrying out a job, including upaid work for a family business or farm, or an apprenticeship
+or paid traineeship, etc.
+- Unemployed
+- Pupil, student, further training, unpaid work experience 
+- In retirement or early retirement or has given up business
+- Permanently disabled 
+- Fulfilling domestic tasks
+- Other inactive person
+EDUCATION AND TRAINING
+Q123
+1--
+2--
+3--
+Were you a student or apprentice in regular education during the last four weeks? 
+- Yes, has been a student or an apprentice 
+- Is in regular education but on holidays
+- No, has not been a student or an apprentice  Skip to Q125
+Q124
+1--
+2--
+3--
+4--
+5--
+6--
+7--
+8--
+9--
+Level of this education or training
+- Primary (classes 1-5)
+- 9-years school (classes 6-9)
+- Upper Secondary - general 
+- Upper secondary - vocational
+- University first stage
+- University second stage
+- University old system
+- Post university (Level II)
+- Doctorate
+Q125
+1--
+2--
+Skip target: Q123=3
+Did you attend any courses, seminars, conferences or receive private lessons or 
+instructions outside the regular education system within the last four weeks?
+- Yes 
+- No  Skip to Q128

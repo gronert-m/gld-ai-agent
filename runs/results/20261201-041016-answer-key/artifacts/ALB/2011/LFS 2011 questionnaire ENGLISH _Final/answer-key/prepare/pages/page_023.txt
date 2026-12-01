@@ -1,0 +1,78 @@
+ 
+Q141 
+(Y)
+000 --
+100 --
+200 --
+222 --
+300 --
+400 --
+420 --
+440 --
+460 --
+481 --
+482 --
+500 --
+600 --
+700 --
+800 --
+900 --
+Field of study:
+- General programmes
+- Teacher training and education science 
+- Humanities, languages and arts 
+- Foreign languages 
+- Social sciences, business and law
+- Science, mathematics and computing
+- Life science (including biology and environmental science)
+- Physical science (including physics, chemistry and earth science)
+- Mathematics and statistics 
+- Computer science
+- Computer use
+- Engineering, manufacturing and construction
+- Agriculture and veterinary
+- Health and welfare
+- Services
+- Unknown
+Q142
+1--
+2--
+Filter question for computer programming
+- Q142 = “ First interrupted formal studies for at least 1 year ”(If Q139< >0 & ((Q 139 < Q136) 
+or (Q136 =0)
+- Q142 = “ Completed formal studies ” if Q 136 < > 0 & (( Q136 < Q139) or Q139 =0)
+Q143 
+(Y)
+1--
+2--
+3--
+4--
+5--
+6--
+7--
+ 8--
+ 9--
+What is the main reason why you stopped studying?
+- Satisfied with current educational attainment / did not want to study more / wanted to take a 
+break
+-No available places for enrolment /could not find an institution to continue education 
+-Because of poor study progress / failed to pass the exams 
+-Wanted to start working / gain work experience 
+-Economic reasons (could not afford school fees, etc. / needed to earn money to support family) 
+-Family reasons (marriage, maternity/paternity, family moved) 
+-Health problems 
+-Compulsory military service 
+-Other (specify): ________________________________________
+FIRST SIGNIFICANT JOB AFTER FIRST LEAVING FORMAL EDUCATION
+Q144 
+(Y)
+1--
+2--
+3--
+4--
+After leaving your formal studies, that is when you [STATUS IN Q137], did you have any 
+job/set up any business in which you worked for more than 3 months?
+- Yes, it is my current main job  Skip to Q156
+- Yes, it is my current secondary job  Skip to Q147
+- Yes, but I am no longer performing that job
+- No  Skip to Q163

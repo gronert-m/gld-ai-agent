@@ -1,0 +1,55 @@
+ 
+WORKING TIME
+Q51
+1--
+2--
+In your main job, are you working full or part time? 
+- Full time  Skip to Q54
+- Part time 
+Q52 (Y)
+1--
+2--
+3--
+4--
+5--
+6--
+7--
+Why do you work part time?
+- Looking after children or incapacitated adults 
+-----------------------------------------------------------------
+- Own illness or disability
+- Other personal or family reasons
+- Undergoing school education or training 
+- Could not find a full time job 
+- Does not want a full time job
+- Of other reasons
+ Skip to Q54
+Q53
+1--
+2--
+3--
+4--
+Need for care facilities:
+- Suitable care services for children are not available or affordable 
+- Suitable care services for ill, disabled, elderly are not available or affordable
+- Suitable care services for both children and ill, disabled and elderly are not available or 
+affordable 
+- Care facilities do not influence decision for working part time 
+Q54 Skip target: Q51=1, Q52=2-7
+How many hours per week do you usually work in your main job?
+Number of hours (01-98) |__|__| 
+(if usual hours cannot be given, write the average of last 4 weeks) 
+(write 00 if usual hours cannot be given because hours worked vary considerably from week 
+to week or from month to month) 
+Q55 How many hours did you actually work at your main job during the reference week? 
+Number of hours (01-98) |__|__| 
+Q56
+1--
+2--
+Filter question
+Person is employee (Q26=1 or Q31=1)  Continue with Q57
+Person is not employee (Q26=2-4 or Q31=2-4)  Skip to Q59
+Q57 What is the number of paid overtime in the reference week in the main job?
+Number of hours (00-98) |__|__| 
+Q58 What is the number of unpaid overtime in the reference week in the main job?
+Number of hours (00-98) |__|__| 

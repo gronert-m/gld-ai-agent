@@ -1,0 +1,68 @@
+ 
+Q110
+1--
+2--
+Skip target: Q108 = 2-10
+Filter question:
+- For persons that (Q106 = 2 and Q107 = 2)  Skip to Q111 
+- Others (Q106 = 3 or Q106 = 4 and Q107 = 2)  Skip to Q116 
+Q111 (Y)
+1--
+2--
+3--
+4--
+5--
+Skip target: Q106 = 1, Q107 = 1
+What was your situation immediatly before you started to look for employment (or 
+before starting to wait for begining the new job)
+- You were working (including apprentices, trainees) 
+- You were in full time education (excluding apprentices, trainees)
+- You came back from emigracion
+- You had domestic/family responsibilities 
+- Other (e.g. retired, in emigration)
+Q112
+1--
+2--
+3--
+4--
+5--
+6--
+7--
+8--
+9--
+Skip target: Q99 = 2
+For how many months have you been looking for a/another job or trying to establish 
+your own business or income – generating activity? 
+- Search not yet started 
+- Less than 1 month 
+- 1 to 2 months
+- 3 to 5 months
+- 6 to 11 months
+- 12 to 17 months
+- 18 to 23 months
+- 24 to 47 months
+- 4 years or more 
+Q113
+1--
+2--
+3--
+4--
+5--
+6--
+What type of employment would you like to have (have found)?
+- As self-employed
+ As employee:
+- And only full-time job is looked for (or has already been found)
+- And full-time job is sought, but if not available, part-time job will be accepted
+- And part-time job is sought, but if not available, full-time job will be accepted 
+- And only part-time job is looked for (or has already been found) 
+- And person did not state whether full-time or part-time job is looked for (or has 
+ already been found)
+Q114
+1--
+2--
+Filter question:
+- For persons who already found a job starting within 3 months (Q106 = 1)
+  Skip to Q117 
+- For persons who already found a job starting after 3 months and did not look for work in the 
+last 4 weeks (Q106 = 2 and Q107 = 2)  Skip to Q116 

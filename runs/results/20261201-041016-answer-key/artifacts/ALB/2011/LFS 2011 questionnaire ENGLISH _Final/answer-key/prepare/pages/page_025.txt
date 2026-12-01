@@ -1,0 +1,73 @@
+ 
+Q152 
+(Y)
+1--
+2--
+ 3--
+Did or could you have benefited from paid sick leave in case of illness or injury?
+- Yes
+- No 
+- Don’t know
+Q153 (Y)
+1--
+2--
+ 3--
+Did you benefit from social security contributions by your employer?
+- Yes
+- No 
+- Don’t know
+Q154 (Y)
+1--
+2--
+ 3--
+When you started this job, did you work full-time or part-time?
+- Full-time  Skip to Q156
+- Part-time
+- Part-time while studying then full-time  Skip to Q156
+Q155 (Y)
+1--
+2--
+3--
+4--
+5--
+6--
+ 7--
+Why did you work part-time?
+- Looking after children or incapacitated adults
+- Own illness or disability
+- Undergoing training
+- Other personal or family reasons
+- Could not find a full-time job / not enough business
+- Did not want a full-time job
+- Other reasons
+Q156 (Y) In which month and year did you start this job?
+a) month |__|__| (write 98 – if person does not remember) 
+b) year |__|__|__|__| 
+Q157 (Y)
+1--
+2--
+To confirm, did you start this job….?
+- Before having completed your formal education
+- After having completed your formal education
+For computer programming: cross-check consistency between Q146 and Q160 OR Q43 in core 
+questionnaire (for persons who answered Q148 = 1 “current job is first significant job”) 
+Q158 (Y)
+1--
+2--
+How long did (have) you work(ed) in this job?
+- Currently working in this job
+- Else, number of months |__|__| (write the number of months)
+Q159 (Y)
+1--
+2--
+3--
+4--
+5--
+6--
+Did this job correspond to your field and level of training at the time?
+- Yes
+- Same field but below level of training
+- Same field, above level of training
+- Unrelated field, equivalent level of training
+- Unrelated field and below level of training
+- Unrelated field, above level of training

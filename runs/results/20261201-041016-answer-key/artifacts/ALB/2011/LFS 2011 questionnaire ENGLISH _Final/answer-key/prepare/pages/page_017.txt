@@ -1,0 +1,68 @@
+ 
+PREVIOUS WORK EXPERIENCE OF PERSONS NOT IN EMPLOYMENT
+Q100
+1--
+2--
+Have you ever been in a regular employment before? (job as employee, self-employed, 
+unpaid family member; are not considered ocassional jobs or those during holidays) 
+- Yes 
+- No  Skip to Q106
+Q101 When did you stop working in your last regular employment?
+a) year |__|__|__|__| - 2003 and earlier  Skip to Q106
+[For computer programme only, do not show for interviewer: Ask month only if (YearRef –
+YearStopWork) < = 2]
+b) month |__|__| (write 98 – if person does not remember) 
+Q102 (Y)
+1--
+2--
+3--
+4--
+5--
+6--
+7--
+8--
+9--
+10--
+11--
+12--
+What is the main reason why you stoped working in your last job/activity?
+- Dismissed 
+- Abbreviated place of job
+- Quited working in the last job
+- A job of limited duration has ended
+- The company where I was working bankrupted
+- Looking after children or incapacitated adults
+- Own illness or disability
+- Other personal or family responsibilities 
+- Education or training 
+- Early retirement 
+- Normal retirement
+- Other reasons
+Q103
+(Y unless stop 
+work in last 
+12 months)
+a). Name and address of the firm, institution, organisation, etc. where you last 
+ worked? 
+ _____________________________________________________
+ _____________________________________________________
+b). What main kind of economic activity was undertaken at the firm, institution, 
+ organisation, etc. where you last worked?
+ _____________________________________________________
+ _____________________________________________________ Code:|__|__| 
+c). What were the main products or services produced at that place or what were its 
+ main functions?
+ _____________________________________________________
+Q104 
+1--
+2--
+3--
+4--
+(Y unless stop 
+work in last 
+12 months)
+In your last job, you were an ...
+- Employee 
+- Self-employed with employees 
+- Self-employed without employees (own-account worker or free-lancer) 
+- Unpaid family worker 

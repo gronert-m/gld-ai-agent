@@ -1,0 +1,35 @@
+ 
+TO BE FILLED IN AT THE END OF THE INTERVIEW!
+B3. Is the Household Members List completed?
+ 1-- – Yes  Skip to B5 
+ 2-- – No 
+B4. Which of the following is the main reason why the household could not be interviewed?
+ 
+ 1-- – Household is absent (non-contact, no one at home) 
+ 2-- – Unable to respond (sick, too old, etc.) 
+ 3-- – Refusal
+ 4-- – No time
+ 5-- – Bad experience with interviews
+ 6-- – Do not want to take part in any survey
+ 7-- – Household gone
+  Skip to B6 
+B5. Skip target: B3=1
+ Check the completeness of individual questionnaires:
+ Number of usual household members present, aged 15 years old and over* ............................ |__||__| 
+ Number of individual questionnaires completed …....……………………………….............. |__||__| 
+ Number of individual questionnaires not completed...………………..……….......................... |__||__| 
+If individual questionnaires are not completed, give reason(s), 
+______________________________________________________________
+ ______________________________________________________________
+ ______________________________________________________________
+*excluding persons who are not residents (Q17=2 or 3) and persons younger than 15 years old on last day of 
+reference week (Q11=2).
+B6. Skip target: B4=1-7
+ Remarks of interviewer (…. comments or suggestions on problems or other things that interviewer
+ would like to make).
+ 
+ ______________________________________________________________
+ ______________________________________________________________
+ ______________________________________________________________
+ ______________________________________________________________
+ ____________________________________________________________

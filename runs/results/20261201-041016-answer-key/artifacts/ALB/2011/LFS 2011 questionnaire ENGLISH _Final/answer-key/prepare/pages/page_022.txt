@@ -1,0 +1,69 @@
+ 
+SCHOOL-TO-WORK TRANSITION OF YOUNG PEOPLE MODULE
+Q134
+1--
+ 2--
+ 3--
+Filter question
+If respondent is 15-29 years old and Q123 = 1 or Q123 = 2  Skip to Q137
+If respondent is 15-29 years old and Q123 = 3  Skip to Q135
+If respondent is older than 29 years  Skip to Q166
+Q135 (Y)
+1--
+2--
+3--
+Have you completed your formal studies?
+- Yes
+- No  Skip to Q137
+- Never attended school  Skip to Q166
+Q136 (Y) In which month and year did you complete your formal studies?
+a) month |__|__| (write 98 – if person does not remember) 
+b) year |__|__|__|__| 
+Q137 (Y)
+1--
+ 2--
+Have you ever interrupted your formal studies for at least one school/academic year?
+- Yes
+- No 
+Q138 
+1--
+ 2--
+ 3--
+4--
+Filter question for computer programming
+- If Q137 =1  Skip to Q139
+- If Q137 =2 & Q134 =1  Skip to Q165
+- If Q137 =2 & Q135=1  Skip to Q142
+- If Q137 =2 & Q135=2  Skip to Q165
+Q139 (Y) In which month and year did you first interrupt your formal studies?
+a) month |__|__| (write 98 – if person does not remember) 
+b) year |__|__|__|__| 
+Q140 (Y)
+1--
+2--
+3--
+4--
+5--
+6--
+7--
+8--
+9--
+ 10--
+11--
+12--
+ 13--
+What was that highest level of education completed when you first interrupted your 
+formal studies?
+- No school  Skip to Q166
+- Primary  Skip to Q142
+- 8/9-years school (classes V-IX)  Skip to Q142
+- Upper secondary – vocational 2-3 years
+- Upper secondary – vocational 4-5 years
+- Upper Secondary - general 
+- University first stage
+- University second stage
+- University old system
+- Post university (Level II)
+- Master (I level)
+- Master (II level)
+- Doctorate

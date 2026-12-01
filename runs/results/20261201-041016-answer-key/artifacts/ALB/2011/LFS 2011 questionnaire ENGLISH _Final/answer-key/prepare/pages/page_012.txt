@@ -1,0 +1,70 @@
+ 
+Q59
+1--
+2--
+3--
+Skip target: Q56=2
+For computer programme only, do not show for interviewer
+Filter question: 
+Comparison between usually (Q54) and actually (Q55) working hours:
+- Number of actual hours higher than usual hours 
+- Number of actual hours less than usual hours  Skip to Q61
+- Same number of usual and actual hours  Skip to Q62
+Q60
+1--
+2--
+3--
+Why did you work more than the usual number of hours last week? 
+- Variable hours (e.g. flexible working hours)
+- Overtime
+- Other reasons
+ Skip to Q62
+Q61
+1--
+2--
+ 3--
+4--
+5--
+6--
+7--
+8--
+9--
+10--
+11--
+12--
+13--
+Skip target: Q59=2
+Why did you work less than the usual number of hours last week? 
+- Bad weather
+- Slack work for technical or economic reasons
+- Labour dispute 
+- Education or training 
+- Variable hours (e.g. flexible working hours) 
+- Own illness, injury or temporary disability 
+- Maternity leave
+- Special leave for personal or family reasons 
+- Annual holidays 
+- Bank holidays
+- Start of / change in job during reference week 
+- End of job without taking up a new one during reference week
+- Other reasons
+Q62
+1--
+2--
+Skip target: Q59=3, Q60=1-3
+Are you looking for another job? 
+- Yes 
+- No  Skip to Q64 
+Q63 (Y)
+1--
+2--
+3--
+4--
+5--
+Person is looking for another job because: 
+- Of risk or certainty of loss or termination of present job 
+- Actual job is considered as a transitional job 
+- Seeking an additional job to add more hours to those worked in present job 
+- Of wish to have better working conditions (e.g. pay, working or travel time, quality of 
+ work) 
+- Of other reasons

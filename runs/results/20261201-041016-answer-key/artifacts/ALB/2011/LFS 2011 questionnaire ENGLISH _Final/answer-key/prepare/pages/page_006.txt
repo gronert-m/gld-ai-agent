@@ -1,0 +1,75 @@
+ 
+Q22
+1--
+2--
+Even though you were not working last week, do you have work of any of the types 
+described above (1-5) from which you were temporarily absent?
+- Yes
+- No  Skip to Q95
+Q23
+1--
+2--
+3--
+4--
+5--
+6--
+7--
+8--
+9--
+10--
+11--
+12--
+Why did you not work last week even though you have a job?
+- School education or training  Skip to Q24 
+-------------------------------------------------------------------------------------------------------
+- Bancruptancy, closure  Skip to Q25
+- Off-season  Skip to Q25
+- Bad weather  Skip to Q25
+- Labour dispute, strike  Skip to Q25
+- Free days due to flexible work time  Skip to Q25
+- Annual leave  Skip to Q25
+- Slack work for technical or economic reasons  Skip to Q25
+- Suspension through the employer, with right to return to the place of work (lay-off)
+ Skip to Q25 
+- Other reasons (eg. personal or family responsabilities)  Skip to Q25
+- Maternity leave  Skip to Q31
+- Own illness, injury or temporary disability  Skip to Q31 
+ 
+Q24
+1--
+ 2--
+3--
+4--
+Which of the following applies:
+- The participation is required by the employer  Skip to Q31 
+- The training takes place inside normal working hours Skip to Q31
+- The training is directly connected to the current job  Skip to Q31
+- None of these
+Q25
+1--
+2--
+3--
+Skip target: Q23=2-10
+You expect to return to work after a total duration of absence of (measured from last 
+day of work to the day on which you will return)?
+- Three months or less 
+- More than 3 months 
+- Return to this job not expected
+Q26
+1--
+2--
+3--
+4--
+In your main job, you are a …
+- Employee 
+----------------------------------------------------------------------------------------------
+- Self-employed with employees  Skip to Q29 
+- Self-employed without employees (own-account worker or free-lancer)  Skip to Q29
+- Unpaid family worker  Skip to Q30 
+Q27
+1--
+2--
+During the absence, do you continue to receive 50% or more of your wage or salary 
+from your employer?
+- Yes 
+- No 

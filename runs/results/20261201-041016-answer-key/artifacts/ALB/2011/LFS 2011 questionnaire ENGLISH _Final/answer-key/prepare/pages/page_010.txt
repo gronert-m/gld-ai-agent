@@ -1,0 +1,57 @@
+ 
+Q46 (Y)
+1--
+2--
+3--
+4--
+5--
+6--
+What is the total number of persons working at the local unit (including employer)? 
+- between 1 and 10 
+---------------------------------------------------------------------------- 
+- 11 to 19 persons 
+- 20 to 49 persons
+- 50 persons and more 
+- Do not know but less than 11 persons 
+- Do not know but more than 10 persons
+ Skip to Q48
+Q47 (Y) If Q46=1,
+Write in exact number: |__|__| 
+Q48 a) What type of work do you do in this job/activity (name of occupation)?
+ 
+ _____________________________________________________ Code: |__|__|__|
+b) What are your main tasks and duties in this job/activity?
+ _____________________________________________________
+ _____________________________________________________ 
+ 
+Q49
+1--
+2--
+3--
+Where is your usual or prevalent place of work in this job/activity?
+- In my place (municipality/commune) of residence 
+- In another municipality/commune of Albania – District…….....…………..Code: |__|__|
+ Municipality/Commune…………………...Code: |__|__|
+- Outside Albania – Country …..……..…….……...................………….......Code: |__|__| 
+ Region (if do not know: Town)..……………….Code: |__|__|__|__|
+ (for coding see country and regions list) 
+P50
+1--
+2--
+3--
+4--
+5--
+6--
+7--
+8--
+9--
+Where do you usually work?
+In your home
+Structure attached to your home
+At client’s or employer’s home
+Enterprise, plant, factory, office, shop, workshop, etc (separate from house)
+On a farm or agricultural plot
+Construction site
+Fixed stall in the market or on the street
+Without fix location/mobile
+Other, specify: _______________

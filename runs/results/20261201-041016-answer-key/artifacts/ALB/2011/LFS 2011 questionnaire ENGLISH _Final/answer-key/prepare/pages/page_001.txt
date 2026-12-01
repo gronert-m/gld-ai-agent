@@ -1,0 +1,25 @@
+ 
+QUARTERLY LABOUR FORCE SURVEY 2011
+““Data obtained by the Labour Force Survey are considered as official secret and will be published only as aggregated data. Data confidentiality is guaranteed by the “Law on Statistics of 
+Albania” (Nr.9180, date 05.02.2004). All those who participate in this Survey are obliged and responsible to respect the rules on data confidentiality. The enumerators are oblidged and 
+responsible to underline this to the households.”
+BASIC SURVEY DATA
+ 
+Year: |__|__|__|__|
+Quarter: |__|
+Wave number: |__|
+HOUSEHOLD IDENTIFICATION
+A1. DISTRICT: ____________________________________ |__|__| 
+A2. MUNICIPALITY / COMMUNE: ___________________________ |__|__|
+A3. TOWN / VILLAGE: ___________________________________ |__|__|__|__|
+A4. CENSUS EA NUMBER _______________________________ |__|__|__|__|__|
+A5. PSU: _____________________________________________ |__|__|__|
+A6. NUMBER OF THE HOUSEHOLD INTERVIEWED: _________ |__|__|__|
+A7. For waves 2-4: IS THIS THE SAME HOUSEHOLD? 1 YES  Skip to A11 2 NO
+A8. NAME AND SURNAME OF HEAD OF HOUSEHOLD: _______________________________________
+A9. ADDRESS: __________________________________________________________________________
+A10. HOUSEHOLD TELEPHONE NUMBER _________/_____________________
+A11. Skip target: A7=1 INTERVIEWER: ________________________________________ Code |__|__|__|
+A12. CONTROLLED BY SUPERVISOR: ________________________________________ Code |__|__|__|
+A13. CODED BY CONTROLLER: __________________________________________
+A14. ENTERED IN COMPUTER BY OPERATOR: _________________________________ 

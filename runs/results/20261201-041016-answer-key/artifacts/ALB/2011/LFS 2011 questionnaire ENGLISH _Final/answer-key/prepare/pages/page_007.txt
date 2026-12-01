@@ -1,0 +1,62 @@
+ 
+Q28
+1--
+2--
+3--
+For computer programme only, do not show for interviewer
+Filter question: 
+- The duration of absence is 3 months or less and person is not a seasonal worker (Q25=1
+ and Q23<>3)
+- Person receives 50% or more of the wage or salary (Q27=1)
+  Skip to Q32 
+---------------------------------------------------------------------------------------------------------
+- None of the above  Skip to Q96 
+Q29
+1--
+2--
+Skip target: Q26=2, 3
+For computer programme only, do not show for interviewer
+Filter question: 
+- Intends to return to his business/farm/professional practice (Q25=1 or 2)
+  Skip to Q44 
+- Does not intend to return to his business/farm/professional practice (Q25=3)
+  Skip to Q96 
+Q30
+1--
+2--
+Skip target: Q26=4
+For computer programme only, do not show for interviewer
+Filter question: 
+- Expects to return to work in three months or less (Q25=1)  Skip to Q44 
+- Expects to return to work after more than three months or does not expect to return
+ to work (Q25=2 or 3)  Skip to Q95
+CHARACTERISTICS OF MAIN JOB
+Read: The following questions refer to your main job/activity. If you had more than one job/activity during 
+last week, the main job/activity is the one in which you normally work most hours.
+Q31
+1--
+2--
+3--
+4--
+Skip target: Q21 = 1-5, Q23 = 11-12, Q24 = 1-3
+In your main job, you are a …
+- Employee 
+----------------------------------------------------------------------------------------------
+- Self-employed with employees 
+- Self-employed without employees (own-account worker or free-lancer) 
+- Unpaid family worker 
+ Skip to Q44
+Q32
+(Y)
+1--
+2--
+Skip target: Q28=1, 2
+Do you supervise or direct the activities of other employees (other than apprentices)?
+- Yes 
+- No 
+Q33
+1--
+2--
+Your job is …..
+- Temporary (for a limited duration) 
+- Permanent (for an unlimited duration)  Skip to Q36

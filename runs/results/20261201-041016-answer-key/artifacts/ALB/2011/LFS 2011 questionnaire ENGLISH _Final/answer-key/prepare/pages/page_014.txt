@@ -1,0 +1,62 @@
+ 
+SECOND JOB
+Q72 (Y)
+1-- 
+2--
+Skip target: Q69=2
+Did you receive any payment/earnings from this work in any other form during the 
+last 12 months? (meals, tips, transport, clothes)
+- Yes
+- No  Skip to Q79
+Q73 (Y) What is the value of those in-kind payment/earnings in the last 12 months?
+OLD LEKS |__|__|__|__|__|__|__|__| 
+Q74 (Y) What were the total sales last month?
+OLD LEKS |__|__|__|__|__|__|__|__|__|
+Q75 (Y)
+1--
+2--
+3--
+4--
+5--
+6--
+7--
+What were the costs last month? (in OLD LEKS)
+ 
+Salaries/wages. |__|__|__|__|__|__|__|__|__|
+Purchase of goods for reselling. |__|__|__|__|__|__|__|__|__|
+Taxes, insurance (monthly average). |__|__|__|__|__|__|__|__|__|
+Rent, electricity, water, heat. |__|__|__|__|__|__|__|__|__|
+Transport, fuel costs. |__|__|__|__|__|__|__|__|__|
+Raw materials. |__|__|__|__|__|__|__|__|__|
+Other equipment, rental, etc. |__|__|__|__|__|__|__|__|__|
+Q76 (Y)
+1--
+2--
+3--
+Over the past month, did you:
+Earned a profit 
+Had a loss  Skip to P78
+Broke even  Skip to P79 
+Q77 (Y) What was the amount you earned as PROFIT from the business over the past 
+month?
+OLD LEKS |__|__|__|__|__|__|__|__|__|  Skip to P79
+Q78 (Y) Skip target: Q76=2
+What was the amount you LOST from this business over the past month?
+OLD LEKS |__|__|__|__|__|__|__|__|__| 
+Q79
+1--
+2--
+In addition to your main job/activity, did you have any other job or activity last week, 
+from which you or your family obtained an income? (Include regular, occasional 
+jobs/activities as well as work in agriculture only for own consumption, including those from 
+which you were temporarily absent last week) (refer to the same types of activity as main job in 
+Q21)
+- Yes 
+- No  Skip to Q84
+Q80
+1--
+ 2--
+Do you work on a farm owned or rented by you or a member of the household from
+which the whole production is only for own consumption?
+- Yes 
+- No 

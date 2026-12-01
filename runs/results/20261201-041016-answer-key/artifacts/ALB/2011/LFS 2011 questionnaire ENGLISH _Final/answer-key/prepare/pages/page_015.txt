@@ -1,0 +1,56 @@
+ 
+Q83 How many hours did you actually work in your second job during the reference week?
+Number of hours |__|__| 
+TOTAL WORKING HOURS
+Q84 How many hours did you actually work in all jobs during the reference week?
+Number of hours |__|__| 
+Q85
+1--
+2--
+Regardless of the number of hours actually worked during the reference week, do you 
+wish to work more than the usual working hours? 
+- Yes 
+- No  Skip to Q88
+P87 How many additional hours could you have worked last week?
+Number of hours |__|__| 
+Q88 Skip target: Q85=2
+Number of hours that the person would like to work in total 
+Number of hours |__|__| 
+WORK PATTERNS
+Q89 (Y)
+1--
+2--
+Do you work in shifts? 
+- Person does shift work
+- Person never does shift work
+Q90 
+(Y)
+1--
+2--
+3--
+Do you work in the evening?
+- Person usually works in the evening 
+- Person sometimes works in the evening 
+- Person never works in the evening
+ 
+Q81 a) What is the name and address of the firm, institution or organization where you 
+have your second job or of your own business?
+_________________________________________________
+_________________________________________________
+b) What main kind of economic activity does this firm, institution, organization or 
+business undertake? 
+__________________________________________________
+__________________________________________________ Code: |__|__|
+c) What are the main products or services produced by this firm, institution, 
+organization or business? 
+ __________________________________________________ 
+Q82 
+1--
+2--
+3--
+4--
+In your second job, are you an ... 
+- Employee
+- Self-employed with employees 
+- Self-employed without employees (own-account worker or free-lancer) 
+- Unpaid family worker 

@@ -1,0 +1,139 @@
+ 
+Q11 Q12 (Y) Q13 Q14 Q15 (Q) Q16 Q17 Q18 Q19 (Y) Q19a Q20 (Y) Q20a
+No Person is: 
+(For computer 
+programme only, 
+do not show for 
+interviewer) 
+Marital 
+status
+Ethnicity Citizenship Year on which 
+person came in 
+Albania
+Country of 
+birth
+Residency status (Usual household 
+members)
+Residence one year ago District of 
+residence one 
+year ago 
+Municipality/Co
+mmune of 
+residence one 
+year ago 
+Country one 
+year ago 
+Town/village one 
+year ago 
+1. 15 years old and 
+over on last day of 
+the reference week 
+2. Less than 15 
+years old on last 
+day of the reference 
+week 
+1.Single
+2.Married
+3.Widowed
+4.Divorced 
+(or legally 
+separated)
+1.Albanian
+2.Greek
+3.Roma
+4.Macedonia
+n
+5.Montenegr
+in
+6.Vllahe
+7.Other
+Albanian 
+(write code 
+AL for 
+persons with 
+albanian 
+passport)
+Other 
+(write code 
+according to 
+the country 
+list)
+ Write 0000 if born 
+in Albania 
+For the others write 
+the year when came 
+in Abania 
+ 
+If born in Albania 
+>>Q17 
+(For computer 
+programme only, do 
+not show for 
+interviewer) 
+(write code 
+according 
+to the 
+country 
+list)
+1.Person usually present (always 
+present or absent for less than one 
+year) 
+2.Person usually absent (for more 
+than one year) living elswere in 
+Albania (don't ask Q17-Q18a and 
+individual questionnaire for this 
+person)
+3.Person usually absent (for more 
+than one year) living outside 
+Albania (don't ask Q17-Q18a and 
+individual questionnaire for this 
+person)
+(Only for persons 1 year or 
+more) 
+Same place (code 00 and 
+don't ask Q18-Q18a for 
+this person) 
+Other place in Albania (code 
+AL and >>Q18)
+Other country (code 
+according to the country 
+list and don't ask Q18-
+Q18a for this person) 
+(write district 
+code according 
+to the 
+municipality/co
+mmunes list) 
+Skip target 
+Q18 =2
+ (code according 
+to the 
+municipality/com
+munes list and >> 
+to the indvidual 
+questionnaire) 
+(code 
+according to 
+the country 
+list) 
+Skip target 
+Q18 = 3
+(write town/village 
+name and >> to the 
+individual 
+questionnaire)
+01 |__| |__| |__| |__||__| |__||__| |__||__| |__| |__||__| |__||__| |__||__| |__||__| |__||__|
+02 |__| |__| |__| |__||__| |__||__| |__||__| |__| |__||__| |__||__| |__||__| |__||__| |__||__|
+03 |__| |__| |__| |__||__| |__||__| |__||__| |__| |__||__| |__||__| |__||__| |__||__| |__||__|
+04 |__| |__| |__| |__||__| |__||__| |__||__| |__| |__||__| |__||__| |__||__| |__||__| |__||__|
+05 |__| |__| |__| |__||__| |__||__| |__||__| |__| |__||__| |__||__| |__||__| |__||__| |__||__|
+06 |__| |__| |__| |__||__| |__||__| |__||__| |__| |__||__| |__||__| |__||__| |__||__| |__||__|
+07 |__| |__| |__| |__||__| |__||__| |__||__| |__| |__||__| |__||__| |__||__| |__||__| |__||__|
+08 |__| |__| |__| |__||__| |__||__| |__||__| |__| |__||__| |__||__| |__||__| |__||__| |__||__|
+09 |__| |__| |__| |__||__| |__||__| |__||__| |__| |__||__| |__||__| |__||__| |__||__| |__||__|
+10 |__| |__| |__| |__||__| |__||__| |__||__| |__| |__||__| |__||__| |__||__| |__||__| |__||__|
+11 |__| |__| |__| |__||__| |__||__| |__||__| |__| |__||__| |__||__| |__||__| |__||__| |__||__|
+12 |__| |__| |__| |__||__| |__||__| |__||__| |__| |__||__| |__||__| |__||__| |__||__| |__||__|
+13 |__| |__| |__| |__||__| |__||__| |__||__| |__| |__||__| |__||__| |__||__| |__||__| |__||__|
+14 |__| |__| |__| |__||__| |__||__| |__||__| |__| |__||__| |__||__| |__||__| |__||__| |__||__|
+15 |__| |__| |__| |__||__| |__||__| |__||__| |__| |__||__| |__||__| |__||__| |__||__| |__||__|

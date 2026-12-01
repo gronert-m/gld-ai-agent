@@ -1,0 +1,41 @@
+{
+  "run_id": "key-20261130T231110",
+  "survey_id": "ALB_2011_LFS_2011_questionnaire_ENGLISH__Final",
+  "state": "failed",
+  "phase": "verify",
+  "generation": 0,
+  "inputs": {
+    "pdf": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\ALB\\2011\\LFS 2011 questionnaire ENGLISH _Final.pdf",
+    "survey_id": "ALB_2011_LFS_2011_questionnaire_ENGLISH__Final",
+    "country_code": "ALB",
+    "year": 2011,
+    "survey_name": "LFS 2011 questionnaire ENGLISH _Final"
+  },
+  "settings": {
+    "roles": {
+      "survey": {
+        "model": "claude-opus-5-5",
+        "effort": "high"
+      },
+      "rules": {
+        "model": "claude-opus-5-5",
+        "effort": "high"
+      },
+      "reader": {
+        "model": "claude-sonnet-5-5",
+        "effort": "high"
+      },
+      "verifier": {
+        "model": "claude-opus-5-5",
+        "effort": "high"
+      }
+    },
+    "command": "survey-scribe-harness",
+    "max_repairs": 2,
+    "survey_pages": 10,
+    "group_pages": 4
+  },
+  "message": "ArtifactWriteError: Artifact lock stage failed: FileNotFoundError: [WinError 3] The system cannot find the path specified.",
+  "created": "2026-11-30T23:11:22",
+  "updated": "2026-11-30T23:32:16"
+}

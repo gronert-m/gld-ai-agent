@@ -1,0 +1,74 @@
+ 
+Q160 (Y)
+1--
+2--
+3--
+4--
+5--
+6--
+7--
+ 8--
+How did you find this first job? 
+- Through educational institution
+- Through the public employment office
+- Through ads in press / internet
+- Submission of direct (spontaneous) job application to employer
+- Through family, friends and acquaintances
+- After previous experience (summer/student job, traineeship, voluntary job)
+- Launched own private business
+- Other (specify): ___________________________________________
+Q161 (Y) How many months did you spend looking for this first job? 
+Number of months |__|__| 
+SCHOOL-TO-1
+ST SIGNIFICANT JOB TRANSITION PERIOD
+Q162 (Y)
+1--
+2--
+INTERVIEWERS: calculation of the number of months elapsed between time when person left formal 
+education (Q136) and start of first job (Q156 or Q43 in core questionnaire):
+Number of months |__|__| 
+- Less than 3 months elapsed  Skip to Q165
+- Three or more months elapsed
+Q163 (Y)
+1--
+2--
+3--
+4--
+What was your main activity after leaving formal education?
+- Employed in jobs of a short duration (3 months or less)
+- Compulsory military service
+- Not employed, but actively looking for a job
+ Skip to Q165
+------------------------------------------------------------------------------------------
+- Not employed and not actively looking for a job
+Q164 
+(Y)
+1--
+2--
+3--
+4--
+5--
+Why were you not actively looking for a job?
+- Family responsibilities
+- Participation in non-formal education
+- Participation in voluntary activities
+- Personal health problems
+- Other (specify): _________________________________________
+Q165 (Y)
+1--
+2--
+3--
+4--
+5--
+6--
+7--
+8--
+During your studies, did/have you ever work/ed for at least 1 month (per year)?
+- No, did not work for at least 1 month per year during formal studies 
+- Worked (only) as part of educational programme 
+- Worked while studying but outside of educational programme 
+- Worked (only) during an interruption of studies 
+- Worked as combination of 2 and 3
+- Worked as combination of 2 and 4
+- Worked as combination of 3 and 4
+- Worked as combination of 2, 3 and 4

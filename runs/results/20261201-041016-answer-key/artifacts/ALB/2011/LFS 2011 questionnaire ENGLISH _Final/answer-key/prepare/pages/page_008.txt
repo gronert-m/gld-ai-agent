@@ -1,0 +1,80 @@
+ 
+Q34 (Y)
+1--
+2--
+3--
+4--
+5--
+Why is your job temporary (for a limited duration)?
+- It is a contract covering a period of training (apprentices, trainees, research assistants, etc.) 
+- Could not find a permanent job
+- Do not want a permanent job
+- It is a contract for a probationary period
+- No reason given
+Q35
+1--
+2--
+3--
+4--
+5--
+6--
+7--
+8--
+What is the duration of your temporary job or temporary work contract?
+- Less than 1 month
+- 1 to 3 months
+- 4 to 6 months
+- 7 to12 months
+- 13 to 18 months
+- 19 to 24 months
+- 25 to 36 months
+- More than 3 years
+Q36
+1--
+2--
+3--
+4--
+5--
+Skip target: Q33=2
+What kind of contract do you have?
+- Individual
+- Group
+- Colective with sindicate
+- Colective with employer
+- No contract
+Q37
+1--
+2--
+3--
+4--
+5--
+6--
+Is your employer for this job... 
+- The government, public sector or army
+- Public works program 
+- A state-owned enterprise
+- A private company or enterprise
+- An NGO/NON PROFIT or humanitarian organization
+- A private individual 
+Q38
+1--
+2--
+Are you entitled to the benefits of social security scheme in this job?
+- Yes
+- No
+Q39
+1--
+2--
+3--
+Do you benefit from paid annual leave or compensation for unused leave?
+- Yes
+- No
+- Don’t know
+Q40
+1--
+2--
+3--
+Would you benefit from paid sick leave in case of illness?
+- Yes
+- No
+- Don’t know

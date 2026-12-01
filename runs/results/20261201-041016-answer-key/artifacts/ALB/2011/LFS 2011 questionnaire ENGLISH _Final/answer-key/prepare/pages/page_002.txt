@@ -1,0 +1,22 @@
+ 
+B1. Number of visits by the interviewer (write number of visits)............................. |__|
+ DD MM YY DD MM YY DD MM YY 
+Visits 1 2 3
+Date of 
+visits |__|__||__|__||__|__| |__|__||__|__||__|__| |__|__||__|__||__|__|
+Time of 
+visits |__|__||__|__| |__|__||__|__| |__|__||__|__|
+ (Last date entered should be the day of interview)
+ B2. Reference week: Reference week is the calendar week (from Monday to Sunday), before date of the
+interview. 
+ First day of reference week (Monday) Last day of reference week (Sunday) 
+ 
+ 
+Date 
+ 
+|__|__||__|__||__|__|
+ DD MM YY DD MM YY
+ 
+Date 
+ 
+|__|__||__|__||__|__|
