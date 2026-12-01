@@ -167,6 +167,10 @@ def _launchers() -> dict[str, list[str]]:
         # rides back.
         "read-check":
             [sys.executable, str(codes / "remote" / "read_check.py")],
+        # Added (2026-11-30): the in-process PDF conversion of Survey
+        # Scribe, with its full traceback. The console is the result.
+        "survey-scribe-check":
+            [sys.executable, str(codes / "remote" / "survey_scribe_check.py")],
     }
 
 
@@ -175,7 +179,10 @@ def _launchers() -> dict[str, list[str]]:
 MAINTENANCE_COMMANDS = frozenset({"setup-shortcuts", "set-watch-interval", "setup-diagnostics", "setup-quiet-tasks",
                                   "setup-harmonization-2", "fastapi-check",
                                   "kb-dry-run", "calc-check",
-                                  "read-check"})
+                                  "read-check", "survey-scribe-check"})
+
+# These commands accept a file in the survey slot as well as a folder.
+FILE_SURVEY_COMMANDS = frozenset({"survey-scribe-check"})
 
 # These commands have no chat, so --no-chat would be an unknown
 # argument and an instant error.
@@ -246,6 +253,9 @@ ALLOWED_REQUEST_FLAGS = {
     # The read check takes no flag. It reads the survey file in place and
     # writes only its temporary folder, which it deletes at the end.
     "read-check": frozenset(),
+    # The Survey Scribe check takes no flag. It reads the PDF and the model
+    # folder and writes no file.
+    "survey-scribe-check": frozenset(),
 }
 
 
@@ -1224,7 +1234,8 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
         status["exit_code"] = None
         status["refused"] = (f"{request.get('command')!r} is not a command "
                             "requests may run")
-    elif not survey.is_dir():
+    elif not (survey.is_dir() or (survey.is_file() and str(
+            request.get("command")) in FILE_SURVEY_COMMANDS)):
         status["exit_code"] = None
         status["refused"] = f"no folder at {survey} on this machine"
     elif any(not a.startswith("-") for a in extra):

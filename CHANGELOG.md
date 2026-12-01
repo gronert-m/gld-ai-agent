@@ -17,6 +17,29 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-11-30: a mailbox check that shows why a questionnaire PDF does not convert (hash pending)
+
+What changed: the mailbox has a new command, `survey-scribe-check`. The
+survey slot takes a questionnaire PDF, or a folder. For a folder, the
+check uses the first PDF in name order and prints its name. The check
+prints the Python that runs it and the versions of survey-scribe,
+docling, docling-core, torch, easyocr, huggingface_hub and pypdfium2. It
+prints the PDF model folder and each file that Survey Scribe expects
+there. It tries the import of torch. Then it converts the PDF one time
+with the Docling converter of Survey Scribe, in its own process, with the
+network off and a time limit of 30 minutes. The check is free, needs no
+consent and writes no file.
+
+Why: on the laptop, a Survey Scribe run on a PDF stops with
+SOURCE_CONVERSION_FAILED. Survey Scribe converts the PDF in a separate
+worker process, and that worker hides the cause. This check runs the same
+converter without the worker, so the real error shows.
+
+What you will see: one result folder with the console. The console ends
+with "RESULT: the conversion works." and the page and block counts, or
+with "RESULT: the conversion does not work." and the full traceback. The
+exit code is 0 when the conversion works and 1 when it does not.
+
 ## 2026-11-19: a mailbox check that finds which read of assembled.dta works (hash pending)
 
 What changed: the mailbox has a new command, `read-check`. It finds the

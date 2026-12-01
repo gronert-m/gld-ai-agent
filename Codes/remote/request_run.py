@@ -57,6 +57,15 @@ part names, counts and byte values. It shows no label text and no data
 value. It reads the file in place and makes no copy:
 
     python3 request_run.py "C:/path/to/GHA_2025_QLFS" --command read-check
+
+survey-scribe-check is free and writes no file. The survey slot is a
+questionnaire PDF, or a folder (the check uses the first PDF in it and
+names it). It prints the Python and the versions of the PDF packages, the
+PDF model folder and each expected file, the import of torch, and one
+conversion of the PDF with the Docling converter of Survey Scribe in its
+own process. A failed conversion shows its full traceback:
+
+    python3 request_run.py "C:/path/to/questionnaire.pdf" --command survey-scribe-check
 """
 from __future__ import annotations
 
@@ -79,7 +88,8 @@ COMMANDS = ("harmonization-readiness", "harmonization-prep",
             "setup-shortcuts", "set-watch-interval", "setup-diagnostics", "setup-quiet-tasks",
             "setup-harmonization-2",
             "verify-folder-alias", "profile-identity-check",
-            "fastapi-check", "kb-dry-run", "calc-check", "read-check")
+            "fastapi-check", "kb-dry-run", "calc-check", "read-check",
+            "survey-scribe-check")
 
 
 def main(argv: list[str] | None = None) -> int:
