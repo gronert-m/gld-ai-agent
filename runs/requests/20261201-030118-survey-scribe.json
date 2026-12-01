@@ -1,0 +1,16 @@
+{
+  "id": "20261201-030118-survey-scribe",
+  "command": "survey-scribe",
+  "survey": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation",
+  "args": [
+    "--workers=3",
+    "--deadline=22:50"
+  ],
+  "note": "Survey Scribe batch on mAI Factory, round-robin, owner consent 2026-11-30 night",
+  "billable_ok": [
+    "survey-scribe"
+  ],
+  "file_changes_ok": [],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-12-01T03:01:18.609894+00:00"
+}
