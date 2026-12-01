@@ -1,0 +1,33 @@
+229
+5. Livestock (continued)
+5.10 Did your household sell any live animals Yes …………………………………………………………… 1
+in the past 12 months? No …………………………………………………………… 2 Go to 5.12
+5.11 How many of the following live animals a. Cattle ……………………………………………………………
+did you sell in the last 12 months? b. Oxen, yaks ……………………………………………………………
+ASK FOR EACH OF THE LIVESTOCK a-i MENTIONED c. Horses ……………………………………………………………
+WRITE '0' IF NO ANIMAL SOLD d. Donkeys ……………………………………………………………
+e. Camels ……………………………………………………………
+f. Goats ……………………………………………………………
+g. Sheep ……………………………………………………………
+h. Chickens ……………………………………………………………
+i. Turkeys, ducks, geese, other birds ….
+5.12 Did your household sell any animal products in the last Yes …………………………………………………………… 1
+month, like milk, meat, poultry, wool, cashmere, No …………………………………………………………… 2 Go to next
+hides or eggs? module
+5.13 What quantity of <item> did you 
+sell in the last month? a. Milk …………………………………………….. Liter
+ASK FOR EACH OF THE b. Butter ………………………………………………………………….. Kg.
+PRODUCE a-f MENTIONED c. Cheese ………………………………………………………………….. Kg.
+IF ITEM NOT SOLD, WRITE '0' AND d. Krut ………………………………………………………………….. Kg.
+CONTINUE WITH NEXT ITEM e. Meat from sheep, goats, cattle, horses, etc. .. Kg.
+f. Meat from poultry (chicken, geese, etc.) ……. Kg.
+g. Wool, cashmere …………………………………….. Kg.
+h. Furs, skins, hides, leather ………………. Pieces
+i. Eggs …………………………………………….Number
+,
+,
+,
+,
+,
+,
+,

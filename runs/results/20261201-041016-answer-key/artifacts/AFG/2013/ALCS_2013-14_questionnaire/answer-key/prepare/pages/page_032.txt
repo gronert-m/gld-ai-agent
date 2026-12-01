@@ -1,0 +1,27 @@
+254
+24. Child labour (continued) 
+COPY LINE NUMBER OF 5-17 YEAR OLDS FROM PREVIOUS PAGE 
+24.1 24.12 24.13 24.14 24.15 24.16 24.17 24.18 24.19 24.20 24.1
+COPY In the work environment where In the work environment where Has <name> In the last week, In total, how COPY
+LINE <name> works, is he/she exposed to: <name> works is he/she: ever been did <name> many hours did LINE
+NUMBER dust, extreme loud required required to exposed to injured or fetch water or <name> spend on NUMBER
+fumes cold, noise to work work with other conditions fallen ill collect firewood fetching water hous
+or gas? heat or or at explosives or that are bad because of for the household or collecting
+humidity? vibration? heights? chemicals for his/her the work even if only for firewood for
+(pesticides, health or he/she one hour? the household
+glues, etc)? safety? was doing? If 'No', go to 24.21 in the last week?
+Line 1 = Yes 1 = Yes 1 = Yes 1 = Yes 1 = Yes 1 = Yes 1 = Yes 1 = Yes If less than one Line
+no. 2 = No 2 = No 2 = No 2 = No 2 = No 2 = No 2 = No 2 = No hour, write '00' no.
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 

@@ -1,0 +1,42 @@
+228
+5. Livestock
+5.1 Does any member of your household own any Yes …………………………………………………………… 1
+livestock, including poultry, at the present time? No …………………………………………………………… 2 Go to 5.10
+5.2 5.2 5.3 5.4 5.5
+5.3 How many of the following Did the household have How many of these How many of these
+5.4 animals does your household more, the same or less <animals> were vaccinated <animals> are
+5.5 own today? of these one year ago? in the last 12 months? productive
+1=More, 2=Same, 3=Less 1=None, 2=Some, 3=All females?
+IF ANY ANIMALS OF A SPECIFIC TYPE ARE OWNED, WRITE THEIR NUMBER IN 5.2 AND ASK QUESTIONS 5.3 to 5.5
+IF NO ANIMALS OF A SPECIFIC TYPE ARE OWNED, WRITE '0' FOR QUESTION 5.2 AND CONTINUE WITH NEXT TYPE
+a. Cattle (meat and dairy) a. 1 2 3 a. 1 2 3 a.
+b. Oxen, yaks b. 1 2 3 b. 1 2 3 
+c. Horses c. 1 2 3 c. 1 2 3 
+d. Donkeys d. 1 2 3 d. 1 2 3 
+e. Camels e. 1 2 3 e. 1 2 3 
+f. Goats f. 1 2 3 f. 1 2 3 f.
+g. Sheep g. 1 2 3 g. 1 2 3 g.
+h. Chickens h. 1 2 3 h. 1 2 3 h.
+i. Any other birds i. 1 2 3 i. 1 2 3 i.
+5.6 If you would like to use animal feed concentrate, Yes, sufficient …………………………………………………………… 1
+do you have access to it? Yes, but insufficient …………………………………………………………… 2
+Not at all …………………………………………………………… 3
+5.7 Did your household obtain medicine for livestock, veterinary Yes …………………………………………………………… 1
+help or information on livestock in the past 12 months? No …………………………………………………………… 2 Go to 5.9
+5.8 What was the main type of veterinary service provider Goverment veterinary service ……………………………………………………1
+that your household used? VFU (Veterinary Field Unit) …………………………………………………………2 Go to
+Other NGO veterinary service ……………………………………………………3 5.10
+Private veterinary service …………………………………………………………… 4
+Other …………………………………………………………… 5
+5.9 What was the main reason you did not use any advice Did not need service …………………………………………………………… 1
+or help from veterinary services in the past 12 months? Had too few animals/poultry ………………………………………………………2
+Could not afford / too expensive …………………………………………………
+3
+Too far away …………………………………………………………… 4
+Do not know how to find/obtain …………………………………………………5
+Provider would not work with me …………………………………………………6
+Other …………………………………………………………… 7
+, ,
+,
+, ,
+,

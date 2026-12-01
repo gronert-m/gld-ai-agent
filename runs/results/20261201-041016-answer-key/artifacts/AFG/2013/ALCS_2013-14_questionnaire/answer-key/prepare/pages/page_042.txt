@@ -1,0 +1,38 @@
+264
+3b. Access
+3.13 3.14 3.15 3.16 Codes 3.13 and 3.14 (Time to reach health facilities)
+Type of health How long did it take How long did it take What was the cost of Are the following types 1 = Less than 1 hour - health facility in or near
+facility to reach the nearest to reach the nearest one-way transport by car of staff present in the community
+<facility> on foot or <facility> by car from this community to nearest <health facility>? 2 = 1 hour or more, but less than 2 hours
+animal in the in the last month? this <facility> in the 3 = 2 hours or more, but less than 4 hours
+last month? (one-way travel) last month? 4 = 4 hours or more, but less than 6 hours
+(one-way travel) (cost for one person) 5 = 6 hours or more, but less than 12 hours
+1=Yes 6 = 12 hours or more
+For codes, 2=No 7 = Cars cannot reach health facility (e.g. no road
+see at right If '7', go to 3.16 3=Don't know to health facility
+Health post (house of Afghanis
+community health Female CHW ……….. 1 2 3 CHW is Community Health Worker
+worker, CHW) Male CHW ……….. 1 2 3
+Female doctor ……….. 1 2 3
+Public clinic Afghanis Female nurse ……….. 1 2 3
+(Basic or Female midwife ……….. 1 2 3
+Comprehensive Male doctor ……….. 1 2 3
+health centre) Male nurse ……….. 1 2 3
+Female doctor ……….. 1 2 3
+District or Afghanis Female nurse ……….. 1 2 3
+Provincial Female midwife ……….. 1 2 3
+hospital Male doctor ……….. 1 2 3
+Male nurse ……….. 1 2 3
+Female doctor ……….. 1 2 3
+Private doctor's Afghanis Female nurse ……….. 1 2 3
+office or private Female midwife ……….. 1 2 3
+hospital Male doctor ……….. 1 2 3
+Male nurse ……….. 1 2 3
+Afghanis
+Private pharmacy Female CHW ……….. 1 2 3
+Male CHW ……….. 1 2 3
+,
+,
+,
+,
+,

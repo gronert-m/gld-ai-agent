@@ -1,0 +1,55 @@
+236
+8. Household income and expenditure
+8.1 8.1 From what kind of activities did your household 8.2 What was approximately the share of income from
+8.2 earn the largest share of money in the last year? these activities in the total household income?
+FOR CODES, SEE BELOW Percent
+IF NO MONEY EARNED, WRITE '00' AND GO TO 8.8 IF 100 PERCENT, GO TO 8.7
+8.3 8.3 Which activities provided the second most important 8.4 What was approximately the share of income from
+8.4 source of money income for this household? these activities in the total household income?
+FOR CODES, SEE BELOW Percent
+IF NO SECOND SOURCE, WRITE '00' AND GO TO 8.7
+8.5 8.5 Which activities provided the third most important 8.6 What was approximately the share of income from
+8.6 source of money income for this household? these activities in the total household income?
+FOR CODES, SEE BELOW Percent
+IF NO THIRD SOURCE, WRITE '00' AND GO TO 8.7
+8.7 What was approximately the total amount of money income Afghanis
+from <ACTIVITY MENTIONED IN 8.1> in the last year?
+8.8 In the past month, how much did Afghanis
+your household spend on the a. Food at home
+following categories of items? b. Food away from home
+c. Grooming, cosmetics, laundry
+soap, shampoo
+d. Housing rent
+e. Communication (phone, internet)
+f. Transportation of household members
+8.9 In the past year, how much did Afghanis
+your household spend on the a. Clothing and shoes
+following categories of items? b. Health services and medicines
+c. Education (tuition, books, uniform, supplies)
+Codes for 8.1, 8.3, 8.5 (Income-generating activities)
+Agriculture and livestock
+1=Production & sale of field crops (non-opium) 15=Mechanics work Trade
+2=Production & sale of opium 16=Road/building construction 41=Shopkeeping/small business
+3=Production & sale of orchard products 17=Other production work 42=Street/market sales
+4=Agricultural wage labour (non-opium) 43=Other trade
+5=Opium wage labour Services
+6=Production & sales of livestock 21=Teacher Other labour
+and livestock products 22=Doctor/nurse/medical worker 51=Other work, wage labour
+7=Sheparding wage labour 23=Military service 52=Other work, day labour
+24=Police
+Production and Manufacturing 25=Office work, government Other income
+11=Carpet weaving 26=Office work, non-government 61=Borrowing
+12=Sewing, embroidery, etc 27=Other government/NGO/UN work 62=Rental income
+13=Other handicraft work 28=Taxi/transport 63=Remittances from migrants
+14=Food production and processing 29=Security 64=Zakat
+(bakers, butchers, etc) 30=Other service work 65=Pension
+,
+,
+,
+,
+,
+,
+, ,
+,
+,
+,

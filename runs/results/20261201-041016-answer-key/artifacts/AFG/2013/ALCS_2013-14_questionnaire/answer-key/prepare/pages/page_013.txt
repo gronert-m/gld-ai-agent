@@ -1,0 +1,36 @@
+235
+7. Household assets
+7.1 How many of the following items does this household own? IF NONE, WRITE '0'
+a Refrigerator …………………………………………………………………………..
+b Stove / gas balloon …………………………………………………………………………..
+c Sewing machine …………………………………………………………………………..
+d Iron …………………………………………………………………………..
+e Radio, tape recorder …………………………………………………………………………..
+f TV …………………………………………………………………………..
+g VCR/DVD …………………………………………………………………………..
+h Computer …………………………………………………………………………..
+i Satellite dish …………………………………………………………………………..
+j Electric fan …………………………………………………………………………..
+k Bicycle …………………………………………………………………………..
+l Motorcycle …………………………………………………………………………..
+m Car …………………………………………………………………………..
+n Tractor / thresher …………………………………………………………………………..
+o Carpets (khalin) (expensive best quality hand-woven) …………………………………………………………………………..
+p Gilim, satrangi, namad, fash (other carpet-products) …………………………………………………………………………..
+q Blankets …………………………………………………………………………..
+r Mobile phones …………………………………………………………………………..
+s Gold ………………………………………………………………………….. Grams
+t Silver ………………………………………………………………………….. Grams
+CHECK QUESTION 7.1-r; IF HOUSEHOLD HAS A MOBILE PHONE, ASK 7.2, OTHERWISE GO TO 7.3
+7.2 Could we please ask you to give us your phone number?
+This will only be used to contact you in case we have forgotten 
+something and will be entirely confidential.
+7.3 How many male household members have used the Internet in the past 12 months?
+7.4 How many female household members have used the Internet in the past 12 months?
+7.5 Do you have a connection to the Internet Yes …………………………………………………………… 1
+in your dwelling? No …………………………………………………………… 2
+7.6 Does your household have any debt at present? Yes …………………………………………………………… 1
+No …………………………………………………………… 2 Go to 8.1
+7.7 What is the value of the total outstanding debt for Afs. 
+this household at present?
+, ,

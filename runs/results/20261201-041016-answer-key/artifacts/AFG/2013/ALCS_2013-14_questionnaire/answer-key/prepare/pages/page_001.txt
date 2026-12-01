@@ -1,0 +1,55 @@
+223
+ANNEX III.1 ALCS HOUSEHOLD QUESTIONNAIRE
+Household questionnaire
+1. Household identification (Male questionnaire)
+Supervisor-filled information Interviewer-filled information
+Province Code
+name 1.8 Household number (1-15)
+Code
+Door number
+Control and Enumeration Area code Name of head of
+household
+Cluster code
+Urban ………………………… 1
+Rural ………………………… 2
+Kuchi ………………………… 3
+Code 1.12 Respondent's name
+Code Respondent's line number
+(from roster)
+2. Process monitoring
+All contents of this questionnaire are checked by < Supervisor and PSO >
+and document is ready for dispatch to CSO Kabul
+Supervisor PSO
+Ratification : Ratification :
+Signature : Signature :
+Date of interview Day Month Year 
+2.1a Interview start time Hour Minute 2.1b Interview finish time Hour Minute
+: :
+Interviewers' number Male interviewer Female interviewer 
+Supervisor's number Regional s upervis or's num ber
+Date of office editing Day Month Year 
+Office editor's code
+Data-entry officer code (first)
+Data-entry officer code (second)
+2.3.a 2.3.b
+2.7
+2.6
+2.5
+2.1
+2.2
+2.4
+1.13
+1.3 1.10
+1.7 Village name
+If respondent is not the head of household, fill 1.12 and 1.13
+1.6
+District name
+Urban nahia
+1.5 Residence code
+1.11 Head's father's name
+1.1
+1.2
+Afghanistan Living Conditions
+Survey (ALCS 1392-93)
+1.4
+1.9

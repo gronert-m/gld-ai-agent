@@ -1,0 +1,26 @@
+244
+11. Labour (continued)
+All HOUSEHOLD MEMBERS 14 YEARS OF AGE AND OLDER (LEAVE LINES OF PERSONS UNDER 14 BLANK)
+11.1 11.25 11.26 11.27 11.28
+Line For <name's> second job in the last week Is <name> Does
+no. What were the main products produced What were the main tasks and willing to <name>
+or services delivered by the duties performed by <name> work more have time
+bussiness or organisation in which in this main job in the last hours per to work
+<name> worked the last week? week? week than more hours
+E.g producing w heat, raising livestock, E.g. farming land, tending chickens, he/she is in a week,
+retail sale of bread, primary school selling shoes in shop / on the street, presently if offered?
+education, providing health care, police teaching at primary school, guarding doing?
+services, construction of buildings, premisses, bookkeeping, laying 1 = Yes 1 = Yes
+transportation, local government bricks, managing sales department 2 = No 2 = No
+01 1 2 1 2
+02 1 2 1 2
+03 1 2 1 2
+04 1 2 1 2
+05 1 2 1 2
+06 1 2 1 2
+07 1 2 1 2
+08 1 2 1 2
+09 1 2 1 2
+10 1 2 1 2
+11 1 2 1 2
+12 1 2 1 2

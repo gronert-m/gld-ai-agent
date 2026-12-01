@@ -1,0 +1,58 @@
+250
+22. General living conditions and household decisions
+INTERVIEWER:
+THIS MODULE SHOULD BE ADMINISTERED TO THE SENIOR FEMALE HOUSEHOLD MEMBER, WHO IS EITHER
+THE WIFE OF THE HEAD OF HOUSEHOLD, THE MOST ACTIVE AND IMPORTANT FEMALE MEMBER OF THE
+HOUSEHOLD, OR IN CASE OF FEMALE-HEADED HOUSEHOLDS, THE HEAD OF HOUSEHOLD
+22.1 How would you compare the overall economic Much better …………………………………………………………… 1
+situation of the household with 1 year ago? Slightly better …………………………………………………………… 2
+Same …………………………………………………………… 3
+Slightly worse …………………………………………………………… 4
+Much worse …………………………………………………………… 5
+22.2 To what extent are you satisfied with the police in this district Very satisfied …………………………………………………………… 1
+doing their job of serving and protecting the people? Moderately satisfied …………………………………………………………… 2
+Not satisfied, not dissatisfied …………………………………………………………… 3
+Moderately dissatisfied …………………………………………………………… 4
+Very dissatisfied …………………………………………………………… 5
+22.3 How do you rate the security situation in this district? Very secure …………………………………………………………… 1
+Moderately secure …………………………………………………………… 2
+Not secure, not insecure …………………………………………………………… 3
+Moderately insecure …………………………………………………………… 4
+Very insecure …………………………………………………………… 5
+22.4 Who in the household usually makes the decision about:
+a. Purchase of food for the household Codes for 22.4a-j (Usual decision maker)
+b. Purchase of clothing for household head
+c. Purchase of clothing for wife of head
+d. Purchase of clothing for children
+e. Spending on medicines
+f. Marriage of children
+g. Education for boys
+h. Education for girls
+i. Care of elderly
+j. Taking on or paying off a debt
+22.5 22.5 22.6 22.7
+22.6 Does this household or household Who owns the asset? If this asset were sold or transferred,
+22.7 member own any: who would make this decision?
+If 'Yes', ask 22.6 and 1 = Male head of household 4 = (Other) male family member(s)
+ 22.7 for this asset 2 = Wife of head / female head 5 = (Other) female family member(s)
+If 'No', go to next item 3 = Male head and wife jointly 6 = Male and female members jointly
+Yes No
+a. Livestock 1 2 a. a.
+b. Poultry 1 2 b. b.
+c. Agricultural land 1 2 c. c.
+d. House or apartment 1 2 d. d.
+e. Sewing machine 1 2 e. e.
+f. Gold and/or silver 1 2 f. f.
+1 = Male head of the household or father
+ decides alone
+2 = Wife of household head / female head 
+ decides alone
+3 = Male head of household or father in
+ consultation with his/her spouse
+4 = Male head of household or father in
+ consultation with the person concerned
+5 = Male head of household or father and
+ spouse in consultation with the
+ person concerned
+6 = Other combination of persons decide
+7 = Does not apply to this household

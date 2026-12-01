@@ -1,0 +1,42 @@
+234
+6. Agriculture (continued)
+6.48 Did anyone in your household own a Yes …………………………………………………………… 1 Go to 6.50 6.49 Did anyone in your household have Yes ………………………………………………………1
+garden plot in 1392? No …………………………………………………………… 2 access any a garden plot in1392? No …………………………………………………………2 Go to Mod. 7
+6.50 6.50
+How many jeribs of garden plot
+did members of your household
+together:
+If no land of specific category, write '0.0'
+a. own .
+b. lease/rent in .
+c. sharecrop in .
+d. mortgage in .
+e. lease/rent out .
+f. share crop out .
+g. mortgage out .
+6.51 How many jeribs of garden plot were altogether Jeribs 
+cultivated or tended by members of your household? .
+IF 6.51=0 go to Module 7
+6.52 In terms of total value, what was the most important crop or fruit 6.53 How much of this <most important crop/fruit> Kgs.
+your household harvested in 1392 from the garden plot? did your household harvest then?
+FOR CODES, SEE AT BOTTOM OF PAGE
+6.54 What was the second most important crop or fruit (total value) If '00' 6.55 How much of this <second-most Kgs.
+your household harvested in 1392 from the garden plot? IF NO SECOND go to next important crop/fruit> did you harvest then?
+CROP, WRITE '00' module
+FOR CODES, SEE AT BOTTOM OF PAGE
+Codes for 6.52 and 6.54 (Garden plot harvest)
+0 = No second-most important crop 5 = Apples 11 = Nuts
+(only for 6.53) 6 = Pommegrenates 12 = Maize / sorghum
+1 = Grapes, later sold as fresh grapes 7 = Peaches 13 = Alfalfa/clover/other fodder
+2 = Grapes, later sold as raisins 8 = Figs 14 = Shakarpara
+3 = Apricots, later sold as fresh apricots 9 = Plums 15 = Other
+4 = Apricots, later sold as dried apricots 10 = Other fruit
+,
+,
+,
+,
+,
+,
+,
+,
+,

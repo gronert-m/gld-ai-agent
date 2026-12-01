@@ -1,0 +1,29 @@
+245
+12. Migration 
+12.1 12.2 12.3 12.4 12.5 12.6 12.7 12.8 12.9 12.10 12.11
+Line In which province of Was this in CIRCLE LINE NO. For persons 2 years of age and over CIRCLE LINE NO.
+no. Afghanistan or in which a village, IF <NAME> IS In which province or country Was this in How IF PLACE IN 12.5 IS CIRCLE LINE NO. What was the IF <NAME> IS
+country was <name> born? a town 2 YEARS did <name> live two years a village, many DIFFERENT FROM THE IF PLACE main reason 12 YEARS
+or a OR OLDER ago in <month of interview>? a town years did PROVINCE OF THIS IN 12.2 IS <name> left OR OLDER
+refugee or a <name> INTERVIEW ASK: DIFFERENT FROM <place of 12.2> 
+camp? IF CIRCLED, refugee live What was the main PLACE IN 12.5 to live IF CIRCLED,
+CONTINUE camp? there? reason <name> IF CIRCLED, somewhere CONTINUE
+1 = Village IF NOT CIRCLED, 1 = Village came to live in the CONTINUE else? IF NOT CIRCLED,
+Write the name of the 2 = Town GO TO NEXT If <name> was not yet born, 2 = Town place where we IF NOT CIRCLED, Codes at GO TO NEXT
+province or country of birth 3 = Camp PERSON write '00' 3 = Camp are now? GO TO 12.11 bottom of page PERSON
+01 1 2 3 01 1 2 3 01 01
+02 1 2 3 02 1 2 3 02 02
+03 1 2 3 03 1 2 3 03 03
+04 1 2 3 04 1 2 3 04 04
+05 1 2 3 05 1 2 3 05 05
+06 1 2 3 06 1 2 3 06 06
+07 1 2 3 07 1 2 3 07 07
+08 1 2 3 08 1 2 3 08 08
+09 1 2 3 09 1 2 3 09 09
+10 1 2 3 10 1 2 3 10 10
+11 1 2 3 11 1 2 3 11 11
+12 1 2 3 12 1 2 3 12 12
+Codes for 12.8 and 12.10 (Reason change the place of residence)
+1 = Moved because parents/family moved 4 = Returned from displacement 7 = Joined family at new place of residence 10 = Natural disaster
+2 = Looked for work 5 = Fled from violence 8 = To attend education 11 = Other reason
+3 = To get married 6 = Conflict about land or house 9 = To receive health care

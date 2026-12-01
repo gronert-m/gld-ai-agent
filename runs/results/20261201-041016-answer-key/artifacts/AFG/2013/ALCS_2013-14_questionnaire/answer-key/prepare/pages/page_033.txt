@@ -1,0 +1,27 @@
+255
+24. Child labour (continued)
+COPY LINE NUMBER OF 5-17 YEAR OLDS FROM PREVIOUS PAGE 
+24.1 24.21 24.22 24.23 24.24 24.25 24.26 24.27 24.28
+COPY In the last 7 days, did <name do any of the following household tasks? In the last
+LINE Shopping Repair Cleaning the Washing Caring for Caring for Other week, how
+NUMBER for the any house or clothes? children? the old household many hours
+household? household utensils or the tasks? did <name>
+equip- or cooking? sick? spend on
+ment? these
+household
+tasks?
+Line 1 = Yes 1 = Yes 1 = Yes 1 = Yes 1 = Yes 1 = Yes 1 = Yes If less than one
+no. 2 = No 2 = No 2 = No 2 = No 2 = No 2 = No 2 = No hour, write '00'
+1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2

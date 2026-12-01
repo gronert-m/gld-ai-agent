@@ -1,0 +1,30 @@
+241
+11. Labour 
+ASK QUESTIONS 11.2 TO 11.30 FOR HOUSEHOLD MEMBERS 14 YEARS OF AGE AND OLDER (LEAVE LINES OF PERSONS UNDER 14 BLANK) All
+11.1 11.2 11.3 11.4 11.5 11.6 11.7 11.8 11.9 11.1
+CIRCLE In the last week, In the last week, did In the last week, did <name> In the last week, 1 = ONE OF Did <name> Although <name> What is the Line
+LINE did <name> work <name> do any farm do any non-agricultural work, did <name> produce QUESTIONS perhaps did not work last main reason no.
+NUMBER for any business, work on own land or on own account or in a busi- any durable goods 11.2 TO 11.5 do any of week, does he/she that <name> available
+IF THE organisation or land of others -such as ness that belongs to this house- -such as clothes, IS 'YES' these activi- have work from was absent for work in
+PERSON person that does cultivating, harvesting hold, e.g. in trading, running a carpets, kelims, 2 = ALL ties, just for which he/she was from work in the last week
+IS 14 not belong to this crops, land preparing- shop, driving a taxi, tailoring, furniture, etc - for use QUESTIONS even only temporarily the last week? if it had been
+YEARS OR household? or tend any livestock carpentry, carpet weaving, by household 11.2 TO 11.5 one hour? absent? Go to next offered?
+OLDER or poultry? making handicrafts, etc.? members? ARE 'NO' 1=Yes; 2=No, If 'No', go to 11.10 person
+1 = Yes 1 = Yes 1 = Yes 1 = Yes If 'Yes', not even 1 hour 1 = Yes For codes,
+2 = No 2 = No 2 = No 2 = No go to 11.13 If Yes go to 11.13 2 = No see below
+01 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+02 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+03 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+04 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+05 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+06 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+07 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+08 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+09 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+10 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+11 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+12 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+Codes for 11.9 (Reason for absence from work)
+1 = Illness / injury 4 = Bad weather 7 = Strike/lock out
+2 = Holiday/ramzan/vacation/leave 5 = Work reduction/suspension 8 = Security situation
+3 = School/education/training 6 = Enterprise closure/lay off 9 = Other (specify)

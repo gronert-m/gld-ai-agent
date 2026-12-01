@@ -1,0 +1,45 @@
+256
+25. Gender
+INTERVIEWER: COPY LINE NUMBER AND NAME OF ALL FEMALE HOUSEHOLD MEMBERS 14 YEARS OF AGE AND OVER. ADMINISTER THIS MODULE TO EACH SEPARATELY
+25.1 25.2 25.4 25.5 25.7 25.9 25.10 25.11 25.12 25.13
+LINE NAME WHAT IS How old What is your Does In the last week, did you spend any time, even only for one hour, on: Who
+NO. THE are you? marital (did) agricultural or non-agricultural work work for any making decides
+status? your livestock work, on own account or in a business, clothes, how to
+OF THE If engaged or husband such as family business, e.g. organisation carpets spend
+never married, have cultivating or in a shop, processing or person that or other any
+COPY LINE NO. go to 25.9 more harvesting farm produce, making does not durable money
+AND NAME OF ALL If widowed, wives? crops, taking dresses, carpets or belong to this goods for that you
+FEMALE HOUSE- divorced or care of handicrafts, or any household? use by this earn?
+HOLD MEMBERS separated, livestock or other business? household?
+14 YEARS AND go to 25.7 1 = Yes poultry? For codes,
+OVER Codes below 2 = No 1 = Yes, 2 = No see below
+1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2
+Codes for 25.3 (Interview result) Codes for 25.5 (Marital status) Codes for 25.13 (Decision maker)
+1 = Completed 4 = Partly completed 1 = Married 4 = Engaged 1 = Don't earn any money 5 = Other household member(s)
+2 = Not at home 5 = Incapacitated 2 = Widowed 5 = Never married 2 = Myself alone 6 = Myself and husband together
+3 = Refused 6 = Other 3 = Divorced or 3 = Husband alone 7 = Myself and other household members together
+separated 4 = My father or mother
+RESULT husband? you
+COPY LINE NO. married
+INTERVIEW OF HUSBAND the first
+25.3 25.6 25.8
+What is the At what
+name of your age were
+For codes,
+WOMAN?
+WITH THIS
+household
+member,
+FROM ROSTER time?
+If husband
+is not a
+see below write '98'

@@ -1,0 +1,18 @@
+227
+4. Housing and amenities (continued)
+4.18 What was the main source of drinking water for members Piped - private …………………………………………………………… 1
+of your household in the past month? Piped - municipal …………………………………………………………… 2
+Hand pump (bore hole,
+tube well) - private …………………………………………………………… 3
+Hand pump (bore hole,
+tube well) - public …………………………………………………………… 4
+Spring, well or kariz - protected ………………………………………………………5
+Spring, well or kariz - unprotected ……………………………………………………6
+Surface water (river, stream, irrigation
+channel, lake, pond, lake, kanda) ………………………………………………7
+Tanker-truck …………………………………………………………… 8
+Other, specify 9
+4.19 How many minutes does it take to walk, one way, 
+to this main source of water? Minutes
+IF WATER SOURCE IS IN THE HOUSE OR COMPOUND, WRITE '0'
+IF RESPONDENT DOES NOT KNOW, ASK FOR AN ESTIMATE

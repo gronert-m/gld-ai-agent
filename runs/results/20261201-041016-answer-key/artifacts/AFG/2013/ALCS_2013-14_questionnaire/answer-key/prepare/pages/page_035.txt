@@ -1,0 +1,29 @@
+257
+25. Gender (continued)
+INTERVIEWER: COPY LINE NUMBERS OF ALL FEMALE HOUSEHOLD MEMBERS OF 14 YEARS OF AGE AND OVER FROM THE PREVIOUS PAGE
+25.1 25.14 25.15 25.16 25.17 25.18 25.19 25.20 25.21 25.22 25.23 25.24 25.25 25.26 25.27
+LINE Would you Are you Why are Do you Do you personally own any of the following livestock? Who When you go Who is When you In the past
+NO. personally looking you not personally decides out of the usually leave the month, how
+like to for work looking own any chickens other goats or cows any other how to compound, are accompa- compound many days
+work for for money? for work livestock? poultry sheep livestock use the you usually nying you? do you wear did you go
+money? for money? profits acompanied or a burka? outside
+If 'No' or from the assisted by 1 = Child your
+with work, livestock someone else? 2 = Husband dwelling or
+go to 25.17 you own? 3 = Male 1 = Never compound?
+1 = Yes If 'Yes', If 'No', go If 'No', go relative 2 = Some COPY 2 = No go to 25.17 to 25.24 to 25.26 4 = Female times
+LINE 3 = Already 1=Yes For codes, 1 = Yes For codes, 1 = Yes relative or 3 = Usually 0-31
+NO. have paid work 2=No see below 2 = No see below 2 = No non-relative 4 = Always days
+1 2 3 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 3 4
+1 2 3 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 3 4
+1 2 3 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 3 4
+1 2 3 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 3 4
+1 2 3 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 3 4
+1 2 3 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 3 4
+1 2 3 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 3 4
+1 2 3 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 3 4
+1 2 3 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 3 4
+1 2 3 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 3 4
+Codes for 25.16 (Reason not looking for work) 4=Illness / injury 8=Waiting for busy season 12=Other Codes for 25.3 (Decision maker)
+1 = Student / pupil 5=Handicapped 9=Do not want to work 1=Myself alone 4=Other household member(s)
+2 = Housewife / housekeeping 6=Already have a job 10=No chances to get a job / no jobs available 2=Husband alone 5=Myself and husband together
+3 = Retired / too old 7=Temporarily laid off 11=Family doesn't allow 3=My father or mother 6=Myself and other household members

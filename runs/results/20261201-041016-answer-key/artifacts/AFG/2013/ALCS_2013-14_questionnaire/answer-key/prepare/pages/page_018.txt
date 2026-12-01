@@ -1,0 +1,31 @@
+240
+10. Education
+10.1 10.2 10.3 10.4 10.5 10.6 10.7 10.8 10.9 10.10 10.11
+CIRCLE For persons 6 years of age and over For persons age 6-24
+LINE Can Did Did <name> What is the What is the Did <name> During the 1393 What was the Did <name> During the 1392
+NUMBER <name> <name> ever attend highest level highest grade ever attend school year, main reason ever attend school year,
+IF THE read have any school? of formal <name> school / other which level and that <name> school / other which level and
+PERSON and home school completed? education grade did did not attend education grade did
+IS 6 write? schooling <name> If no grade in 1393? <name> attend? school in in 1392? <name> attend?
+YEARS OR or literacy If 'No', go to attended? completed, If 'No', Go to 10.10 1393? If 'No', go to
+OLDER school? next person write '00' go to 10.9 Level Grade next person Level Grade
+1=Yes 1=Yes 1=Yes For codes and grades 1=Yes For codes For codes 1=Yes For codes
+2=No 2=No 2=No see below 2=No see below see below 2=No see below
+01 1 2 1 2 1 2 1 2 1 2
+02 1 2 1 2 1 2 1 2 1 2
+03 1 2 1 2 1 2 1 2 1 2
+04 1 2 1 2 1 2 1 2 1 2
+05 1 2 1 2 1 2 1 2 1 2
+06 1 2 1 2 1 2 1 2 1 2
+07 1 2 1 2 1 2 1 2 1 2
+08 1 2 1 2 1 2 1 2 1 2
+09 1 2 1 2 1 2 1 2 1 2
+10 1 2 1 2 1 2 1 2 1 2
+11 1 2 1 2 1 2 1 2 1 2
+12 1 2 1 2 1 2 1 2 1 2
+Codes for 10.5, 10.6, 10.8, 10.11 Codes for 10.9 (Reason for non-attendance)
+(Education level & grade) 01=No school/school too far 06=No female teachers 11=Schooling too expensive
+1=Primary (1-6) 5=University (13-16) or 02=Child too young 07=Marriage 12=School temporarily not functioning
+2=Lower secondary (7-9) Technical college (13-14) 03=Child needed to work 08=Poor health / disability 13=Security concerns
+3=Upper secondary (10-12) 6=Post-graduate (17-19) 04=Family didn't allow 09=Studied as far as needed 14=Had insufficient exam results (kankor)
+4=Teacher college (13-14) 7=Islamic school (1-14) 05=School didn't allow 10=Didn't like school/not learn enough 15=Other reason

@@ -1,0 +1,37 @@
+259
+25. Gender (continued)
+INTERVIEWER: COPY LINE NUMBERS OF ALL FEMALE HOUSEHOLD MEMBERS OF 14 YEARS OF AGE AND OVER FROM THE PREVIOUS PAGE.
+25.1 25.42 25.43 25.44 25.45 25.46 25.47
+In the last Did you What was the What was the If you were asked CHECK ELIGIBILITY OF
+30 days, seek main reason you second reason to rate how content THIS WOMAN FOR FOR EACH ELIGIBLE (25.47=1) WOMAN,
+have you medical did not seek you did not seek you are with your MODULE 26 IN QUESTIONS CONTINUE WITH MODULE 26
+been care? medical care? medical care? life, how would you 25.4 AND 25.5 (MATERNAL AND CHILD HEALTH)
+sick or rate it?
+injured? A WOMAN IS ELIGIBLE IF SHE IS: IF THE WOMAN IS NOT ELIGIBLE (25.47=2),
+• 14-49 YEARS OLD END THE INTERVIEW WITH HER
+AND BY COMPLETING QUESTION 25.3 FOR HER
+• EVER MARRIED (MARRIED, THEN CONTINUE WITH 25.1 FOR A
+If 'No', go If 'Yes', go WIDOWED OR DIVORCED / NEXT WOMAN IF PRESENT
+COPY to 25.46 to 25.46 SEPARATED)
+LINE 1 = Yes 1 = Yes For codes, For codes, For codes, 1 = Eligible
+NO. 2 = No 2 = No see bottom of page see bottom of page see bottom of page 2 = Not eligible
+1 2 1 2 1 2
+1 2 1 2 1 2
+1 2 1 2 1 2
+1 2 1 2 1 2
+1 2 1 2 1 2
+1 2 1 2 1 2
+1 2 1 2 1 2
+1 2 1 2 1 2
+1 2 1 2 1 2
+1 2 1 2 1 2
+Code for 25.44 and 25.45 (Reasons for not seeking health care) Code for 25.46 (Life rating)
+1 = No need/ not serious 5 = No one to accompany 9 = Other 1 = Very happy 5 = Very unhappy
+2 = Too far 6 = Security concerns 10 = No second reason 2 = Happy 6 = Don't know
+3 = Too expensive 7 = Husband or family did not allow 3 = Neither happy, nor'unhappy 7 = Refused to answer
+4 = No female medical personnel 8 = Traditional constraints 4 = Unhappy
+IF THE WOMAN IS NOT ELIGIBLE (25.47=2),
+AND SHE IS THE LAST WOMAN 14 YEARS
+OR OLDER, COMPLETE QUESTION 25.3 FOR HER
+AND THANK YOUR RESPONDENTS
+THEN, CONTACT YOUR SUPERVISOR

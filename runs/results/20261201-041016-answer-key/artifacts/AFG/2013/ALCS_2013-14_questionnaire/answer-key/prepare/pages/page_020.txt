@@ -1,0 +1,31 @@
+242
+11. Labour (continued) 
+All HOUSEHOLD MEMBERS 14 YEARS OF AGE AND OLDER (LEAVE LINES OF PERSONS UNDER 14 BLANK) All
+11.1 11.10 11.11 11.12 11.13 11.14 11.15 11.16 11.17 11.18 11.1
+Line If 11.7 is 'No' (Person is not working) For <name's> main job in the last week (work on which most time was spent) Line
+no. Was <name> Did <name> What is the How was <name> working, as: CHECK THE ANSWER TO 11.13 How many How many actual no.
+available try to find main reason 1=Day labourer If 11.13 is 1 If 11.13 is 2 or 3 If 11.13 is 4 or 5 days did hours per day or ser
+for work in work or start <name> did 2=Salaried worker, private sector What was What was What was <name's> average <name> work did <name> on bussines
+the last week a business not look for 3=Salaried worker, public sector <name's> <name's> monthly profit - bussiness in the last average work <name> 
+if it had been in the last work in the 4=Self-employed without paid employ- daily wage monthly salary returns minus costs - week? in the last E.g produc
+offered? four weeks? last month? ees (e.g ow n-account farmer, share in the past in the past in the past year? week? retail sal
+Go to cropper, shop ow ner, street vendor) week? month? For bussinesses with annual education, 
+If 'Yes', go to next person 5=Self-employed with paid employees returns, calculate profit on services
+next person Codes below 6=Unpaid family worker annual basis and divide by 12 transpo
+01 1 2 1 2 If '6', go to 11.17 , , ,
+02 1 2 1 2 If '6', go to 11.17 , , ,
+03 1 2 1 2 If '6', go to 11.17 , , ,
+04 1 2 1 2 If '6', go to 11.17 , , ,
+05 1 2 1 2 If '6', go to 11.17 , , ,
+06 1 2 1 2 If '6', go to 11.17 , , ,
+07 1 2 1 2 If '6', go to 11.17 , , ,
+08 1 2 1 2 If '6', go to 11.17 , , ,
+09 1 2 1 2 If '6', go to 11.17 , , ,
+10 1 2 1 2 If '6', go to 11.17 , , ,
+11 1 2 1 2 If '6', go to 11.17 , , ,
+12 1 2 1 2 If '6', go to 11.17 , , ,
+Codes for 11.12 (Reason not looking for work)
+1 = Student / pupil 5 = Handicapped 9 = Temporarily laid off 13 = Family doesn't allow
+2 = Housewife / housekeeping 6 = Being apprentice 10 = Waiting for busy season 14 = Other
+3 = Retired / too old 7 = In military service 11 = Do not want to work
+4 = Illness / injury 8 = Have already found a job 12 = No chances to get a job / no jobs available

@@ -1,0 +1,45 @@
+262
+ANNEX III.2 ALCS MALE SHURA QUESTIONNAIRE
+Male Shura questionnaire
+1. Community identification
+Province Code
+name 1.8 Geographic information
+Code 1.9 Latitude
+Range: 29.35 to 38.40 N .
+Control and Enumeration Area code
+Cluster code Range: 60.31 to 75.00 E .
+Urban ………………………… 1 1.11 Altitude (m.)
+Rural ………………………… 2 Range: 200 to 4500 m.
+Kuchi ………………………… 3
+Code
+Code
+2. Process monitoring
+All contents of this questionnaire are checked by < Supervisor and PSO >
+and document is ready for dispatch to CSO Kabul
+Supervisor PSO
+Ratification : Ratification :
+Signature : Signature :
+Date of interview Day Month Year 
+Interviewers' number Male interviewer Female interviewer 
+Supervisor's number Regional s upervis or's num ber
+Date of office editing Day Month Year 
+Office editor's code
+Data-entry officer code (first)
+Data-entry officer code (second)
+Afghanistan Living Conditions
+Survey (ALCS 1392-93)
+2.1
+2.2
+1.1
+1.2 District name
+1.4
+2.4
+2.5
+2.6
+2.7
+1.3
+2.3.a 2.3.b
+1.10 Longitude
+1.7 Village name
+1.5 Residence code
+1.6 Urban nahia

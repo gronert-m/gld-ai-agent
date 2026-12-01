@@ -1,0 +1,20 @@
+265
+3b. Access (continued)
+3.17 3.18 3.19 3.20
+Type of Is a <education type> present How many of these <education How many of these <education What is the one-way distance in km.
+education in or near the community? type> facilities are public or type> facilities are private or to the nearest <education type> facility
+If 'No', go to 3.20 government schools? NGO schools? either in or outside the community?
+1=Yes IF NOT REACHABLE, WRITE '98'
+2=No AND GO TO NEXT SCHOOL TYPE
+Primary education, 1 2
+mixed / shift boys-girls
+Primary education, 1 2
+girls only
+Primary education, 1 2
+boys only
+Lower secondary education, 1 2
+mixed / shift boys-girls
+Lower secondary education, 1 2
+girls only
+Lower secondary education, 1 2
+boys only

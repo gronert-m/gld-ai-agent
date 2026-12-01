@@ -1,0 +1,29 @@
+249
+21. Missing household members
+We listed all the members of this household, but I would like check with you to see whether really 
+everyone who usually lives here is included. We are especially eager to see that no children, newborns,
+girls and women - especially older women - are omitted from the list
+GO THROUGH THE HOUSEHOLD LISTING WITH THE RESPONDENT AND ADD MISSING PERSONS
+WITH ADDITIONAL INFORMATION BELOW
+21.1 21.2 21.3 21.4 21.5 21.6 21.7 21.8 21.9 21.10 21.11
+Line Write the name What is the How old Is What is Line Does Line Does Line
+no. of each missed relationship is <name> <name's> number <name's> number <name's> number
+household member of <name> <name>? male or marital of (first) father live of mother of
+to the head female? status? spouse in this this live in this this
+CON- of house- house- father house- mother
+TINUE hold? For For codes, hold? hold?
+FROM children see below 1=Yes 1=Yes
+LAST less than If not If not in this 2=No 2=No
+NUM - For codes, one year, 1=Male married, household, If No, go If No, go
+BER see below write '00' 2=Female go to 21.8 write '98' to 21.10 to next line
+1 2 1 2 1 2
+1 2 1 2 1 2
+1 2 1 2 1 2
+1 2 1 2 1 2
+Codes for 21.3 (Relationship to head of household) Codes for 21.6 (Marital status)
+02 = Wife or husband 06 = Father or mother 10 = Other relative 1 = Married 4 = Engaged
+03 = Son or daughter 07 = Nephew or niece 11 = Unrelated member 2 = Widowed 5 = Never married
+04 = Son-/daughter-in-law 08 = Brother or sister 3 = Divorced or
+05 = Grandchild 09 = Brother-/sister-in-law separated
+INTERVIEWER, 
+SAY:

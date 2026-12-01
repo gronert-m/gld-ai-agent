@@ -1,0 +1,21 @@
+258
+25. Gender (continued)
+INTERVIEWER: COPY LINE NUMBERS OF ALL FEMALE HOUSEHOLD MEMBERS OF 14 YEARS OF AGE AND OVER FROM THE PREVIOUS PAGE.
+25.1 25.28 25.29 25.30 25.31 25.32 25.33 25.34 25.35 25.36 25.37 25.38 25.39 25.40 25.41
+In the past month, did you leave the dwelling compound to
+ visit visit attend go to go to buy to go to work go to see collect fetch visit a collect collect
+COPY family friends or school or shops to clothes, accompany outside the celebrations a mullah firewood, water clinic or trash money
+LINE neighbours literacy buy food shoes, children compound (wedding, for tawriz brush, a health (begging)
+NO. classes or bread cosmetics, to school Eid, etc.) ping worker
+etc.
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+Codes for 25.28 to 25.29 (Leaving compound) 1 = Yes, 2 = No

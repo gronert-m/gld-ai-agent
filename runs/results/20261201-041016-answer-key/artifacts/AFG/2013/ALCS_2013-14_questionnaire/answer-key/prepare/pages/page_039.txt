@@ -1,0 +1,28 @@
+261
+26. Maternal and child health (continued)
+26.1 26.15 26.16 26.17 26.18 26.19 26.20 26.21 26.22 26.23
+Did you Why did How long after birth did In the first How many days did Have you How old was Are you still How old
+no. ever you not you first put your last-born three days you feed the baby only started feeding the child when breastfeeding was the
+breastfed breastfeed to the breast? after breastmilk before solid foods you started this child? baby when
+your the child? delivery, giving other liquids? to the child? solid foods? you
+last-born Complete was the If baby still drinks only If 'Yes' or 'Child died', completely
+child? 25.3 for this IF LESS THAN 1 HOUR, child given breastmilk, write '997' complete 25.3 for stopped
+woman and RECORD ‘00' HOURS. anything to If baby died before beginning this woman breast go to 25.1 IF LESS THAN 24 HOURS, drink other other liquids, write '998' and go to 25.1 for feeding?
+If 'Yes' for next RECORD HOURS. than In these cases, complete If 'No'' the next woman
+COPY go to 26.17 woman OTHERWISE, RECORD breastmilk? 25.3 for this woman go to 26.22 1 = Yes
+LINE 1 = Yes For codes, DAYS 1 = Yes and go to 25.1 for 1 = Yes RECORD IN 2 = No RECORD IN
+NO. 2 = No see below 2 = No the next woman 2 = No MONTHS 3 = Child died MONTHS
+1 2 Hours Days 1 2 Days ………………… 1 2 1 2 3
+1 2 Hours Days 1 2 Days ………………… 1 2 1 2 3
+1 2 Hours Days 1 2 Days ………………… 1 2 1 2 3
+1 2 Hours Days 1 2 Days ………………… 1 2 1 2 3
+1 2 Hours Days 1 2 Days ………………… 1 2 1 2 3
+1 2 Hours Days 1 2 Days ………………… 1 2 1 2 3
+1 2 Hours Days 1 2 Days ………………… 1 2 1 2 3
+1 2 Hours Days 1 2 Days ………………… 1 2 1 2 3
+Codes for 26.16 (Reason for not breastfeeding) WHEN YOU FINISHED MODULE 26 FOR A WOMAN, GO TO QUESTION 25.3 AND FILL IN THE 
+1 = Baby died 5 = Did not want to RESULT OF THE INTERVIEW WITH HER AND CONTINUE WITH QUESTION 25.1 FOR 
+2 = Baby too sick 6 = Had to work THE NEXT WOMAN 14 YEARS OR OLDER.
+3 = Did not have milk 7 = Other reason IF THIS WOMAN IS THE LAST WOMAN 14 YEARS OR OLDER IN THE HOUSEHOLD, FILL IN 
+4 = Mother too sick QUESTION 25.3 FOR HER, THANK YOUR RESPONDENT(S) AND CONTACT YOUR SUPERVISOR. 
+Line

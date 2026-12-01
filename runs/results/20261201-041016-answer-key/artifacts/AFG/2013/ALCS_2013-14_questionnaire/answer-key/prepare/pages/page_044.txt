@@ -1,0 +1,32 @@
+266
+4. Projects
+No. 4.1 4.2
+Has the following infrastucture or programme (a-n) been Under what programme was this
+created or completed in this community during projects activity or infrastructure financed?
+in the12 months? What is the main financing source
+IF ANSWER IS 'No' ('2'), SKIP QUESTION 4.2 of this activity?
+AND CONTINUE WITH NEXT PROGGRAMME Yes No For codes, see at bottom of page
+a Road / bridge construction or rehabilitation …………………………………………………………… 1 2 1 2 3 4 5 6 7 8
+b Drainage structures (bridges, culverts, washes, 
+retaining walls) …………………………………………………………… 1 2 1 2 3 4 5 6 7 8
+c Flood/river protection wall …………………………………………………………… 1 2 1 2 3 4 5 6 7 8
+d Irrigation infrastructure - improved/construction; 
+dams, washes, intakes, etc. …………………………………………………………… 1 2 1 2 3 4 5 6 7 8
+e Water supply / construction of wells with hand pumps …………………………………………………………… 1 2 1 2 3 4 5 6 7 8
+f Reforestation/tree nurseries / orchard/fruit tree rehabilitation 1 2 1 2 3 4 5 6 7 8
+g Electricity - micro-hydro, diesel generator …………………………………………………………… 1 2 1 2 3 4 5 6 7 8
+h Micro-finance project …………………………………………………………… 1 2 1 2 3 4 5 6 7 8
+i Health facility construction or rehabilitation …………………………………………………………… 1 2 1 2 3 4 5 6 7 8
+j School construction or rehabilitation …………………………………………………………… 1 2 1 2 3 4 5 6 7 8
+k Literacy / vocational training …………………………………………………………… 1 2 1 2 3 4 5 6 7 8
+l Shelter project for returnees …………………………………………………………… 1 2 1 2 3 4 5 6 7 8
+m Income generation project - women …………………………………………………………… 1 2 1 2 3 4 5 6 7 8
+n Other , specify 1 2 1 2 3 4 5 6 7 8
+Codes for 4.2 (Financing) 1 = Government road project or NERAP
+2 = NSP
+3 = Other cash-for-work project
+4 = Income-generating programme
+5 = Food-for-work programme
+6 = UN
+7 = Other
+8 = Don't know

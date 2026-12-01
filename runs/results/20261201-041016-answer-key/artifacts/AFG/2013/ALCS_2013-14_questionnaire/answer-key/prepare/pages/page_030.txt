@@ -1,0 +1,54 @@
+252
+23. Food security
+INTERVIEWER: ADMINISTER THIS MODULE TO THE SENIOR WOMAN IN THE HOUSEHOLD
+23.1 a. How many meals were eaten yesterday by household members 0-4 years? …………………………………………..
+b. How many meals were eaten yesterday by household members 5-17 years? ………………………………………..
+c. How many meals were eaten yesterday by household members 18 years or older? ………………………………………
+23.2 23.2 23.3
+23.3 How many days in the past 7 days did your entire household What was the main source
+eat foods from the following food groups? of this food in the last 7 days?
+Food group Days (0-7)
+a. Cereals (e.g. bread, wheat, rice, maize, pasta, etc.) …………………………………………………………. a.
+b. Tubers (e.g. potatoes, sweet potatoes, etc.) …………………………………………………………. b.
+c. Pulses and nuts (e.g. beans, lentils, peas, peanuts, etc.) …………………………………………………………. c. Codes for 23.3 (Food source)
+d. Vegetables (e.g. onion, tomato, eggplant, cabbage, etc.) ……………………………………………………………………….. d.
+e. Fruits (e.g. water melon, apricots, grapes, raisins, etc.) ………………………………………………………………………………… e.
+f. Meat and fish of all types, eggs …………………………………………………………. f.
+g. Dairy and dairy products …………………………………………………………. g.
+(e.g. milk, yoghurt, krut, dogh, cheese, other milk products)
+h. Sugar, honey …………………………………………………………………………….h.
+i. Oil, fats ……………………………………………………………………………. i.
+23.4 In the past 4 weeks, how often was there no food to eat of any kind
+in your household because of lack of resources to get food? Codes for 23.4 to 23.6
+23.5 In the past 4 weeks, how often did you or any household member 0 = Never
+go to sleep at night hungry because there was not enough food? 1 = Rarely (1-2 times) 
+23.6 In the past 4 weeks, how often did you or any household member 3 = Often (more than 10 times)
+go a whole day and night without eating anything at all because
+there was not enough food?
+23.7 How many days in the last 7 days, when you did not have Days (0-7)
+enough food or money to buy food, did your household have to: Codes for 23.8a-f (Frequency)
+a. Rely on less preferred and less expensive foods
+b. Borrow food, or rely on help from a friend or relative
+c. Limit portion size at mealtimes
+d. Restrict consumption by adults in order for small children to eat
+e. Reduce number of meals eaten in a day
+0 = Never did this, always had food
+1 = One day
+2 = Two days
+3 = Three days
+4 = Four days
+5 = Five days
+6 = Six days
+7 = Every day
+1 = Own production
+2 = Purchase on cash
+3 = Purchase on credit
+4 = Bartering
+5 = Gifts or charity
+6 = Collecting wild foods
+7 = Food aid (Government, 
+ NGO/WFP)
+8 = No food of this type
+ eaten in past 7 days
+(Food shortage)
+2 = Sometimes (3-10 times)

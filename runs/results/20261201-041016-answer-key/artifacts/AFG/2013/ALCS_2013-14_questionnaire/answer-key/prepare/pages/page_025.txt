@@ -1,0 +1,55 @@
+247
+13. Persons who left the household
+13.1 In the past 12 months, how many household members (including daughters) left this household to live somewhere else? If 'None', write '00'
+INTERVIEWER: ASK FOR EACH PERSON THAT MOVED AWAY QUESTIONS 13.2 to 13.9; then complete questions 13.10 and 13.11 and go to 13.10
+13.2 13.3 13.4 13.5 13.6 13.7 13.8 13.9 13.10
+What is the Is this What is In which province of Is the new What was the Did this person send About how much COMPLETE Did anyone (else)
+relationship person this Afghanistan or country place a person's any remittances in did this person send QUESTIONS send any
+of this person male or person's is this person village, a main reason the past 12 months? in the past 12 months? 13.2 TO 13.9 remittances in the
+to the head female? age now? living now? town or a to move to If 'No', go to next (in Afs.) FOR AS MANY past 12 months?
+of the camp? that place? person; if last person, PERSONS WHO If 'No', END
+household? 1=Village go to 13.10 LEFT THE OF INTERVIEW
+Codes at 1=Male 2=Town Codes at 1 = Yes HOUSEHOLD 1 = Yes
+bottom 2=Female 3=camp bottom 2 = No 2 = No
+501 1 2 1 2 3 1 2 1 2
+502 1 2 1 2 3 1 2 13.11
+503 1 2 1 2 3 1 2 any others together
+504 1 2 1 2 3 1 2 12 months?
+505 1 2 1 2 3 1 2 REMITTANCES
+506 1 2 1 2 3 1 2
+507 1 2 1 2 3 1 2
+508 1 2 1 2 3 1 2
+509 1 2 1 2 3 1 2
+510 1 2 1 2 3 1 2
+511 1 2 1 2 3 1 2
+2 = Wife or husband 6 = Father or mother 10 = Other relative 1 = To find work / better work 4 = To get married 7 = To attend education
+3 = Son or daughter 7 = Nephew or niece 11 = Unrelated household member 2 = Security/protection problems 5 =Moved with the family 8 = Access to health services
+4 = Son or daughter-in-law 8 = Brother or sister 3 = Returning displaced persons 6 = To join the own family 9 =Other reason
+5 = Grandchild 9 = Brother or sister-in-law
+Afghanis
+,
+Codes for 13.2 (Relation to the head of household) Codes for 13.7 (Reason to move away)
+, ,
+THANK YOUR RESPONDENT
+, ,
+,
+COMPLETE
+MODULES 1 AND 2
+, ,
+END OF INTERVIEW
+, ,
+, , , ,
+,
+MENTIONED IN 13.9
+,
+send in the past
+,
+DO NOT INCLUDE
+, ,
+,
+,
+About how much did
+,
+THEN GO TO 
+13.10 Former household member
+, ,

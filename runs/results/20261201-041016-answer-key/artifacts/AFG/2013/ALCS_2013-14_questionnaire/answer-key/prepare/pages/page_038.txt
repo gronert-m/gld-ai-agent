@@ -1,0 +1,31 @@
+260
+26. Maternal and child health
+INTERVIEWER: ASK THESE QUESTIONS SEPARATELY TO EVERY WOMAN FOUND ELIGIBLE IN MODULE 25.47 (EVER MARRIED AND 49 YEARS OR LESS)
+26.1 26.2 26.3 26.4 26.5 26.6 26.7 26.8 26.9 26.10 26.11 26.12 26.13 26.14
+Have you ever Did you give What was the month Did you How many Did you see any of the following persons for Who Where
+no. given birth? birth in the last and year of the last see anyone times did ante-natal care care during your last pregnancy? assisted did this
+5 years? birth you had? for you receive A A A A Someone with the delivery
+I mean, even a child (even if the child died)? ante-natal ante-natal doctor midwife traditional Commu- else delivery take
+that ever cried or CHECK MODULE 3 care during care during or nurse birth nity of your place?
+breathed or showed FOR ANY your last your last attendant Health last
+COPY LINE NO. any signs of life, CHILDREN pregnancy? pregnancy? Worker child?
+AND NAME FOR but lived only hours UNDER-5 FOR
+ELIGIBLE WOMEN or minutes? THIS WOMAN
+(EVER-MARRIED If 26.3=2 or 26.4=2, end the interview 
+WOMEN, AGED 49 with this woman by completing 25.3 and RECORD MONTH AND If 'No'
+OR LESS) continue with 25.1 for the next woman YEAR IN SHAMSI go to 26.13
+FROM MODULE 25 1 = Yes 1 = Yes CALENDAR 1 = Yes 98 = For codes For codes
+(SEE 25.47) 2 = No 2 = No M M Y Y Y Y 2 = No Don't know see below see below
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 2
+Codes for 26.13 (Delivery assistance) Codes for 26.14 (Place of delivery)
+1 = Doctor 4 = Community Health Worker 1 = At home or relative's/neighbour's home 4 = Private health facility
+2 = Midwife or nurse 5 = Someone else 2 = Public hospital 5 = Other
+3 = Traditional birth attendant 6 = No one 3 = Other public health facility
+Line Name

@@ -1,0 +1,37 @@
+248
+20. Household identification (Female questionnaire)
+INTERVIEWER: COPY INFORMATION FROM MODULE 1 (HOUSEHOLD IDENTIFICATION, MALE QUESTIONNAIRE)
+Province Code
+name 20.8 Household number (1-15)
+Code
+Door number
+Control and Enumeration Area code Name of head of
+household
+Cluster code
+Urban ………………………… 1
+Rural ………………………… 2
+Kuchi ………………………… 3
+Code
+20.11 Line number of senior female respondent
+Code 20.12 Line number of male respondent in case
+of absence of female household members
+20.13 Interview start time Hour Minute 20.14 Interview finish time Hour Minute
+: :
+MODULES 21 TO 24 SHOULD BE ADMINISTERED TO THE SENIOR FEMALE HOUSEHOLD MEMBER, WHO IS EITHER
+THE WIFE OF THE HEAD OF HOUSEHOLD, THE MOST ACTIVE AND IMPORTANT FEMALE MEMBER OF THE
+HOUSEHOLD OR, IN CASE OF FEMALE-HEADED HOUSEHOLDS, THE HEAD OF HOUSEHOLD
+IN CASE OF ABSENCE OF ANY RESPONSIBLE FEMALE HOUSEHOLD MEMBER, A MALE HOUSEHOLD MEMBER
+SHOULD BE ASKED TO ANSWER QUESTIONS OF MODULES 23 AND 24 ONLY.
+IN THESE CASES, THE LINE NUMBER OF THE MALE RESPONDENT SHOULD BE FILLED IN QUESTION 20.12 ABOVE
+MODULES 25 AND 26 SHOULD BE ADMINISTERED TO ELIGIBLE WOMEN INDIVIDUALLY
+Afghanistan Living Conditions
+Survey (ALCS 1392-93)
+20.1
+20.9
+20.3 20.10
+20.2 District name
+20.4
+20.5
+20.6 Urban nahia
+20.7 Village name
+Residence code

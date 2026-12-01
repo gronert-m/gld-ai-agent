@@ -1,0 +1,26 @@
+243
+11. Labour (continued) 
+All HOUSEHOLD MEMBERS 14 YEARS OF AGE AND OLDER (LEAVE LINES OF PERSONS UNDER 14 BLANK) All
+11.1 11.19 11.20 11.21 11.22 11.23 11.24 11.1
+Line For <name's> main job in the last week Did <name> do For <name's> second job in the last week Line
+no. What were the main products produced What were the main tasks and any other work How was <name> working in second job? How many How many actual no.
+or services delivered by the duties performed by <name> last week, even 1=Day labourer days did hours per day or se
+bussiness or organisation in which in this main job in the last if only for one 2=Salaried worker, private sector <name> work did <name> on bussines
+<name> worked the last week? week? hour? 3=Salaried worker, public sector in the last average work <name
+E.g producing w heat, raising livestock, E.g. farming land, tending chickens, 4=Self-employed without paid employees week? in the last E.g produ
+retail sale of bread, primary school selling shoes in shop / on the street, If 'No', E.g ow n-account farmer, share cropper week in retail sa
+education, providing health care, police teaching at primary school, guarding go to 11.27 shop ow ner, street vendor this second education
+services, construction of buildings, premisses, bookkeeping, laying 1 = Yes 5=Self-employed with paid employees job? service
+transportation, local government bricks, managing sales department 2 = No 6=Unpaid family worker transp
+01 1 2
+02 1 2
+03 1 2
+04 1 2
+05 1 2
+06 1 2
+07 1 2
+08 1 2
+09 1 2
+10 1 2
+11 1 2
+12 1 2

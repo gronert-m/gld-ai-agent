@@ -1,0 +1,54 @@
+226
+4. Housing and amenities (continued)
+4.11 Has your household had electrictiy at any time Yes No
+in the past month from any of these sources? a. Electric grid …………………………………………………………… 1 2
+b. Government generator …………………………………………………………… 1 2
+INTERVIEWER: READ ALL OPTIONS a-i c. Private generator (engine) …………………………………………………………1 2
+d. Private generator (hydro) …………………………………………………………… 1 2
+e. Community generator (engine) ……………………………………………………1 2
+f. Community generator (hydro) ……………………………………………………1 2
+g. Solar …………………………………………………………… 1 2
+h. Wind …………………………………………………………… 1 2
+i. Battery …………………………………………………………… 1 2
+4.12 What is the main source of energy No lighting in the house …………………………………………………………… 1
+used for lighting the dwelling? Electricity …………………………………………………………… 2
+Gas …………………………………………………………… 3
+Candle …………………………………………………………… 4
+Fuel (oil, kerosene, etc.) …………………………………………………………… 5
+Other source …………………………………………………………… 6
+4.13 In the past month, what has been the household's Animal dung …………………………………………………………… 1
+main source of cooking fuel? Bushes (ping), twigs/branches …………………………………………………………2
+Firewood …………………………………………………………… 3
+Crop residue, trash …………………………………………………………… 4
+Charcoal, coal …………………………………………………………… 5
+Gas …………………………………………………………… 6
+Electricity …………………………………………………………… 7
+Other …………………………………………………………… 8
+4.14 What is the main source of heating for this house No heating in the house …………………………………………………………… 1
+in winter? Bushes(ping), twigs/branches, straw 2
+Firewood …………………………………………………………… 3
+Animal dung …………………………………………………………… 4
+Crop residue, trash …………………………………………………………… 5
+Charcoal, coal …………………………………………………………… 6
+Gas …………………………………………………………… 7
+Electricity …………………………………………………………… 8
+Other …………………………………………………………… 9
+4.15 How much did this household spend in the last month a. Electricity ……………………………………………………………
+for each type of fuel used in the household? (in Afghanis) b. Gas ……………………………………………………………
+READ ALL QUESTIONS a-e c. Fuel, oil ……………………………………………………………
+IF HOUSEHOLD DID NOT SPEND ON A SPECIFIC d. Firewood ……………………………………………………………
+TYPE OF FUEL, WRITE '0' e. Ping, straw, manure ……………………………………………………………
+4.16 What main toilet facility does your household use? Pit latrine - with slab / covered …………………………………………………………1
+Pit latrine - without slab / open …………………………………………………………2
+Ventilated improved pit latrine …………………………………………………………3
+Flush toilet to sewer system …………………………………………………………… 4
+Flush/pour toilet to septic tank/pit ……………………………………………………5
+No facility - open field, dearan, bush …………………………………………………6 Go to 4.18
+Other, specify …………………………………………………………… 7
+4.17 Is the toilet facility shared with other households? Yes …………………………………………………………… 1
+No …………………………………………………………… 2
+,
+,
+,
+,
+,

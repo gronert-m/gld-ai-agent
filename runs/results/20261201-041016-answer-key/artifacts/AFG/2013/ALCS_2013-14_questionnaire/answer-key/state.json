@@ -1,0 +1,41 @@
+{
+  "run_id": "key-20261130T231110",
+  "survey_id": "AFG_2013_ALCS_2013-14_questionnaire",
+  "state": "failed",
+  "phase": "encode",
+  "generation": 0,
+  "inputs": {
+    "pdf": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\AFG\\2013\\ALCS_2013-14_questionnaire.pdf",
+    "survey_id": "AFG_2013_ALCS_2013-14_questionnaire",
+    "country_code": "AFG",
+    "year": 2013,
+    "survey_name": "ALCS_2013-14_questionnaire"
+  },
+  "settings": {
+    "roles": {
+      "survey": {
+        "model": "claude-opus-5-5",
+        "effort": "high"
+      },
+      "rules": {
+        "model": "claude-opus-5-5",
+        "effort": "high"
+      },
+      "reader": {
+        "model": "claude-sonnet-5-5",
+        "effort": "high"
+      },
+      "verifier": {
+        "model": "claude-opus-5-5",
+        "effort": "high"
+      }
+    },
+    "command": "survey-scribe-harness",
+    "max_repairs": 2,
+    "survey_pages": 10,
+    "group_pages": 4
+  },
+  "message": "PermissionError: [WinError 5] Access is denied: 'C:\\\\Users\\\\wb510859\\\\WBG\\\\GLD - Current Contributors\\\\510859_AS\\\\Questionnaire Master\\\\Questionnaire_compilation\\\\AFG\\\\2013\\\\answer-key\\\\harness-runs\\\\AFG_2013_ALCS_2013-14_questionnaire\\\\key-20261130T231110\\\\exchange\\\\.index.json.tmp' -> 'C:\\\\Users\\\\wb510859\\\\WBG\\\\GLD - Current Contributors\\\\510859_AS\\\\Questionnaire Master\\\\Questionnaire_compilation\\\\AFG\\\\2013\\\\answer-key\\\\harness-runs\\\\AFG_2013_ALCS_2013-14_questionnaire\\\\key-20261130T231110\\\\exchange\\\\index.json'",
+  "created": "2026-11-30T23:11:22",
+  "updated": "2026-11-30T23:41:06"
+}

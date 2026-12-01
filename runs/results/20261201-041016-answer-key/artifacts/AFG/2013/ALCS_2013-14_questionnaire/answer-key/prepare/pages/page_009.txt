@@ -1,0 +1,40 @@
+231
+6. Agriculture (continued)
+6.12 In terms of total value, what was the most important crop your household 6.13 How much of this <most important crop> Kgs.
+harvested in the spring harvesting season in 1392 on irrigated land? did your household harvest then?
+FOR CODES, SEE AT BOTTOM OF PAGE
+6.14 What was the second most important crop (in total value) your household If '00' 6.15 How much of this <second-most Kgs.
+harvested in the spring harvesting season in 1392 on irrigated land? go to 6.18 important crop> did your household 
+FOR CODES, SEE AT BOTTOM OF PAGE IF NO SECOND CROP, WRITE '00' harvest then?
+6.16 What was the third most important crop (in total value) your household If '00' 6.17 How much of this <third-most Kgs.
+harvested in the spring harvesting season in 1392 on irrigated land? go to 6.18 important crop> did your household 
+FOR CODES, SEE AT BOTTOM OF PAGE IF NO THIRD CROP, WRITE '00' harvest then?
+6.18 How many jeribs of irrigated land did your household Jeribs . If '0.0'
+cultivate in the winter harvesting season in 1392 IF NONE, WRITE '0.0' go to 6.27
+6.19 In terms of total value, what was the most important crop your household 6.20 How much of this <most important crop> Kgs.
+harvested in the winter harvesting season in 1392 on irrigated land? did your household harvest then?
+FOR CODES, SEE AT BOTTOM OF PAGE
+6.21 What was the second most important crop (in total value) your household If '00' 6.22 How much of this <second-most Kgs.
+harvested in the winter harvesting season in 1392 on irrigated land? go to 6.25 important crop> did your household 
+FOR CODES, SEE AT BOTTOM OF PAGE IF NO SECOND CROP, WRITE '00' harvest then?
+6.23 What was the third most important crop (in total value) your household If '00' 6.24 How much of this <third-most Kgs.
+harvested in the winter harvesting season in 1392 on irrigated land? go to 6.25 important crop> did your household 
+FOR CODES, SEE AT BOTTOM OF PAGE IF NO THIRD CROP, WRITE '00' harvest then?
+6.25 What was the main source of irrigation Irrigated river, canal, dam …………………………………………………………… 1 6.26 For the winter harvesting season in 1392, Yes ……………………………………………1
+for most of the irrigated land your Irrigated deep-well pump …………………………………………………………… 2 did your household have sufficient No ………………………………………………2
+household cultivated during for the Spring …………………………………………………………… 3 irrigation for your irrigated crops?
+winter harvesting season in 1392? Kariz …………………………………………………………… 4
+Nawara …………………………………………………………… 5
+Absialab, snow melt, flood …………………………………………………………… 6
+Other …………………………………………………………… 7
+Codes for 6.12 0=No second or 1=Wheat 5=Flax 8=Millet 12=Kourgit 16=Tomato 20=Fruit from trees
+6.14/16/19/21/23 third crop 2=Maize/sorghum 6=Sugar cane/beet 9=Cotton 13=Potatoes 17=Onions 21=Melon/watermelon
+(Harvested crops (only for 6.21 3=Barley 7=Alfalfa/clover/ 10=Opium 14=Beans 18=Okra 22=Other fruits
+irrigated land) and 6.23) 4=Rice other fodder 11=Cumin 15=Eggplant 19=Other vegetables 23=Nuts
+,
+,
+,
+,
+,
+,
+,

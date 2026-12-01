@@ -1,0 +1,55 @@
+230
+6. Agriculture
+6.1 Did anyone in your household own any irrigated land - Yes …………………………………………………………… 1 Go to 6.3 6.2 Did anyone in your household have access to any Yes ……………………………………………………
+1
+not including a garden plot - in the spring harvesting No …………………………………………………………… 2 irrigated land - not including a garden plot - in the No ………………………………………………………
+2 Go to 6.27
+season in 1392? spring harvesting season in 1392, without owning it?
+Since your household owned irrigated land or had access to irrigated land in the spring harvesting season of 1392, please answer the following questions
+about land tenure and land use.
+6.3 6.3 6.4 6.5 6.6 6.7
+6.4 How many jeribs of irrigated land did How many jeribs of this How many jeribs of this What was the main What was the share of
+6.5 did members of your household together land did members of land did your household reason for not cultiva- produce given to the land
+6.6 Ask a for 6.3-6.4-6.5-6.6(-6.7), then b, etc. your household cultivate? leave fallow? ting this land? owner from the land that was 
+6.7 If no land of specific category (a-g), write '0.0' and go to the next category (b-g) For codes, see below <rented>/<sharecropped> in?
+a. own . a. . a. . If '0'0, go to 6.3.b a. Go to 6.3.b
+b. lease/rent in . b. . b. . If '0'0, go to 6.7.b b. Go to 6.7.b b.
+c. sharecrop in . c. . c. . If '0'0, go to 6.7.c c. Go to 6.7.c c.
+d. mortgage in . d. . d. . If '0'0, go to 6.3.e d. Go to 6.3.e
+e. lease/rent out .
+f. share crop out . SUM 6.4.a to 6.4.d
+g. mortgage out .
+6.8 So, the total of irrigated land that members . 6.9 Altogether, did your household in the spring harvesting More …………………………………………
+1
+of your household cultivated was: season in 1392 cultivate more, the same or less Same …………………………………………
+2
+IF INCORRECT, REVIEW QUESTIONS 6.4.a TO 6.4.d irrigated land area compared to 1391? Less …………………………………………
+3
+IF 6.8=0 go to 6.18
+6.10 What was the main source of irrigation Irrigated river, canal, dam …………………………………………………………… 1 6.11 For the spring harvesting season in 1392, did you Yes ……………………………………………
+1
+for most of the irrigated land you Irrigated deep-well pump …………………………………………………………… 2 have sufficient irrigation for your irrigated crops? No ………………………………………………
+2
+cultivated during for the spring Spring …………………………………………………………… 3
+harvesting season in 1392? Kariz …………………………………………………………… 4
+Nawara …………………………………………………………… 5
+Absialab, snow melt, flood …………………………………………………………… 6
+Other …………………………………………………………… 7
+,
+5. Land not fertile / shifting
+ cultivation
+6. No manpower to help
+7. Other reason
+,
+,
+, Codes for 6.6
+1. Lack of water
+2. No money for cultivation
+3. Conflict over water or land
+4. Security concerns
+, , ,
+,
+, ,
+, ,
+,
+, , ,

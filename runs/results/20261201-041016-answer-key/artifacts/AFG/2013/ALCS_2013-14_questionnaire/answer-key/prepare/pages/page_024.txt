@@ -1,0 +1,29 @@
+246
+12. Migration (continued)
+12.11 12.12 12.13 12.14 12.15 12.16 12.17 12.18 12.19 12.20
+CIRCLE LINE NO. For persons 12 years of age and over
+IF <NAME> IS In which province or country Was this in How many CIRCLE LINE NO. What was the Did <name> spend In which province or country Was this in How many
+12 YEARS did <name> live when the a village, years did IF PLACE main reason one month or more did <name> spend most a village, months did
+OR OLDER Americans started fighting a town <name> IN 12.5 IS <name> left away from the of the time during the a town <name>
+the Taliban in 1380? or a live DIFFERENT FROM <place of 12.12> household for absence for seasonal or a stay there
+IF CIRCLED, If <name> was not yet born, refugee there? PLACE IN 12.12 to live seasonal work in work in the past 12 months? refugee for
+CONTINUE write '00' camp? If less IF CIRCLED, somewhere the past 12 months? camp? seasonal
+IF NOT CIRCLED, If the same province as 1 = Village than 12 CONTINUE else? If 'No', go to next person 1 = Village work in
+GO TO NEXT the interview, go to 12.15 2 = Town months, IF NOT CIRCLED, Codes at 1 = Yes 2 = Town the last
+PERSON Otherwise, continue 3 = Camp write '0' GO TO 12.17 bottom of page 2 = No 3 = Camp 12 months?
+01 1 2 3 01 1 2 1 2 3
+02 1 2 3 02 1 2 1 2 3
+03 1 2 3 03 1 2 1 2 3
+04 1 2 3 04 1 2 1 2 3
+05 1 2 3 05 1 2 1 2 3
+06 1 2 3 06 1 2 1 2 3
+07 1 2 3 07 1 2 1 2 3
+08 1 2 3 08 1 2 1 2 3
+09 1 2 3 09 1 2 1 2 3
+10 1 2 3 10 1 2 1 2 3
+11 1 2 3 11 1 2 1 2 3
+12 1 2 3 12 1 2 1 2 3
+Codes for 12.16 (Reason to go to live somewhere else)
+1 = Moved because parents/family moved 4 = Returned from displacement 7 = Joined family at new place of residence 10 = Natural disaster
+2 = Looked for work 5 = Fled from violence 8 = To attend education 11 = Other reason
+3 = To get married 6 = Conflict about land or house 9 = To receive health care

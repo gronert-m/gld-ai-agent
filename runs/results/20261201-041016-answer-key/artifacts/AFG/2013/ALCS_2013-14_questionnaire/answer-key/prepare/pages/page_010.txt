@@ -1,0 +1,59 @@
+232
+6. Agriculture (continued)
+6.27 Did anyone in your household own any rain-fed land - Yes …………………………………………………………… 1 Go to 6.29 6.28 Did anyone in your household have Yes ……………………………………………………1
+not including a garden plot - in the spring harvesting No …………………………………………………………… 2 access to any rain-fed land - not including No ………………………………………………………2 Go to 6.42
+season in 1392? a garden plot - in the spring harvesting
+season in 1392, without owning it?
+Since your household owned or had access to rain-fed land in the spring of 1392, please answer the following questions about land tenure and land use.
+6.29 6.29 6.30 6.31 6.32 6.33
+6.30 How many jeribs of rain-fed land did How many jeribs of this How many jeribs of this What was the main What was the share of
+6.31 members of your household together land did members of land did your household reason for not cultiva- produce given to the land
+6.32 Ask a for 6.29.a to 6.33.a, then b, etc. your household cultivate? leave fallow? ting this land? owner from the land that was 
+6.33 If no land of specific category (a-g), write '0.0' and go to the next category (b-g) For codes, see below <rented>/<sharecropped> in?
+a. own . a. . a. . If '0'0, go to 6.29.b a. Go to 6.29.b
+b. lease/rent in . b. . b. . If '0'0, go to 6.33.b b. Go to 6.33.b b.
+c. sharecrop in . c. . c. . If '0'0, go to 6.33.c c. Go to 6.33.c c.
+d. mortgage in . d. . d. . If '0'0, go to 6.29.e d. Go to 6.29.e
+e. lease/rent out .
+f. share crop out . SUM 6.30.a to 6.30.d
+g. mortgage out .
+6.34 So, the total of rain-fed land that members . 6.35 Altogether, did your household in the spring More …………………………………………1
+of your household cultivated was: season in 1392 cultivate more, the same or Same …………………………………………2
+IF INCORRECT, REVIEW QUESTIONS 6.4.a TO 6.4.d less rain-fed land area compared to 1391? Less …………………………………………
+3
+IF 6.34=0 go to 6.42
+6.36 In terms of total value, what was the most important crop your household 6.37 How much of this <most important crop> Kgs.
+harvested in the spring harvesting season in 1392 on rain-fed land? CODES AT BOTTOM did your household harvest then?
+6.38 What was the second most important crop (in total value) harvested in If '0' 6.39 How much of this <second-most Kgs.
+the spring harvesting season in 1392 on rain-fed land? IF NO SECOND CROP, WRITE '0' go to 6.42 important crop> was harvested then?
+6.40 What was the third most important crop (in total value) harvested in If '0' 6.41 How much of this <third-most Kgs.
+the spring harvesting season in 1392 on rain-fed land? IF NO THIRD CROP, WRITE '0' go to 6.42 important crop> was harvested then?
+Codes for 6.36, 6.38 and 6.40 (Harvested crops rain-fed land)
+0 = No second or third crop 1 = Wheat 3 = Maize / sorghum 5 = Flax 7 = Melon / watermelon
+(only for 6.38 and 6.40) 2 = Barley 4 = Cotton 6 = Cumin 8 = Other crop
+,
+,
+,
+5. Land not fertile / shifting
+ cultivation
+6. No manpower to help
+7. Other reason:____________
+,
+,
+,
+,
+Codes for 6.32
+1. Lack of water
+2. No money for cultivation
+3. Conflict over water or land
+4. Security concerns
+,
+,
+,
+,
+,
+, ,
+,
+, ,
+,
+,

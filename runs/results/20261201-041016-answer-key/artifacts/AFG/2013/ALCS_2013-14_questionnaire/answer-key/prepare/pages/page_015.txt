@@ -1,0 +1,38 @@
+237
+9. Household shocks and coping strategies
+9.1 9.1 9.2
+9.2 In the last 12 months, has the household been READ ALL Has the household recovered
+negatively affected by any of the following? OPTIONS a-ad from this shock?
+IF AFFECTED, ASK QUESTION 9.2, ONLY ASK THIS QUESTION IF THE
+OTHERWISE CONTINUE WITH THE NEXT SHOCK ANSWER IN 9.1 WAS 'Yes'
+Yes No Yes No
+a. Reduced drinking water quantity …………………………………………………………………………………………………….. 1 2 a. 1 2
+b. Reduced drinking water quality …………………………………………………………………………………………………….. 1 2 b. 1 2
+c. Reduced agricultural water quality or quantity …………………………………………………………………………………………………….. 1 2 c. 1 2
+d. Unusually high level of crop pests or diseases …………………………………………………………………………………………………….. 1 2 d. 1 2
+e. Opium eradication …………………………………………………………………………………………………….. 1 2 e. 1 2
+f. Grew opium last season but not this season …………………………………………………………………………………………………….. 1 2 f. 1 2
+g. Unusually high level livestock diseases …………………………………………………………………………………………………….. 1 2 g. 1 2
+h. Insecurity or violence …………………………………………………………………………………………………….. 1 2 h. 1 2
+i. Reduced availability of grazing areas …………………………………………………………………………………………………….. 1 2 i. 1 2
+j. Reduced availability of Kuchi migration routes …………………………………………………………………………………………………….. 1 2 j. 1 2
+k. Earthquakes …………………………………………………………………………………………………….. 1 2 k. 1 2
+l. Landslides and avalanches …………………………………………………………………………………………………….. 1 2 l. 1 2
+m. Flooding …………………………………………………………………………………………………….. 1 2 m. 1 2
+n. Late damaging frosts …………………………………………………………………………………………………….. 1 2 n. 1 2
+o. Heavy rains preventing work …………………………………………………………………………………………………….. 1 2 o. 1 2
+p. Severe winter conditions …………………………………………………………………………………………………….. 1 2 p. 1 2
+q. Hailstorms …………………………………………………………………………………………………….. 1 2 q. 1 2
+r. Unusually high level of human disease …………………………………………………………………………………………………….. 1 2 r. 1 2
+s. Large influx of returnee households …………………………………………………………………………………………………….. 1 2 s. 1 2
+t. Unusually high increases in food prices …………………………………………………………………………………………………….. 1 2 t. 1 2
+u. Unusual decrease in farm gate prices …………………………………………………………………………………………………….. 1 2 u. 1 2
+v. Loss of employment by a household member …………………………………………………………………………………………………….. 1 2 v. 1 2
+w. Reduced salary of a household member …………………………………………………………………………………………………….. 1 2 w. 1 2
+x. Bankruptcy of family business …………………………………………………………………………………………………….. 1 2 x. 1 2
+y. Serious illness or accident for working household member 1 2 y. 1 2
+z. Death of a working household member …………………………………………………………………………………………………….. 1 2 z. 1 2
+aa. Death or serious illness of other household member …………………………………………………………………………………………………….. 1 2 aa. 1 2
+ab. Theft or violence …………………………………………………………………………………………………….. 1 2 ab. 1 2
+ac. Involuntary loss of house or land …………………………………………………………………………………………………….. 1 2 ac. 1 2
+ad. Involuntary loss of livestock …………………………………………………………………………………………………….. 1 2 ad. 1 2

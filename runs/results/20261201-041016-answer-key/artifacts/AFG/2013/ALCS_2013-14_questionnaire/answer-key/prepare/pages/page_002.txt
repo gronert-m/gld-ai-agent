@@ -1,0 +1,43 @@
+224
+3. Household roster
+3.1 3.2 3.3 3.4 3.5 3.6 3.7 3.8 3.9 3.10 3.11 INTERVIEWER: 
+Line Write the name What is the How old Is What is Line Does <name's> Line Does <name's> Line List all people who usually live and 
+no. of each household relationship is <name> <name's> number father live in number mother live in number sleep in this household, starting with 
+member of <name> <name>? male or marital status? of (first) this household? of this household? of the head of the household.
+to the head of For female? For codes, spouse this this
+household? children see at right 1=Yes father 1=Yes mother Record all people who usually stay 
+less than If not If not in this 2=No 2=No here, including babies and infants, and 
+For codes, one year, 1=Male married, household, If No, If No, go people who are not immediate kin.
+see at right write '00' 2=Female go to 3.8 write '98' go to 3.10 to next line
+01 1 2 1 2 1 2
+02 1 2 1 2 1 2
+03 1 2 1 2 1 2
+04 1 2 1 2 1 2
+05 1 2 1 2 1 2
+06 1 2 1 2 1 2
+07 1 2 1 2 1 2
+08 1 2 1 2 1 2
+09 1 2 1 2 1 2
+10 1 2 1 2 1 2
+11 1 2 1 2 1 2
+12 1 2 1 2 1 2
+3.3 (Relationship to head of 
+household)
+01 = Household head
+02 = Wife or husband
+03 = Son or daughter
+04 = Son- or daughter-in-law
+05 = Grandchild
+06 = Father or mother
+07 = Nephew or niece
+08 = Brother or sister
+09 = Brother- or sister-in-law
+10 = Other relative
+11 = Unrelated member
+3.6 (Marital status)
+1 = Married
+2 = Widowed
+3 = Divorced or separated
+4 = Engaged
+5 = Never married
+0 1

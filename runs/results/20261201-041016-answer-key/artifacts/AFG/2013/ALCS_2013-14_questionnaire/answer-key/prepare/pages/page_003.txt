@@ -1,0 +1,49 @@
+225
+4. Housing and amenities
+4.1 How would you describe your dwelling, Single family house …………………………………………………………… 1
+is it <read answer options>? Part of a shared house …………………………………………………………… 2
+Apartment (shared or separate) ………………………………………………………3
+Tent …………………………………………………………… 4 Go to 4.6
+Temporary shelter/shack …………………………………………………………… 5
+Other …………………………………………………………… 6
+4.2 What is the main construction material of the Fired brick/stone …………………………………………………………… 1
+exterior walls of the dwelling, in the main living Concrete …………………………………………………………… 2
+area of the family? Mud bricks / mud …………………………………………………………… 3
+Stone/mud …………………………………………………………… 4
+Other …………………………………………………………… 5
+4.3 What is the main construction material of the roof Concrete (with metal) …………………………………………………………… 1
+of the dwelling? Wood / wood with mud …………………………………………………………… 2
+Tin/metal …………………………………………………………… 3
+Girder with fired brick …………………………………………………………… 4
+Mud bricks …………………………………………………………… 5
+Other …………………………………………………………… 6
+4.4 What is the main construction material of the floor Mud/earth …………………………………………………………… 1
+of this dwelling, in the main living area of the family? Concrete/tile …………………………………………………………… 2
+Other …………………………………………………………… 3
+4.5 When was this dwelling constructed? Less than 2 years ago …………………………………………………………… 1
+2-4 years ago …………………………………………………………… 2
+5-9 years ago …………………………………………………………… 3
+10-19 years ago …………………………………………………………… 4
+20-29 years ago …………………………………………………………… 5
+More than 30 years ago …………………………………………………………… 6
+Don't know …………………………………………………………… 9
+4.6 What is the arrangement on the basis of which Inheritance or from family …………………………………………………………… 1
+your household currently occupies this dwelling? Purchased dwelling …………………………………………………………… 2
+Constructed dwelling …………………………………………………………… 3
+Caretaker …………………………………………………………… 4
+Mortgaging …………………………………………………………… 5
+Being relative or friend of owner ………………………………………………………6
+Own - given free, charity …………………………………………………………… 7
+Tenant (renting) …………………………………………………………… 8
+Other …………………………………………………………… 9
+4.7 What kind of kitchen/cooking facilities Kitchen is separate room in dwelling …………………………………………………………… 1
+does this dwelling have? Kitchen is part of a room in the dwelling (or part of the tent) 2
+Kitchen is in a separate room outside the dwelling …………………………………………………………3
+Cooking is done in the open …………………………………………………………… 4
+Other ……………………………………………………………………..5
+4.8 How many rooms does your household occupy (exclude corridors, balconies)?
+FOR KUCHI HOUSEHOLDS LIVING IN TENTS, RECORD NUMBER OF TENTS
+4.9 a. What is the distance to this dwelling b. Measured in meters …….1 Go to 4.11
+from the nearest paved road? Measured in kilometers ……. 2
+4.10 a. What is the distance to this dwelling b. Measured in meters …….1
+from the nearest unpaved road? Measured in kilometers ……. 2

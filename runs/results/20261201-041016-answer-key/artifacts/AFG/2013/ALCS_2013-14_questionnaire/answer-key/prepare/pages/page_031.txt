@@ -1,0 +1,27 @@
+253
+24. Child labour 
+INTERVIEWER: COPY THE LINE NUMBER, NAME AND AGE OF ALL HOUSEHOLD MEMBERS WHO ARE 5-17 YEARS OF AGE FROM MODULE 3 TO 24.1, 24.2 and 24.3
+24.1 24.2 24.3 24.4 24.5 24.6 24.7 24.8 24.9 24.10 24.11 24.1
+Line Name Age In the last 7 days, did <name> do any of the 1 = ONE OR MORE In the last Does this Does this COPY
+no. following activities, even for only one hour? OF QUESTIONS 7 days, how activity / do activity / do these LINE
+Any work on Help in family Produce or Any other 24.4 TO 24.7 many hours these activities activities require NUMBER
+his/herself or on business or sell articles, activity for HAS 'YES' did <name> require carrying working with fum
+the household's relative's bussiness handicraft, income in CONTINUE do this/these heavy loads? dangerous tools or ga
+farm or garden with or without pay, clothes, food cash or kind, 2 = ALL activities, (e.g. knives) or
+COPY THE LINE NUMBER, plot, or looking or run his/her or agricul- even for only QUESTIONS in total? operating heavy
+NAME AND AGE OF ALL after animals? own business? tural products? one hour? 24.4 TO 24.7 machinery?
+PERSONS 5-17 YEARS 1 = Yes 1 = Yes 1 = Yes 1 = Yes HAVE 'NO', 1 = Yes 1 = Yes Line
+OF AGE FROM MODULE 3 2 = No 2 = No 2 = No 2 = No GO TO 24.19 2 = No 2 = No no.
+1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 
+1 2 1 2 1 2 1 2 1 2 1 2 1 2 1 
