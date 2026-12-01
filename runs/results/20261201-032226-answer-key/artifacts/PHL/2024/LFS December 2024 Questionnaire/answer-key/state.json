@@ -1,0 +1,41 @@
+{
+  "run_id": "key",
+  "survey_id": "PHL_2024_LFS_December_2024_Questionnaire",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "inputs": {
+    "pdf": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\PHL\\2024\\LFS December 2024 Questionnaire.pdf",
+    "survey_id": "PHL_2024_LFS_December_2024_Questionnaire",
+    "country_code": "PHL",
+    "year": 2024,
+    "survey_name": "LFS December 2024 Questionnaire"
+  },
+  "settings": {
+    "roles": {
+      "survey": {
+        "model": "claude-opus-5-5",
+        "effort": "high"
+      },
+      "rules": {
+        "model": "claude-opus-5-5",
+        "effort": "high"
+      },
+      "reader": {
+        "model": "claude-sonnet-5-5",
+        "effort": "high"
+      },
+      "verifier": {
+        "model": "claude-opus-5-5",
+        "effort": "high"
+      }
+    },
+    "command": "survey-scribe-harness",
+    "max_repairs": 2,
+    "survey_pages": 10,
+    "group_pages": 4
+  },
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "created": "2026-11-30T22:54:19",
+  "updated": "2026-11-30T22:54:20"
+}
