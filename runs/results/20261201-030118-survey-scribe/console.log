@@ -610,3 +610,13 @@ New PDFs start until 22:50. The batch stops at 23:00.
 start 1: AFG/2013/ALCS_2013-14_questionnaire (0.5 MB)
 start 2: ALB/2011/LFS 2011 questionnaire ENGLISH _Final (0.6 MB)
 start 3: ARM/2024/99565948 (1.4 MB)
+[1] AFG/2013/ALCS_2013-14_questionnaire: failed, 0 variables, 1822.8 s, codes SOURCE_TIMEOUT
+[2] ALB/2011/LFS 2011 questionnaire ENGLISH _Final: failed, 0 variables, 1822.5 s, codes SOURCE_TIMEOUT
+[3] ARM/2024/99565948: failed, 0 variables, 1822.5 s, codes SOURCE_TIMEOUT
+
+Batch table
+  #  country year      status       vars  seconds  file / codes
+  1  AFG     2013      failed          0   1822.8  ALCS_2013-14_questionnaire.pdf / SOURCE_TIMEOUT
+  2  ALB     2011      failed          0   1822.5  LFS 2011 questionnaire ENGLISH _Final.pdf / SOURCE_TIMEOUT
+  3  ARM     2024      failed          0   1822.5  99565948.pdf / SOURCE_TIMEOUT
+Finished: 3 (failed 3). Skipped as done: 0. Not started: 600.

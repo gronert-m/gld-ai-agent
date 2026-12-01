@@ -1,2 +1,19 @@
 Questionnaire: C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\Questionnaire Master\Questionnaire_compilation\ALB\2011\LFS 2011 questionnaire ENGLISH _Final.pdf
 Model: gpt-5.6-sol
+C:\Users\wb510859\AppData\Roaming\Python\Python313\site-packages\torch\ao\nn\quantized\dynamic\modules\rnn.py:162: UserWarning: torch.quantize_per_tensor, torch.quantize_per_channel and other quantized tensor creation functions that produce tensors with dtype torch.quint8, torch.qint8, and torch.qint32 are deprecated and will be removed in a future PyTorch release. Please see https://github.com/pytorch/pytorch/issues/184982 for more information. (Triggered internally at C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\quantized\Quantizer.cpp:116.)
+  w_ih = torch.quantize_per_tensor(
+Loading weights:   0%|          | 0/770 [00:00<?, ?it/s]Loading weights:  13%|█▎        | 102/770 [00:00<00:00, 1018.81it/s]Loading weights:  26%|██▋       | 204/770 [00:00<00:00, 732.65it/s] Loading weights:  37%|███▋      | 282/770 [00:00<00:00, 693.97it/s]Loading weights:  46%|████▌     | 354/770 [00:00<00:00, 691.77it/s]Loading weights:  55%|█████▌    | 425/770 [00:00<00:00, 684.77it/s]Loading weights:  65%|██████▌   | 504/770 [00:00<00:00, 710.57it/s]Loading weights: 100%|██████████| 770/770 [00:00<00:00, 961.81it/s]
+C:\Users\wb510859\AppData\Roaming\Python\Python313\site-packages\torch\utils\data\dataloader.py:759: UserWarning: 'pin_memory' argument is set as true but no accelerator is found, then device pinned memory won't be used.
+  super().__init__(loader)
+C:\Users\wb510859\AppData\Roaming\Python\Python313\site-packages\torch\utils\data\dataloader.py:759: UserWarning: 'pin_memory' argument is set as true but no accelerator is found, then device pinned memory won't be used.
+  super().__init__(loader)
+C:\Users\wb510859\AppData\Roaming\Python\Python313\site-packages\torch\utils\data\dataloader.py:759: UserWarning: 'pin_memory' argument is set as true but no accelerator is found, then device pinned memory won't be used.
+  super().__init__(loader)
+C:\Users\wb510859\AppData\Roaming\Python\Python313\site-packages\torch\utils\data\dataloader.py:759: UserWarning: 'pin_memory' argument is set as true but no accelerator is found, then device pinned memory won't be used.
+  super().__init__(loader)
+C:\Users\wb510859\AppData\Roaming\Python\Python313\site-packages\torch\utils\data\dataloader.py:759: UserWarning: 'pin_memory' argument is set as true but no accelerator is found, then device pinned memory won't be used.
+  super().__init__(loader)
+C:\Users\wb510859\AppData\Roaming\Python\Python313\site-packages\torch\utils\data\dataloader.py:759: UserWarning: 'pin_memory' argument is set as true but no accelerator is found, then device pinned memory won't be used.
+  super().__init__(loader)
+Status: failed
+  SOURCE_TIMEOUT: Conversion failed.
