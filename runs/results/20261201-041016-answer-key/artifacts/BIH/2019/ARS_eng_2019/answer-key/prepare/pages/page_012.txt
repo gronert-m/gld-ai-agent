@@ -1,0 +1,94 @@
+|__|__| |__|__| |__|__| |__|__| |__|__|
+42
+1 43
+2 48
+43
+|__|__| |__|__| |__|__| |__|__| |__|__|
+|__|__|__|__| |__|__|__|__| |__|__|__|__| |__|__|__|__| |__|__|__|__|
+44
+01
+02
+03
+04
+05
+06
+07
+08
+09
+10
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|__|__| |__|__|__|__| |__|__|__|__| |__|__|__|__| |__|__|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|__| |__|__|__| |__|__|__| |__|__|__| |__|__|__|
+47
+1
+2
+3
+4
+5
+6
+7
+45 WHAT	WAS	YOUR	PROFESSIONAL	STATUS	IN	THE	LAST	JOB?	(detailed description of your present job)
+Coding by statistical ofice (NACE rev. 2)
+46
+Early retirement
+Other reasons
+WHAT	WAS	THE	MAIN	ACTIVITY	OF	THE	LOCAL	UNIT	YOU	WORKED	FOR?	
+(detailed description of products/services)
+Own illness or disability
+Coding by statistical ofice (ISCO 08)
+Worked for foreign company
+Worked for the employer
+D.	PREVIOUS	WORK	EXPERIENCE
+		WHAT	WAS	THE	MAIN	REASON	FOR	LEAVING	THE	LAST	JOB?
+|__|__|
+HAVE	YOU	EVER	WORKED	FOR	SALARY	OR	BENEFIT		(in	money	or	in	kind)?
+Yes
+Education or training
+No
+ Taking care of children or incapacitated 
+ persons
+|__| |__|
+Regular or pension from retirement
+Owner/joint owner with employees - employer
+Farmer on its own agri.holding with employees
+Unpaid assisting family member
+Owner/joint owner without employees - 
+self-employed
+Farmer on its own agric.holding without 
+employees
+|__| |__| |__| |__| |__|
+WHAT	WAS	YOUR	OCCUPATION	IN	THE	LAST	JOB?
+|__|__|
+|__| |__|
+WHEN	DID	YOU	LEAVE	THE	LAST	PAID	JOB?
+|__|__| |__|__|
+|__|
+Dismissed/due to different reasons
+Other personal or family responsibilities |__|__|
+A job of limited duration/seasonal or
+ temporary duration
+Month
+Year
+Company ceased operations
+employee
+Sequence 
+no. of hh 
+member
+Sequence number of household member
+Sequence 
+no.
+Questions – Answers:
+Codes
+Questions
+Sequence 
+no. of hh 
+member

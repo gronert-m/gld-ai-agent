@@ -1,0 +1,122 @@
+|__|__| |__|__| |__|__| |__|__| |__|__|
+|__|__| |__|__| |__|__| |__|__| |__|__|
+1
+1 4
+2 1.a
+1.a
+1 4
+2 1.b
+1.b
+1 4
+2 1.c
+1.c
+1.d
+1.d
+1 4
+2 2
+2
+1 3
+2 42
+3
+3.a
+1 4
+2 3.b
+3.b
+1 42
+2 4
+3 42
+|__|
+|__| |__| |__|
+|__|__| |__|__| |__|__|
+Yes, 50% and more of my salary
+Yes, less than 50% of my salary
+|__| |__| |__|
+No, I am not receiving my salary
+3a
+|__|
+IS	YOUR	ABSENCE	RENUMERATED?
+|__|__|
+Absent for up to and including 3 months
+FOR	HOW	LONG	HAVE	YOU	BEEN	ABSENT	FROM	WORK?	
+ No |__| |__| |__| |__| |__|
+Absent for more than 3 months
+|__|__|
+|__| |__|
+4
+HAVE	YOU	DONE	ANY		WORKING	ACTIVITY	FOR	PAY	OR	PROFIT	DURING	THE	REFERENCE	WEEK		FROM	
+MONDAY	TO	SUNDAY,	EVEN	IF	YOU	ARE	STUDENT,	UNEMPLOYED,	HOUSEWIFE	OR	PENSIONER	?	
+ Yes 
+|__|
+ No
+WHAT	WERE	THE	REASON	FOR	NOT	WORKING	DURING	THE	REFERENCE	WEEK	ALTHOUGH	YOU	HAVE	A	JOB	OR	BUSINESS	
+TO	RETURN	TO?								
+ Yes
+|__| |__| |__| |__| |__|
+LFS1b	
+To be compiled for all household members who, in the irst part of Questionnaire ARS1a) in the Column 21, were coded 1
+Sequence no.
+Questions – Answers:
+Codes
+Questions
+Sequence number of household member
+Sequence number of household member providing answers
+A.	LABOUR	ACTIVITY	DURING	THE	REFERENCE	WEEK
+HAVE	YOU	DONE	ANY	WORK	FOR	PAY	OR	PROFIT	DURING	THE	REFERENCE	WEEK		FROM	MONDAY	TO	SUNDAY	
+(AT	LEAST,	ONE	HOUR)?	
+|__| |__| No
+ALTHOUGH	YOU	DID	NOT	WORK	DURING	THE	REFERENCE	WEEK	,	DO	YOU	HAVE	A	JOB	OR	BUSINESS	TO	RETURN	TO?
+Yes 
+|__| |__|
+ Yes
+ No |__| |__| |__| |__| |__|
+ No
+|__| |__| |__| |__|
+|__|
+HAVE	YOU	DONE	ANY	UNPAID	ACTIVITIES	AT	LEAST	ONE	HOUR	IN	THE	FIRM,	SHOP	OR	ON	THE	AGRICULTURE	ECONOMY	IN	
+THE	PROPERTY	OF	YOUR	HOUSEHOLD	MEMBER,	EVEN	IF	YOU	ARE	STUDENT,	UNEMPLOYED,	HOUSEWIFE	OR	PENSIONER	?	
+|__|
+HAVE	YOU	DONE	ANY	CASUAL,	TEMPORARY	OR	RANDOM	WORKING	ACTIVITY		FOR	PAY	OR	PROFIT	DURING	THE	REFERENCE	
+WEEK		FROM	MONDAY	TO	SUNDAY,	EVEN	IF	YOU	ARE	NOT	PAYED	?	
+ Yes 
+4
+HAVE	YOU	DONE	ANY	OF	FOLLOWING		ACTIVITIES	FOR	PAY	OR	PROFIT	DURING	THE	REFERENCE	WEEK		FROM	MONDAY	
+TO	SUNDAY:
+|__| |__| |__| |__|
+01
+02
+03
+04
+05
+06
+07
+08
+09
+10
+Own illness, injury, etc.
+Maternity leave
+Other reasons
+Holidays
+Bad weather or seasonal reasons
+Labour dispute (strike, cease of work)
+Parental leave
+Paid leave (annual leave etc..)
+Slack work
+School education or training
+1
+2
+3
+4
+5
+6
+7
+No 8
+Sale on market, street or in the house
+Babysitting or cleaning the house (not your own)
+Give private lessons 
+(foreign language, music, computers, etc.)
+Repair personalized household items or the like 
+for other people
+Made construction, installation and other work
+Provided the services of hairdressers, crooks, taxis 
+and other services
+Other____________________________________________________

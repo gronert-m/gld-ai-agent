@@ -1,0 +1,144 @@
+WHAT	IS	THE	FIELD	OF	
+YOUR	EDUCATION/TRAINING?
+WHICH	YEAR	
+DID	YOU	
+REACH	
+THAT	LEVEL	
+OF	
+EDUCATION?
+WERE	YOU	
+ABSENT	
+FROM	THE	
+HOUSEHOLD	
+ALL	12	
+MONTHS	
+OR	MORE?
+WHAT	WERE	
+THE	REASONS	
+OF	YOUR	ABSENCE?
+17 18 19
+|__|__|__|__|
+|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|__|__|
+|__|__|__|__|
+|__|__|__|__|
+|__|__|__|__|
+|__|__|__|__|
+|__|__|__|__|
+|__|__|__|__|
+|__|__|__|__|
+|__|__|__|__|
+|__|
+|__|
+|__|
+|__|
+|__|
+|__|
+|__|
+|__|
+|__|
+Yes..........1
+No..........2>>21 
+Education........................................1
+Work/employment in BiH.......2
+Employment with local 
+employer outside BiH ..............3
+Employment with foreign 
+employer outside BiH .............4 
+Illness/hospitalization.............5 
+Other................................................6 Please,	
+insert	a	year.
+General education programme.................................................
+Education science...........................................................................
+Art and humanities science........................................................
+Social sciences, journalism and information......................
+Business, administration and law .......................................... 
+Natural Sciences, Mathematics and Statistics....................
+Information and Communications Technology..................
+Engineering, Manufacturing and Civil Engineering.........
+Agriculture, Forestry, Fisheries and veterinary.................
+Health and Social Welfare...........................................................
+Services...............................................................................................
+Unknown ...........................................................................................
+SCHOOL	COMPLETED	-	
+EDUCATION	LEVEL								 FOR	PERSON	WHO:																				
+ANSWERS		Q5	WITH	
+CHOICE	1	AND	
+Q19	WITH	CHOICE	2	
+OR
+Q5	WITH	CHOICE	1	AND	
+Q20	WITH	
+CHOICE	1,2		OR	3	
+PLEASE	INSERT		1																					
+1 16 20 21
+01
+02
+06
+07
+08
+09
+10
+|__|__|
+|__| |__|
+03 |__|__|
+04
+05
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__| |__|
+|__| |__|
+|__| |__|
+|__| |__|
+|__| |__|
+|__| |__|
+|__| |__|
+|__| |__|
+|__| |__|
+No education............................................................................................1>>19
+1 to 3 grades of eight years progrem elementary school......2>>18
+1 to 4 grades of nine years program elementary school......3>>18
+4 to 7 grades of eight years progrem elementary school......4>>18
+5 to 8 grades of nine years program elementary school......5>>18
+Compleated elementary school.......................................................6>>18
+Compleated secondary school: 
+ - duration from 1 or 2 years......................................................7 
+ - duration 3 years..........................................................................8 
+ -duration 4 years and more......................................................9
+Specialization after secondary school................................................10
+Compleated high school or first stage of college........................... 11
+University education - duration 4-4,5 years, study of I cycle ...12
+University education - duration 5-6 years, specialist 
+and master's studies, integrated I and II cycles and II cycle 
+studies..............................................................................................................13
+PhD studies or studies of the III cycle................................................14
+01
+02
+03
+04
+05
+06
+07
+08
+09
+10
+11
+12
+.	MEM.OF	HOUSEHOLD QUENCE	NO SE
+LFS1a	
+To be completed for all household members

@@ -1,0 +1,141 @@
+SINCE	
+WHICH	YEAR	
+HAVE	YOU	
+BEEN	LIVING	
+IN	BiH?	
+Please	
+insert	a	year	 															 DID	YOU	LIVE	 IN	THIS	MUNICIPALITY	 12	MONTHS	BEFORE	 THE	SURVEY?	
+13 14
+|__|__|__|__|__|
+|__|__|__|
+|__|__|__|__|__|
+|__|__|__|
+|__|__|__|__|__|
+|__|__|__|
+|__|__|__|__|__|
+|__|__|__|
+|__|__|__|__|__|
+|__|__|__|
+|__|__|__|__|__|
+|__|__|__|
+|__|__|__|__|__|
+|__|__|__|
+|__|__|__|__|__|
+|__|__|__|
+|__|__|__|__|__|
+|__|__|__|
+|__|__|__|__|__|
+|__|__|__|
+N
+ATIONALITY,	
+WHICH	COUNTRY?
+If BiH and some other 
+country, please insert BiH.
+(Coding	by	
+statistical	office)
+WHICH	COUNTRY	
+WERE	YOU	BORN	IN?			
+(according to the present
+state borders)
+If born in BiH >> 14 
+ Other >> 13 (Coding	by	statistical	office)
+|__|
+|__|
+|__|
+|__|
+|__|
+|__|
+|__|
+WHERE	DID	YOU	LIVE		
+12		MONTHS	
+BEFORE	THE	SURVEY?								
+15 12
+|__|
+|__|
+|__|__|__| |__|__|__|
+|__|__|__|
+|__|__|__|
+|__|__|__|
+|__|__|__|
+|__|__|__|
+|__|__|__|
+|__|__|__|
+|__|__|__|
+|__|__|__|__|
+|__|__|__|__|
+|__|__|__|__|
+|__|__|__|
+|__|__|__|
+|__|__|__|
+|__|__|__|
+|__|__|__|
+|__|__|__|
+|__|__|__|
+|__|__|__|
+|__|__|__|
+|__|__|__| |__|__|__|__|
+|__| |__|__|__|__|
+|__|__|__|__|
+|__|__|__|__|
+|__|__|__|__|
+|__|__|__|__|
+|__|__|__|__|
+Insert	a	
+sequence	
+number	
+of	father	of	the	
+household	
+member
+Insert	a	
+sequence	
+number	
+of	mother	of	
+the	household	
+member
+1 9 10 11
+05
+06
+07
+08
+09
+10
+|__|__|
+|__|__|
+|__|__|
+01
+02
+03
+04
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+Yes ...........1 >> 16
+No ...........2 If in BiH, please insert municipality If outside BiH, please insert a state 
+(Coding	by	statistical	office) If he does not li
+ve in 
+the household , 
+please 
+insert 99.
+If she does 
+not li
+ve in 
+the household, 
+please 
+insert 99.
+.	MEM.OF	HOUSEHOLD QUENCE	NO SE
+LFS1a	
+To be completed for all household members

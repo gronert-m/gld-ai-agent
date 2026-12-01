@@ -1,0 +1,82 @@
+|__|__| |__|__| |__|__| |__|__| |__|__|
+68
+69
+1 71
+2 70
+70
+71
+1 72
+2 74
+72
+1
+2
+73
+1
+2
+74
+Yes
+IF	A	JOB	IS	OFFERED	NOW,	WILL	YOU	BE	ABLE	TO	START	WORKING	WITHIN	TWO	WEEKS	?
+|__| |__| |__| |__| |__|
+No
+DO	YOU	RECEIVE	BENEFITS	FROM	THE	PUBLIC	EMPLOYMENT	OFFICE?
+Yes
+|__|
+HAVE	YOU	BEEN	REGISTERED	WITH	THE	PUBLIC	EMPLOYMENT	OFFICE?
+No
+|__|
+|__| |__| |__| |__|
+WHY	ARE	YOU	UNABLE	TO	START	WORKING?
+|__|
+|__| |__|
+|__|
+DO	YOU	HAVE	YOUR	HEALTH	INSURANCE	COVERED	BY	THE	PUBLIC	EMPLOYMENT	OFFICE?
+Yes
+|__| |__|
+|__| |__|
+Yes
+|__|
+|__|
+No
+No
+|__| |__| |__| |__|
+WHAT	WAS	YOUR	STATUS	BEFORE	STARTING	TO	SEARCH	FOR	JOB?
+|__| |__| |__| |__| |__|
+WHICH	OF	THE	MENTIONED	STATUS		DESCRIBES	THE	BEST	YOUR	CURRENT	POSITION?
+|__| |__| |__| |__| |__|
+1
+2
+3
+4
+5
+6
+Other inactive person 7
+Employed
+Unemployed
+Pupil, student, trainee
+Fulilling domestic tasks (housewife)
+Pensioner
+Disable to work 
+1
+2
+3
+4
+5
+Personal or family reasons 
+Other reasons
+Education or training
+Responsibilities at present work
+Health reasons
+1
+2
+3
+4
+Was doing home activities/housewife
+Was working
+Other (e.g. pensioner)
+Was pupil, student, trainee
+Sequence number of household member
+Sequence 
+no.
+Questions – Answers:
+Codes
+Questions

@@ -1,0 +1,63 @@
+
+=== 2026-11-30T22:53:38 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\BIH\\2019\\answer-key\\harness-runs\\BIH_2019_ARS_eng_2019\\key",
+  "run_id": "key",
+  "survey_id": "BIH_2019_ARS_eng_2019",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}
+
+=== 2026-11-30T23:32:18 run key-20261130T231110 ===
+gateway: round 1: answered survey-p001-p010
+gateway: round 1: answered survey-p011-p020
+gateway: round 2: answered rules
+gateway: round 3: answered read-g01-r1
+gateway: round 3: answered read-g01-r2
+gateway: round 3: answered read-g02-r1
+gateway: round 3: answered read-g02-r2
+gateway: round 3: answered read-g03-r1
+gateway: round 3: answered read-g03-r2
+gateway: round 3: answered read-g04-r1
+gateway: round 3: answered read-g04-r2
+gateway: the time limit is reached
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\BIH\\2019\\answer-key\\harness-runs\\BIH_2019_ARS_eng_2019\\key-20261130T231110",
+  "run_id": "key-20261130T231110",
+  "survey_id": "BIH_2019_ARS_eng_2019",
+  "state": "waiting",
+  "phase": "encode",
+  "generation": 0,
+  "message": null,
+  "pending": [
+    {
+      "task_id": "read-g05-r1",
+      "parent_task_id": "read-g05-r1",
+      "role": "reader",
+      "model": "claude-sonnet-5-5",
+      "effort": "high",
+      "attempt": 1,
+      "request": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\BIH\\2019\\answer-key\\harness-runs\\BIH_2019_ARS_eng_2019\\key-20261130T231110\\exchange\\requests\\read-g05-r1.json",
+      "brief": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\BIH\\2019\\answer-key\\harness-runs\\BIH_2019_ARS_eng_2019\\key-20261130T231110\\exchange\\requests\\read-g05-r1.md",
+      "answer_path": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\BIH\\2019\\answer-key\\harness-runs\\BIH_2019_ARS_eng_2019\\key-20261130T231110\\readings\\g05-r1.json"
+    },
+    {
+      "task_id": "read-g05-r2",
+      "parent_task_id": "read-g05-r2",
+      "role": "reader",
+      "model": "claude-sonnet-5-5",
+      "effort": "high",
+      "attempt": 1,
+      "request": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\BIH\\2019\\answer-key\\harness-runs\\BIH_2019_ARS_eng_2019\\key-20261130T231110\\exchange\\requests\\read-g05-r2.json",
+      "brief": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\BIH\\2019\\answer-key\\harness-runs\\BIH_2019_ARS_eng_2019\\key-20261130T231110\\exchange\\requests\\read-g05-r2.md",
+      "answer_path": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\BIH\\2019\\answer-key\\harness-runs\\BIH_2019_ARS_eng_2019\\key-20261130T231110\\readings\\g05-r2.json"
+    }
+  ],
+  "queue_rows": 0,
+  "svis": null
+}

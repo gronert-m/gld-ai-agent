@@ -1,0 +1,89 @@
+VW_03 What was your main mode of doing 
+this kind of work?
+01
+02
+03
+Alone
+Through a local group
+Through an organization
+VW_04 In the last 30 (thirty) days how many 
+hours did your work voluntarily? ___________
+ HOURS LAST MONTH
+SECTION 14: RECRUITMENT COST AND IMCOME OF MIGRANT
+FOR ALL PERSONS AGED 15+ YEARS
+Line No MGT_01a
+Full Name
+MGT_01b
+Gender
+01 Male
+02 Female
+MGT_01c
+Age 
+(Complete Years)
+MGT_01d
+Religion
+01 Islam 
+02 Sanatan 
+(Hindu)
+03 Buddhism
+04 Christianity
+99 Others
+MGT_01e
+Marital Status
+01 Unmarried
+02 Married
+03 Widow/
+widower
+04 Separated
+05 Divorced
+MGT_02 Which country did you 
+go as a migrant worker
+in the last 04 years?
+(Jan, 2017-Dec, 2020)
+Country Name: _____________
+CountryCode: 
+MGT_03 How much money has 
+been spent in 
+migrating abroad as a 
+migrant worker?
+01
+02
+03
+04
+05
+06
+07
+08
+09
+10
+11
+12
+13
+14
+99
+Brokers/ Recruiter’s fee
+Visa fee
+Domestic travel expenses
+International travel expenses
+Passport fee
+Medical fee
+Insurance fee
+Security clearance fee
+Pre-emigration briefing
+Language training
+Skill assessment fee
+Contract approval fee
+Welfare fund related fee
+Interest on loan taken for job/ work
+Other costs
+_____________
+Total amount of money
+MGT_04 What was your 
+monthly earnings from 
+your first job ?
+(Including Overtime, 
+Tips, Commission, 
+Transportation 
+Allowance, Medical 
+____________
+Total Amount of money

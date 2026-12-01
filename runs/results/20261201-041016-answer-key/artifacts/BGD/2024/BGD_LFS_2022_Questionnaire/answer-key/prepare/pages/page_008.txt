@@ -1,0 +1,147 @@
+MJ_08 Benefit from employer 01
+02
+03
+04
+05
+06
+07
+08
+Pension or retirement fund
+Annual Leave
+Maternity leave
+Paid sick leave
+Day care facilities
+Protection equipment’s or cloth
+Transport /subsidized food facilities
+Insurance
+De facto job-related 
+benefits
+MJ_09 What is the type of ownership of 
+the business / farm / firm where 
+you work?
+01
+02
+03
+04
+05
+06
+07
+08
+09
+99
+READ
+Government 
+Autonomous
+Local Government
+Private
+Private/Joint enterprise or business
+Household(s) 
+Agricultural farm
+An NGO, non-profit institution, 
+church
+International organization or a foreign 
+embassy
+Other
+For option 
+01,02,03,06,08 
+& 09→MJ_12
+Institutional sector
+MJ_10 Does the business has registration
+or not?
+01
+02
+03
+97
+Yes (name of the Authority ________)
+In the process of being registered
+No
+Don’t Know
+Business registration
+MJ_11 Does the business / farm / firm/ 
+office where you work maintain 
+accounts?
+01
+02
+03
+97
+Written accounts
+Verbal accounts
+No accounts
+Don’t know
+Record of accounts 
+kept
+MJ_12 How many persons including 
+yourself work at the business / 
+farm /firm where you work?
+01
+02
+03
+04
+05
+06
+07
+Only me
+2-4 persons
+5-9 persons
+10-24 persons
+25-99 persons
+100-249 persons
+250+ persons
+Establishment size
+MJ_13 In what type of place do you 
+usually work?
+01
+02
+03
+04
+05
+06
+07
+08
+99
+Inside house
+In front of the house
+Factory, office, workshop, shop
+Farm, agricultural plot, river etc
+Workplace of employer/client
+Construction site
+Road side stall
+Mobile/ Without fixed location
+Other (specify): ______________
+Type of place of 
+work
+MJ_14 What is the periodicity of payments 
+in your main job?
+(Only for option 01, 03 & 04 0f 
+MJ_05)
+01
+02
+03
+99
+Daily
+Weekly
+Monthly
+Other
+(Only for 
+option 01, 03 
+& 04 0f 
+MJ_05)
+Periodicity of 
+payment
+MJ_15 How much money did you earn in 
+the last 1 (one) month for this job?
+(Only for option 01, 03 & 04 0f 
+MJ_05)
+01
+02
+03
+In cash (TK) __________
+In kind (equivalent in TK)
+Total (01+02) = __________
+(Only for 
+option 01, 03 
+& 04 0f 
+MJ_05)
+Amount of 
+remuneration/income
+received 

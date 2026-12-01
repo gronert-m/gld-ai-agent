@@ -1,0 +1,101 @@
+HI_13 Which of the following assets are 
+available in your household?
+ (Multiple Answer)
+01
+02
+03
+04
+05
+06
+07
+08
+09
+10
+11
+12
+13
+14
+15
+Almirah/wardrobe/Wooden furniture
+Sewing machine
+Microwave oven
+Freezer/Fridge
+Push cart/Rickshaw/Rickshaw van
+Bicycle
+Motorcycle
+3-weeled motor vehicle/easy bike/Trucktor
+Vehicle of 4 wheels or more
+Boat / Motorboat
+Electric fan
+Mobile
+Telephone (Land phone)
+Television
+Computer (Desktop, Laptop, Tablet)
+Cross 
+(x) all 
+that 
+applies
+HI_14 How many members in this house?
+List of all members in the household
+(All persons who usually live and eat 
+together in the same house or compound 
+and share the same housekeeping 
+arrangement. A person is counted as a 
+household member if s/he lives here or 
+has been absent for less than 6 months.
+Exclude- Guests and strangers)
+ 
+Identification of Migrant Worker
+HI_15 Have you or any member of your family 
+gone abroad as a migrant worker for the 
+last 04 years?
+(Jan, 2017-Dec, 2020)
+(Enter the total number of immigrant 
+members)
+01
+02
+03
+Yes, member of this HH
+Yes, another member of the family
+No
+For option 01, fill all 
+the modules including 
+Household Roster and 
+Migration module 
+from MGT_02
+For option 02, fill 
+only Migration 
+module
+For option 03, Don’t 
+fill Migration module
+SECTION 2: HOUSEHOLD ROSTER, DIFFICULTY and SOCIAL PROTECTION
+PART-A: HOUSEHOLD ROSTER
+FOR ALL MEMBERS
+HI_01 FULL NAME
+(First of all, the name of the household head,
+then the head’s spouse, smallest 
+son/daughter, then elder son/daughter, 
+spouse, children from smallest to eldest, 
+father/ mother, brother sister, 
+father/mother-in-law, brother/sister-in-law, 
+Other relatives, household worker and 
+Others) 
+01
+02
+03
+04
+05
+06
+07
+08
+09
+10
+11
+12
+13
+14
+15
+HI_02 Relation to the household head 01
+02
+Head
+Husband/Wife

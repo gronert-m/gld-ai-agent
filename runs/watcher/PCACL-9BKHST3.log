@@ -1,331 +1,3 @@
-2026-11-30T22:59:20-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/MAR/2011/questionnaire emploi fr (2012)/answer-key/answer-key.log
-2026-11-30T22:59:20-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/MAR/2011/questionnaire emploi fr (2012)/answer-key/state.json
-2026-11-30T22:59:20-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/MAR/2012/questionnaire emploi fr (2012)/answer-key/answer-key.log
-2026-11-30T22:59:20-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/MAR/2012/questionnaire emploi fr (2012)/answer-key/state.json
-2026-11-30T22:59:20-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/MEX/2021/c_amp_v5/answer-key/answer-key.log
-2026-11-30T22:59:20-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/MEX/2021/c_amp_v5/answer-key/state.json
-2026-11-30T22:59:20-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/MNE/2019/MNE_LFS_2019_2_Questionnaire/answer-key/answer-key.log
-2026-11-30T22:59:20-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/MNE/2019/MNE_LFS_2019_2_Questionnaire/answer-key/state.json
-2026-11-30T22:59:20-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/SEN/2023/RAPPORT_ENES_T3_2023/answer-key/answer-key.log
-2026-11-30T22:59:20-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/SEN/2023/RAPPORT_ENES_T3_2023/answer-key/state.json
-2026-11-30T22:59:20-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/SRB/2014/LFS_Questionnaire_2014/answer-key/answer-key.log
-2026-11-30T22:59:20-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/SRB/2014/LFS_Questionnaire_2014/answer-key/state.json
-2026-11-30T22:59:20-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/TUN/2013/Questionnaire_emploi_2012 (Ar)/answer-key/answer-key.log
-2026-11-30T22:59:20-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/TUN/2013/Questionnaire_emploi_2012 (Ar)/answer-key/state.json
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/PSE/2021/cover1/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/PSE/2021/cover1/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/console.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/ARM/2020/99528263/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/ARM/2020/99528263/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BIH/2011/Questionnaire_LFS_2011_001_01_bh-93-135/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BIH/2011/Questionnaire_LFS_2011_001_01_bh-93-135/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BOL/2017/Cuestionario v1/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BOL/2017/Cuestionario v1/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BOL/2017/Cuestionario v2/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BOL/2017/Cuestionario v2/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BTN/2018/BTN_LFS_2018_Questionnaire/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BTN/2018/BTN_LFS_2018_Questionnaire/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CMR/2010/EESI2_Questionnaire_individuel_Phase1_VF/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CMR/2010/EESI2_Questionnaire_individuel_Phase1_VF/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CMR/2010/Fiche_de_denombrement_EESI2_VF/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CMR/2010/Fiche_de_denombrement_EESI2_VF/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/COL/2005/Primer-trimestre-tradicional-05/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/COL/2005/Primer-trimestre-tradicional-05/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/COL/2005/Primer-trimestre-urbano-05/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/COL/2005/Primer-trimestre-urbano-05/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CRI/2022/Informacion de la persona/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CRI/2022/Informacion de la persona/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CRI/2022/Informacion del hogar/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CRI/2022/Informacion del hogar/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/GEO/2022/LFS--Main-Questionnaire/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/GEO/2022/LFS--Main-Questionnaire/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/GEO/2022/LFS-Demographic-Questionnarie/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/GEO/2022/LFS-Demographic-Questionnarie/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/GHA/2012/GLSS6 Community Questionnaire/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/GHA/2012/GLSS6 Community Questionnaire/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/GHA/2012/GLSS6 Part A Questionnaire/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/GHA/2012/GLSS6 Part A Questionnaire/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/GTM/2018/GTM_2018_ENEI_Q-Household-Round2/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/GTM/2018/GTM_2018_ENEI_Q-Household-Round2/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/IDN/2021/sakernas 2021 aug (id)/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/IDN/2021/sakernas 2021 aug (id)/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/IDN/2022/sakernas 2022 feb (id)/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/IDN/2022/sakernas 2022 feb (id)/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/IND/2022/2_2 Schedule104_FIRSTVISIT_2022_23 (2)/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/IND/2022/2_2 Schedule104_FIRSTVISIT_2022_23 (2)/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/IND/2022/2_3 Schedule10.4_REVISIT_2022_23/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/IND/2022/2_3 Schedule10.4_REVISIT_2022_23/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/LKA/2013/LFS-2013-Questionnaire/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/LKA/2013/LFS-2013-Questionnaire/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/LKA/2014/LFS-2014-Questionnaire/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/LKA/2014/LFS-2014-Questionnaire/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/MAR/2011/questionnaire emploi fr (2012)/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/MAR/2011/questionnaire emploi fr (2012)/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/MAR/2012/questionnaire emploi fr (2012)/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/MAR/2012/questionnaire emploi fr (2012)/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/MEX/2021/c_amp_v5/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/MEX/2021/c_amp_v5/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/MNE/2019/MNE_LFS_2019_2_Questionnaire/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/MNE/2019/MNE_LFS_2019_2_Questionnaire/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/PSE/2021/cover1/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/PSE/2021/cover1/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/PSE/2021/questionniare/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/PSE/2021/questionniare/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/SEN/2023/RAPPORT_ENES_T3_2023/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/SEN/2023/RAPPORT_ENES_T3_2023/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/SRB/2014/LFS_Questionnaire_2014/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/SRB/2014/LFS_Questionnaire_2014/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/TUN/2013/Questionnaire_emploi_2012 (Ar)/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/TUN/2013/Questionnaire_emploi_2012 (Ar)/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:20-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/console.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T22:59:25-05:00 git push: git exceeded 5s; delivery is pending
-2026-11-30T22:59:25-05:00 git push exited 124
-2026-11-30T22:59:25-05:00 git symbolic-ref: refs/heads/harmonization-prep-2
-2026-11-30T22:59:30-05:00 git rev-parse: 2b5010f037ab11083a27e9d5ff90bf1cd3fe3d5e
-2026-11-30T22:59:30-05:00 git merge-base: 2b5010f037ab11083a27e9d5ff90bf1cd3fe3d5e
-2026-11-30T22:59:31-05:00 saved progress is already present upstream; live files unchanged.
-2026-11-30T23:00:17-05:00 git rev-list: 0
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/PSE/2021/cover1/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/PSE/2021/cover1/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/PSE/2021/new_cover2/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/PSE/2021/new_cover2/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/PSE/2021/questionniare/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/PSE/2021/questionniare/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/console.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/ARM/2019/99522848/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/ARM/2019/99522848/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/ARM/2019/Armenian Questionnaire ARM_LFS_2019/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/ARM/2019/Armenian Questionnaire ARM_LFS_2019/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/ARM/2020/Armenian Questionnaire ARM_LFS_2020/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/ARM/2020/Armenian Questionnaire ARM_LFS_2020/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BIH/2008/Questionnaire_lfs-bh-73-108/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BIH/2008/Questionnaire_lfs-bh-73-108/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BIH/2009/Questionnaire_ars_2009_001_001-bh-73-108/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BIH/2009/Questionnaire_ars_2009_001_001-bh-73-108/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BIH/2010/lfs_2010_001_01-bh-94-135/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BIH/2010/lfs_2010_001_01-bh-94-135/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BOL/2015/Cuestionario v1/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BOL/2015/Cuestionario v1/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BOL/2016/Cuestionario v1/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BOL/2016/Cuestionario v1/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BOL/2016/Cuestionario v2/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BOL/2016/Cuestionario v2/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CMR/2005/EESI-Phase1_Fiche ménage VF/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CMR/2005/EESI-Phase1_Fiche ménage VF/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CMR/2005/EESI-Phase1_Questionnaire individuel VF/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CMR/2005/EESI-Phase1_Questionnaire individuel VF/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CMR/2005/EESI-Phase2_Questionnaire VF/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CMR/2005/EESI-Phase2_Questionnaire VF/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/COL/2005/Segundo-Trimestre-Rural-05/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/COL/2005/Segundo-Trimestre-Rural-05/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/COL/2005/Segundo-Trimestre-Urbano-05/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/COL/2005/Segundo-Trimestre-Urbano-05/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/COL/2005/Segundo-trimestre-tradicioanl-05/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/COL/2005/Segundo-trimestre-tradicioanl-05/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CRI/2020/Informacion de la persona/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CRI/2020/Informacion de la persona/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CRI/2021/Informacion de la persona/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CRI/2021/Informacion de la persona/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CRI/2021/Informacion del hogar/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CRI/2021/Informacion del hogar/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/GEO/2021/LFS--Main-Questionnaire/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/GEO/2021/LFS--Main-Questionnaire/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/GEO/2021/LFS-Demographic-Questionnarie/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/GEO/2021/LFS-Demographic-Questionnarie/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/GEO/2022/LFS-Refusal-Sheet/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/GEO/2022/LFS-Refusal-Sheet/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/GHA/2012/GLSS6 Part B Questionnaire/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/GHA/2012/GLSS6 Part B Questionnaire/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/GHA/2012/GLSS6 Prices Questionnaire/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/GHA/2012/GLSS6 Prices Questionnaire/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/GHA/2012/GLSS6 Section 10  Questionnaire/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/GHA/2012/GLSS6 Section 10  Questionnaire/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/IDN/2020/sakernas 2020 aug (en)/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/IDN/2020/sakernas 2020 aug (en)/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/IDN/2021/sakernas 2021 feb (id)/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/IDN/2021/sakernas 2021 feb (id)/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/IDN/2021/sakernas 2022 feb (id)/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/IDN/2021/sakernas 2022 feb (id)/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/IND/2020/Schedule10.4_FIRSTVISIT/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/IND/2020/Schedule10.4_FIRSTVISIT/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/IND/2021/2_2Schedule10.4_FIRSTVISIT_28122020/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/IND/2021/2_2Schedule10.4_FIRSTVISIT_28122020/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/IND/2021/2_3Schedule10.4_REVISIT_28122020/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/IND/2021/2_3Schedule10.4_REVISIT_28122020/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/LKA/2008/Labour_Force_Schedule_2008/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/LKA/2008/Labour_Force_Schedule_2008/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/LKA/2011/LFS-2011-Questionnaire/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/LKA/2011/LFS-2011-Questionnaire/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/LKA/2012/LFS-2012-Questionnaire/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/LKA/2012/LFS-2012-Questionnaire/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/MAR/2008/questionnaire emploi fr (2012)/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/MAR/2008/questionnaire emploi fr (2012)/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/MAR/2009/questionnaire emploi fr (2012)/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/MAR/2009/questionnaire emploi fr (2012)/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/MAR/2010/questionnaire emploi fr (2012)/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/MAR/2010/questionnaire emploi fr (2012)/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/MEX/2021/c_bas_v5/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/MEX/2021/c_bas_v5/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/MEX/2021/c_bas_v6/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/MEX/2021/c_bas_v6/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/MEX/2021/c_sdem_v4/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/MEX/2021/c_sdem_v4/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/MEX/2021/c_sdem_v5/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/MEX/2021/c_sdem_v5/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/SEN/2015/QES_QUESTIONNAIRE_ENES 2015 (1)/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/SEN/2015/QES_QUESTIONNAIRE_ENES 2015 (1)/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/SEN/2022/Rapport ENES T4 2022/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/SEN/2022/Rapport ENES T4 2022/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/SEN/2023/RAPPORT_ENES_T4 2023/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/SEN/2023/RAPPORT_ENES_T4 2023/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/SRB/2009/SRB_2009_LFS_Questionnaire/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/SRB/2009/SRB_2009_LFS_Questionnaire/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/SRB/2010/SRB_2010_LFS_Questionnaire/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/SRB/2010/SRB_2010_LFS_Questionnaire/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/SRB/2011/SRB_2011_LFS_Questionnaire/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/SRB/2011/SRB_2011_LFS_Questionnaire/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/SRB/2013/SRB_2011_LFS_Questionnaire/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/SRB/2013/SRB_2011_LFS_Questionnaire/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/TUN/2012/Questionnaire_2012_module1-2-3_Ar/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/TUN/2012/Questionnaire_2012_module1-2-3_Ar/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/TUN/2012/Questionnaire_module1-2012-Fr/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/TUN/2012/Questionnaire_module1-2012-Fr/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/TUN/2013/Questionnaire_emploi_2012 (Fr)/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:18-05:00 git add: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/TUN/2013/Questionnaire_emploi_2012 (Fr)/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: [harmonization-prep-2 73d0dbbf] Run progress: 20261201-032226-answer-key
-2026-11-30T23:00:21-05:00 git commit:  109 files changed, 3688 insertions(+), 26 deletions(-)
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/ARM/2019/99522848/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/ARM/2019/99522848/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/ARM/2019/Armenian Questionnaire ARM_LFS_2019/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/ARM/2019/Armenian Questionnaire ARM_LFS_2019/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/ARM/2020/Armenian Questionnaire ARM_LFS_2020/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/ARM/2020/Armenian Questionnaire ARM_LFS_2020/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/BIH/2008/Questionnaire_lfs-bh-73-108/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/BIH/2008/Questionnaire_lfs-bh-73-108/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/BIH/2009/Questionnaire_ars_2009_001_001-bh-73-108/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/BIH/2009/Questionnaire_ars_2009_001_001-bh-73-108/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/BIH/2010/lfs_2010_001_01-bh-94-135/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/BIH/2010/lfs_2010_001_01-bh-94-135/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/BOL/2015/Cuestionario v1/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/BOL/2015/Cuestionario v1/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/BOL/2016/Cuestionario v1/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/BOL/2016/Cuestionario v1/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/BOL/2016/Cuestionario v2/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/BOL/2016/Cuestionario v2/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 "runs/results/20261201-032226-answer-key/artifacts/CMR/2005/EESI-Phase1_Fiche m\303\251nage VF/answer-key/answer-key.log"
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 "runs/results/20261201-032226-answer-key/artifacts/CMR/2005/EESI-Phase1_Fiche m\303\251nage VF/answer-key/state.json"
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/CMR/2005/EESI-Phase1_Questionnaire individuel VF/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/CMR/2005/EESI-Phase1_Questionnaire individuel VF/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/CMR/2005/EESI-Phase2_Questionnaire VF/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/CMR/2005/EESI-Phase2_Questionnaire VF/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/COL/2005/Segundo-Trimestre-Rural-05/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/COL/2005/Segundo-Trimestre-Rural-05/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/COL/2005/Segundo-Trimestre-Urbano-05/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/COL/2005/Segundo-Trimestre-Urbano-05/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/COL/2005/Segundo-trimestre-tradicioanl-05/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/COL/2005/Segundo-trimestre-tradicioanl-05/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/CRI/2020/Informacion de la persona/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/CRI/2020/Informacion de la persona/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/CRI/2021/Informacion de la persona/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/CRI/2021/Informacion de la persona/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/CRI/2021/Informacion del hogar/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/CRI/2021/Informacion del hogar/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/GEO/2021/LFS--Main-Questionnaire/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/GEO/2021/LFS--Main-Questionnaire/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/GEO/2021/LFS-Demographic-Questionnarie/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/GEO/2021/LFS-Demographic-Questionnarie/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/GEO/2022/LFS-Refusal-Sheet/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/GEO/2022/LFS-Refusal-Sheet/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/GHA/2012/GLSS6 Part B Questionnaire/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/GHA/2012/GLSS6 Part B Questionnaire/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/GHA/2012/GLSS6 Prices Questionnaire/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/GHA/2012/GLSS6 Prices Questionnaire/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/GHA/2012/GLSS6 Section 10  Questionnaire/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/GHA/2012/GLSS6 Section 10  Questionnaire/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/IDN/2020/sakernas 2020 aug (en)/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/IDN/2020/sakernas 2020 aug (en)/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/IDN/2021/sakernas 2021 feb (id)/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/IDN/2021/sakernas 2021 feb (id)/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/IDN/2021/sakernas 2022 feb (id)/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/IDN/2021/sakernas 2022 feb (id)/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/IND/2020/Schedule10.4_FIRSTVISIT/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/IND/2020/Schedule10.4_FIRSTVISIT/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/IND/2021/2_2Schedule10.4_FIRSTVISIT_28122020/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/IND/2021/2_2Schedule10.4_FIRSTVISIT_28122020/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/IND/2021/2_3Schedule10.4_REVISIT_28122020/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/IND/2021/2_3Schedule10.4_REVISIT_28122020/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/LKA/2008/Labour_Force_Schedule_2008/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/LKA/2008/Labour_Force_Schedule_2008/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/LKA/2011/LFS-2011-Questionnaire/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/LKA/2011/LFS-2011-Questionnaire/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/LKA/2012/LFS-2012-Questionnaire/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/LKA/2012/LFS-2012-Questionnaire/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/MAR/2008/questionnaire emploi fr (2012)/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/MAR/2008/questionnaire emploi fr (2012)/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/MAR/2009/questionnaire emploi fr (2012)/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/MAR/2009/questionnaire emploi fr (2012)/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/MAR/2010/questionnaire emploi fr (2012)/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/MAR/2010/questionnaire emploi fr (2012)/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/MEX/2021/c_bas_v5/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/MEX/2021/c_bas_v5/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/MEX/2021/c_bas_v6/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/MEX/2021/c_bas_v6/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/MEX/2021/c_sdem_v4/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/MEX/2021/c_sdem_v4/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/MEX/2021/c_sdem_v5/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/MEX/2021/c_sdem_v5/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/SEN/2015/QES_QUESTIONNAIRE_ENES 2015 (1)/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/SEN/2015/QES_QUESTIONNAIRE_ENES 2015 (1)/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/SEN/2022/Rapport ENES T4 2022/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/SEN/2022/Rapport ENES T4 2022/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/SEN/2023/RAPPORT_ENES_T4 2023/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/SEN/2023/RAPPORT_ENES_T4 2023/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/SRB/2009/SRB_2009_LFS_Questionnaire/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/SRB/2009/SRB_2009_LFS_Questionnaire/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/SRB/2010/SRB_2010_LFS_Questionnaire/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/SRB/2010/SRB_2010_LFS_Questionnaire/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/SRB/2011/SRB_2011_LFS_Questionnaire/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/SRB/2011/SRB_2011_LFS_Questionnaire/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/SRB/2013/SRB_2011_LFS_Questionnaire/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/SRB/2013/SRB_2011_LFS_Questionnaire/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/TUN/2012/Questionnaire_2012_module1-2-3_Ar/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/TUN/2012/Questionnaire_2012_module1-2-3_Ar/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/TUN/2012/Questionnaire_module1-2012-Fr/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/TUN/2012/Questionnaire_module1-2012-Fr/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/TUN/2013/Questionnaire_emploi_2012 (Fr)/answer-key/answer-key.log
-2026-11-30T23:00:21-05:00 git commit:  create mode 100644 runs/results/20261201-032226-answer-key/artifacts/TUN/2013/Questionnaire_emploi_2012 (Fr)/answer-key/state.json
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/console.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/ARM/2019/99522848/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/ARM/2019/99522848/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/ARM/2019/Armenian Questionnaire ARM_LFS_2019/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/ARM/2019/Armenian Questionnaire ARM_LFS_2019/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/ARM/2020/Armenian Questionnaire ARM_LFS_2020/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/ARM/2020/Armenian Questionnaire ARM_LFS_2020/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BIH/2008/Questionnaire_lfs-bh-73-108/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BIH/2008/Questionnaire_lfs-bh-73-108/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BIH/2009/Questionnaire_ars_2009_001_001-bh-73-108/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BIH/2009/Questionnaire_ars_2009_001_001-bh-73-108/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BIH/2010/lfs_2010_001_01-bh-94-135/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BIH/2010/lfs_2010_001_01-bh-94-135/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BOL/2015/Cuestionario v1/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BOL/2015/Cuestionario v1/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BOL/2016/Cuestionario v1/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BOL/2016/Cuestionario v1/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BOL/2016/Cuestionario v2/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/BOL/2016/Cuestionario v2/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CMR/2005/EESI-Phase1_Fiche ménage VF/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CMR/2005/EESI-Phase1_Fiche ménage VF/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CMR/2005/EESI-Phase1_Questionnaire individuel VF/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CMR/2005/EESI-Phase1_Questionnaire individuel VF/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CMR/2005/EESI-Phase2_Questionnaire VF/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CMR/2005/EESI-Phase2_Questionnaire VF/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/COL/2005/Segundo-Trimestre-Rural-05/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/COL/2005/Segundo-Trimestre-Rural-05/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/COL/2005/Segundo-Trimestre-Urbano-05/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/COL/2005/Segundo-Trimestre-Urbano-05/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/COL/2005/Segundo-trimestre-tradicioanl-05/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/COL/2005/Segundo-trimestre-tradicioanl-05/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
-2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CRI/2020/Informacion de la persona/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
 2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CRI/2020/Informacion de la persona/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
 2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CRI/2021/Informacion de la persona/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
 2026-11-30T23:00:21-05:00 git commit: warning: in the working copy of 'runs/results/20261201-032226-answer-key/artifacts/CRI/2021/Informacion de la persona/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
@@ -1998,3 +1670,331 @@
 2026-11-30T23:07:25-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
 2026-11-30T23:07:25-05:00 git push:    6e793aea..b16f5e94  harmonization-prep-2 -> harmonization-prep-2
 2026-11-30T23:07:25-05:00 === tick end: processed 20261201-032226-answer-key: exit 1 ===
+2026-11-30T23:11:02-05:00 === tick start ===
+2026-11-30T23:11:08-05:00 git pull: Updating 508bf00d..f35afad8
+2026-11-30T23:11:08-05:00 git pull: Fast-forward
+2026-11-30T23:11:08-05:00 git pull:  runs/requests/20261201-041016-answer-key.json | 17 +++++++++++++++++
+2026-11-30T23:11:08-05:00 git pull:  1 file changed, 17 insertions(+)
+2026-11-30T23:11:08-05:00 git pull:  create mode 100644 runs/requests/20261201-041016-answer-key.json
+2026-11-30T23:11:08-05:00 git pull: From https://github.com/gronert-m/gld-ai-agent
+2026-11-30T23:11:08-05:00 git pull:    508bf00d..f35afad8  harmonization-prep-2 -> origin/harmonization-prep-2
+2026-11-30T23:11:09-05:00 running 20261201-041016-answer-key ...
+2026-11-30T23:11:10-05:00 git rev-list: 0
+2026-11-30T23:11:11-05:00 git commit: [harmonization-prep-2 eaad87d9] Run progress: 20261201-041016-answer-key
+2026-11-30T23:11:11-05:00 git commit:  3 files changed, 39 insertions(+)
+2026-11-30T23:11:11-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/console.log
+2026-11-30T23:11:11-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/status.json
+2026-11-30T23:11:11-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/watcher.log
+2026-11-30T23:11:16-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:11:16-05:00 git push:    f35afad8..eaad87d9  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:12:11-05:00 git rev-list: 0
+2026-11-30T23:12:12-05:00 git add: warning: in the working copy of 'runs/results/20261201-041016-answer-key/console.log', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:12:12-05:00 git commit: [harmonization-prep-2 278ebb01] Run progress: 20261201-041016-answer-key
+2026-11-30T23:12:12-05:00 git commit:  3 files changed, 21 insertions(+), 5 deletions(-)
+2026-11-30T23:12:12-05:00 git commit: warning: in the working copy of 'runs/results/20261201-041016-answer-key/console.log', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:12:17-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:12:17-05:00 git push:    eaad87d9..278ebb01  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:13:12-05:00 git rev-list: 0
+2026-11-30T23:13:13-05:00 git commit: [harmonization-prep-2 d3203023] Run progress: 20261201-041016-answer-key
+2026-11-30T23:13:13-05:00 git commit:  2 files changed, 9 insertions(+), 2 deletions(-)
+2026-11-30T23:13:17-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:13:17-05:00 git push:    278ebb01..d3203023  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:14:13-05:00 git rev-list: 0
+2026-11-30T23:14:14-05:00 git commit: [harmonization-prep-2 1ab5c2fc] Run progress: 20261201-041016-answer-key
+2026-11-30T23:14:14-05:00 git commit:  2 files changed, 7 insertions(+), 2 deletions(-)
+2026-11-30T23:14:18-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:14:18-05:00 git push:    d3203023..1ab5c2fc  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:15:13-05:00 git rev-list: 0
+2026-11-30T23:15:14-05:00 git commit: [harmonization-prep-2 1034111e] Run progress: 20261201-041016-answer-key
+2026-11-30T23:15:14-05:00 git commit:  2 files changed, 7 insertions(+), 2 deletions(-)
+2026-11-30T23:15:18-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:15:18-05:00 git push:    1ab5c2fc..1034111e  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:16:14-05:00 git rev-list: 0
+2026-11-30T23:16:15-05:00 git commit: [harmonization-prep-2 fae1b4b9] Run progress: 20261201-041016-answer-key
+2026-11-30T23:16:15-05:00 git commit:  2 files changed, 7 insertions(+), 2 deletions(-)
+2026-11-30T23:16:20-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:16:20-05:00 git push:    1034111e..fae1b4b9  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:17:14-05:00 git rev-list: 0
+2026-11-30T23:17:15-05:00 git commit: [harmonization-prep-2 df86c902] Run progress: 20261201-041016-answer-key
+2026-11-30T23:17:15-05:00 git commit:  2 files changed, 7 insertions(+), 2 deletions(-)
+2026-11-30T23:17:20-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:17:20-05:00 git push:    fae1b4b9..df86c902  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:18:15-05:00 git rev-list: 0
+2026-11-30T23:18:16-05:00 git commit: [harmonization-prep-2 75cb8695] Run progress: 20261201-041016-answer-key
+2026-11-30T23:18:16-05:00 git commit:  2 files changed, 7 insertions(+), 2 deletions(-)
+2026-11-30T23:18:20-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:18:20-05:00 git push:    df86c902..75cb8695  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:19:15-05:00 git rev-list: 0
+2026-11-30T23:19:16-05:00 git commit: [harmonization-prep-2 7be88ea1] Run progress: 20261201-041016-answer-key
+2026-11-30T23:19:16-05:00 git commit:  2 files changed, 7 insertions(+), 2 deletions(-)
+2026-11-30T23:19:20-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:19:20-05:00 git push:    75cb8695..7be88ea1  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:20:16-05:00 git rev-list: 0
+2026-11-30T23:20:17-05:00 git commit: [harmonization-prep-2 435481ae] Run progress: 20261201-041016-answer-key
+2026-11-30T23:20:17-05:00 git commit:  2 files changed, 7 insertions(+), 2 deletions(-)
+2026-11-30T23:20:21-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:20:21-05:00 git push:    7be88ea1..435481ae  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:21:16-05:00 git rev-list: 0
+2026-11-30T23:21:17-05:00 git commit: [harmonization-prep-2 1f406ee7] Run progress: 20261201-041016-answer-key
+2026-11-30T23:21:17-05:00 git commit:  2 files changed, 7 insertions(+), 2 deletions(-)
+2026-11-30T23:21:22-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:21:22-05:00 git push:    435481ae..1f406ee7  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:22:17-05:00 git rev-list: 0
+2026-11-30T23:22:18-05:00 git commit: [harmonization-prep-2 836f157c] Run progress: 20261201-041016-answer-key
+2026-11-30T23:22:18-05:00 git commit:  2 files changed, 7 insertions(+), 2 deletions(-)
+2026-11-30T23:22:23-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:22:23-05:00 git push:    1f406ee7..836f157c  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:23:18-05:00 git rev-list: 0
+2026-11-30T23:23:19-05:00 git commit: [harmonization-prep-2 cbdcb977] Run progress: 20261201-041016-answer-key
+2026-11-30T23:23:19-05:00 git commit:  2 files changed, 7 insertions(+), 2 deletions(-)
+2026-11-30T23:23:24-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:23:24-05:00 git push:    836f157c..cbdcb977  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:24:18-05:00 git rev-list: 0
+2026-11-30T23:24:20-05:00 git commit: [harmonization-prep-2 284a7ea4] Run progress: 20261201-041016-answer-key
+2026-11-30T23:24:20-05:00 git commit:  2 files changed, 7 insertions(+), 2 deletions(-)
+2026-11-30T23:24:24-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:24:24-05:00 git push:    cbdcb977..284a7ea4  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:25:20-05:00 git rev-list: 0
+2026-11-30T23:25:21-05:00 git commit: [harmonization-prep-2 056858e4] Run progress: 20261201-041016-answer-key
+2026-11-30T23:25:21-05:00 git commit:  2 files changed, 7 insertions(+), 2 deletions(-)
+2026-11-30T23:25:25-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:25:25-05:00 git push:    284a7ea4..056858e4  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:26:20-05:00 git rev-list: 0
+2026-11-30T23:26:21-05:00 git commit: [harmonization-prep-2 47d2eade] Run progress: 20261201-041016-answer-key
+2026-11-30T23:26:21-05:00 git commit:  2 files changed, 7 insertions(+), 2 deletions(-)
+2026-11-30T23:26:25-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:26:25-05:00 git push:    056858e4..47d2eade  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:27:20-05:00 git rev-list: 0
+2026-11-30T23:27:22-05:00 git commit: [harmonization-prep-2 ab3db042] Run progress: 20261201-041016-answer-key
+2026-11-30T23:27:22-05:00 git commit:  2 files changed, 7 insertions(+), 2 deletions(-)
+2026-11-30T23:27:26-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:27:26-05:00 git push:    47d2eade..ab3db042  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:28:21-05:00 git rev-list: 0
+2026-11-30T23:28:22-05:00 git commit: [harmonization-prep-2 a3f14a72] Run progress: 20261201-041016-answer-key
+2026-11-30T23:28:22-05:00 git commit:  2 files changed, 7 insertions(+), 2 deletions(-)
+2026-11-30T23:28:26-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:28:26-05:00 git push:    ab3db042..a3f14a72  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:29:22-05:00 git rev-list: 0
+2026-11-30T23:29:23-05:00 git commit: [harmonization-prep-2 85ff1739] Run progress: 20261201-041016-answer-key
+2026-11-30T23:29:23-05:00 git commit:  2 files changed, 7 insertions(+), 2 deletions(-)
+2026-11-30T23:29:28-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:29:28-05:00 git push:    a3f14a72..85ff1739  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:30:23-05:00 git rev-list: 0
+2026-11-30T23:30:24-05:00 git commit: [harmonization-prep-2 fd36685a] Run progress: 20261201-041016-answer-key
+2026-11-30T23:30:24-05:00 git commit:  2 files changed, 7 insertions(+), 2 deletions(-)
+2026-11-30T23:30:29-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:30:29-05:00 git push:    85ff1739..fd36685a  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:31:24-05:00 git rev-list: 0
+2026-11-30T23:31:24-05:00 git add: warning: in the working copy of 'runs/results/20261201-041016-answer-key/console.log', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:31:24-05:00 git add: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:31:24-05:00 git add: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/final/rows.json', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:31:24-05:00 git add: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/gateway.json', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:31:24-05:00 git add: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/person-queue.json', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:31:24-05:00 git add: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/person-queue.md', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:31:24-05:00 git add: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:31:25-05:00 git commit: [harmonization-prep-2 0dc1b9e7] Run progress: 20261201-041016-answer-key
+2026-11-30T23:31:25-05:00 git commit:  37 files changed, 17420 insertions(+), 5 deletions(-)
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/answer-key.log
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/final/rows.json
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/gateway.json
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/person-queue.json
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/person-queue.md
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_001.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_002.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_003.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_004.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_005.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_006.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_007.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_008.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_009.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_010.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_011.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_012.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_013.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_014.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_015.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_016.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_017.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_018.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_019.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_020.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_021.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_022.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_023.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_024.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_025.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_026.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/pages/page_027.txt
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/prepare/prepare.json
+2026-11-30T23:31:25-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/state.json
+2026-11-30T23:31:25-05:00 git commit: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:31:25-05:00 git commit: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/final/rows.json', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:31:25-05:00 git commit: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/gateway.json', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:31:25-05:00 git commit: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/person-queue.json', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:31:25-05:00 git commit: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/person-queue.md', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:31:25-05:00 git commit: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/ARM/2024/99565948/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:31:25-05:00 git commit: warning: in the working copy of 'runs/results/20261201-041016-answer-key/console.log', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:31:30-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:31:30-05:00 git push:    fd36685a..0dc1b9e7  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:32:24-05:00 git rev-list: 0
+2026-11-30T23:32:25-05:00 git add: warning: in the working copy of 'runs/results/20261201-041016-answer-key/console.log', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:32:25-05:00 git add: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:32:25-05:00 git add: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/final/rows.json', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:32:25-05:00 git add: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/gateway.json', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:32:25-05:00 git add: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/person-queue.json', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:32:25-05:00 git add: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/person-queue.md', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:32:25-05:00 git add: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:32:26-05:00 git commit: [harmonization-prep-2 9b1d864c] Run progress: 20261201-041016-answer-key
+2026-11-30T23:32:26-05:00 git commit:  38 files changed, 28154 insertions(+), 5 deletions(-)
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/answer-key.log
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/final/rows.json
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/gateway.json
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/person-queue.json
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/person-queue.md
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_001.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_002.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_003.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_004.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_005.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_006.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_007.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_008.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_009.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_010.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_011.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_012.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_013.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_014.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_015.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_016.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_017.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_018.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_019.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_020.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_021.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_022.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_023.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_024.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_025.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_026.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_027.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/pages/page_028.txt
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/prepare/prepare.json
+2026-11-30T23:32:26-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/state.json
+2026-11-30T23:32:26-05:00 git commit: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:32:26-05:00 git commit: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/final/rows.json', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:32:26-05:00 git commit: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/gateway.json', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:32:26-05:00 git commit: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/person-queue.json', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:32:26-05:00 git commit: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/person-queue.md', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:32:26-05:00 git commit: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/ALB/2011/LFS 2011 questionnaire ENGLISH _Final/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:32:26-05:00 git commit: warning: in the working copy of 'runs/results/20261201-041016-answer-key/console.log', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:32:30-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:32:30-05:00 git push:    0dc1b9e7..9b1d864c  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:33:25-05:00 git rev-list: 0
+2026-11-30T23:33:26-05:00 git commit: [harmonization-prep-2 3f53b1d1] Run progress: 20261201-041016-answer-key
+2026-11-30T23:33:26-05:00 git commit:  2 files changed, 56 insertions(+), 2 deletions(-)
+2026-11-30T23:33:31-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:33:31-05:00 git push:    9b1d864c..3f53b1d1  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:34:26-05:00 git rev-list: 0
+2026-11-30T23:34:27-05:00 git commit: [harmonization-prep-2 250b98ff] Run progress: 20261201-041016-answer-key
+2026-11-30T23:34:27-05:00 git commit:  2 files changed, 7 insertions(+), 2 deletions(-)
+2026-11-30T23:34:31-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:34:31-05:00 git push:    3f53b1d1..250b98ff  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:35:26-05:00 git rev-list: 0
+2026-11-30T23:35:27-05:00 git commit: [harmonization-prep-2 2335735f] Run progress: 20261201-041016-answer-key
+2026-11-30T23:35:27-05:00 git commit:  2 files changed, 7 insertions(+), 2 deletions(-)
+2026-11-30T23:35:32-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:35:32-05:00 git push:    250b98ff..2335735f  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:36:26-05:00 git rev-list: 0
+2026-11-30T23:36:27-05:00 git commit: [harmonization-prep-2 e504c64a] Run progress: 20261201-041016-answer-key
+2026-11-30T23:36:27-05:00 git commit:  2 files changed, 7 insertions(+), 2 deletions(-)
+2026-11-30T23:36:32-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:36:32-05:00 git push:    2335735f..e504c64a  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:37:27-05:00 git rev-list: 0
+2026-11-30T23:37:28-05:00 git commit: [harmonization-prep-2 ae2df99e] Run progress: 20261201-041016-answer-key
+2026-11-30T23:37:28-05:00 git commit:  2 files changed, 7 insertions(+), 2 deletions(-)
+2026-11-30T23:37:32-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:37:32-05:00 git push:    e504c64a..ae2df99e  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:38:27-05:00 git rev-list: 0
+2026-11-30T23:38:27-05:00 git commit: [harmonization-prep-2 50be6138] Run progress: 20261201-041016-answer-key
+2026-11-30T23:38:27-05:00 git commit:  2 files changed, 7 insertions(+), 2 deletions(-)
+2026-11-30T23:38:33-05:00 git push: git exceeded 5s; delivery is pending
+2026-11-30T23:38:33-05:00 git push exited 124
+2026-11-30T23:38:33-05:00 git symbolic-ref: refs/heads/harmonization-prep-2
+2026-11-30T23:38:37-05:00 git rev-parse: 50be6138e48f1514f870132e8d6ddff8a5419360
+2026-11-30T23:38:38-05:00 git merge-base: 50be6138e48f1514f870132e8d6ddff8a5419360
+2026-11-30T23:38:38-05:00 saved progress is already present upstream; live files unchanged.
+2026-11-30T23:39:27-05:00 git rev-list: 0
+2026-11-30T23:39:28-05:00 git commit: [harmonization-prep-2 2c9a9b26] Run progress: 20261201-041016-answer-key
+2026-11-30T23:39:28-05:00 git commit:  2 files changed, 11 insertions(+), 2 deletions(-)
+2026-11-30T23:39:32-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:39:32-05:00 git push:    50be6138..2c9a9b26  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:40:28-05:00 git rev-list: 0
+2026-11-30T23:40:29-05:00 git commit: [harmonization-prep-2 cbc3513b] Run progress: 20261201-041016-answer-key
+2026-11-30T23:40:29-05:00 git commit:  2 files changed, 7 insertions(+), 2 deletions(-)
+2026-11-30T23:40:33-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:40:33-05:00 git push:    2c9a9b26..cbc3513b  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:41:29-05:00 git rev-list: 0
+2026-11-30T23:41:29-05:00 git add: warning: in the working copy of 'runs/results/20261201-041016-answer-key/console.log', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:41:29-05:00 git add: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:41:29-05:00 git add: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/gateway.json', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:41:29-05:00 git add: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:41:30-05:00 git commit: [harmonization-prep-2 8d2a323c] Run progress: 20261201-041016-answer-key
+2026-11-30T23:41:30-05:00 git commit:  52 files changed, 3317 insertions(+), 5 deletions(-)
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/answer-key.log
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/gateway.json
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_001.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_002.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_003.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_004.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_005.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_006.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_007.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_008.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_009.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_010.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_011.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_012.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_013.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_014.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_015.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_016.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_017.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_018.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_019.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_020.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_021.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_022.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_023.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_024.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_025.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_026.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_027.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_028.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_029.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_030.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_031.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_032.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_033.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_034.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_035.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_036.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_037.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_038.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_039.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_040.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_041.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_042.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_043.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_044.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/pages/page_045.txt
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/prepare/prepare.json
+2026-11-30T23:41:30-05:00 git commit:  create mode 100644 runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/state.json
+2026-11-30T23:41:30-05:00 git commit: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/answer-key.log', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:41:30-05:00 git commit: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/gateway.json', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:41:30-05:00 git commit: warning: in the working copy of 'runs/results/20261201-041016-answer-key/artifacts/AFG/2013/ALCS_2013-14_questionnaire/answer-key/state.json', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:41:30-05:00 git commit: warning: in the working copy of 'runs/results/20261201-041016-answer-key/console.log', CRLF will be replaced by LF the next time Git touches it
+2026-11-30T23:41:35-05:00 git push: To https://github.com/gronert-m/gld-ai-agent.git
+2026-11-30T23:41:35-05:00 git push:    cbc3513b..8d2a323c  harmonization-prep-2 -> harmonization-prep-2
+2026-11-30T23:41:38-05:00   exit 1

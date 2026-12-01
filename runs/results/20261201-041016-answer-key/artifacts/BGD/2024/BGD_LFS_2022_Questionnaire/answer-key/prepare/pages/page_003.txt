@@ -1,0 +1,126 @@
+03
+04
+05
+06
+07
+08
+Son/Daughter
+Mother/Father/In-Law
+Brother/Sister
+Domestic Worker
+Other Relatives
+Non Relative
+HI_03 Gender 01
+02
+03
+Male
+Female
+Third Gender
+HI_04 Age (Complete Years)
+If age < 1
+then write 00, If Age>99then write 99
+HI_05 What is your religion? 01
+02
+03
+04
+99
+Islam
+Sanatan (Hinduism)
+Buddhism
+Christianity
+Other
+HI_06 Current Marital status
+Only if ≥ 10 years
+01
+02
+03
+04
+05
+Single
+Married
+Widow/widower
+Separated
+Divorced
+PART B: FUNCTIONAL DIFFICULTIY (ELIGIBILITY)
+(For all aged 15 and over who are not in employment and have responded “A lot of difficulty” or “cannot do at all / Unable to 
+do” to at least one of questions DIF 1-6)
+DIF_01 [Do/Does] [you/he/she] have difficulty 
+seeing, even when wearing [your/his/her] 
+glasses]? Would you say… [Read response 
+categories]
+01
+02
+03
+04
+No difficulty 
+Some difficulty 
+A lot of difficulty
+Cannot do at all / Unable to do
+DIF_02 [Do/Does] [you/he/she] have difficulty 
+hearing, even when using a hearing aid(s)]? 
+Would you say… [Read response categories]
+01
+02
+03
+04
+No difficulty 
+Some difficulty 
+A lot of difficulty
+Cannot do at all / Unable to do
+DIF_03 [Do/Does] [you/he/she] have difficulty 
+walking or climbing steps? Would you 
+say…?
+[Read response categories]
+01
+02
+03
+04
+No difficulty 
+Some difficulty 
+A lot of difficulty
+Cannot do at all / Unable to do
+DIF_04 Using [your/his/her] usual language, 
+[do/does] [you/he/she] have difficulty 
+communicating, for example understanding 
+or being understood? Would you say…?
+01
+02
+03
+04
+No difficulty 
+Some difficulty 
+A lot of difficulty
+Cannot do at all / Unable to do
+DIF_05 [Do/Does] [you/he/she] have difficulty 
+remembering or concentrating? Would you 
+say…[Read response categories]
+01
+02
+03
+04
+No difficulty 
+Some difficulty 
+A lot of difficulty
+Cannot do at all / Unable to do
+DIF_06 [Do/Does] [you/he/she] have difficulty with 
+self-care, such as washing all over or 
+dressing? Would you say… [Read response 
+categories]
+01
+02
+03
+04
+No difficulty 
+Some difficulty 
+A lot of difficulty
+Cannot do at all / Unable to do
+PART C: SOCIAL PROTECTION
+For all aged 15 and over who are not in employment and have responded “A lot of difficulty” or “cannot do at all / Unable to 
+do” to at least one of questions DIF 1-6 
+SP_01 Have the difficulties (you/NAME) have been 
+officially recognized (certified) as a 
+disability? (Certificate/Subarna Card)
+01
+02
+Yes
+No

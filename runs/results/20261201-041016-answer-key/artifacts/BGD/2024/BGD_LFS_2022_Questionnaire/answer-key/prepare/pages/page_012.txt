@@ -1,0 +1,168 @@
+SECTION 9: JOB SEARCH AND AVAILABILITY
+FOR PERSONS NOT IN EMPLOYMENT, AGED 15+ YEARS
+JSA_01 During the last month, did you 
+do anything to find a paid job?
+01
+02
+Yes
+No
+→JSA_03 Active search 
+to find a paid 
+job
+JSA_02 Or did you try/arranged to 
+start a businessduring the last 
+month?
+01
+02
+Yes
+No →JSA_04
+Active search 
+to start a 
+business
+JSA_03 What did you mainly do in the 
+last four weeks to find a paid 
+job/start a business?
+Only record the main job search 
+activity used in case the 
+respondent reports multiple job 
+search methods.
+01
+02
+03
+04
+05
+06
+07
+08
+09
+10
+11
+12
+13
+99
+Apply to prospective employers 
+Place or answer job advertisements
+Study or read job advertisements
+Post/update resume on professional/social 
+networking sites
+Register with state employment center
+Register with private employment center 
+Take test or interview
+Seek help from relatives, friends, others
+Check at factories, work sites
+Wait on the street to be recruited
+Seek financial help to start a business
+Look for land, building, equipment, materials to 
+start a business
+Apply for a permit or license to start a business
+Other (specify): _________________
+Active 
+method of 
+job search
+JSA_04 For how long have you been 
+trying to find a paid job or start 
+a business and were available to 
+do the work?
+01
+02
+03
+04
+05
+06
+07
+Less than 1 month
+1 month to less than 3 months
+3 months to less than 6 months
+6 months to less than 12 months
+1 year to less than 2 years
+2 years or more
+Didn’t find a job or wasn’t ready to work 
+Duration of 
+job search
+JSA_05 What is the main reason why 
+you did not try to find a paid 
+job or start a business in the 
+last month?
+01
+02
+03
+04
+05
+06
+07
+08
+09
+10
+11
+12
+13
+99
+Waiting for joining workplace
+In school/training/Studies
+No jobs available/ Tired of looking for jobs
+Housework/family work
+Off-season
+Waiting for setting self-business
+Inadequate work
+No desire to work
+Illness, injury, disability
+Retired, pensioner, other source of income
+No jobs matching skills, lack experience
+Considered too young/old by employers
+Waiting for results of a previous search/recall from 
+a previous job
+Others (SPECIFY) _______________
+Only 
+applicable 
+for option 
+2 of 
+JSA_01 & 
+option 7 of 
+JSA_04
+Main reason 
+for not 
+seeking work 
+for pay/profit
+JSA_06 If you got a job / business 
+opportunity, how long were you 
+ready to join that job?
+01
+02
+03
+Could you have started working last week
+Within the next two weeks
+Not available
+→Sec. 10
+→Sec.10
+Availability 
+to start 
+working
+JSA_07 What is the main reason why 
+you are not available to start 
+working in the next two weeks?
+01
+02
+03
+04
+05
+06
+07
+99
+In school/training
+Housework/family work
+Illness, injury, disability
+Retired, too old for work,Pensioner
+Too young/should stay at home
+Off-season
+Not interested to work/Voluntary inactive
+Others (specify)______________
+For all 
+option 
+→Sec.10
+Main reason 
+for 
+unavailability 
+to start 
+working in 
+the next two
+weeks

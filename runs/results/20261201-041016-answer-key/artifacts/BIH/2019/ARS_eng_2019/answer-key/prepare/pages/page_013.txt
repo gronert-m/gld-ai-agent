@@ -1,0 +1,124 @@
+|__|__| |__|__| |__|__| |__|__| |__|__|
+48
+1 51
+2 49
+49
+49a
+49.a
+50
+1 69
+2 71
+51
+52
+1 53
+2 54
+53
+54
+Months
+HOW	LONG	HAVE	YOU	BEEN	SEARCHING	EMPLOYMENT?	(Please specify a number of months)
+|__|__|__| |__|__|__| |__|__|__| |__|__|__|
+|__|
+|__|__|__|
+|__| |__| |__|
+|__|
+WHAT	WAS	A	REASON	FOR	REJECTING	A	JOB	OFFERED?
+|__|
+WHICH	TYPE	OF	JOB	YOU	HAVE	BEEN	SEEKING	FOR?
+|__|
+|__|
+E.	SEARCH	FOR	EMPLOYMENT
+DID	YOU	SEARCH	EMPLOYMENT	DURING	THE	LAST	FOR	WEEKS?		
+|__| No |__|
+Yes
+|__|
+WHAT	IS	THE	MAIN	REASON	FOR	NOT	SEARCHING	EMPLOYMENT	IN	THE	LAST	FOUR	WEEKS?
+|__|
+|__|__| |__|__| |__|__|
+Other reasons
+|__|__|
+|__|
+50
+|__|
+|__|__|
+68
+THE	REASON	YOU	LOOK	AFTER	CHILDREN	OR	INCAPACITATED	ADULTS?
+|__| |__| |__| |__|
+|__| |__|
+HAVE	YOU	REJECTED	ANY	JOB	OFFERED	DURING	THE	LAST	FOUR	WEEKS?
+|__| |__|
+No
+|__|
+|__|
+Do not wish to work
+|__|
+Wish to work 
+WISH	TO	WORK	ALTHOUGH	NOT	SEEKING	EMPLOYMENT?
+Yes
+|__| |__| |__| |__| |__|
+1
+2
+3
+4
+5
+6
+Unacceptable salary
+Other reasons
+Place of work
+Unacceptable working hours
+No career advancement
+Job offered did not correspond with qualiication
+1
+2
+3
+4
+5
+6
+Employed only in full-time job
+Employed only in part-time job
+Any other job
+Self-employed
+Employed in part-time job, but accepting 
+full-time job
+Employed in full-time job, but accepting 
+part-time job
+1
+2
+3
+4
+The institutions of care for ill, disabled or elderly 
+are not available or affordable
+The institutions of care for children or ill, 
+disabled or elderly are not available or
+affordable
+ The institutions of care do not affect the 
+decision on working hours 
+The institutions of care for children are not 
+available or affordable 
+01
+02
+03
+04
+05
+06
+07
+08
+09
+10
+other personal or family reasons
+education or training
+retirement
+own illness or disability
+awaiting recall to work
+looking after children or incapacitated adults, 
+elderly persons, etc.
+Have found a job which will start in more than 
+3 months
+Have found a job which will start in no more 
+than 3 months
+believe that no work is available
+Sequence number of household member
+Sequence 
+no.
+Questions – Answers:
+Codes
+Questions

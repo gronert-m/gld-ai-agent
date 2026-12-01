@@ -1,0 +1,86 @@
+|__|__| |__|__| |__|__| |__|__| |__|__|
+10
+10.a
+1
+2
+11
+1 12
+2 14
+12
+|__|__| |__|__| |__|__| |__|__| |__|__|
+|__|__|__|__| |__|__|__|__| |__|__|__|__| |__|__|__|__| |__|__|__|__|
+13
+|__|__| |__|__| |__|__| |__|__| |__|__|
+|__|__|__|__| |__|__|__|__| |__|__|__|__| |__|__|__|__| |__|__|__|__|
+14
+01-10
+15
+16
+17 Sequence no. 
+of hh member
+Year
+Month
+Year
+|__|__|__| |__|__|__| |__|__|__| |__|__|__| |__|__|__|
+ Coding by statistical ofice
+DO	YOU	EXERCISE	YOUR	PENSION	RIGHTS	AT	YOUR	JOB?
+|__| |__| |__| |__| |__|
+WHAT	IS	A	NAME	OF	MUNICIPALITY	YOU	WORK		IN?	(if	you	work	abroad,	please	insert	a	country)
+WHICH	PERIOD	YOUR	LAST	SALARY,	PART	OF	IT	OR	BENEFIT		WAS	REFERRED	TO?
+Month
+|__| |__| |__| |__|
+|__|__| |__|__| |__|__| |__|__|
+|__|
+DO	YOU	EXERCISE	YOUR	HEALTH	INSURANCE	RIGHTS	AT	YOUR	JOB?
+HOW	MANY	PERSONS	ARE	EMPLOYED	IN	THE	UNIT	YOU	WORK	FOR?
+|__|__|
+|__|__| (Insert a number of monthsi, if less then 
+one month, please insert 00.) |__|__| |__|__| |__|__| |__|__|
+DO	YOU	HAVE	A	CONTRACT	FOR	TEMPORARY	WORK	WITH	THE	EMPLOYMENT	AGENCY?
+|__| |__| |__| |__| |__|
+DO	YOU	EXERCISE	YOUR	PAYMENT	RIGHTS	AT	JOB,	SALARY,	BENEFITS	ETC.?
+WHEN	DID	YOU	RECEIVE	THE	LAST	SALARY	OR	BENEFIT	AT	PRESENT	JOB?
+|__| |__| |__| |__| |__|
+Yes
+No
+Yes
+No
+WHAT	IS	THE	TOTAL	DURATION	OF	YOUR	TEMPORARY	JOB	(temporary	work)?	
+11
+12
+13
+14
+15
+16
+17
+Exact number, if ≤ 10
+Don't know, but more than 10 
+50 to 99 
+11 to 19 
+20 to 49 
+100 to 249 
+250 and more
+Don't know, but less than 11 
+1
+2
+3
+No
+Do not know
+Yes
+1
+2
+3
+No
+Do not know
+Yes
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+Sequence number of household member
+Sequence no.
+Questions – Answers:
+Codes
+Questions
+|__|__|__|__|__| |__|__|__|__|__||__|__|__|__|__| |__|__|__|__|__||__|__|__|__|__|

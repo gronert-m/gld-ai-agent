@@ -1,0 +1,114 @@
+|__|__| |__|__| |__|__| |__|__| |__|__|
+4 Sequence no. 
+of hh 
+mamber
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|__|__| |__|__|__|__| |__|__|__|__| |__|__|__|__| |__|__|__|__|
+5
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|__| |__|__|__| |__|__|__| |__|__|__| |__|__|__|
+6
+7
+7.a
+1
+2
+7.b
+1
+2
+3
+8
+1 11
+2 9
+9
+1
+2
+3
+4
+|__| |__| |__|
+ Coding by statistical ofice (ISCO 08)
+|__|
+WHAT	IS	YOUR	OCCUPATION	ON	WITH	MAIN	JOB?	(detailed	description	your	present	job)
+Sequence no.
+Questions – Answers:
+B.	EMPLOYMENT	CHARACTERISTICS	OF	THE	MAIN	JOB																																																			
+|__| |__|
+|__|
+|__|
+7a
+Written contract
+Oral contract
+|__|
+DOES	YOUR	JOB	HAVE	A	SUPERVISORY	ROLE	(SUPERVISOR	OR	MANAGER)?
+|__| |__|
+Yes
+No
+WHAT	IS	YOUR	EMPLOYMENT	STATUS?
+|__|
+WHAT	IS	THE	MAIN	ACTIVITY	OF	THE	UNIT	YOU	ARE	EMPLOYED	WITH?	
+(detailed	description	of	products/services)	
+ Coding by statistical ofice (NACE rev 2)
+WHAT	IS	THE	TYPE	OF		OWNERSHIP	OF	THE	UNIT	YOU	WORK	FOR?
+|__|
+14
+|__| |__| |__|
+15
+Indeinite
+WHAT	TYPE	OF	EMPLOYMENT	CONTRACT	YOU	HAVE?
+|__|
+DO	YOU	HAVE	INDEFINITE	OR	DEFINITE	WORK	CONTRACT	(permanent	or	temporary)?	
+|__|
+Deinite
+|__| |__| |__| |__|
+I do not have a work contract
+|__| |__| |__|
+WHICH	OF	THE	GIVEN	REASONS	DESCRIBE	THE	BEST	YOUR	DEFINITE	WORK	CONTRACT	(temporary	work)?
+|__| |__| |__| |__| |__|
+Educational training/ 
+trainee at job
+Could not ind a permanent job
+Did not want a permanent job
+Probationary work
+1
+2
+3
+4
+5
+6
+Other - registered
+Do not know
+Other - nonregistered
+State owned
+Private owned - registered
+Private owned - nonregistered
+1
+2
+3
+4
+5
+6
+Employed by employer 7
+Unpaid assisting family member
+Owner/joint owner without employees - 
+self-employed
+Farmer on own farm without 
+employees
+Employed by foreign company
+Owner/joint owner with employees - 
+employer
+Farmer with own farm and 
+employees
+employer
+Codes
+Questions
+Sequence number of household member
+Sequence no. 
+of hh 
+mamber

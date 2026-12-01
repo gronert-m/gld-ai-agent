@@ -3,8 +3,8 @@
   "machine": "PCACL-9BKHST3",
   "platform": "Windows-11-10.0.26200-SP0",
   "started_at": "2026-12-01T04:11:10.205097+00:00",
-  "updated_at": "2026-12-01T04:41:28.769137+00:00",
-  "state": "running",
+  "updated_at": "2026-12-01T04:41:38.723007+00:00",
+  "state": "failed",
   "watcher_pid": 11232,
   "push_logs": true,
   "billable_ok": [
@@ -23,10 +23,12 @@
     "C:\\Users\\wb510859\\GitHub\\gld-ai-agent\\runs\\results\\20261201-041016-answer-key\\artifacts"
   ],
   "pid": 38508,
-  "elapsed_seconds": 1818.486,
-  "console_bytes": 53568,
-  "last_output_at": "2026-12-01T04:41:07+00:00",
+  "elapsed_seconds": 1828.408,
+  "console_bytes": 53722,
+  "last_output_at": "2026-12-01T04:41:38+00:00",
   "output_scan_truncated": false,
-  "last_output": "PSE_1998_LFS_Questionnaire_98: not started, the deadline is too near",
-  "last_output_truncated": false
+  "last_output": "RESULT: 3 failed, 598 not started, 2 waiting",
+  "last_output_truncated": false,
+  "exit_code": 1,
+  "finished_at": "2026-12-01T04:41:38.723007+00:00"
 }

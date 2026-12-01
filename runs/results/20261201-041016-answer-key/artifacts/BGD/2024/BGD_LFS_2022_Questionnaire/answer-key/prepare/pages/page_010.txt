@@ -1,0 +1,107 @@
+SECTION 7: OCCUPATIONAL SAFETY AND HEALTH
+Applicable for employed household members who are 15 years and above
+OSH_01 In the last 12 months have you been 
+hurt in any accident while working 
+that caused you injury or illness?
+(Include accidents that took place 
+while commuting to/from work)
+01
+02
+Yes
+No →OSH_06
+OSH_02 Did any of the injuries result in your 
+being absent from work /school, or 
+unable to work/ attend school, for at 
+least one day, apart from the day of 
+the accident?
+01
+02
+Yes
+No
+→OSH_04
+OSH_03 Did the injuries seriously restrict your 
+work or activities even though you 
+were not absent from work or unable 
+to work?
+01
+02
+Yes
+No →OSH_05
+OSH_04 How many of these injuries did you 
+have in the last 12 months?
+(Number of accidents)
+ 12 MONTHS 
+OSH_05 In the last 12 (twelve) months how 
+many days were you absent from 
+work due to injuries sustained from 
+accidents?
+If no days away from work write 00
+If it is impossible to return to work 
+due to accident then write 99
+_________
+ Days
+OSH_06 During the last 12 months have you 
+been exposed to any of the following 
+hazards at work?
+(Multiple Answer)
+01
+02
+03
+04
+05
+06
+07
+08
+09
+99
+Dust, fumes, Loud noise or vibration
+Fire, gas, flames
+Extreme cold or heat
+Dangerous tools knives, blades, etc)
+Working too much below or above the 
+surface of the earth
+Work in water / pond / river
+Workplace too dark or confined /Insufficient 
+ventilation
+Chemicals (pesticides, glues, etc.), 
+Explosives
+Didn’t work in a risky environment
+Other (specify):___________
+OSH_07 During the last 12 months, have you 
+been subjected to the following at 
+work?
+01
+02
+03
+04
+99
+Constantly shouted at/ repeatedly insulted
+Beaten /physically hurt
+Sexually abused (touched)
+None of the above
+Other (specify):____________
+OSH_08 During the last 12 months, Did you 
+get any compensation from your work 
+place due to injuries?
+01
+02
+Yes
+No
+Only for 
+option 01 of 
+OSH_01
+Work Place accommodation for functional disabled persons only
+For all aged 15 and over who are in employment and have responded “A lot of difficulty” or “cannot do at all / 
+Unable to do” to at least one of question DIF 1-6
+OSH_09 Is your work schedule or work tasks 
+arranged to account for difficulties 
+you have in doing certain activities…?
+01
+02
+03
+04
+Yes, fully
+Yes, partially
+Not at all
+I do not have difficulties that require special 
+arrangements

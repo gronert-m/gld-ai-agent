@@ -1,0 +1,101 @@
+SECTION 6: CHARACTERISTICS OF SECONDARY PAID JOB/BUSINESS ACTIVITY
+Applicable for household members who are 15 years and above (In the last 7 (seven) days those who did not 
+work but were employed, they should also be asked these questions). For option 02 0f MJ_01
+ID QUESTIONS & 
+INSTRUCTIONS
+CODING CATEGORIES SKIPS LABEL
+SJ_01a
+READ: You indicated that you 
+have more than one job, I 
+would now like to ask you a few 
+questions about your second 
+job.
+In the second job/ business that 
+you had last week, what kind of 
+work do you usually do?
+Examples: policeman, primary
+school teacher, registered nurse, 
+domestic worker, truck driver
+What are your main tasks or 
+duties?
+Description
+BSCOCODE
+_______________________
+OCCUPATIONAL TITLE, if any
+__________________________
+MAIN TASKS AND DUTIES
+BSCO:
+Occupation in 
+second job
+SJ_01b
+SJ_01c
+SJ_02a What is the second job/ 
+business activity of the place or 
+business where work?
+What goods/services are 
+produced there? (second job/ 
+business)
+Examples: selling fish, teaching 
+children to read and write, caring 
+for the sick, livestock farming
+BSICCODE
+__________________________
+MAIN ACTIVITY
+__________________________
+GOODS OR SERVICES
+ BSIC CODE:
+Industry
+SJ_02b
+SJ_02c
+SJ_03 In your second job are you…?
+01
+02
+03
+04
+05
+99
+Working for someone else for pay 
+Employee
+Paid apprentice / intern
+Working as an
+Employer (with regular employees)
+Own-account worker (without 
+regular employees)
+Helping without pay in a 
+household / family business
+Other (specify):____________
+Status in 
+employment in 
+second job 
+SJ_04 What is the periodicity of 
+payments in your main job?
+(Only for option 01, 03 & 04 0f 
+SJ_03)
+01
+02
+03
+99
+Daily
+Weekly
+Monthly
+Other
+(Only for option 01, 03 
+& 04 0f SJ_03)
+Periodicity of 
+payment
+SJ_05 How much money did you earn 
+in the last 1 (one) month for 
+this job?
+(Only for option 01, 03 & 04 0f 
+SJ_03)
+01
+02
+03
+In cash (TK) __________
+In kind (equivalent in TK)
+Total (01+02) = __________
+(Only for option 01, 03 
+& 04 0f SJ_03)
+Amount of 
+remuneration/income 
+received 

@@ -1,0 +1,141 @@
+SECTION 8: WORKING TIME(ALL JOBS)
+WT_01 Thinking about the LAST WEEK, how 
+many hours in total did you actually 
+work in your jo?
+Main job Second job
+(M) (S)
+______ _______
+______ _______
+If work less than 40 
+hours, WT_02
+If work for 40 or more 
+than 40 hours, WT_03
+Hours 
+actually 
+worked
+WT_02 Why did you work less than 40 hours 
+during the LAST WEEK?
+01 
+02
+03
+04
+05
+06
+07
+08
+09
+10
+11
+12
+13
+99
+Contractual hours (part-time job, 
+government job)
+Usually works less than 40 hours 
+Technical unemployment (lack of 
+raw material or energy, lack of 
+orders or clients etc.)
+Schooling or training
+Days off, holidays, special leave
+Ended a job without starting a new 
+one
+Variable working time/ nature of 
+work (shift work, flexible hours, .) 
+Family responsibilities
+Personal/family reasons (illness, 
+injury, annual leave, ...)
+Strike or labour dispute
+Start/End/Change of jobs
+Low season 
+Bad weather
+Other (specify): __________
+WT_04
+(For any selection)
+Reason for 
+working 
+less time 
+WT_03 What is the main reason that you 
+worked more than 40 hours during 
+LAST WEEK? 
+01
+02
+03
+04
+99
+To have a higher income
+Exceptionally high workload 
+during last week
+Seasonal work
+Variable timetable
+Other (specify) __________
+Reason for 
+working 
+overtime 
+time
+WT_04 During the last month, did you look for 
+additional or other work?
+01
+02
+Yes
+No
+Search for 
+other/ 
+additional 
+work
+WT_05 Would you want to work more hours 
+per week than usually worked, 
+provided the extra hours are paid?
+01
+02
+Yes
+No → WT_07
+Desire to 
+work more 
+hours
+WT_06 If an opportunity for additional work 
+became available, could you start 
+working more hours within the next 
+two weeks? 
+01
+02
+Yes
+No →Sec 10
+Availability 
+to work 
+more hours
+WT_07 Do you want to change your current 
+employment situation?
+01
+02
+Yes
+No →Sec 10
+Desire to 
+change 
+employment
+WT_08 What is the main reason why want to 
+change his/her current employment 
+situation?
+01
+02
+03
+04
+05
+06
+07
+08
+09
+99
+Present job(s) is/are temporary
+To have better paid job (higher 
+pay/hr.)
+To have more clients/business 
+To work more hours
+To work fewer hours
+To better match skills
+To improve working conditions
+Work environment is not so good
+Not satisfied with the current job
+Other (specify):
+Type of 
+inadequate 
+employment

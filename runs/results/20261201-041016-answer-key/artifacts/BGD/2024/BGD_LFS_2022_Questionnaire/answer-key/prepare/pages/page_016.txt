@@ -1,0 +1,67 @@
+Allowance, Risk 
+Allowance, Family 
+Allowance, Social 
+Allowance etc.)
+MGT_05 What were the other 
+income received 
+other than salary 
+/wages or benefits ? 
+(Monthly average)
+01
+02
+03
+99
+Bonus
+Profit Sharing
+Leave with salary/ wages
+Others
+_____________
+Total amount of money
+MGT_06 How much 
+salary/wages have 
+you received in the 
+first 3 (three) months 
+from your first 
+job/work?
+___________
+Total Amount of money
+MGT_07 How much 
+salary/wages have 
+you received in the 
+last month of the first 
+12 months of your 
+first job/work?
+___________
+Total Amount of money
+MGT_08 Was the housing cost 
+deducted from your 
+salary / wages?
+01
+02
+97
+Yes
+No
+Don’t know
+MGT_09 What were the 
+deductions & how 
+much was deducted 
+from the monthly 
+salary/wages ? (There 
+can be multiple 
+answers)
+01
+02
+03
+04
+05
+06
+99
+Income tax
+Social security or other provident fund
+Foreign worker levy
+Housing
+Food
+Air fare
+Other
+_____________
+ Total amount of money

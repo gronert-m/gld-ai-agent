@@ -1,0 +1,128 @@
+|__|__| |__|__| |__|__| |__|__| |__|__|
+85
+1 85.а
+2
+3
+4
+5
+6
+7
+8
+9
+85.a
+1 85.b
+2 86
+85.b
+KM 87
+86
+87
+89
+|__|
+Salary
+Family pension
+Disability pension 
+Income of property and other activities 
+Income from agriculture activities |__| |__| |__| 89
+I.	INCOME																																																																																																							
+WHAT	IS	YOUR	MAIN	SOURCE	OF	INCOME?
+Old-age pension/regular/early pension
+88
+		-		to	be	answered	by	head	of	household	or	other	most	familiar	person		-
+WHAT	IS	THE	TOTAL	NET	ANNUAL	INCOME	OF	YOUR	HOUSEHOLD	(all	household	members)?
+WHAT	IS	THE	TOTAL	ANNUAL	AMOUNT	OF	ADDITIONAL	BENEFITS	FROM	YOUR	MAIN	JOB?																																																																	
+(all	related	to	regular	monthly	allowances)																																																																																																																																																																																												
+|__| |__|
+|__|
+|__| |__| |__| |__| |__|
+Income of other household members
+Income of other persons not HH members
+CAN	YOU	TELL	US	THE	NET	AMOUNT	OF	YOUR	MONTHLY	SALARY	AT	YOUR	MAIN	JOB?		(data	refers	to	the	last	month)	
+|__|
+|__| |__| |__|
+WHAT	IS	THE	TOTAL	NET	AMOUNT	OF	YOUR	MONTHLY	SALARY	AT	YOUR	MAIN	JOB?	(data	refers	to	the	last	month)	
+Other beneits and contributions
+|__| |__|
+|__|
+WHAT	IS	THE	TOTAL	MONTHLY	SALARY	RECEIVED	FROM	MAIN	JOB?	(data	refers	to	the	last	month)	
+Amount
+|__| |__| |__|
+|__|
+WHAT	ARE	OTHER	MONTHLY	ALLOWANCES	FROM	YOUR	MAIN	JOB?	(meal	allowances,	transport	etc.)
+|__| |__|
+|__|__|
+Yes
+No
+1
+2
+3
+4
+5
+6
+7
+8
+9
+901 - 1.500 KM 
+701 - 900 KM 
+1.501 - 2.500 KM 
+501 - 700 KM 
+401 - 500 KM 
+Up to 200 KM 
+201 - 300 KM 
+301 - 400 KM 
+2.501 KM and more
+1
+2
+3
+4
+5
+6
+301 КМ and more 7
+151 - 200 KM 
+201 - 250 KM 
+251 - 300 KM 
+No allowances
+Less than 100 KM 
+101 - 150 KM 
+1
+2
+3
+4
+5
+6
+7
+8
+Nothing
+Less than 100 KM 
+101 - 200 KM 
+201 - 300 KM 
+301 - 500 KM 
+501 - 700 KM 
+701 - 1000 KM 
+1001 KM and more
+01
+02
+03
+04
+05
+06
+07
+08
+09
+3001 - 4000 KM
+4001 - 5000 KM
+5001 - 7000 KM
+7001 - 10000 KM
+10001 - 15000 KM
+No income
+Up to 1000 KM
+1001 - 2000 KM
+2001 - 3000 KM
+15001 - 20000 KM 10
+20001 - 30000 KM 11
+30001 and more 12
+Sequence number of household member
+Sequence 
+no.
+Questions – Answers:
+Codes
+Questions

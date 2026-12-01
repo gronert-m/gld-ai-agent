@@ -1,0 +1,118 @@
+Barriers for functional disabled persons
+For all aged 15 and over who are not in employment and have responded “A lot of difficulty” or “cannot do at all / Unable to 
+do” to at least one of questions DIF 1-6
+JSA_08 Which of the following factors 
+would make it more likely for 
+you to seek or find a job…?
+01
+02
+03
+04
+05
+06
+07
+99
+Getting higher qualifications/training/skills
+Availability of suitable transportation to and from workplace
+Help in locating appropriate jobs
+More positive attitudes towards persons with disabilities
+Availability of assistive devices, such as a wheelchair, or 
+special technology to help with my disability
+A workplace/a work schedule that is more accommodative
+Work from home
+Other: please specify 
+This question 
+will be 
+visible only 
+for the 
+disabled 
+people
+SECTION 10: OWN-USE PRODUCTION OF GOODS
+FOR ALL PERSONS, AGED 15+ YEARS
+READ: 
+I am now going to ask you some questions about (other) unpaid activities you may have done to produce different goods 
+for use by your household or family.
+OPG_01a In the Last week, did you work on your own plot, 
+farm, or help grow farm produce or tending animal 
+for the household’s own consumption?
+(Examples: Ploughing, harvesting, tending livestock)
+01
+02
+Yes
+No
+____________
+HOURS LAST WEEK
+Production of 
+foodstuff
+OPG_01b In the Last week, did you catch any fish, prawns, 
+shells, wild animals or other food for the household’s 
+own consumption?
+01
+02
+Yes
+No
+____________
+HOURS LAST WEEK
+Hunting 
+&Gathering 
+foodstuff
+OPG_01c In the Last week, did you conduct construction in 
+own land, plot, etc for the household’s own 
+consumption?
+01
+02
+Yes
+No
+____________
+HOURS LAST WEEK
+Construction of 
+own 
+household/buildings
+OPG_01d In the Last week, did you collect water or firewood 
+for own consumption
+01
+02
+Yes
+No
+____________
+HOURS LAST WEEK
+Fetching water
+OPG_01e In the Last week, did you produce clothing, 
+furniture or other goods for household use?
+01
+02
+Yes
+No
+____________
+HOURS LAST WEEK
+Manufacturing of 
+goods for 
+household or family 
+use
+OPG_01f In the Last week, did you prepared preserved food 
+or drinks for storage such as (flour, dried fish, 
+butter, cheese…..)?
+01
+02
+Yes
+No
+____________
+HOURS LAST WEEK
+Preservation of 
+foodstuff
+SECTION 11: OWN-USE PROVISION OF SERVICES
+FOR ALL PERSONS, AGED 15+ YEARS
+READ: 
+I am now going to ask you some questions about (other) unpaid activities you may have done to produce different services
+for use by your household or family.
+OPS_01 In the last 7 (seven) days, did you do any of the 
+following activities for your household?
+a. Cooking
+b. Cleaning clothes and dishes
+c. Cleaning utensil / house
+d. Shopping
+e. Caring for children /old /sick
+f. Others
+____________
+____________
+ HOURS LAST WEEK

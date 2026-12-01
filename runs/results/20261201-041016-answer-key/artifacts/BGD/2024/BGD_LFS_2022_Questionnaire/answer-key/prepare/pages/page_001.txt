@@ -1,0 +1,133 @@
+Bangladesh Quarterly Labour Force Survey 2022
+SECTION 1: HOUSEHOLD INFORMATION
+PART A: SOCIO-ECONOMIC CONDITION (HOUSING, ASSETS, ETC.)
+HI_01 What is the tenancy status of the 
+dwelling occupied by this household?
+01
+02
+03
+Owned
+Rented
+Rent-free
+HI_02 Type of dwelling 01
+02
+03
+Individual 
+Apartment
+Joint
+HI_03 Construction material of walls 01
+02
+03
+04
+05
+99
+Straw/Bamboo/Polythene/Plastic Mud / 
+Unburnt brick
+Tin (CI sheet)
+Wood
+Brick / Cement
+Other
+HI_04 Construction material of roof 01
+02
+03
+04
+99
+Straw/Bamboo/Polythene/Plastic 
+Tin (CI sheet)
+Tally
+Brick / Cement
+Other
+HI_05 Construction material of floor 01
+02
+03
+04
+99
+Mud / Unburnt brick
+Wood/Bamboo 
+Brick/Cement
+Mosaic/Tiles
+Other
+HI_06 Number of rooms 01
+02
+Total
+Living Room
+HI_07 What is the main source of drinking 
+water of your household?
+01
+02
+03
+04
+05
+06
+99
+Tap/Pipe/Supply
+Tube well /deep tube well
+Well
+Pond/river/canal/ditch
+Bottle water/jar
+Fountain/Chora
+Rain Water/Other
+HI_08 What is the main source of light in your 
+household?
+01
+02
+03
+04
+99
+Electricity
+Solar Electricity
+Kerosene
+Bio-gas
+Other
+HI_09 Which is the most used fuel for cooking 
+in your household?
+01
+02
+03
+04
+05
+06
+99
+Wood / firewood
+Dung / Leave / Straw
+Gas / LP
+Bio-gas
+Kerosene
+Electricity
+Other
+HI_10 What type of toilet is used by your 
+household?
+01
+02
+03
+99
+Sanitary (water-sealed)
+Pit latrine/Non-sanitary
+Kaccha/Hanging (permanent/Temporary)
+Open air / No toilet facilities
+HI_11 What is the main source of income of 
+your household?
+01
+02
+03
+04
+05
+99
+Agriculture
+Industry
+Service
+Income recipient
+Remittances
+Other
+HI_12 What is the total amount of land owned 
+by all household members?
+00
+01
+02
+03
+04
+No land
+0.01-0.04 acres
+0.05-2.49 acres
+2.50-7.49 acres
+7.5 acres and above

@@ -1,0 +1,107 @@
+SECTION 12: UNPAID TRAINEE WORK
+FOR ALL PERSONS AGED 15+ YEARS 
+UTW_01 During the last 7 days did you attend 
+any traineeship, apprenticeship or 
+internship in which you had to 
+produce goods or services for others, 
+even if only for 1 hour?
+(The skill enhancement training of 
+already employed persons cannot be 
+considered here)
+01
+02
+Yes
+No → Sec 13
+UTW_02 Did you or will you receive any 
+payment for this specific activity (in 
+cash or in kind)?
+(Snacks, lunch or travel allowance 
+cannot be included)
+01
+02
+03
+04
+Yes, in cash
+No
+Yes, in kind
+No
+→ Sec 13
+→ Sec 13
+UTW_03a What are your main tasks and duties
+as unpaid trainee worker? 
+____________________________
+MAIN TASKS AND DUTIES
+ BSCO :
+UTW_03b BSCO CODE
+UTW_04a What goods/services are produced 
+there? 
+__________________________
+GOODS/SERVICES
+ BSIC CODE:
+UTW_04b BSIC CODE
+UTW_05 For how many hours did you 
+perform this activity during the last 
+week?
+___________
+____________
+HOURS LAST WEEK
+UTW_06 What is the total duration of this 
+traineeship, apprenticeship, 
+internship or skills training?
+_________
+ Days
+SECTION 13: VOLUNTARY WORK
+FOR ALL PERSONS AGED 15+ YEARS
+VW_01 In the last 30 days did you do any of 
+the following activities for at least 
+one hour voluntarily and without pay 
+(in cash or in kind) for persons 
+outside your household and outside 
+your family?
+01
+02
+03
+04
+05
+06
+07
+08
+09
+10
+11
+12
+13
+99
+Personal assistance
+Activities related to healthcare
+Activities related to education
+Activities related to youths and children
+Cultural and recreational activities
+Social Welfare
+Emergency and Relief
+Financial help
+Activities related to religion
+Human rights and politics
+Environment protection
+No Voluntary Work Performed
+Others (specify)______________
+For 
+Option 
+13 Skip 
+& go to 
+Sec 14
+VW_02 How many times have you done such 
+work?
+Ask for the most important 
+voluntary work if multiple cases of 
+such work are present
+01
+02
+03
+04
+05
+Daily
+3-6 times/week
+1-2 times/week
+Once in two weeks
+Only once in last 30 days

@@ -1,0 +1,94 @@
+25.a
+01-99 26 |__|__| |__|__| |__|__| |__|__| |__|__|
+25.b
+01-99 |__|__| |__|__| |__|__| |__|__| |__|__|
+26
+1 27
+2 29
+27
+1
+2
+3
+4
+28
+01-99 |__|__| |__|__| |__|__| |__|__| |__|__|
+29
+1
+2
+30
+31
+32
+33
+1
+2
+3
+34
+1
+2
+3
+Through an additional job
+Through a job with more working hours
+Only within the present job
+Other
+HOW	OFTEN	DID	YOU	WORK	IN	THE	AFTERNOON	DURING	THE	LAST	FOUR	WEEKS?	
+|__| |__| |__| |__| |__|
+HOW	OFTEN	DID	YOU	WORK	AT	NIGHT	DURING	THE	LAST	FOUR	WEEKS?
+|__|__|
+DO	YOU	WISH	TO	WORK	MORE	THAN	USUAL	NUMBER	OF	HOURS?
+|__| |__| |__| |__| |__|
+Yes
+No
+NUMBER	OF	HOURS	OF	PAID	OVERTIME
+Hours
+|__|__|
+NUMBER	OF	HOURS	OF	UNPAID	OVERTIME
+Hours
+|__|__| |__|__| |__|__|
+WHAT	IS	THE	WAY	YOU	CAN	WORK	MORE	THAN	USUAL	NUMBER	OF	HOURS?
+|__|
+No
+|__|
+HOW	MANY	HOURS	WOULD	YOU	LIKE	TO	WORK	IN	TOTAL?
+Hours
+|__| |__| |__| |__|
+Reference period for questions		29	-	34 is the last month of work (last four weeks).
+DID	YOU	WORK	IN	SHIFTS	DURING	THE	LAST	FOUR	WEEKS?		
+Yes
+|__| |__| |__| |__|
+|__| |__| |__| |__| |__|
+HOW	OFTEN	DID	YOU	WORK	ON	SUNDAYS	DURING	THE	LAST	FOUR	WEEKS?
+|__| |__| |__| |__| |__|
+HOW	OFTEN	DID	YOU	WORK	ON	SATURDAYS	DURING	THE	LAST	FOUR	WEEKS?
+|__| |__| |__| |__| |__|
+HOW	OFTEN	DID	YOU	WORK	AT	HOME	DURING	THE	LAST	FOUR	WEEKS?
+|__| |__| |__| |__| |__|
+1
+2
+3
+Usual
+Sometimes
+Never
+1
+2
+3
+1
+2
+3
+Sequence number of household member
+Sequence 
+no.
+Questions – Answers:
+Codes
+Questions
+Usual
+Sometimes
+Never
+Usual
+Sometimes
+Never
+Usual
+Sometimes
+Never
+Usual
+Sometimes
+Never

@@ -1,0 +1,120 @@
+|__|__| |__|__| |__|__| |__|__| |__|__|
+55
+1
+2
+56
+1
+2
+57
+1
+2
+58
+1
+2
+59
+1
+2
+60
+1
+2
+61
+1
+2
+62
+1
+2
+63
+1
+2
+64
+1
+2
+65
+1
+2
+66
+1
+2
+67
+1
+2
+Yes
+No
+No
+Yes
+No
+Yes
+No
+F.		METHODS	USED	DURING	THE	LAST	FOUR	WEEKS	TO	FIND	JOB
+HAVE	YOU	CONTACTED	THE	PUBLIC	EMPLOYMENT	OFFICE	TO	FIND	JOB?
+|__| |__| |__| |__| |__|
+Yes
+No
+HAVE	YOU	CONTACTED	THE	PRIVATE	EMPLOYMENT	AGENCY	TO	FIND	JOB?
+|__| |__|
+|__| |__|
+|__| |__| |__|
+|__| |__| |__|
+Yes
+No
+Yes
+HAVE	YOU	CONTACTED	THE	EMPLOYERS	DIRECTLY?
+No
+|__|
+HAVE	YOU	ASKED	FRIENDS,	RELATIVES	ABOUT	THE	JOB?
+HAVE	YOU	STUDIED	ADVERTISEMENTS	IN	NEWSPAPERS	OR	JOURNALS,	INTERNET	ETC.?
+|__| |__|
+|__| |__| |__| |__|
+|__|
+|__|
+|__| |__|
+HAVE	YOU	LOOKED	FOR	LAND,	PREMISES,	EQUIPMENT	ETC.	TO	START	OWN	BUSINESS?
+HAVE	YOU	INSERTED,	ANSWERED	ADVERTISEMENTS	IN	NEWSPAPERS	OR	JOURNALS,	INTERNET	ETC.?
+|__| |__|
+|__|
+Yes
+No
+Yes
+No
+|__|
+HAVE	YOU	TAKEN	A	TEST,	INTERVIEW	OR	EXAMINATION		TO	GET	JOB?
+|__| |__| |__| |__| |__|
+|__|
+Yes
+|__| |__|
+ARE	YOU	WAITING	FOR	THE	RESULTS	OF	A	COMPETITION	FOR	RECRUITMENT	-	PUBLIC	SECTOR?
+|__|
+|__| |__| |__|
+|__|
+|__|
+ARE	YOU	WAITING	FOR	THE	RESULTS	OF	AN	APPLICATION	FOR	JOB?
+|__|
+HAVE	YOU	ASKED	FOR	LICENCE,	FINANCIAL	RESOURCES	ETC.	TO	START	OWN	BUSINESS?
+|__| |__| |__| |__|
+No
+Yes
+No
+|__|
+Yes
+|__|
+ARE	YOU	WAITING	FOR	THE	CALL	FROM	THE	PUBLIC	EMPLOYMENT	OFFICE?
+|__|
+|__|
+|__| |__| |__| |__|
+|__|
+|__|
+HAVE	YOU	USED	ANY	OTHER	METHOD	TO	FIND	JOB?
+|__|
+|__|
+|__| |__|
+|__| |__|
+No
+Yes
+No
+Yes
+Sequence number of household member
+Sequence 
+no.
+Questions – Answers:
+Codes
+Questions

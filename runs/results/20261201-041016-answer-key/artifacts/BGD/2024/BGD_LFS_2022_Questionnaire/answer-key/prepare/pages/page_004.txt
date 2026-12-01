@@ -1,0 +1,130 @@
+SP_02 (Do/Does) (you/NAME) receive any cash 
+benefits from the government linked to 
+[your/his/her] disability?
+01
+02
+Yes
+No
+SP_03 (Do/Does) (you/NAME) receive any goods or 
+services from the government linked to 
+[your/his/her] disability?
+01
+02
+Yes
+No
+SECTION 3: EDUCATION 
+PART-A: GENERAL EDUCATION SYSTEM
+FOR PERSONS AGED 5 YEARS AND ABOVE
+EDU_01 Can you read and write in any languages? 01
+02
+Yes
+No
+EDU_02 Have you ever attended school? 01
+02
+03
+Yes, currently attending
+Yes, attended in the past
+No, never attended
+For 
+option 02
+EDU_04
+EDU_03 What class are you currently attending? 00
+01
+02
+03
+04
+05
+06
+07
+08
+09
+10
+11
+12
+13
+14
+15
+Pre-school
+Class 1
+Class 2
+Class 3
+Class 4
+Class 5
+Class 6
+Class 7
+Class 8
+Class 9
+SSC/Equivalent
+HSC/Equivalent
+Diploma
+Bachelor degree
+Masters degree
+PhD
+EDU_04 What is the highest grade that you have 
+completed?
+00
+01
+02
+03
+04
+05
+06
+07
+08
+09
+10
+11
+12
+13
+14
+15
+No class passed
+Class 1
+Class 2
+Class 3
+Class 4
+Class 5
+Class 6
+Class 7
+Class 8
+Class 9
+SSC/Equivalent
+HSC/Equivalent
+Diploma
+Bachelor degree
+Masters degree
+PhD
+PART-B: VOCATIONAL TRAINING (OUTSIDE THE GENERAL EDUCATION SYSTEM)
+FOR HOUSEHOLD MEMBERS WHO ARE 15 YEARS AND ABOVE
+VT_01 In the last 12 (twelve) months have you 
+attended any vocational training?
+01
+02
+Yes
+No
+For 
+option 02
+VT_05
+12 Month
+VT_02 For how long did you attend this training? 
+(In case of multiple trainings, the most 
+important one should be identified and the 
+duration for that needs to be mentioned)
+01
+02
+03
+04
+05
+06
+< 1 week
+1 - 2 weeks
+3 - 4 weeks
+1 - 3 months
+4 - 6 months
+> 6 months
+VT_03 What type of training did you receive? 01
+02
+03
+Mechanical / civil engineering
+Electrical and electronic engineering
+Computer

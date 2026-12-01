@@ -1,0 +1,126 @@
+04
+05
+06
+07
+08
+09
+10
+11
+12
+13
+14
+15
+16
+17
+18
+19
+20
+21
+22
+23
+99
+Leather and Textile
+Catering, hotel and restaurant
+Craftsman/handicraft and cottage work
+Creative arts/artists/photography
+Agriculture crop production and preservation
+Non-crop agricultural activities
+Health and paramedical services
+Office management
+Driving and motor mechanic
+Beautician & hairdressing
+Tourism
+Journalism, mass communication
+Printing
+Foreign language
+Construction related works
+Furniture
+Welding
+Poultry
+Plumbing / Pipe Fitting
+RMG
+Other
+VT_04 From what source did you receive this 
+training (diploma/certificate)?
+01
+02
+03
+04
+05
+99
+Government institute
+Non-government institute
+NGO
+Foreign institute
+Joint venture institute
+Other
+VT_05 What type of training would you like to 
+receive?
+00
+01
+02
+03
+04
+05
+06
+07
+08
+09
+10
+11
+12
+13
+14
+15
+16
+17
+18
+19
+20
+21
+22
+23
+99
+No need for training
+Mechanical / civil engineering
+Electrical and electronic engineering
+Computer
+Leather and Textile
+Catering, hotel and restaurant
+Craftsman/handicraft and cottage work
+Creative arts/artists/photography
+Agriculture crop production and preservation
+Non-crop agricultural activities
+Health and paramedical services
+Office management
+Driving and motor mechanic
+Beautician & hairdressing
+Tourism
+Journalism, mass communication
+Printing
+Foreign language
+Construction related works
+Furniture
+Welding
+Poultry
+Plumbing / Pipe Fitting
+RMG
+Other
+SECTION 4: IDENTIFICATION OF PERSONS IN EMPLOYMENT 
+FOR PERSONS AGED 15 YEARS AND ABOVE
+EMP_01 During the LAST WEEK, did you do any 
+work for a wage, salary, commission, tips 
+or any other pay, even if only for one
+hour?
+01
+02
+Yes
+No
+→Sec. 5 Work for pay 
+EMP_02 During the LAST WEEK, did you run or 
+do any kind of business, farming or other 
+01
+02
+Yes
+No
+→Sec. 5 Work for profit

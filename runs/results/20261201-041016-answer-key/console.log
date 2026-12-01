@@ -607,3 +607,7 @@ PSE_1998_LFS_Questionnaire_98: not started, the deadline is too near
 PSE_1998_Questionnaire: not started, the deadline is too near
 PSE_1998_Questionnaire_98: not started, the deadline is too near
 PSE_1998_LFS_Questionnaire_98: not started, the deadline is too near
+BGD_2024_BGD_LFS_2022_Questionnaire: waiting after 649.3 s
+BIH_2019_ARS_eng_2019: waiting after 559.9 s
+
+RESULT: 3 failed, 598 not started, 2 waiting

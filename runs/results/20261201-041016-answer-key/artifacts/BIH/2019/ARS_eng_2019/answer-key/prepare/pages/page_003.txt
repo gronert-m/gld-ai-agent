@@ -1,0 +1,121 @@
+SEX
+	WAS	PERSON	
+15	YEAR	OF	
+AGE	BEFORE	
+THE	END	OF	
+THE	
+REFERENCE	
+WEEK?							
+RELATION	TO		
+HEAD	OF	HOUSEHOLD
+MARITAL	STATUS
+3 5 6
+LFS1a	
+To be completed for all household members
+|__|
+DATE	OF	BIRTH
+4
+|__|
+|__|
+|__|
+|__|
+|__|
+|__|
+|__| |__|
+|__|
+|__| |__|
+|__|__|
+|__|__|
+|__|__|__|__|
+|__|
+|__|
+|__|
+|__|
+|__|
+|__|
+|__|
+|__|
+|__|__|
+|__|__| |__|__|
+|__|__|
+|__|__|__|__|
+|__|__|__|__| |__|
+|__|__|
+|__|__|
+|__|__||__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__||__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|
+|__|
+|__|
+|__|
+|__|__|__|__|
+|__|__|__|__|
+|__|__|__|__|
+|__|__|__|__|
+|__|__|__|__|
+|__|__|__|__|
+|__|__|__|__| |__|
+|__|
+|__|
+|__|
+|__|
+|__|__|
+|__|__|
+Insert day, month and year.
+Head of Household .. . ....... ....................... .......1 
+Spouse/partner of head of household..2 
+........... ..3 Children of HH/spouse ................
+Parents of HH/spouse ...............................4 
+Grandchild of HH/spouse ......................5
+Other relatives ...... .... .... ........... ..... ................6 
+Other non-relatives ......... ... ............ .............7 
+Unmarried/ single ..........1>>9 
+Married ..............................2
+Widiwed/Widower.........3>>9 
+Divorced .............................4>>9 
+Illegitimate marriage ...5 
+Yes...........1
+No ...........2
+Male .....1
+Female......2
+.	MEM.OF	HOUSEHOLD QUENCE	NO SE NAME	AND	SURNAME		 Insert	a	serial	 number	 of	spouse/partner	 of	household	 member
+1 2 7 8
+01
+02
+03
+04
+05
+|__|
+|__|
+|__|
+|__| 06
+07
+08
+09
+10
+|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|
+|__|
+|__|__|
+|__|
+|__|
+|__|
+|__|__|
+If he/she does 
+not live in 
+the household, 
+please insert 99.

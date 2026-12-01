@@ -1,0 +1,44 @@
+Questionnaire		LFS1
+Entity/District 3
+Canton/Region 0 1
+Municipality code 3 0 1 6 3
+EA code
+ 
+Total number of households in the dwelling unit
+Household identifier 1 - household from the list; 2 - new household at the given address
+Household telephone number (cell phone, fixed line) 
+Address
+Date of interview
+Interview started at
+Interview completed at
+Number of visits to household
+ - Interviewer
+ - Controller
+ - Data entry person
+Data entry person's
+code 
+DATA	CONFIDENTIALITY
+Data compiled in the Questionnaire is confidential and will only be used for statistical purposes, 
+fully in line with the provisions of the mentioned laws.
+BiH Law on Statistics, ("Official Gazette of Bosnia and Herzegovina",. 26/04 and 42/04); 
+Law on Statistics of the Federation of BiH (Official Gazette of Federation, 63/03 i 9/09); 
+ Law on Statistics of the RS, ("Official Gazette of the Republika Srpska", 85/03).
+name and surname
+Sequence number of household
+LABOUR	FORCE	SURVEY
+LFS	2019
+(street and number, no. of apartment)
+hours minutes
+Interviewer's code
+name and surname Controller's code
+name and surname
+DATA	ON	INTERVIEW
+day month
+hours minutes
+FEDERATION OF BOSNIA AND HERZEGOVINA
+FEDERAL INSTITUTE OF STATISTICS
+REPUBLIKA SRPSKA
+REPUBLIC INSTITUTE OF STATISTICS
+AGENCY FOR STATISTICS OF 
+BOSNIA AND HERZEGOVINA
+	Bosnia	and	Herzegovina

@@ -1,0 +1,135 @@
+activity to generate income/ profit, even if 
+only for one hour? 
+EMP_03 During the LAST WEEK, did you help 
+unpaid in a business owned by a household 
+member, even if only for one hour?
+01
+02
+Yes
+No
+→ EMP_05 Work as 
+contributing 
+family worker
+EMP_04 In the LAST WEEK, did you work for at 
+least 1 (one) hour to produce goods and 
+services in agriculture or fishing for your 
+own household?
+01
+02
+Yes
+No
+→ EMP_05
+→ EMP_06
+Check for 
+market activity
+EMP_05 In general, are the products obtained from 
+this activity for sale/barter or for family 
+use?
+01
+02
+03
+04
+Only for sale/barter
+Mainly for sale/barter
+Mainly for family use
+Only for family use
+→Sec. 5
+→Sec. 5
+MJ_02a-MJ 04c & then Sec 
+9
+Check for 
+market activity
+EMP_06 During LAST WEEK, did you have a paid 
+job or a business from which you were on 
+temporary absence and to which you 
+expect to return?
+01
+02
+Yes
+No →Sec. 9
+Temporary 
+absence from 
+work for pay / 
+profit
+EMP_07 Why were you absent from work during 
+the LAST WEEK?
+01
+02
+03
+04
+05
+06
+07
+08
+09
+10
+11
+12
+99
+Shift work, flexi time, ...
+Vacation, holidays 
+Sickness, illness, accident
+Maternity, paternity leave 
+Education leave
+Other personal leave (care for 
+family, civic duties, …)
+Temporary reduction in clients, 
+work break
+Laid off
+Bad weather conditions
+Strike or labour dispute 
+Long-term disability
+Seasonal work
+Other (specify): ___________
+→Sec. 5
+For option 
+01,02,03,04,05.
+Reason for 
+absence
+EMP_08 Including the time that you have been 
+absent, will you return to that same job / 
+business…
+01
+02
+03
+Within 3 months or less* 
+After 3 months 
+Not sure to return
+→Sec. 5
+For option 01
+Total duration 
+of absence
+EMP_09 Do you continue receiving an income from 
+your job during this absence?
+01
+02
+Yes
+No
+→Sec. 5
+→Sec. 9
+Remuneration 
+during absence
+SECTION 5: CHARACTERISTICS OF MAIN PAID JOB/BUSINESS ACTIVITY
+Applicable to household members who are 15 years and above (In the last 7 (seven) days those who did not 
+work but were employed, they should also be asked these questions).
+INTERVIEWER: The main job/business is that with the highest hours usually worked. If the hours of work are the same in each 
+job, the main job/business is the one that generates the highest income. 
+MJ_01 During the last week did you have 
+more than one job income 
+generating activity?
+01
+02
+One job/business
+More than one job/business
+For option 02 both 
+Sec 5 & 6
+Multiple job holding
+MJ_01a Is the work you did last week full time or part-time?
+01
+02
+Full-time
+Part-time
+MJ_02a In your main job/business what 
+kind of work do you usually do? __________________________
+OCCUPATIONAL TITLE, if any
+Occupation 

@@ -1,0 +1,61 @@
+|__|__| |__|__| |__|__| |__|__| |__|__|
+82
+83
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|__| |__|__|__| |__|__|__| |__|__|__| |__|__|__|
+84
+1
+2
+3
+4
+5
+6
+7
+83
+85
+Farmer on own agri.holding with employees
+Unpaid assisting family member
+WHAT	WAS	A	MAIN	ACTIVITY	OF	THE	LOCAL	UNIT	YOU	WORKED	FOR?	
+(a	precise	description	of	the	products	/	services)
+|__| |__|
+WHAT	WAS	YOUR	STATUS	IN	THE	EMPLOYMENT?
+Coding by statistical ofice (NACE rev. 2)
+WHAT	WAS	YOUR	ACTIVITY	STATUS	ONE	YEAR	BEFORE	SURVEY?		
+(regarding	to	reference	week)																																																																																																		
+H.	SITUATION	ONE	YEAR	BEFORE	SURVEY
+|__| |__| |__| |__|
+Owner/joint owner without employees/
+self-employed
+Farmer on own agric.holding without employees
+Working for foreign company
+Working for employer
+|__|
+|__| |__| |__|
+Owner/joint owner with employees - employer
+employee
+Sequence 
+no. of hh 
+member
+1
+2
+3
+4
+5
+6
+Other inactive person 7
+Employed 
+Unemployed
+Pupil, student, trainee
+Fulilling domestic tasks ,housewife
+Retired
+Disable to work
+Sequence number of household member
+Sequence 
+no.
+Questions – Answers:
+Codes
+Questions

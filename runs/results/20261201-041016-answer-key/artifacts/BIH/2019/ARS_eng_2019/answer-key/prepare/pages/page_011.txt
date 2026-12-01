@@ -1,0 +1,88 @@
+|__|__| |__|__| |__|__| |__|__| |__|__|
+35
+1 36
+2 40
+36
+1
+2
+3
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|
+|__|__|__| |__|__|__| |__|__|__| |__|__|__| |__|__|__|
+38
+1
+2
+3
+4
+5
+6
+7
+39
+01-99 |__|__| |__|__| |__|__| |__|__| |__|__|
+40
+1 41
+2 71
+41
+1
+2
+3
+4
+5
+6
+7
+Owner/joint owner without employees/self-employed
+Farmer on its own agric.holding without employees
+Working for foreign organization
+Wish to work more hours than presently worked 
+Wish to work less hours than presently 
+worked
+Wish to have additional employment
+WHAT	IS	YOUR	PROFESSIONAL	STATUS	IN	THE	SECOND	JOB?
+Coding by statistical ofice (NACE rev. 2)
+37
+THE	WAY	YOU	WORK	IN	THE	SECOND	JOB:
+|__| |__|
+ARE	YOU	SEEKING	EMPLOYMENT	ALTHOUGH	YOU	ALREADY	HAVE	ONE?
+|__| |__| |__|
+|__| |__|
+Other reasons
+51 |__| |__| |__|
+WHAT	ARE	MAIN	REASONS	FOR	SEEKING	ANOTHER	EMPLOYMENT?
+Wish to have better job (salary, etc.)
+Present employment is uncertain
+Present employment is temporary/ending soon
+ 
+Sequence no. 
+of hh member 
+WHAT	IS	THE	MAIN	ACTIVITY	OF	THE	LOCAL	UNIT	YOU	WORK	FOR?	
+(detailed	description	of	products/services)
+|__| |__| |__|
+Temporary work
+Usual work
+Seasonal work
+C.	SECOND		-	ADDITIONAL	JOB
+DID	YOU	HAVE	DURING	THE	REFERENCE	WEEK	SOME	OTHER	JOB,	IN	ADDITION	TO	YOUR	MAIN	JOB,	FOR	WHICH	YOU	
+RECEIVED	SALARY	OR	BENEFIT		(either	in	money	or	in	kind)?
+|__| |__| |__| |__| |__| Yes
+No
+Owner/joint owner with employees - employer
+Farmer on its own agric. hodling with employees
+Unpaid assisting family member
+Hours
+|__| |__|
+Yes
+No
+HOW	MANY	HOURS	DID	YOU	WORK	IN	THE	SECOND	JOB	DURING	THE	REFERENCE	WEEK?
+|__| |__| |__|
+Working for employer
+|__| |__|
+employee
+Sequence number of household member
+Sequence 
+no.
+Questions – Answers:
+Codes
+Questions

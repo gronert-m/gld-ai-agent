@@ -1,0 +1,150 @@
+|__|__| |__|__| |__|__| |__|__| |__|__|
+75
+1
+2
+3 78
+76
+77
+78
+1 79
+2 82
+79
+1
+2
+80
+80.a
+81 DID	THESE	LEARNING/TRAINING	ACTIVITIES	TAKE	PLACE	DURING	PAID	WORKING	HOURS?
+|__|
+|__| |__| |__|
+|__|__|__|
+FIELD	OF	EDUCATION	YOU	TOOK	A	COURSE	OR	TRAINING	IN	?
+|__|__| |__|__|
+WHAT	WAS	A	PURPOSE	OF	ATTENDING	THE	MENTIONED	COURSES	OR	TRAINING?
+Mainly job requirement
+|__| |__|
+|__| |__|
+WHAT	IS	A	NUMBER	OF	HOURS	SPENT	ON	LEARNING/TRAINING	ACTIVITIES?
+Hours
+Mainly personal reasons
+HAVE	YOU	ATTENDED	ANY	COURSE	OR	TRAINING	DURING	THE	LAST	FOUR	WEEKS?
+|__|
+|__|__|
+|__|__| |__|__|
+|__|
+|__|__|__| |__|__|__| |__|__|__| |__|__|__|
+|__|__|
+01-99
+|__| |__|
+G.	EDUCATION
+		WHICH	TYPE	OF	SCHOOL	DID	YOU	ATTEND?
+|__|__| |__|__| |__|__| |__|__|
+|__|__|
+Questions	from		75		to	81	refer	to	the	last	four	weeks	period
+DID	YOU	ATTEND	ANY	SCHOOL	OR	TRAINING	DURING	THE	LAST	FOUR	WEEKS?
+|__|
+Yes
+ Schoolbreak
+No
+|__| |__|
+|__|__|
+|__| |__|
+76
+|__|__| |__|__| |__|__|
+78
+77
+WHAT	WAS	YOUR	FIELD	OF	EDUCATION?
+|__|
+Yes
+No
+|__| |__|
+Was not employed
+1
+2
+3
+4
+Only during paid working hours
+Only after paid working hours
+Mainly during paid working hours
+Mainly after paid working hours
+5
+01
+02
+03
+04
+05
+06
+07
+08
+09
+10
+11
+12
+Health and Social Welfare 
+Art and humanities science
+Social sciences, journalism and information
+Agriculture, Forestry, Fisheries and veterinary
+Information and Communications Technology
+General education programme
+Education science
+Business, administration and law
+Engineering, Manufacturing and Civil Engineering
+Natural Sciences, Mathematics and Statistics
+Unknown
+Services
+01
+02
+03
+04
+05
+06
+07
+08
+09
+10
+11
+12
+Art and humanities science
+Natural Sciences, Mathematics and Statistics
+Unknown
+Business, administration and law
+Information and Communications Technology
+Agriculture, Forestry, Fisheries and veterinary
+Engineering, Manufacturing and Civil Engineering
+Services
+General education programme
+Education science
+Social sciences, journalism and information
+Health and Social Welfare
+01
+02
+03
+04
+05
+06
+07
+08
+09
+10
+11
+12
+Secondary school : duration 4 years and more
+5 to 8 grades of nine years program elementary school
+Secondary school : duration from 1 or 2 years
+Secondary school : duration 3 years
+Specialization after secondary school
+4 to 7 grades of eight years progrem elementary school
+1 to 3 grades of eight years progrem elementary school
+1 to 4 grades of nine years program elementary school
+High school or irst stage of college
+PhD studies or studies of the III cycle
+University education - duration 5-6 years, specialist and 
+master's studies, integrated I and II cycles and 
+II cycle studies
+University education - duration 4-4,5 years, 
+study of I cycle
+Sequence number of household member
+Sequence 
+no.
+Questions – Answers:
+Codes
+Questions

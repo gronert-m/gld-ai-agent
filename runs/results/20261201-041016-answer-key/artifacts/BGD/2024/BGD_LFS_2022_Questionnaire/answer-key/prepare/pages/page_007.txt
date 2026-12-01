@@ -1,0 +1,103 @@
+MJ_02b What are your main tasks and 
+duties? 
+Examples: policeman - patrol the 
+streets, protect people and property, 
+investigate crimes; primary school 
+teacher- teach children how to read 
+and write; cattle farmer –breed, raise 
+and sell cattle; registered nurse - look 
+after sick persons; domestic worker clean rooms; truck driver- drive a 
+truck, etc. 
+____________________________
+MAIN TASKS AND DUTIES
+BSCO CODE:
+MJ_02c BSCO CODE
+MJ_03 What is the name of your working 
+place or business? _____________________________
+NAME OF ESTABLISHMENT
+If there is no 
+name of the 
+establishment 
+then put 00 
+and skip
+Name of business or 
+place of work 
+MJ_04a What is the main activity of the 
+place or business where work? __________________________
+MAIN ACTIVITY
+__________________________
+ GOODS OR SERVICES
+BSIC CODE:
+Industry
+MJ_04b What goods/services are produced 
+there? 
+(E.g.: Police Department - public 
+safety; Restaurant - preparing and 
+serving meals; Transport Company -
+long distance transport of goods)
+MJ_04c BSIC CODE
+MJ_05 In this job do you work as …?
+READ
+01
+02
+03
+04
+05
+06
+07
+08
+Working for someone else for pay 
+Employee
+Paid apprentice/intern
+Day Laborer
+Domestic Worker
+Working as an
+Employer (with regular employees)
+Own-account worker (without 
+regular employees in own business 
+activity, in own agriculture activity)
+Helping without pay in a family or 
+household business 
+Member of producers’ cooperatives
+For option 03 & 
+07→MJ_13
+For option 05,06 
+& 08→MJ_09
+Status in 
+employment
+MJ_06 Are you employed on the basis of 
+written contract or oral 
+agreement?
+01
+02
+03
+97
+Written contract (time not specified)
+Written contract (time limited)
+Verbal contract 
+Don’t know
+For option 01,03 
+& 97→MJ_08
+Contract type
+MJ_07 Why is your contract / agreement 
+temporary?
+01
+02
+03
+04
+05
+06
+07
+08
+99
+Chain contract (renewable)
+Probation period 
+Apprenticeship, internship
+Specific service or task 
+Seasonal work
+Occasional/daily work 
+Work as a replacement/substitute 
+Public employment programme
+Other (specify): ___________
+Reason for limited 
+duration
