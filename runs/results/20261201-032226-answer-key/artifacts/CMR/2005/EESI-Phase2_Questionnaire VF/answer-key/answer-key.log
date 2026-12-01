@@ -1,0 +1,42 @@
+
+=== 2026-11-30T22:59:26 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\CMR\\2005\\answer-key\\harness-runs\\CMR_2005_EESI-Phase1_Fiche_m_nage_VF\\key",
+  "run_id": "key",
+  "survey_id": "CMR_2005_EESI-Phase1_Fiche_m_nage_VF",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}
+
+=== 2026-11-30T22:59:44 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\CMR\\2005\\answer-key\\harness-runs\\CMR_2005_EESI-Phase1_Questionnaire_individuel_VF\\key",
+  "run_id": "key",
+  "survey_id": "CMR_2005_EESI-Phase1_Questionnaire_individuel_VF",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}
+
+=== 2026-11-30T23:00:03 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\CMR\\2005\\answer-key\\harness-runs\\CMR_2005_EESI-Phase2_Questionnaire_VF\\key",
+  "run_id": "key",
+  "survey_id": "CMR_2005_EESI-Phase2_Questionnaire_VF",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}

@@ -1,0 +1,28 @@
+
+=== 2026-11-30T22:59:26 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\COL\\2005\\FORMULARIOS\\FORMULARIOS\\Segundo_trimestre\\answer-key\\harness-runs\\COL_2005_Segundo-Trimestre-Rural-05\\key",
+  "run_id": "key",
+  "survey_id": "COL_2005_Segundo-Trimestre-Rural-05",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}
+
+=== 2026-11-30T22:59:45 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\COL\\2005\\FORMULARIOS\\FORMULARIOS\\Segundo_trimestre\\answer-key\\harness-runs\\COL_2005_Segundo-Trimestre-Urbano-05\\key",
+  "run_id": "key",
+  "survey_id": "COL_2005_Segundo-Trimestre-Urbano-05",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}
