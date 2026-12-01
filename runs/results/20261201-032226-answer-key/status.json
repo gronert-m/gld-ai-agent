@@ -3,7 +3,7 @@
   "machine": "PCACL-9BKHST3",
   "platform": "Windows-11-10.0.26200-SP0",
   "started_at": "2026-12-01T03:53:12.029624+00:00",
-  "updated_at": "2026-12-01T03:55:13.724857+00:00",
+  "updated_at": "2026-12-01T03:56:14.701426+00:00",
   "state": "running",
   "watcher_pid": 6348,
   "push_logs": true,
@@ -22,10 +22,10 @@
     "C:\\Users\\wb510859\\GitHub\\gld-ai-agent\\runs\\results\\20261201-032226-answer-key\\artifacts"
   ],
   "pid": 21916,
-  "elapsed_seconds": 121.665,
-  "console_bytes": 29907,
-  "last_output_at": "2026-12-01T03:55:12+00:00",
+  "elapsed_seconds": 182.639,
+  "console_bytes": 42556,
+  "last_output_at": "2026-12-01T03:56:14+00:00",
   "output_scan_truncated": false,
-  "last_output": "NGA_2024_NIGERIA_LABOUR_FORCE_SURVEY_QUESTIONNAIRE: start (C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\NGA\\2024\\NIGERIA LABOUR FORCE SURVEY QUESTIONNAIRE.pdf)",
+  "last_output": "MEX_2023_c_sdem_v5a: start (C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\MEX\\2023\\c_sdem_v5a.pdf)",
   "last_output_truncated": false
 }

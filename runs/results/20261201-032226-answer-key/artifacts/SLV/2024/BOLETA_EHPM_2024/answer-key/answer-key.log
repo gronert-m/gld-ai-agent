@@ -1,0 +1,14 @@
+
+=== 2026-11-30T22:55:36 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\SLV\\2024\\answer-key\\harness-runs\\SLV_2024_BOLETA_EHPM_2024\\key",
+  "run_id": "key",
+  "survey_id": "SLV_2024_BOLETA_EHPM_2024",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}
