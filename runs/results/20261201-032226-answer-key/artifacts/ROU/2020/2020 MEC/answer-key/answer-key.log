@@ -1,0 +1,42 @@
+
+=== 2026-11-30T22:55:22 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\ROU\\2020\\answer-key\\harness-runs\\ROU_2020_2020_CI\\key",
+  "run_id": "key",
+  "survey_id": "ROU_2020_2020_CI",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}
+
+=== 2026-11-30T22:56:26 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\ROU\\2020\\answer-key\\harness-runs\\ROU_2020_2020_CL\\key",
+  "run_id": "key",
+  "survey_id": "ROU_2020_2020_CL",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}
+
+=== 2026-11-30T22:57:02 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\ROU\\2020\\answer-key\\harness-runs\\ROU_2020_2020_MEC\\key",
+  "run_id": "key",
+  "survey_id": "ROU_2020_2020_MEC",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}

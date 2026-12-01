@@ -1,0 +1,14 @@
+
+=== 2026-11-30T22:56:56 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\MEX\\2022\\answer-key\\harness-runs\\MEX_2022_c_amp_v6\\key",
+  "run_id": "key",
+  "survey_id": "MEX_2022_c_amp_v6",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}

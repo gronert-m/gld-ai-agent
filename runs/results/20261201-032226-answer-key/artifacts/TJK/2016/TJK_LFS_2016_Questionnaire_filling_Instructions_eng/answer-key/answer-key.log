@@ -1,0 +1,60 @@
+
+=== 2026-11-30T22:54:27 run key ===
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "C:\Users\wb510859\.gld-answer-key\survey_scribe-ca39e0bc8ac3a698\survey_scribe\harness\__main__.py", line 8, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "C:\Users\wb510859\.gld-answer-key\survey_scribe-ca39e0bc8ac3a698\survey_scribe\harness\cli.py", line 170, in main
+    return int(handler(args))
+               ~~~~~~~^^^^^^
+  File "C:\Users\wb510859\.gld-answer-key\survey_scribe-ca39e0bc8ac3a698\survey_scribe\harness\runner.py", line 660, in run_gateway_main
+    result = run_gateway(
+        run_dir,
+    ...<5 lines>...
+        log=lambda text: sys.stderr.write(text + "\n"),
+    )
+  File "C:\Users\wb510859\.gld-answer-key\survey_scribe-ca39e0bc8ac3a698\survey_scribe\harness\backends\openai_gateway.py", line 304, in run_gateway
+    status = step(root)
+  File "C:\Users\wb510859\.gld-answer-key\survey_scribe-ca39e0bc8ac3a698\survey_scribe\harness\runner.py", line 479, in advance
+    _save_state(root, state)
+    ~~~~~~~~~~~^^^^^^^^^^^^^
+  File "C:\Users\wb510859\.gld-answer-key\survey_scribe-ca39e0bc8ac3a698\survey_scribe\harness\runner.py", line 236, in _save_state
+    write_model(run_dir / STATE_FILE, state)
+    ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\wb510859\.gld-answer-key\survey_scribe-ca39e0bc8ac3a698\survey_scribe\harness\survey.py", line 296, in write_model
+    write_text(path, value.model_dump_json(indent=2) + "\n")
+    ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\wb510859\.gld-answer-key\survey_scribe-ca39e0bc8ac3a698\survey_scribe\harness\survey.py", line 304, in write_text
+    os.replace(temporary, path)
+    ~~~~~~~~~~^^^^^^^^^^^^^^^^^
+PermissionError: [WinError 5] Access is denied: 'C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\TJK\\2016\\answer-key\\harness-runs\\TJK_2016_Questionnaire_eng\\key\\.state.json.tmp' -> 'C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\TJK\\2016\\answer-key\\harness-runs\\TJK_2016_Questionnaire_eng\\key\\state.json'
+
+=== 2026-11-30T22:55:38 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\TJK\\2016\\answer-key\\harness-runs\\TJK_2016_TJK_LFS_2016_Questionnaire_eng\\key",
+  "run_id": "key",
+  "survey_id": "TJK_2016_TJK_LFS_2016_Questionnaire_eng",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}
+
+=== 2026-11-30T22:56:31 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\TJK\\2016\\answer-key\\harness-runs\\TJK_2016_TJK_LFS_2016_Questionnaire_filling_Instructions_eng\\key",
+  "run_id": "key",
+  "survey_id": "TJK_2016_TJK_LFS_2016_Questionnaire_filling_Instructions_eng",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}
