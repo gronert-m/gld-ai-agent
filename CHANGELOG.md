@@ -20,6 +20,29 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## Survey Scribe test branch (survey-scribe-test)
+
+These entries are for the branch survey-scribe-test only. They are not part
+of a release.
+
+### A script runs Survey Scribe through mAI Factory and gets its PDF models itself (commits: 514c10d7, this commit)
+
+What changed: `Codes/survey_scribe/run_survey_scribe.py` runs the published
+Survey Scribe 0.1.3 on one questionnaire. It signs in with the GLD sign-in,
+so it uses your GLD team name, gateway address and model. Before the first
+run, it checks the folder of PDF models. If a model is missing, it asks you
+to type yes, downloads the two OCR files and the Docling layout and table
+models, and checks the size and checksum of each OCR file.
+
+Why: Survey Scribe cannot read a PDF without these models, and it never
+downloads them itself. Without them, a run stops with
+SOURCE_DEPENDENCY_MISSING.
+
+What you will see: you set the questionnaire and the output folder at the
+top of the file and run it. The first run asks two questions: a yes for the
+free model download (about 620 MB) and a yes for the paid run. Later runs
+ask only for the paid run.
+
 ## Release 26: 0.1.0-rc26
 
 These entries are for 0.1.0-rc26. Each entry names the merge commit of its
