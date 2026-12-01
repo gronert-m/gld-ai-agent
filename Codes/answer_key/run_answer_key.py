@@ -75,7 +75,10 @@ COPIED = (("run-record.json", "run-record.json"),
           ("state.json", "state.json"),
           ("queue/person-queue.json", "person-queue.json"),
           ("queue/person-queue.md", "person-queue.md"),
-          ("exchange/gateway.json", "gateway.json"))
+          ("exchange/gateway.json", "gateway.json"),
+          # The comparison on the Mac reads the final rows and the page texts of the run.
+          ("final/rows.json", "final/rows.json"),
+          ("prepare/prepare.json", "prepare/prepare.json"))
 
 _print_lock = threading.Lock()
 
@@ -276,10 +279,12 @@ def copy_artifacts(item: Item, run_dir: Path, out: Path) -> None:
                 f"{item.survey_id}_svis.json"),
                (item.folder / "answer-key.log", "answer-key.log")]
     sources += [(run_dir / rel, name) for rel, name in COPIED]
+    sources += [(text, f"prepare/pages/{text.name}")
+                for text in sorted((run_dir / "prepare" / "pages").glob("*.txt"))]
     for source, name in sources:
         if source.is_file():
             try:
-                target.mkdir(parents=True, exist_ok=True)
+                (target / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, target / name)
             except OSError as error:
                 say(f"{item.survey_id}: the copy of {name} failed: {error}")
