@@ -1,0 +1,13 @@
+{
+  "id": "20261201-024032-survey-scribe-check",
+  "machine": "PCACL-9BKHST3",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "started_at": "2026-12-01T02:41:09.934025+00:00",
+  "updated_at": "2026-12-01T02:41:09.964139+00:00",
+  "state": "failed",
+  "watcher_pid": 38468,
+  "push_logs": true,
+  "exit_code": null,
+  "refused": "'survey-scribe-check' is not a command requests may run",
+  "finished_at": "2026-12-01T02:41:09.964139+00:00"
+}
