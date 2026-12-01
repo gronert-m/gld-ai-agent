@@ -1,0 +1,11 @@
+{
+  "id": "20261201-024032-survey-scribe-check",
+  "command": "survey-scribe-check",
+  "survey": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\AFG\\2013\\ALCS_2013-14_questionnaire.pdf",
+  "args": [],
+  "note": "Why Survey Scribe cannot read a PDF on the laptop",
+  "billable_ok": [],
+  "file_changes_ok": [],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-12-01T02:40:32.056862+00:00"
+}
