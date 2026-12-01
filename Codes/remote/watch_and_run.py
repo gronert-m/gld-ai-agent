@@ -171,7 +171,26 @@ def _launchers() -> dict[str, list[str]]:
         # Scribe, with its full traceback. The console is the result.
         "survey-scribe-check":
             [sys.executable, str(codes / "remote" / "survey_scribe_check.py")],
+        # Added (2026-11-30): the paid Survey Scribe batch. It runs only
+        # with the recorded consent survey-scribe. The watcher adds --out,
+        # so the SVIS files ride back under artifacts/.
+        "survey-scribe":
+            [_scribe_python(),
+             str(codes / "survey_scribe" / "batch_survey_scribe.py")],
     }
+
+
+def _scribe_python() -> str:
+    """The Python of the repository's .venv, which holds survey-scribe.
+
+    The runner tells a person to use .venv\\Scripts\\python.exe. Without
+    a .venv, the watcher's own Python runs the batch.
+    """
+    for candidate in (REPO / ".venv" / "Scripts" / "python.exe",
+                      REPO / ".venv" / "bin" / "python"):
+        if candidate.is_file():
+            return str(candidate)
+    return sys.executable
 
 
 # Maintenance commands act on this machine's own setup, not on a
@@ -187,14 +206,18 @@ FILE_SURVEY_COMMANDS = frozenset({"survey-scribe-check"})
 # These commands have no chat, so --no-chat would be an unknown
 # argument and an instant error.
 NO_CHAT_EXEMPT = frozenset({"survey-board", "verify-folder-alias",
-                            "profile-identity-check",
+                            "profile-identity-check", "survey-scribe",
                             "harmonization",
                             "harmonization-diagnose"}) | MAINTENANCE_COMMANDS
 
 # These commands get an --out folder inside the result, so their own
 # reports ride back with the console.
 OUT_SUBDIR = {"survey-board": "board", "calc-check": "calc-check",
-              "read-check": "read-check"}
+              "read-check": "read-check", "survey-scribe": "artifacts"}
+
+# The --out folder of these commands is pushed with each progress
+# snapshot, so finished parts of a long batch arrive during the run.
+LIVE_OUT_COMMANDS = frozenset({"survey-scribe"})
 
 # Under --status-only the --out folder goes under this name inside the
 # result. The .gitignore line runs/results/**/local_reports/ keeps it
@@ -209,6 +232,7 @@ LOCAL_REPORTS = "local_reports"
 # The diagnosis prints everything it reads, so its console is the whole
 # result.
 NO_ARTIFACT_COPY = MAINTENANCE_COMMANDS | frozenset({"survey-board", "verify-folder-alias", "profile-identity-check",
+                                                     "survey-scribe",
                                                      "harmonization-diagnose"})
 
 
@@ -256,6 +280,10 @@ ALLOWED_REQUEST_FLAGS = {
     # The Survey Scribe check takes no flag. It reads the PDF and the model
     # folder and writes no file.
     "survey-scribe-check": frozenset(),
+    # The paid batch. The flags set its pace and size; the consent is
+    # the recorded billable_ok entry survey-scribe, never a flag.
+    "survey-scribe": frozenset({"--workers", "--deadline", "--limit",
+                                "--max-output-tokens", "--redo"}),
 }
 
 
@@ -1075,7 +1103,8 @@ def _push_progress_over_diagnostics() -> bool:
     return True
 
 
-def _publish_progress(folder: Path, push_logs: bool) -> None:
+def _publish_progress(folder: Path, push_logs: bool,
+                      live_dir: Path | None = None) -> None:
     """Push an observed snapshot without changing code under a live child."""
     if _tick is None or not _tick.publish_progress:
         return
@@ -1083,6 +1112,8 @@ def _publish_progress(folder: Path, push_logs: bool) -> None:
     if push_logs:
         paths += [folder / "console.log", folder / "watcher.log"]
     paths = [str(path) for path in paths if path.is_file()]
+    if push_logs and live_dir is not None and live_dir.is_dir() and any(live_dir.iterdir()):
+        paths.append(str(live_dir))
     _tick.progress_git = True
     try:
         # Retry a rejected snapshot before making another commit. A normal
@@ -1108,7 +1139,8 @@ def _publish_progress(folder: Path, push_logs: bool) -> None:
         _tick.progress_git = False
 
 
-def _progress_callback(folder: Path, status: dict, push_logs: bool):
+def _progress_callback(folder: Path, status: dict, push_logs: bool,
+                       live_dir: Path | None = None):
     last_publish = float("-inf")
     last_stage = None
     warned: set[str] = set()
@@ -1157,7 +1189,10 @@ def _progress_callback(folder: Path, status: dict, push_logs: bool):
             last_publish = now
             try:
                 _write_result_log(folder, local_only=not push_logs)
-                _publish_progress(folder, push_logs)
+                if live_dir is None:
+                    _publish_progress(folder, push_logs)
+                else:
+                    _publish_progress(folder, push_logs, live_dir)
             except OSError as exc:
                 io_warning("progress publication", exc)
 
@@ -1268,6 +1303,15 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
             if "harmonization" in _recorded_consents(request,
                                                      "billable_ok"):
                 command.append("--consent-recorded")
+        if name == "survey-scribe":
+            # The batch is paid. It runs only with the recorded consent;
+            # without it the watcher refuses and nothing starts.
+            if "survey-scribe" not in _recorded_consents(request, "billable_ok"):
+                status["exit_code"] = None
+                status["refused"] = ("survey-scribe is paid; the request records no "
+                                     "consent for it (--allow-billable survey-scribe)")
+                return
+            command.append("--consent-recorded")
         if name == "harmonization-diagnose":
             # The free, read-only diagnosis: the chain status, the
             # failed attempts and the request log, printed to the
@@ -1285,7 +1329,9 @@ def _run_request_steps(request: dict, out_dir: Path, status: dict,
         status["command"] = command
         console_path = out_dir / ("console.log" if push_logs else "console.local.log")
         streamed = runner is None
-        observer = _progress_callback(out_dir, status, push_logs) if streamed else None
+        live = reports if name in LIVE_OUT_COMMANDS else None
+        observer = (_progress_callback(out_dir, status, push_logs, live)
+                    if streamed else None)
         capture_started = time.monotonic()
         timeout_seconds = 180 if name == "profile-identity-check" else RUN_TIMEOUT_SECONDS
         try:

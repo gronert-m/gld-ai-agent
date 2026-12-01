@@ -66,6 +66,16 @@ conversion of the PDF with the Docling converter of Survey Scribe in its
 own process. A failed conversion shows its full traceback:
 
     python3 request_run.py "C:/path/to/questionnaire.pdf" --command survey-scribe-check
+
+survey-scribe is paid. It runs Survey Scribe through mAI Factory on each
+questionnaire PDF under the folder (<CCC>/<YEAR>/<file>.pdf), round-robin
+across countries with the newest year first. It writes the SVIS into
+<pdf folder>/survey-scribe/ and sends a copy under artifacts/<CCC>/<YEAR>/.
+It needs --allow-billable survey-scribe. The flags --workers=N (default 3),
+--deadline=HH:MM (default 23:40), --limit=N, --max-output-tokens=N
+(default 32768) and --redo set the pace and the size:
+
+    python3 request_run.py "C:/path/to/Questionnaire_compilation" --command survey-scribe --allow-billable survey-scribe --arg=--limit=40
 """
 from __future__ import annotations
 
@@ -89,7 +99,7 @@ COMMANDS = ("harmonization-readiness", "harmonization-prep",
             "setup-harmonization-2",
             "verify-folder-alias", "profile-identity-check",
             "fastapi-check", "kb-dry-run", "calc-check", "read-check",
-            "survey-scribe-check")
+            "survey-scribe-check", "survey-scribe")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -106,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
                              "e.g. --arg=--no-docs or --arg=--profiles-only.")
     parser.add_argument("--note", default="", help="Why this run, in words.")
     parser.add_argument("--allow-billable", action="append", default=[],
-                        choices=["labels", "harmonization"],
+                        choices=["labels", "harmonization", "survey-scribe"],
                         help="Record YOUR consent for a billable step in "
                              "the request itself (repeatable). The watcher "
                              "then accepts the matching flag; without this "
@@ -118,7 +128,9 @@ def main(argv: list[str] | None = None) -> int:
                              "'harmonization' admits the billable steps of "
                              "the harmonization chain: the encoder pages "
                              "to the gateway, and the section and variable "
-                             "model calls.")
+                             "model calls. 'survey-scribe' admits the paid "
+                             "Survey Scribe batch: the text of each "
+                             "questionnaire PDF goes to mAI Factory.")
     parser.add_argument("--allow-file-change", action="append", default=[],
                         choices=["fresh-workbook", "apply-proposed-labels"],
                         help="record consent for the matching prep workbook flag. "

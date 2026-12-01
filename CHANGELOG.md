@@ -17,6 +17,34 @@ written for a person, not for a programmer. The rules:
 
 ---
 
+## 2026-11-30: a paid mailbox batch that runs Survey Scribe on many questionnaires (hash pending)
+
+What changed: the mailbox has a new command, `survey-scribe`. It runs
+Survey Scribe through mAI Factory on each questionnaire PDF under a
+folder. The folder is the questionnaire compilation, one country folder
+or one year folder. The command uses the code of
+Codes/survey_scribe/run_survey_scribe.py, which this branch now holds
+without a change. The batch puts the PDFs in turns across the countries,
+with the newest year first. It runs 3 PDFs at a time by default. It
+starts no new PDF after 23:40 by default. A PDF that already has an SVIS
+is skipped, unless the request gives --redo. One failed PDF does not stop
+the batch. The SVIS goes into the survey-scribe folder beside the PDF.
+
+Why: the owner wants SVIS files for about 50 countries tonight, through
+the mailbox, with no question on the laptop.
+
+What you will see: the command is paid, so the request must say
+`--allow-billable survey-scribe`. Without it, the watcher refuses the
+request and runs nothing. The flags --workers, --deadline, --limit,
+--max-output-tokens and --redo set the pace and the size. Each PDF gets
+a folder artifacts/<CCC>/<YEAR>/<file name>/ in the result. It holds the
+SVIS, the sidecar, the manifest, status.json, the run log and a copy of
+the PDF. The watcher pushes this folder with each progress snapshot, so
+finished PDFs arrive on the Mac while the batch runs. The PDF copies
+come at the end, up to 50 MB for one PDF and 100 MB for one request. The
+console ends with one table of all PDFs. survey-scribe gets no desktop
+launcher.
+
 ## 2026-11-30: a mailbox check that shows why a questionnaire PDF does not convert (hash pending)
 
 What changed: the mailbox has a new command, `survey-scribe-check`. The

@@ -43,10 +43,13 @@ def commands() -> dict[str, list[str]]:
     # (setup-harmonization-2 writes them from there). This branch writes
     # neither, so a later setup-shortcuts cannot point harmonization back
     # at the old paid pipeline. The mailbox commands stay as they are.
+    # survey-scribe is a paid mailbox batch; a person runs
+    # run_survey_scribe.py by hand, so it gets no launcher either.
     return {name: launcher for name, launcher in _launchers().items()
             if name not in MAINTENANCE_COMMANDS
             and name not in {"verify-folder-alias", "profile-identity-check",
-                             "harmonization", "harmonization-diagnose"}}
+                             "harmonization", "harmonization-diagnose",
+                             "survey-scribe"}}
 
 
 def bat_text(exe: str, script: str) -> str:
