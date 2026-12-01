@@ -1,0 +1,39 @@
+25
+Kc. PROVISION OF SERVICES FOR OWN USE
+* Inerviewer: Read Aloud! 
+The name of respondent
+Skip
+The NN of the respondent from SECTION B, column 1 
+Kc1. գ
+During the last week preceding the survey did you do unpaid 
+domestic chores within one day, at least for an hour which 
+mainly intended for your H/H or family members?
+Examples: cooking, cleaning house, waste collecting, washing, ironing, 
+shopping, decorating your yard / home, taking care, desingning, repairing 
+chair, electrical wires and other domesticworks, tailoring clothes, repairing 
+of dwelling, budget planning and controling, taking care of pets, etc.
+Yes 1
+2➔Kc3
+No 2
+Kc2. How many hours approximately did you spend during the last week on 
+that works, hours
+Kc3. գDuring the last week preceding the survey did you take care of 
+your H/H or family sick, old or disabled member aged 18 and 
+above?
+Examples: taking care of that family member, giving a medicine, 
+accompanying to a doctor or anywhere else, etc.
+Yes 1
+No 2 2➔Kc5
+Kc4. How many hours approximately did you spend during the last week on 
+that works, hours
+Kc5. գ
+During the last week preceding the survey did you take care of 
+your children or chilfren living in your H/H?
+Examples: helping to do lessons, taking care of children, taking to a 
+kindergarten, accompanying to school, etc.
+Yes 1
+No 2 2➔Kd1
+Kc6. How many hours approximately did you spend during the last week on 
+that works, hours ➔Kd1
+Next questions refer to UNPAID SERVICES produced during the LAST WEEK preceding the survey within one day, 
+at least for an hour which mainly intended for your H/H or family own final consumption.

@@ -1,0 +1,73 @@
+23
+Kb. PRODUCTION OF GOODS FOR OWN USE 
+* Inerviwer: Read Aloud! 
+The name of respondent
+Skip
+The NN of the respondent from SECTION B, column 1 
+Kb1.
+During the last 4 weeks h preceding the survey (including the surveyed 
+week) did you do any of the activities listed below at least for an hour
+mainly for your H/H or family own final consumption
+a)
+- Farming, crop production
+Examples:ploughing,, seedling, planting and growing a tree, harvesting, etc.
+Yes 1
+No 2
+b)
+- Animal production, breeding of animals or poultry
+Examples: breeding of cows, buffalos, goats, sheeps, porks, bees, hens, 
+gooses, ducks or other animals/ poultry
+Yes 1
+No 2
+c)
+- Fishing, hunting, gathering of wild berries, walnuts and 
+other fruits
+Yes 1
+No 2
+Interviewer!
+▪ Indicate 1, if there is any 1 (“Yes”) in a) - c) ➔ Kb2
+▪ Indicate 2, if all answer are 2 (“No”) in a) - c) ➔ Kb4
+Kb2. During the last 4 weeks even though you did several activities, basically 
+on what activity did you spend most hours (specify the main product, 
+service with words)
+Examples: growing of strawberry, peach / grapes, wheat /barley, raising of porks, 
+cows, horses, goats, sheeps, gooses, ducks / raising and breeding of hens, bees, 
+hunting of crayfishs and fish, etc.
+4-digit code ➔
+Kb3. On average, how many hours did you spend per week for all the activities
+you mentioned, hour
+Kb4. գDuring the last 4 weeks preceding the survey (including the 
+surveyed week) did you engage in the foodstuff production or 
+beverage mainly for your H/H or family own final consumption ?
+Examples: making cheese, butter, canning, drying, smoking meat and 
+fish, geting flour from wheat, distilling alcohol or wine, etc.
+Yes 1
+2➔ Kb6 No 2
+Kb5. On average, how many hours did you spend per week for all the activities 
+you mentioned, hour
+Kb6. During the last 4 weeks preceding the survey (including the 
+surveyed week) did you prepare any handmade products or 
+goods mainly for your H/H or family own final consumption
+Examples: sewing clothes, shoes / knitting clothes, baskets, carpets /
+making furniture / a piece of furniture / stoneware plates, etc.
+Yes 1 2 ➔Kb8
+No 2
+Kb7. On average, how many hours did you spend per week for all the activities
+you mentioned, hour
+Kb8. During the last 4 weeks preceding the survey (including the 
+surveyed week) did you fetch water from natural or other public 
+sources mainly for your H/H or family own final consumption?
+Yes 1
+2➔Kb10
+No 2
+Kb9. On average, how many hours did you spend per week for all the activities
+you mentioned, hour
+Kb10. ................................ During the last 4 weeks ................................ preceding the survey (including the ...................................
+surveyed week) did you collect and storage a firewood or other
+fuel (paper, iron, etc.) mainly for your H/H or family own final 
+consumption
+Yes 1
+2➔Kb12
+No 2
+Next questions refer to activities related to the production of foodstuffs or other goods, during the last 4 weeks preceding 
+the survey (including the surveyed week) and mainly intended for your H/H or family own final consumption.

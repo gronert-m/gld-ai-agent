@@ -1,0 +1,54 @@
+8
+The name of respondent Skip
+The NN of the respondent from SECTION B, column 1 
+- Other (specify) 6
+- Do not know/ difficult to answer 7
+E13. How many persons do usually work in your place of work / 
+organization (including you)?
+- Up to 5 (indicate the exact number) 1 1 1 1 1 1
+- 5 - 9 2
+- 10 - 19 3
+- 20 - 49 4
+- 50 - 99 5
+- 100 and more 6
+- Do not know / difficult to answer 7
+E14. How much wage / income did you receive during the last 4 weeks? 
+(specify the amount of the money, in case of no income indicate “0” 
+and ➔ E17).
+- In cash (after deductions) 1 1-2➔E16
+- In kind 2
+- Refused to answer 3
+3-4➔E15
+- Do not know / difficult to answer 4
+E15. If you do not want to say the exact amount of your wage/ income 
+during the last (previous) month, specify the approximate amount 
+according to the below-mentioned table (after deductions).
+1-7➔E16
+- Up to 75 000 AMD 1
+- 75 000 AMD 2
+- 75 001 - 150 000 AMD 3
+- 150 001 - 300 000 AMD 4
+- 300 001 - 600 000 AMD 5
+- 600 001 - 800 000 AMD 6
+- 800 001 - 700 000 AMD 7
+- Refused to answer 8
+8-9➔E17
+- Do not know / difficult to answer 9
+E16. What period were the wage / income for?
+- One day 1
+- One week 2
+- Two weeks / half a month 3
+- One month 4
+- Six months 5
+- One year 6
+- Other (specify) 7
+E17. Do you think your education / qualification corresponds with your 
+present job?
+- Yes, it does 1
+- No, my education / qualification is higher 2
+- No, my education / qualification is lower 3
+E18.
+Do you need an additional training in your present job? 
+- Yes 1
+- No 2
+- Do not know / difficult to answer 3

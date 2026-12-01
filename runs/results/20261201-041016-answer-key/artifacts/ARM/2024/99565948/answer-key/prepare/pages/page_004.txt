@@ -1,0 +1,74 @@
+4
+* Interviewer!
+SECTION D - J.
+▪ Are filled in:
+a. for the H/H permanently present members aged 15 and over (C10 = 1), including those in compalsory
+military service
+b. for the H/H temporary present members aged 15 and over (C10 = 2)
+c. for the H/H absent members aged 15 and over (C10 = 3 or C10 = 4), if the duration of absence was less 
+than 12 months.
+▪ Are not filled in: 
+a. for the H/H members under the age 15.
+b. for the H/H members who are absent 12 months and more, except for movement within the territory of 
+Armenia (C5 = 1 or C5 = 4).
+SECTION D. IDENTIFICATION OF PERSONS IN EMPLOYMENT 
+The name of respondent
+Skip
+The NN of the respondent from SECTION B, column 1 
+D1 During the last week (from Monday to Sunday) did you / NAME do 
+any of the activities listed below at least for an hour, to earn wages, 
+incomes?
+a)
+- Run or do any kind of business, big or small, for yourself or 
+with a partner?
+Examples: selling things/ making things for sale/ hairdressing, 
+transportation of passengers/goods for pay, repair of shoes or domestic 
+goods / private legal / medical practice, etc.
+Yes 1
+No 2
+b)
+- Do any work as an employee and received / will receive a 
+wage, in dram (AMD) and/or in the form of goods or services
+Examples: permanent / temporary / occasional/ piece work / working 
+practice / work for food and/or shelter
+Yes
+1
+No 2
+c)
+- Do any work for a private employer as a domestic worker 
+for a wage, salary or any payment in kind for food or shelter? 
+Examples: private person housecleaning / babysitter / patient care / tutor, 
+gardener, etc.
+Yes
+1
+No 2
+d)
+- Help unpaid in a household business of any kind (excluding 
+agricultural activities)?
+Examples: help to sell things, make things for sale or barter, doing the 
+accounts, documentation, cleaning up for the business, etc.
+Yes 1
+No 2
+e)
+- Do any work / help your household’s plot, farm, food 
+garden in growing / selling farm products / or looking after 
+household’s rural animals intended for sale or exchange? 
+Examples: ploughing, harvesting, looking after livestock, etc.
+Yes 1
+No 2
+f)
+- Catch any fish, prawns, shells, wild animals or gather fruit 
+and berries for sale?
+Yes 1
+No 2
+g)
+Do any work as a trainee or pupil / apprentice in the industry 
+and have been paid or will be paid in AMD and / or in the form 
+of goods or services
+Yes 1
+No 2
+Interviewer!
+▪ Indicate 1, if there is any 1 (“Yes”) in D1 a) - g) 
+▪ Indicate 2, if all answer are 2 (“No”) in D1 a) - g)
+1➔ E1
+2➔ D2

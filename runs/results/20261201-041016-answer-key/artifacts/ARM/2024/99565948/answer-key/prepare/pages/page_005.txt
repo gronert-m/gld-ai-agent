@@ -1,0 +1,51 @@
+5
+The name of respondent
+Skip
+The NN of the respondent from SECTION B, column 1 
+D2 Even though you / [Name] did not work in the last week, 
+do / does you / [Name] have any paid work or a business 
+that you were absent from and will definitely return to? 
+(Indication see below)
+Yes 1 1➔ D3
+No 2 2 ➔ H1
+D3 What was the main reason for your temporarly absence?
+1-5➔E1
+- Illness, injury / incident (respondent) 1
+- Vacation / holyday / memorial day 2
+- Pregnancy / parental leave 3
+- Care of a family sick / didasabled / old member 4
+- Work pecularity (i.e. shiftwork) 5
+- Education / vocational training 6
+6-12➔ D5
+- Child-care leave (up to 3 years) 7
+- Temporary lay-off with work preservation 8
+- Lack of clients / customers/ suppliers 9
+- Reorganization/ suspension of work (bad weather, mechanical, 
+electrical breakdown, shortage of raw materials, fuel, etc.) 10
+- Going abroad / is abroad 11
+- Other (specify) 12
+- End of a seasonal work 13 13➔ D4
+D3a Has COVID affected your/[NAME]'s temporary absence? 
+ 
+ 
+D3 = 1-4
+➔ E1
+- Yes 1
+D3 =6-12
+➔ D5
+- No 2
+D3 =13
+➔ D4
+D4 After the end of a seasonal work did you / [NAME] continue to 
+perform some works related to your seasonal work
+- Yes 1 1 ➔ E1
+- No 2 2 ➔ D5
+D5 What will be the total duration of your / [Name's] absence from your 
+job?
+- Less than 3 months 1 1 ➔ E1
+- 3 - 6 months 2
+- 6 months or more 3 2 - 4 ➔G9
+- It is difficult to answer 4
+* Interviewer!
+If the respondent was an “unpaid family worker”, but did not have any job/ was not engaged in any activity 
+at least for an hour during the surveyed week, indicate “2” (“No”) in D2.

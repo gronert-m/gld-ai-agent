@@ -1,0 +1,39 @@
+17
+The name of respondent Skip
+The NN of the respondent from SECTION B, 
+column 1 
+J5a. Was quitting/ceasing your / [Name's] LAST 
+job/ independent, personal/ family business 
+/ farming related to COVID? 
+- Yes 1
+- No 2
+J6. In your PREVIOUS job, did you do the same type of work/occupation/position as you usually did in your LAST job? 
+(Examples: teacher of high school/hotel director / domestic worker /patient care, tutor (e.g., homework preparation), babysitter, gardener/street 
+vendor, kiosk worker, market salesman/woman, taxi driver, truck driver, carpenter, welder, painter, etc.)
+#from col. 1 Section B ➔
+ISCO code➔ ISCO code➔ ISCO code➔ ISCO code➔ ISCO code➔
+J7. What was the main type of activity, function, the main product / service of your LAST place of work? Please, specify the name of 
+your last place of work?
+#from col. 1 Section B ➔
+NACE code ➔ NACE code➔ NACE code➔
+NACE 
+code ➔
+NACE
+code ➔
+The name of respondent Skip
+The NN of the respondent from SECTION B, column 1 
+J7a. Have you PREVIOUSLY had another kind of 
+work/occupation/position as that in the LAST job you 
+mentioned?
+- Yes 1 ➔ J7b
+- No 2 ➔ J8 
+J7b. In your PREVIOUS job, did you do the same type of 
+work/occupation/position as you usually did in your LAST job?
+- Yes 1 ➔ J8
+- No 2 ➔ J7c
+J7c. What kind of work did you do, what were your main tasks, duties/position in your PREVIOUS job/independent, personal/ family 
+business / farming? 
+(Examples: teacher of higth school / hotel director / domestic worker -patient care, homework preparing, babysitter, gardener / seller at street, kiosk, market, 
+taxi driver, trunk driver, carpenter, welder, painter, etc.)
+#from col. 1 Section B ➔
+ISCO code➔ ISCO code➔ ISCO code➔ ISCO code➔ ISCO code➔

@@ -1,0 +1,51 @@
+20
+The name of respondent
+Skip
+The NN of the respondent from SECTION B, column 1 
+- Up to 3 months 1
+- 3 - 6 months 2
+- 6 - 9 months 3
+- 9 - 12 months 4
+- 1- 2 years 5
+- 2- 3 years 6
+- 3 years and more (specify the number of years) 7 7 7 7 7 7
+J16. ................................ Would you have liked to start working in .................................................. the last 
+week if an opportunity to work had existed? 
+Yes 1 1➔ J18
+No 2 2➔ J17
+J17. What was the main reason you would not have liked to work?
+1-11➔J22
+- Student (studying) / going to continue education 1
+- Household chores / family circumstances (also marriage / pregnancy / 
+child care) 2
+- Child care 3
+- Illness / injury / incident (հrespondent) 4
+- Care of a family sick / disabled / old member 5
+- Too young / too old for work 6
+- My family does not approve to use the care service 7
+- Have / has some responsibilities 8
+- Off-season 9
+- Going abroad / is abroad 10
+- Do not want to work 11
+- Other (specify) 12
+J18. ..................................................................................
+During the last week will you be able to start working in 
+three weeks (including the surveyed week) if there was an 
+appropriate job offer?
+Yes 1 1➔ J19
+No 2 2 ➔ J22
+J19. ..................................................................................
+During the last week, if there is an appropriate job offer, what 
+kind of job would you prefer?
+- Full-time 1
+- Part-time 2
+J20. ..................................................................................
+What factor is the most important for you in starting to work / in 
+lanching your own business? 
+- Job corresponding to my profession / qualification 1
+- High-income job 2
+- Any job irrespective of the income 3
+Did you refuse any job offered to you during the last year?
+- Yes 1 1 ➔ J22
+- There was no such offer / opportunity 2 2➔ Ka1
+J21. Why did you refuse the job offer? ➔ Ka1

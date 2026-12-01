@@ -1,0 +1,54 @@
+16
+SECTION J. JOB SEARCH AND AVAILABILITY 
+The name of respondent
+Skip
+The NN of the respondent from SECTION B, column 1 
+J1. For what reason did not you/ [NAME] have a job during the last 
+week (from Monday to Sunday)?
+- Pupil / Student (full-time) 1
+- Engaged in household chores / family responsibilities (including 
+pregnancy, child care) 2
+- Pensioner (old age / disability / on privileged conditions, etc.) 3
+- Had some responsibilities 4
+- Went abroad / was abroad 5
+- Just returned from abroad 6
+- Do not have a job (applicant, ill, do not want to work, etc.) 7
+- Other (specify) 8
+J3. Have you / [NAME] ever had a paid job or independent, personal/ 
+family business / farming in Armenia or abroad?
+(2 answers are possible)
+- Yes, in Armenia specify the last job in the 
+cell: 1 or 2 ➔
+1
+1-2 ➔J4
+- Yes, abroad 2
+- No 3 3 ➔ J9
+J4. How long have you/ [NAME]'s been out of employment?
+If you have more than one job/own/family business, please specify the 
+LAST one
+1-5➔ J5
+- Up to 3 months 1
+- 3 - 6 months 2
+- 6 - 9 months 3
+- 9 - 12 months 4
+- 1- 2 years 5
+- 2- 3 years 6
+6-7➔ J9
+- 3 years and more (specify the number of years) 7
+7 7 7 7 7
+J5. What was the main reason for quitting/ceasing your / [NAME]'s 
+LAST job/ independent, personal/ family business / farming?
+- Staff reduction / bankruptcy of the organization 1
+- End of a temporary / seasonal / one-time / casual job 2
+- Retirement 3
+- Own’s Illness / injury 4
+- Child care 5
+- Care of a family sick / disabled / old member 6
+- Household chores / family circumstances (also marriage / pregnancy) 7
+- Education 8
+- Low wage / income 9
+- Quitted job on my own initiative 10
+- Went abroad 11
+- Lack of client / customer 12
+-Temporary lay-off 13
+- Other (specify) 14

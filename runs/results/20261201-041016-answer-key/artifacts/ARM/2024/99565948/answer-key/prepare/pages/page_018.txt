@@ -1,0 +1,57 @@
+18
+The name of respondent
+Skip
+The NN of the respondent from SECTION B, column 1 
+J8. Which of the following best describes your status in 
+employment at your LAST place of work?
+- Employee with a written labour contract1
+- Employee with a verbal agreement2
+-Employer (engaged in own business with regular employee(s))3
+- Own-account worker (engaged in one's own/family/personal/ 
+business/farming without regular employee(s))
+4
+- Unpaid family worker5
+- Paid apprentice/intern6
+- Other (specify)7
+J9. During the last four weeks (including the surveyed week) 
+did you do anything to find a paid job / did you 
+try/arranged to start a business? 
+1-2 ➔ J10
+- Yes, looked for a paid job1
+- Yes, tried to launch my own business 2
+- Found a job and will start working in 3 weeks / will launch my own 
+business
+3 3 ➔ J11
+- No4 4 ➔ J12
+J10. What steps did you take to find a job/ to launch your own 
+business?(2 answers are possible)
+- Applied to the State Employment Agency1
+- Applied to a private employment agency 2
+- Applied directly to the employer/ visited organization / factory / shop, 
+etc.
+3
+- Regurarly looked through / placed advertisements4
+- Took a test / had a job interview / competition / had send a CV5
+- Applied to friends / acquaintances / relatives6
+- Looked for a job on the street7
+- Tried to launch my own business8
+- Going abroad / is abroad for work9
+- Other (specify) 10
+J11. What was the main obstacle in finding a job / launching 
+your own business? (2 answers are possible)
+ ➔ J15
+- Lack / absence of place of work corresponding to my profession / 
+qualification
+1
+- Not enough work experience 2
+- Lack of knowledge in languages / IT (computer, internet, etc.)3
+- Lack / absence of place of works4
+- Low wage / income5
+- Considered too young / too old 6
+- Being male / female7
+- Inclination for discrimination (disability/ religion/ appearance/ family 
+status)
+8
+- The job required too many hours 9
+- Did not know where and how to look for a job 10
+- Market competition 11 - Imperfection of the legal framework 12 - Other (specify) 13

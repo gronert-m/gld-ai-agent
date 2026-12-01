@@ -1,0 +1,41 @@
+14
+The name of respondent
+Skip
+The NN of the respondent from SECTION B, column 1 
+G7. Why do you want to change your current employment 
+situation? 
+(2 answers are possible)
+- Forthcoming staff reduction / bankruptcy of the organization 1
+- Family circumstances 2
+- Present job is temporary 3
+- To have a higher wage/ income 4
+- To work less hours with the respective reduction in wage/ income 5
+- To use professional skills in a better way 6
+- To have more convenient/ flexible working hours 7
+- Health problems 8
+- To spent less time on the way to the place of work 9
+- To improve working conditions 10
+- To work more hours with the respective increase in wage/ income 11
+- Other (specify) 12
+G7a Has COVID affected your [Name's] current work situation? 
+- Yes 1
+- No 2
+G8. During the last 4 weeks preceding the survey (including the surveyed 
+week) did you look for a job or try to launch your own business?
+- Yes 1 1, 3 ➔ G9
+- No 2
+2 ➔ G10
+- Difficult to answer 3
+G9. Are you ready to change your current employment status in 
+2 weeks if there is an appropriate job offer?
+- Yes 1
+- No 2
+- Difficult to answer 3
+G10. ................................ Are you ready to move................................ to another place in order to find a job / a ..........................
+better job?
+- Yes, another place in Armenia 1
+- Yes, abroad 2
+- Yes, any place 3
+- No 4
+- Do not want to work 5
+- Difficult to answer 6

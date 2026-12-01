@@ -1,0 +1,14 @@
+21
+The name of respondent
+Skip
+The NN of the respondent from SECTION B, column 1 - Wage / income was low 
+1
+- Work was not interesting 2
+- Work did not correspond to my profession/ qualification 3
+- No possibility for advancement / progress 4
+- Family did not approve the offered job5
+- Term of the contract was short / was not specified 6
+- Bad working conditions 7
+-Place of work was too far 8
+- Work required too many hours 9
+- Work required very few hours 10 - Other (specify) 11 - Do not want to work 12

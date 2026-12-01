@@ -1,0 +1,257 @@
+{
+  "mode": "images+json_object",
+  "fallbacks": [
+    {
+      "from": "images+json_schema",
+      "to": "text+json_schema",
+      "error": "BadRequestError: Error code: 400 - {'error': {'message': \"Invalid schema for response_format 'SurveyPart': In context=(), 'required' is required to be supplied and to be an array including every key in properties. Missing 'note'.\", 'type': 'invalid_request_error', 'param': 'response_format', 'code': None}}"
+    },
+    {
+      "from": "text+json_schema",
+      "to": "images+json_object",
+      "error": "BadRequestError: Error code: 400 - {'error': {'message': \"Invalid schema for response_format 'SurveyPart': In context=(), 'required' is required to be supplied and to be an array including every key in properties. Missing 'note'.\", 'type': 'invalid_request_error', 'param': 'response_format', 'code': None}}"
+    }
+  ],
+  "calls": [
+    {
+      "task_id": "survey-p001-p010",
+      "mode": "images+json_schema",
+      "ok": false,
+      "error": "BadRequestError: Error code: 400 - {'error': {'message': \"Invalid schema for response_format 'SurveyPart': In context=(), 'required' is required to be supplied and to be an array including every key in properties. Missing 'note'.\", 'type': 'invalid_request_error', 'param': 'response_format', 'code': None}}",
+      "seconds": 23.78,
+      "time": "2026-11-30T23:11:55"
+    },
+    {
+      "task_id": "survey-p001-p010",
+      "mode": "text+json_schema",
+      "ok": false,
+      "error": "BadRequestError: Error code: 400 - {'error': {'message': \"Invalid schema for response_format 'SurveyPart': In context=(), 'required' is required to be supplied and to be an array including every key in properties. Missing 'note'.\", 'type': 'invalid_request_error', 'param': 'response_format', 'code': None}}",
+      "seconds": 0.21,
+      "time": "2026-11-30T23:11:55"
+    },
+    {
+      "task_id": "survey-p001-p010",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 39.1,
+      "time": "2026-11-30T23:12:34"
+    },
+    {
+      "task_id": "survey-p011-p020",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 40.36,
+      "time": "2026-11-30T23:13:15"
+    },
+    {
+      "task_id": "survey-p021-p027",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 44.64,
+      "time": "2026-11-30T23:14:00"
+    },
+    {
+      "task_id": "rules",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 64.34,
+      "time": "2026-11-30T23:15:07"
+    },
+    {
+      "task_id": "read-g01-r1",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 70.62,
+      "time": "2026-11-30T23:16:22"
+    },
+    {
+      "task_id": "read-g01-r2",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 57.28,
+      "time": "2026-11-30T23:17:20"
+    },
+    {
+      "task_id": "read-g02-r1",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 50.69,
+      "time": "2026-11-30T23:18:10"
+    },
+    {
+      "task_id": "read-g02-r2",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 44.26,
+      "time": "2026-11-30T23:18:55"
+    },
+    {
+      "task_id": "read-g03-r1",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 43.97,
+      "time": "2026-11-30T23:19:39"
+    },
+    {
+      "task_id": "read-g03-r2",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 31.95,
+      "time": "2026-11-30T23:20:11"
+    },
+    {
+      "task_id": "read-g04-r1",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 51.26,
+      "time": "2026-11-30T23:21:03"
+    },
+    {
+      "task_id": "read-g04-r2",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 42.08,
+      "time": "2026-11-30T23:21:45"
+    },
+    {
+      "task_id": "read-g05-r1",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 47.23,
+      "time": "2026-11-30T23:22:32"
+    },
+    {
+      "task_id": "read-g05-r2",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 55.36,
+      "time": "2026-11-30T23:23:28"
+    },
+    {
+      "task_id": "read-g06-r1",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 40.33,
+      "time": "2026-11-30T23:24:09"
+    },
+    {
+      "task_id": "read-g06-r2",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 39.93,
+      "time": "2026-11-30T23:24:49"
+    },
+    {
+      "task_id": "read-g07-r1",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 44.93,
+      "time": "2026-11-30T23:25:34"
+    },
+    {
+      "task_id": "read-g07-r2",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 40.96,
+      "time": "2026-11-30T23:26:15"
+    },
+    {
+      "task_id": "read-g08-r1",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 29.7,
+      "time": "2026-11-30T23:26:45"
+    },
+    {
+      "task_id": "read-g08-r2",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 31.74,
+      "time": "2026-11-30T23:27:17"
+    },
+    {
+      "task_id": "verify-g01",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 36.92,
+      "time": "2026-11-30T23:28:02"
+    },
+    {
+      "task_id": "verify-g02",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 14.84,
+      "time": "2026-11-30T23:28:17"
+    },
+    {
+      "task_id": "verify-g03",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 7.34,
+      "time": "2026-11-30T23:28:25"
+    },
+    {
+      "task_id": "verify-g04",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 24.16,
+      "time": "2026-11-30T23:28:49"
+    },
+    {
+      "task_id": "verify-g05",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 16.55,
+      "time": "2026-11-30T23:29:06"
+    },
+    {
+      "task_id": "verify-g06",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 23.77,
+      "time": "2026-11-30T23:29:30"
+    },
+    {
+      "task_id": "verify-g07",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 37.54,
+      "time": "2026-11-30T23:30:08"
+    },
+    {
+      "task_id": "verify-g08",
+      "mode": "images+json_object",
+      "ok": true,
+      "error": null,
+      "seconds": 28.71,
+      "time": "2026-11-30T23:30:37"
+    }
+  ]
+}

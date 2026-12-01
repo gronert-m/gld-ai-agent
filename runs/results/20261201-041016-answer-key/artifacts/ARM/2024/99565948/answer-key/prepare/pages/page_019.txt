@@ -1,0 +1,53 @@
+19
+The name of respondent
+Skip
+The NN of the respondent from SECTION B, column 1 
+- Mainly due to COVID 20
+- No obstacle 14
+J12. What was the main reason you did not look for a job / did not 
+try to launch your own business during the last 4 weeks?
+1-3 ➔ J14
+- Waiting for the answer / results of a competition/ interview (no 
+more than 3 months)
+1
+- Student (studying) / going to continue education 2
+- Illness / injury / incident (respondent) 3
+- Child care 4
+4-5 ➔ J13
+- Care of a family sick / disabled / old member 5
+- Household chores / family circumstances (also marriage / 
+pregnancy) 6
+6-19 ➔ J14
+- Waiting for the work / work season to resume 7
+- Lack of jobs matching the person’s skills / profession 8
+- Lack of relevant skills / work experience 9
+- Considered too young / too old to find a job 10
+- Lack of jobs in the area 11
+- Family does not approve the offered job 12
+- Have / has some responsibilities 13
+- No hope to find a suitable job 14
+- Do not know where and how to look for a job 15
+- Going abroad / is abroad 16
+- Have just returned from abroad 17
+- Other (specify) 18
+- Do not want to work 19
+J13.2Why did you personally take care of your child or your 
+family sick / disabled / old member?
+ 
+- There is no relevant institution care services in the area 1
+- Impossible to cover costs 2
+- Want to do it myself 3
+- Child is very small 4
+- Family does not agree to use a care service 5
+- Other (specify) 6
+J13a. Has not looked for work/not trying to start your own 
+business been linked to COVID?
+ 
+- Yes 1
+- No 2
+J14. ................................ Did you look for a job or ................................ did you try to launch your own ..................
+business during the last year?
+Yes 1 1 ➔ J15
+No 2 2 ➔ J16
+J15. How long have you been looking for a job / trying to launch 
+your own business?

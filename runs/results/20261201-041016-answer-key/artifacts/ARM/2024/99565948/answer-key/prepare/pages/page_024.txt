@@ -1,0 +1,16 @@
+24
+The name of respondent
+Skip
+The NN of the respondent from SECTION B, column 1 
+Kb11. On average, how many hours did you spend per week for all the activities
+you mentioned, hour
+Kb12. During the last 4 weeks preceding the survey (including the 
+surveyed week) did you do any construction, expansion or other 
+majorrepair work of your dweling or other building owned by 
+your H/H?
+Yes
+1
+2➔ Kc1 No 2
+Kb13. On average, how many hours did you spend per week for all the activities
+you mentioned, hour
+➔Kc1

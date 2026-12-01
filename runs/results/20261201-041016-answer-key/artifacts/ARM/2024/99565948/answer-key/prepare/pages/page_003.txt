@@ -1,0 +1,176 @@
+3
+SECTION C. INFORMATION ON POPULATION MOVEMENT *
+* INTERVIEWER!
+• Refers to column C3 and C4 • Refers to column C12
+Within the framework of this survey:
+• MOVE within the Armenia is a move from province to Yerevan or move from Yerevan 
+to province for 3 months or more
+• Military compulsory service does not consider as MOVE.
+For SECTION D. (Employment) eligible respondents are household’s member(s) aged 15 and over:
+• Permanently present member (C10 = 1), including person in military compulsory service
+• Temporarily present members (C10 = 2)
+• Absent members, if the length of absence is less than 12 months (C10 = 3 or C10 = 4), except 
+for movement within RA (C5 = 1 or C5 = 4).
+The 
+NN of 
+H/H
+[Name's]
+Place of birth
+1. Yerevan
+2. Another city of Armenia 
+(RA)
+3. RA village
+4. Artsakh
+5. Georgia
+6. Russia
+7. CIS other country
+8. Syria
+9. European country 
+10. USA, Canada
+11. Other (specify)
+[Name's]
+Country of 
+Citizenship
+1. Armenia (RA)
+2. RA and other country
+3. Artsakh
+4. Georgia
+5. Russia
+6. CIS other country
+7. Syria
+8. European country 
+9. USA, Canada
+10. Other (specify)
+11. Stateless
+12. Do not know
+Has [Name]
+always (usually) 
+lived in this place
+during the 2022 
+(province /
+In Yerevan)
+1. Yes
+2. No
+Since January 1 of 
+last year, has 
+[Name]
+moved/departed 
+from/arrived at the 
+given residence for 
+3 months* or 
+more?
+(departure from this 
+settlement / arrival 
+or returning to this 
+settlement)
+1. Yes
+2. No ➔ C10
+* also refers to 
+INTENTION
+Please, specify the 
+character of the 
+LAST move*
+1. Came from Yerevan/ 
+another province of 
+Armenia 
+2. Arrived in Armenia 
+from other country 
+(also Artsakh) for a 
+first time
+3. Returned from other 
+country
+4. Moved to Yerevan/ 
+another province of 
+Armenia 
+5.Departed to other 
+country (also Artsakh)
+Date of
+[Name's]
+LAST move
+[Name's] LAST move’s [Name]
+Main purpose
+1. Job (including 
+enterprenewrship)
+2. Job search
+3. End of job
+4. Family circumstances
+(marriage, family reunify cation or formation etc.) 
+5. Permanent residence
+6. Education / study
+7. Military conflicts
+8. Tourism / leisure
+9. Guest, private visit
+10. Health / medical care
+11. Business trip
+12. Other (specify)
+20. COVID pandemic
+Country / 
+province /
+settlement
+11. Yerevan
+22.Aragatsotn
+33. Ararat
+44. Armavir
+55. Gegharkunik
+66. Lori
+77. Kotayk
+88. Shirak
+99. Syunik
+10.Vayots Dzor
+111. Tavush
+112. Artsakh
+13. Russia
+14. Other CIS 
+country
+15. Europe
+16. USA, Canada
+17. Other (specify)
+Status of stay
+in the 
+household at 
+the moment of 
+the survey
+1. Permanently 
+present
+2. Temporary 
+present
+3. Absent less 
+than 3 months 
+4. Absent for 3-12 
+months
+5. Absent 12 
+months and 
+more 
+How long 
+Intended to 
+stay 
+in that
+settlement
+1. Permanently
+2. < 3 months
+3. 3-6 months
+4. 6-12 months
+5. 1 year and 
+more
+Are 
+eligible 
+for further 
+questions
+?
+1. Yes ➔
+Section D
+2. No ➔
+END of the 
+survey
+month year
+B1 C1 C2 C3 C4 C5 C6 C7 C8 C9 C10 C11 C12
+1
+2
+3
+4
+5
+6
+7
+8
+9
+10

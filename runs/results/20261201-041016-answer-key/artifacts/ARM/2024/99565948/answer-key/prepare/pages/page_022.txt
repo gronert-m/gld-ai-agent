@@ -1,0 +1,36 @@
+22
+SECTION K. OTHER WORK
+Interviewer!
+▪ Are filled in a. for the H/H permanently present members aged 15 and over (C10 = 1),
+including those in compulsory military service
+▪ Are not filled in a. for the H/H temporary present members aged 15 and over (C10 = 2)
+b. for the H/H members who are ABSENT (C10 = 3 or C10 = 4 or C10=5)
+Ka. UNPAID TRAINEE WORK
+* Inerviwer: Read Aloud! 
+The name of respondent
+Skip
+The NN of the respondent from SECTION B, column 1 
+Ka1...........................................................................................գ
+During the last 4 weeks preceding the survey (including the 
+surveyed week) did you do any unpaid activities at least for 
+an hour, to study, to gain professional experience in the 
+organization or at the private person. 
+Examples: you worked in bank as a trainee without payment, worked 
+as an apprentice, in a supermarket , worked as an apprentice in pastry 
+or any factory, worked without payment or helped the hairdresser, 
+helped at the car's technician service center
+(a small contribution in drams or in goods is not considered a 
+payment)
+Yes 1
+2➔Kb1 No 2
+Ka2........................................................................................... During the last 4 weeks even though you did several activities, 
+basically on what activity did you spend most hours (specify the 
+main product, service with words)
+Examples: driver’s pupill, packing worker in supermarket, assistant of makeup artist at 
+the beauty salon and etc 
+4-digit code ➔
+Ka3................................. On average, how many hours did you spend per week for .......................................................... all 
+the activities you mentioned, hour
+➔ Kb1
+Next questions refer to unpaid work activity that has been carried out during the 4 weeks month preceding the survey 
+(Including the surveyed week) to gain professional experience and skills.

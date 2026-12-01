@@ -1,0 +1,86 @@
+26
+Kd. VOLUNTARY WORK
+* Inerviewer: Read Aloud!
+The name of respondent
+Skip
+The NN of the respondent from SECTION B, column 1 
+Kd1. During the last week preceding the survey, did you do any non compulsory charitable, non-discriminatory or other voluntary 
+work at least for an hour in the interests of other pеople or 
+organization. 
+(All the lines are to be filled in) 
+1. Yes 2. No 3. Difficult to answer
+a) - involvement in works of NGO, religious and other non-prifit 
+organizations
+Examples: member of a school board, parent's committee, performing 
+various worksin church and and voluntary work in museum, etc.
+1
+2
+3
+b) - improvement and cleaning works of settlement, parks, roads, 
+buildings
+Examples: waste collecting, ասնակցել եք աղբի հավաքմանը, yard 
+landscaping, etc.
+1
+2
+3
+c)
+- environment protection, participation in environmental activities
+Examples: taking part in tree planting, cleaning works of forests, fields, river, 
+etc.
+1
+2
+3
+d)
+- organization of protest actions on monuments, parks and animals
+1
+2
+3
+e) - providing assistance to orphanage / old people's home / military 
+unit / prison
+Examples: transporting clothes, foods and other goods, organizing events, etc.
+1
+2
+3
+f)
+- providing assistance to vulnerable families, old, disabled peoples, 
+children (social work)
+1
+2
+3
+g) - any medical and legal advice
+Examples: undergoing free medical treatment, injecting, measuring a 
+pressure or providing free advice on inheritance, will, etc.
+1
+2
+3
+h)
+- involvement in emergency situations and elimination of their 
+consequences 
+1
+2
+3
+i)
+- collection of funds for charitable or other social programs
+1
+2
+3
+j)
+- support for other households 
+Examples: purchasing for other household, harvesting, renovating home, etc.
+1
+2
+3
+k)
+- organization of cultural, sporting and religious events 
+1
+2
+3
+l)
+- Other (specify) 1
+* Interviewer!
+▪ Indicate 1, if there is any 1 (“Yes”) in a) - l) ➔ Kd2
+▪ Indicate 2, if all answer are 2 (“No”) in a) - l) ➔ L1
+Next questions refer to voluntary, non-discriminatory, non-compulsory or non-compliant WORK performed during
+the last 4 weeks preceding the survey in the interests of other pеople (who are not members of your H/H) or organization.
+Voluntary work is not intended in the interests of political parties, trade unions and unions of employers and volunteer military 
+service. Charity, without work, is not considered a voluntary work.

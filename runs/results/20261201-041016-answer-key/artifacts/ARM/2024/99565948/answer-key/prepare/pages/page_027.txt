@@ -1,0 +1,32 @@
+27
+The name of respondent
+Skip
+The NN of the respondent from SECTION B, column 1 
+Kd2. ..........................................................................................
+During the last 4 weeks, how many hours approximately did you 
+spend on the all the works you mentioned, hours
+Kd3. ................................ During the last week preceding the survey, ................................you did .......................... your working activity
+through.
+- a non-governmental, religious, charity, non-profit organization 1
+- the commercial organization 2
+- the state, public organization 3
+- through individual basis or group informal, e.g. with friends 4
+- Don’t know / difficult to answer 5
+SECTION L. INFORMATION ON DIRECT RESPONDENTS
+* Interviewer!
+ Filled in for all respondents in SECTION D - K
+The name of respondent
+The NN of the respondent from SECTION B, column 1 
+L1. Information in Sections D-J was provided by
+- Respondent (directly) 1
+- Other family member 2
+L2. Information in Sections K was provided by
+- Respondent (directly) 1
+- Other family member 2
+L3. Phone number(s) of H/H adult member(s) ➔
+* Inerviewer. Read Aloud!
+THANK YOU FOR THE COLLABORATION
+WISH YOU GOOD LUCK
+L4. 7
+Staff working with questionnaire Interviewer Supervisor Coder Data entry clerk
+ Code ➔

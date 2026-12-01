@@ -1,0 +1,34 @@
+12
+The name of respondent Skip
+The NN of the respondent from SECTION B, column 1 
+F6. What is the institutional sector of your [Name's] job / independent, 
+personal/ family business / farming?
+1-2➔F8 - Public / community 1
+- NGO / religious organization/ representative office of an international 
+organization 2
+- Private enterprise (also farms) 3
+3-4➔F7 - Private employer (who employs paid domestic workers: babysitter, 
+housemaid, driver etc.)
+(only F4 = 2 can indicate this answer)
+4
+F7. What is the legal status of your place of work?
+- PLC / LTD / LLC / Private entrepreneur 1
+- Registered cooperative 2
+- Individual activity (not registered, also in a farm) 
+3
+- Partnership (not registered, also in a farm) 
+4
+- Private household employing domestic staff (babysitter, housemaid, 
+driver, etc.) 5
+- Other (specify) 6
+- Do not know/ difficult to answer 7
+F8. When do you usually work? 
+(2 answers are possible)
+- During the day (from 6 am to 6 pm) 1
+- In the evening / at night (after 6pm) 2
+- Day and night (all day)
+3
+- On Saturday and / or Sunday 4
+- Sometimes in day, sometimes at night 5
+- Distance work outside the office, mainly using the Internet or other 
+means of communication) 6

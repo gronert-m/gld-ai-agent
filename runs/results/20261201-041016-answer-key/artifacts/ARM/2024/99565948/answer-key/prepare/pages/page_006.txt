@@ -1,0 +1,46 @@
+6
+SECTION E. MAIN JOB 
+In case of having more than one job, “main” refers to the job on which
+the respondent spends the maximum hours per week, even if he was temporarily absent or not engaged in it 
+during the surveyed week.
+E1. What kind of work did you / [NAME] do last week or usually are engaged? Please, specify your / [NAME’S] position / work performed in
+your main job?
+(Examples: accountant, auditor, physiotherapist, doctor-statistician, farm owner, statistician – main specialist, education inspector – leading 
+specialist, teacher, supervising nurse, domestic worker - patient care, homework preparing, babysitter, gardener, seller at street, kiosk, market, taxi 
+driver, trunk driver, carpenter, welder, painter, etc.)
+#from col. 1 Section B➔ 
+1 2 3 4 5
+E2. Please, describe your / [NAME'S] the main duties / occupation
+(Examples: teacher of high school/hotel director / domestic worker /patient care, tutor (e.g., homework preparation), babysitter, gardener/street 
+vendor, kiosk worker, market salesman/woman, taxi driver, truck driver, carpenter, welder, painter, etc.)
+#from col. 1 Section B➔ 
+1 2 3 4 5
+ISCO code ➔
+ISCO code 
+➔
+ISCO code
+➔
+ISCO code
+➔
+ISCO code
+➔
+E3. Please, specify the full name of your / [NAME'S] place of work 
+(Examples: “Tsiran” supermarket, “ARMECONOMBANK” OJSC, “Catherine” CO, “Armenia Wine” LLC). If activity was carried out without legal 
+registration, for example, in own economy, specify "own economy".
+#from col. 1 Section B ➔
+E4. Please, specify the main type, function, the main product / service of your / [NAME’S] place of work?
+(Examples: supermarket – retail trade of food and household products, police - maintenance of public order. If you are an own-account worker, have 
+your own business, specify the type of your activity; examples: agriculture – cattle breeding, mixed agriculture – cattle breeding and crop growing, 
+kitchen furniture production, constraction of apartment buildings and roads, etc. If you are a paid domestic worker, indicate household services). 
+#from col. 1 Section B➔
+NACE code➔ NACE code➔
+NACE
+code➔
+NACE
+code➔
+NACE code
+➔
+E5. Please, specify the location of your / [NAME'S] place of work.
+1. In your settlement (province/Yerevan) 2. Yerevan 3. RA another province (specify) 4. Other (also Artsakh) specify 5. Do not know 
+#from col. 1 Section B➔
+ code➔ code ➔ code➔ code ➔ code➔

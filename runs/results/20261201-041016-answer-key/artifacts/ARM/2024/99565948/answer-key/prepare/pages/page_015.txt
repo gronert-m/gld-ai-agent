@@ -1,0 +1,38 @@
+15
+SECTION H. VOCATIONAL EDUCATION, TRAINING
+The name of respondent
+Skip
+The NN of the respondent from SECTION B, column 1 
+H1. Do you think your profession (both formal and informal) is useful in 
+your job/ in finding a job?
+- Very useful 1
+- Relatively useful 2
+- Not useful 3
+- Do not get profession 4
+- Do not know / difficult to answer 5
+H2. Did you take any course, practice, private courses, vocational / 
+training, regular or occasional lasting even a few hours or days during 
+the month (including the surveyed week)?
+(All the lines are to be filled in). 
+ 
+Yes 2. No 3. Do not know
+- Regular vocational education with relevant qualification 1
+- Working practice as trainee, apprentice 2
+- Short-term training without qualification (e.g. manicure, flower design) 3
+- Training related to the current job / job training for new entrants 4
+- Seminar, convention (conference) 5
+- Online / distance learning, Webinar1training 6
+- Training related to the IT industry (software), computer training 7
+- Language course 8
+- Grant startup programe 9
+- Driving course 10
+- Training related to preferences (music, dance, sports, chess, painting, 
+etc.) 11
+- Other (specify), (e.g. self -education) 12
+- Do not know / difficult to answer 13
+* For Interviewer!
+Skip (➔)J1, if D2 = 2 or D5 = 2 or 3 or 4, otherwise ➔ Ka1
+Skip (➔) Ka1, if C10=1 
+Skip (➔) L1, if C10=2 or 3 or 4
+1 A type of training through which the knowledge and skills necessary for professional development can be obtained through screening without the 
+need to get rid of the working and everyday environment.

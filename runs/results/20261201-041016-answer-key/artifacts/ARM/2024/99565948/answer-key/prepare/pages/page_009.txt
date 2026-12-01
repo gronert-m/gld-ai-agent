@@ -1,0 +1,53 @@
+9
+The name of respondent Skip
+The NN of the respondent from SECTION B, column 1 
+E19. What kind of job / activity do you have?
+1 ➔E22
+- Permanent / unlimited 1
+- Temporary / seasonal 2
+2-3➔E20
+- Casual, one-time 3
+E20. Why is your work for a certain period?
+-In a trainee work / apprentice / internship, etc. 1
+- In a trial period 2
+- Seasonal work 3
+- Hourly / daily pay job 4
+- Substitute worker 5
+- State employment program 6
+- On the initiative of the employer 7
+- Other (specify) 8
+- Do not want permanent job 9
+- Not applicable (filled in, if E7= 3, 4, 5, 7) 10 10 ➔ E22
+E21. How long is your contract / agreement duration?
+ 
+- Up to 1 year 1
+- 1 - 3 years 2
+- 3 years and more 3
+E22. During the last 12 months did you do the same kind of work 
+or had the same occupation/position as that in your current 
+job?
+In case of changing more than one occupations/position, please 
+specify the last one
+1
+1➔E23
+- Yes
+- No 2 2➔E22a
+- Did not have any job and was looking for one (unemployed) 3
+3-4➔ E23 - Did not have any job and was not looking for one (student/ applicant 
+/ household chores, was abroad / was serving) 4
+E22a. What kind of work did you do, what were your main tasks, duties/position in your LAST job/ independent, personal/ 
+family business / farming? 
+(Examples: teacher of high school/hotel director / domestic worker /patient care, tutor (e.g., homework preparation), babysitter, gardener/street 
+vendor, kiosk worker, market salesman/woman, taxi driver, truck driver, carpenter, welder, painter, etc.)
+#from col. 1 Section B 
+➔
+ISCO 
+code➔
+ISCO 
+code➔
+ISCO 
+code➔
+ISCO 
+code➔
+ISCO 
+code➔

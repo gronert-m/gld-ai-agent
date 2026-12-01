@@ -1,0 +1,75 @@
+7
+The name of respondent
+Skip
+The NN of the respondent from SECTION B, column 1 
+E6.1Your [Name's] place of work is located - In rural area
+1
+- In urban area
+2
+- There is no certain place of work (ex. mobile trade.work-related mobility 
+is not included in this group, examples: deliverer, interviewer)
+3
+- Do not know / difficult to answer4
+*Interviewer * If E5=4, C10
+=1➔ E7
+* If E5=4, C10>1 ➔ L1
+The name of respondent Skip
+The NN of the respondent from SECTION B, column 1 
+E7. Which of the following best describes your [Name's] status in 
+employment?
+1-2➔E8
+- Employee with a written labour contract
+1
+- Employee with a verbal agreement
+2
+-Employer (engaged in own business with regular employee(s))3
+3-5➔E9
+6 ➔ E8
+- Own-account worker (engaged in one's own/family/personal/ 
+business/farming without regular employee(s))4
+- Unpaid family worker
+5
+- Paid apprentice/intern
+6
+- Other (specify)
+7
+7➔E10
+E8. In your job, do you have access/right to the following social 
+guarantees?
+(All the lines are to be filled in) 
+1. Yes 2. No 3. Difficult to answer 
+➔E10
+- Paid annual leave a
+- Income tax paid by employer on behalf of youb
+- Paid sick leave in case of illness or injuryc
+E9. Is your [Name's] independent, personal/ family business / 
+farming legally registered? - Yes
+1
+- Is in the process of being registered 2
+- No ( also in a farm)3
+- Do not want to answer4
+- Do not know/ difficult to answer5
+E10. What is the institutional sector of your [Name's] job / independent, 
+personal/ family business / farming?
+1-2➔E14
+- Public / community
+1
+-NGO / religious organization/ representative office of an international 
+organization 
+2
+- Private enterprise (also farms)3
+3-4➔E11
+- Private employer (who employs paid domestic workers: babysitter, 
+housemaid, driver etc.)
+(only E7 = 2 eligible indicate this answer)
+4
+E11. What is the legal status of your place of work?
+- PLC / LTD / LLC / Private entrepreneur1
+- Registered cooperative
+2
+- Individual activity(not registered, also in a farm) 
+3
+- Partnership(not registered, also in a farm) 4
+- Private household employing domestic staff (babysitter, housemaid, 
+driver, etc.)
+5
