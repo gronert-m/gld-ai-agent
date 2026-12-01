@@ -39,3 +39,5 @@ OK: torch 2.15.0+cpu from C:\Users\wb510859\AppData\Roaming\Python\Python313\sit
 == conversion ==
 PDF: C:\Users\wb510859\WBG\GLD - Current Contributors\510859_AS\Questionnaire Master\Questionnaire_compilation\AFG\2013\ALCS_2013-14_questionnaire.pdf (463632 bytes)
 The conversion runs in this process with a limit of 1800 s.
+C:\Users\wb510859\AppData\Roaming\Python\Python313\site-packages\torch\ao\nn\quantized\dynamic\modules\rnn.py:162: UserWarning: torch.quantize_per_tensor, torch.quantize_per_channel and other quantized tensor creation functions that produce tensors with dtype torch.quint8, torch.qint8, and torch.qint32 are deprecated and will be removed in a future PyTorch release. Please see https://github.com/pytorch/pytorch/issues/184982 for more information. (Triggered internally at C:\actions-runner\_work\pytorch\pytorch\aten\src\ATen\quantized\Quantizer.cpp:116.)
+  w_ih = torch.quantize_per_tensor(
