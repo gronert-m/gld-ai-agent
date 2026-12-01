@@ -1,0 +1,70 @@
+
+=== 2026-11-30T23:02:57 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\GEO\\2015\\answer-key\\harness-runs\\GEO_2015_Shinda01_2015_Eng\\key",
+  "run_id": "key",
+  "survey_id": "GEO_2015_Shinda01_2015_Eng",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}
+
+=== 2026-11-30T23:03:04 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\GEO\\2015\\answer-key\\harness-runs\\GEO_2015_Shinda02_2015_Eng\\key",
+  "run_id": "key",
+  "survey_id": "GEO_2015_Shinda02_2015_Eng",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}
+
+=== 2026-11-30T23:03:10 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\GEO\\2015\\answer-key\\harness-runs\\GEO_2015_Shinda03_2015_Eng\\key",
+  "run_id": "key",
+  "survey_id": "GEO_2015_Shinda03_2015_Eng",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}
+
+=== 2026-11-30T23:03:17 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\GEO\\2015\\answer-key\\harness-runs\\GEO_2015_Shinda04_2015_Eng\\key",
+  "run_id": "key",
+  "survey_id": "GEO_2015_Shinda04_2015_Eng",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}
+
+=== 2026-11-30T23:03:22 run key ===
+{
+  "run_dir": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\GEO\\2015\\answer-key\\harness-runs\\GEO_2015_Shinda05-1_2015_Eng\\key",
+  "run_id": "key",
+  "survey_id": "GEO_2015_Shinda05-1_2015_Eng",
+  "state": "failed",
+  "phase": "prepare",
+  "generation": 0,
+  "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
+  "pending": [],
+  "queue_rows": 0,
+  "svis": null
+}

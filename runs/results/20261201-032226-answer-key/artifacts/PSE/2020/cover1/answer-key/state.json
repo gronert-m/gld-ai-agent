@@ -5,7 +5,7 @@
   "phase": "prepare",
   "generation": 0,
   "inputs": {
-    "pdf": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\PSE\\2020\\Questionnaire_A\\cover1.pdf",
+    "pdf": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\PSE\\2020\\Questionnaire_A_Q4\\cover1.pdf",
     "survey_id": "PSE_2020_cover1",
     "country_code": "PSE",
     "year": 2020,
@@ -36,6 +36,6 @@
     "group_pages": 4
   },
   "message": "SourceDependencyError: PDF preparation requires the optional 'pdf' dependencies (PyMuPDF)",
-  "created": "2026-11-30T23:03:14",
-  "updated": "2026-11-30T23:03:14"
+  "created": "2026-11-30T23:03:53",
+  "updated": "2026-11-30T23:03:53"
 }
