@@ -1,0 +1,11 @@
+{
+  "id": "20261201-025105-survey-scribe-check",
+  "command": "survey-scribe-check",
+  "survey": "C:\\Users\\wb510859\\WBG\\GLD - Current Contributors\\510859_AS\\Questionnaire Master\\Questionnaire_compilation\\AFG\\2013\\ALCS_2013-14_questionnaire.pdf",
+  "args": [],
+  "note": "Check again after the EasyOCR install",
+  "billable_ok": [],
+  "file_changes_ok": [],
+  "requested_by": "angelosantos",
+  "requested_at": "2026-12-01T02:51:05.852276+00:00"
+}
