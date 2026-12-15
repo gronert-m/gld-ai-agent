@@ -123,15 +123,15 @@ The `Doc` folder appears in both the master and harmonized folder structures and
 All files in both subfolders follow the same base pattern:
 
 ```
-CCC_YYYY_[Survey-Name]_[Further-Details]
+CCC_YYYY_[SurveyName]_[Further-Details]
 ```
 
 Where:
 
 - **CCC** is the ISO 3166-1 alpha-3 three-letter country code (e.g., `ETH`, `MEX`, `VNM`).
 - **YYYY** is the four-digit survey year (e.g., `2022`).
-- **[Survey-Name]** is the name of the survey, matching the name used in the broader GFFS folder in which the `Doc` folder sits. Permitted characters: `[A-Za-z0-9-]` (letters, numbers, and hyphens).
-- **[Further-Details]** describes the specific file. Permitted characters: `[A-Za-z0-9-]`. The structure of this segment differs by subfolder and is described in the sections below.
+- **[SurveyName]** is the name of the survey, matching the name used in the broader GFFS folder in which the `Doc` folder sits. Permitted characters: `[A-Za-z0-9-]` (letters, numbers, and hyphens).
+- **[Further-Details]** describes the specific file. Permitted characters: `[A-Za-z0-9.-]` (letters, numbers, hyphens, and the period). The period is allowed so that classification version identifiers such as `ISIC-R3.1-` can be written. The structure of this segment differs by subfolder and is described in the sections below.
 
 File extensions are unrestricted and should reflect the actual file format (e.g., `.pdf`, `.xlsx`, `.docx`).
 
@@ -147,7 +147,7 @@ This folder contains the questionnaire itself and all documents necessary to und
 
 #### Naming: `[Further-Details]` segment
 
-The `[Further-Details]` segment is free-form text using `[A-Za-z0-9-]` characters, with one mandatory rule:
+The `[Further-Details]` segment is free-form text using `[A-Za-z0-9.-]` characters, with one mandatory rule:
 
 - If the file **is** an actual questionnaire (as opposed to a supporting document such as a data layout or flow diagram), `[Further-Details]` **must begin with** `Q-`.
 
@@ -208,7 +208,7 @@ A blank template for this file is maintained in the GLD repository and should be
 
 #### Naming: `[Further-Details]` segment
 
-The `[Further-Details]` segment must begin with one of the standardised short-code prefixes listed below, followed by free-form descriptive text using `[A-Za-z0-9-]` characters.
+The `[Further-Details]` segment must begin with one of the standardised short-code prefixes listed below, followed by free-form descriptive text using `[A-Za-z0-9.-]` characters.
 
 | Short-code prefix | Description |
 |-------------------|-------------|
@@ -221,7 +221,7 @@ The `[Further-Details]` segment must begin with one of the standardised short-co
 | `Occ-Class-` | Any other occupation classification not based on ISCO (used in GLD `occup*` variables). |
 | `Subnat-Class-` | Any subnational geographic or administrative classification (used in GLD `subnatid*` variables). |
 
-> **Extensibility note:** The list of short-code prefixes above is not exhaustive. Additional prefixes will be added as new classification types or document categories are encountered. Any new prefix should follow the same `[A-Za-z0-9-]` character constraint and end with a hyphen (`-`) to clearly delimit it from the free-form descriptive text that follows.
+> **Extensibility note:** The list of short-code prefixes above is not exhaustive. Additional prefixes will be added as new classification types or document categories are encountered. Any new prefix should follow the same `[A-Za-z0-9.-]` character constraint and end with a hyphen (`-`) to clearly delimit it from the free-form descriptive text that follows.
 
 **Examples:**
 
@@ -244,7 +244,7 @@ When files are deposited into Doc (and not the corresponding subfolders) without
    - If the file is a questionnaire or directly describes survey flow or variable-to-question mapping → assign to `Questionnaires`.
    - If the file is a report, methodology document, or a classification scheme (industry, occupation, geographic) → assign to `Technical`.
    - Use the known short-code prefixes as strong signals for `Technical` assignment. A `Q-` prefix is the signal for a questionnaire file within `Questionnaires`.
-3. **Construct the filename** following the `CCC_YYYY_[Survey-Name]_[Further-Details]` pattern, selecting the appropriate short-code prefix where applicable.
+3. **Construct the filename** following the `CCC_YYYY_[SurveyName]_[Further-Details]` pattern, selecting the appropriate short-code prefix where applicable.
 4. **Preserve the original file extension.**
 
 #### Mandatory file check
@@ -261,13 +261,13 @@ The `Doc` folder exists in both the master and harmonized folder. An agent depos
 
 ### Master data folder: `Data/Original` and `Data/Stata`
 
-Files in `Data/Original` and `Data/Stata` follow the same base pattern as files in `Doc`, with the addition of the fixed segment `raw` before `[FurtherDetails]`:
+Files in `Data/Original` and `Data/Stata` follow the same base pattern as files in `Doc`, with the addition of the fixed segment `raw` before `[Further-Details]`:
 
 ```
-CCC_YYYY_[SurveyName]_raw_[FurtherDetails]
+CCC_YYYY_[SurveyName]_raw_[Further-Details]
 ```
 
-Where `[FurtherDetails]` is free-form text using `[A-Za-z0-9-]` characters (letters, numbers, and hyphens), and the file extension reflects the actual file format.
+Where `[Further-Details]` is free-form text using `[A-Za-z0-9.-]` characters (letters, numbers, hyphens, and the period), and the file extension reflects the actual file format.
 
 ### Harmonized data folder: `Data/Harmonized`
 
