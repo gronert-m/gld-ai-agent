@@ -16,7 +16,7 @@ tier: "TO BE DEFINED"
 # --- Nature of the variable ---
 unit_of_analysis: individual
 mapping_role: atomic
-data_type: numeric_continuous
+data_type: string
 
 # --- Allowed output values ---
 value_codes: null
@@ -70,13 +70,13 @@ Map the corresponding source-survey information to the GLD definition. Preserve 
 Template implementation:
 
 ```stata
-gen industrycat_isic_2_year = .
+gen industrycat_isic_2_year = ""
 label var industrycat_isic_2_year "ISIC code of secondary job 12 month recall"
 ```
 
 ## Consistency checks
 
-- Populated values must be numeric and must exclude source placeholder codes.
+- Populated values must be stored as strings and preserve leading zeros and ISIC section letters.
 - Apply the labour-module age universe before constructing this variable.
 - Populate this job variable only in the employed universe defined by lstatus_year = 1.
 - The variable's population and missingness must follow the questionnaire universe and skip pattern.
