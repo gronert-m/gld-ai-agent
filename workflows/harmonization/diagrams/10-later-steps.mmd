@@ -1,0 +1,20 @@
+flowchart TD
+  IN(["The chosen way, a fixed<br/>value, a calculation or<br/>an empty variable"]) --> WAIT["Step 3. Wait for the GLD<br/>variables that it needs.<br/>For example occup_isco<br/>needs lstatus"]
+  WAIT --> RULE["Write the code<br/>for the variable"]
+  RULE --> RUN["Run the code<br/>on the data"]
+  RUN --> K1{"Step 4. Is the<br/>code right? Only GLD<br/>codes, only the right<br/>people, with correct skips<br/>and missing values for<br/>all source codes"}
+  K1 -.->|"no: fix<br/>the code"| RULE
+  K1 -->|"yes"| K2{"Does the result agree<br/>with related variables and<br/>the official figures?"}
+  K2 -->|"yes"| OUT
+  K2 -->|"no"| REC["Investigate and record the difference"]
+  REC -->|Unresolved| RULE
+  REC -->|Explained| OUT(["Step 5. Write the variable,<br/>its code and its record"])
+  OUT --> Deps["Rerun and validate all dependent<br/>variables after a mapping change"]
+  Deps -.->|"all the variables<br/>of the survey"| REV["Review all survey records<br/>and required documentation<br/>before release"]
+
+  classDef stage fill:#17365D,stroke:#17365D,color:#FFFFFF
+  classDef action fill:#DCE9F5,stroke:#466888,color:#182536
+  classDef decision fill:#EFF1F4,stroke:#59636F,color:#202830
+  class IN,OUT stage
+  class WAIT,RULE,RUN,REC,Deps,REV action
+  class K1,K2 decision

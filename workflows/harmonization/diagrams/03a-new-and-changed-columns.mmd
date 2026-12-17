@@ -1,0 +1,24 @@
+flowchart TD
+  IN(["Every round with a reference"]) --> Match["Compare complete inventories across rounds<br/>Match renamed columns and flag recodes"]
+  Match --> Any{"New or materially changed columns?"}
+  Any -->|No| Resume
+  Any -->|Yes| Find["Use profiles and codebooks to link candidates<br/>to GLD definitions, including gaps and proxies"]
+  Find --> Fit{"Does the candidate add information<br/>required by GLD or improve accuracy?"}
+  Fit -->|Duplicate or irrelevant| Resume
+  Fit -->|Uncertain| Human["Hold for human review<br/>Document the decision"]
+  Human -->|No improvement| Resume
+  Human -->|Relevant| Compare
+  Fit -->|Potential improvement| Compare["Compare the prior and proposed mappings<br/>on current records against the GLD definition"]
+  Compare --> Better{"Does the evidence support a change?"}
+  Better -->|No| Resume(["Continue the original decision<br/>for this variable"])
+  Better -->|Unclear| Review{"After review, approve the change?"}
+  Review -->|Yes| Change
+  Review -->|No| Resume
+  Better -->|Yes| Change(["Re-harmonize only the affected variable<br/>Revalidate all dependent outputs"])
+
+  classDef stage fill:#17365D,stroke:#17365D,color:#FFFFFF
+  classDef action fill:#DCE9F5,stroke:#466888,color:#182536
+  classDef decision fill:#EFF1F4,stroke:#59636F,color:#202830
+  class IN,Resume,Change stage
+  class Match,Find,Human,Compare action
+  class Any,Fit,Better,Review decision

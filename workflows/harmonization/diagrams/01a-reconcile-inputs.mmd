@@ -1,0 +1,17 @@
+flowchart TD
+  Input(["Missing column or changed categories"]) --> Evidence["Compare the old block with<br/>both profiles and the codebook"]
+  Evidence --> Match{"Can every new input preserve<br/>the previous GLD mapping?"}
+  Match -->|Yes| Adapt["Update column references or recode values"]
+  Match -->|No or uncertain| Restart["Restart the variable workflow"]
+  Adapt --> Test{"Do the results match the expected<br/>GLD codes, skips and missing values?"}
+  Test -->|No or unverified| Restart
+  Test -->|Yes| Review{"Does a reviewer approve the<br/>documented change and results?"}
+  Review -->|Rejected| Restart
+  Review -->|Approved| Use["Include the adapted block<br/>in the survey do file"]
+
+  classDef stage fill:#17365D,stroke:#17365D,color:#FFFFFF
+  classDef action fill:#DCE9F5,stroke:#466888,color:#182536
+  classDef decision fill:#EFF1F4,stroke:#59636F,color:#202830
+  class Input,Use stage
+  class Evidence,Adapt,Restart action
+  class Match,Test,Review decision

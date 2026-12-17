@@ -1,0 +1,38 @@
+flowchart TD
+  Start(["New survey round"]) --> Prep["Match files, visits and modules<br/>Build source profiles"]
+  Prep --> Prior{"Prior GLD harmonization?"}
+  Prior -->|Yes| Ref["Select a reference round<br/>Trace prior inputs and compare inventories"]
+  Ref --> Check["Check availability, meaning and distributions<br/>Investigate changes and new sources"]
+  Check --> Register["Record findings in the change register"]
+  Prior -->|No| Build
+  Prior -->|No| Docs
+  Register --> Route{"Which action fits each GLD variable?"}
+  Register --> Docs["Prepare documentation and caveats"]
+  Route --> Keep["Reuse tested code"]
+  Route --> Adapt["Adapt the mapping"]
+  Route --> Build["Build from scratch"]
+  Keep --> Run
+  Adapt --> Run
+  Build --> Run["Assemble and run the survey do-file"]
+  Run --> Test["Validate outputs and compare rounds where possible"]
+  Test --> Issues{"Unresolved findings?"}
+  Issues -->|Yes| Fix["Investigate and update the change register"]
+  Fix --> Register
+  Issues -->|No| Review{"Human approval of data, code and documentation?"}
+  Docs --> Review
+  Review -->|Revise| Fix
+  Review -->|Approved| Release(["Release and archive the approved version"])
+
+  classDef stage fill:#17365D,stroke:#17365D,color:#FFFFFF
+  classDef action fill:#DCE9F5,stroke:#466888,color:#182536
+  classDef decision fill:#EFF1F4,stroke:#59636F,color:#202830
+  class Start,Register,Run,Release stage
+  class Prep,Ref,Check,Keep,Adapt,Build,Test,Docs,Fix action
+  class Prior,Route,Issues,Review decision
+  click Ref href "#1-the-reuse-check" "Select a reference"
+  click Check href "#3-compare-variable-profiles" "Compare inputs"
+  click Register href "#3b-flag-and-document-changes" "Document findings"
+  click Docs href "#3b-flag-and-document-changes" "Documentation"
+  click Route href "#1-the-reuse-check" "Reuse check"
+  click Adapt href "#1a-reconcile-inputs" "Reconcile inputs"
+  click Build href "#4-the-variable-workflow" "Variable workflow"

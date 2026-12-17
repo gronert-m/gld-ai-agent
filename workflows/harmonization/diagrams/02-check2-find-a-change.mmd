@@ -1,0 +1,18 @@
+flowchart TD
+  IN(["Previous survey do file"]) --> Blocks["Identify each GLD output and all<br/>statements that contribute to it"]
+  Blocks --> Trace["Follow intermediate variables, macros<br/>and included files back to raw inputs"]
+  Trace --> Add["Include conditions, filters, merge keys,<br/>weights and upstream GLD dependencies"]
+  Add --> Complete{"All dependencies resolved?"}
+  Complete -->|No| Flag["Flag affected blocks for inspection<br/>Exclude from automatic reuse"]
+  Complete -->|Yes| Table["Record each GLD variable, source file,<br/>column and role in the calculation"]
+  Table --> Full(["Check availability and compatibility<br/>for every verified dependency"])
+  Flag --> Inspect{"Can inspection resolve the inputs?"}
+  Inspect -->|Yes| Table
+  Inspect -->|No| New(["Rebuild the affected variable"])
+
+  classDef stage fill:#17365D,stroke:#17365D,color:#FFFFFF
+  classDef action fill:#DCE9F5,stroke:#466888,color:#182536
+  classDef decision fill:#EFF1F4,stroke:#59636F,color:#202830
+  class IN,New,Full stage
+  class Blocks,Trace,Add,Flag,Table action
+  class Complete,Inspect decision

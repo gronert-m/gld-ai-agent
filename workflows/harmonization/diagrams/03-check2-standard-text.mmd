@@ -1,0 +1,26 @@
+flowchart TD
+  IN(["One GLD variable and its dependencies"]) --> Pair{"Required names in the right modules?"}
+  Pair -->|Missing| Find["Find and verify replacement sources"]
+  Pair -->|Present| Codes["Check types, informative labels, applicable codes<br/>and observed values"]
+  Find --> Codes
+  Codes --> Evidence{"Missing evidence or discrepancy?"}
+  Evidence -->|Yes| Resolve["Check forms, codebooks, definitions and routing"]
+  Resolve --> Shift
+  Evidence -->|No| Shift{"Unusual distribution or eligibility shift?"}
+  Shift -->|Yes| Check["Investigate coverage and coding changes"]
+  Check --> Same
+  Shift -->|No| Same{"All required inputs verified<br/>without code changes?"}
+  Same -->|Yes| Keep(["Propose reuse"])
+  Same -->|No| Eq{"Can documented substitutions<br/>preserve the mapping?"}
+  Eq -->|Yes| Adapt(["Propose adaptation"])
+  Eq -->|No or unresolved| New(["Propose re-harmonization"])
+  Keep --> Scan["Combine with the inventory scan in 3A"]
+  Adapt --> Scan
+  New --> Scan
+
+  classDef stage fill:#17365D,stroke:#17365D,color:#FFFFFF
+  classDef action fill:#DCE9F5,stroke:#466888,color:#182536
+  classDef decision fill:#EFF1F4,stroke:#59636F,color:#202830
+  class IN,Keep,Adapt,New stage
+  class Find,Codes,Check,Scan,Resolve action
+  class Pair,Evidence,Shift,Same,Eq decision

@@ -1,0 +1,14 @@
+flowchart TD
+  IN(["GLD variable and definition"]) --> Find["1a. Search current profiles and codebooks<br/>for relevant names, labels and categories"]
+  Find --> Alt["Include new columns and possible derivations<br/>such as age from date of birth"]
+  Alt --> Verify["1b. Verify each candidate in the data<br/>Check coverage, units and available codes"]
+  Verify --> Found{"Any usable columns?"}
+  Found -->|Yes| List(["Record candidates and evidence<br/>Continue to Step 1c"])
+  Found -->|No| None(["Record gaps and confirm absence<br/>in chart 4"])
+
+  classDef stage fill:#17365D,stroke:#17365D,color:#FFFFFF
+  classDef action fill:#DCE9F5,stroke:#466888,color:#182536
+  classDef decision fill:#EFF1F4,stroke:#59636F,color:#202830
+  class IN,List,None stage
+  class Find,Alt,Verify action
+  class Found decision

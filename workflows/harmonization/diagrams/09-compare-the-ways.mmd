@@ -1,0 +1,21 @@
+flowchart TD
+  IN(["The approach<br/>from step 1"]) --> LIST["List the other ways that<br/>step 1 found. For example<br/>age from the date of birth"]
+  LIST --> ANY{"Is there a<br/>second way?"}
+  ANY -->|"no"| KEEP(["Keep the<br/>first way"])
+  ANY -->|"yes"| A1["On paper: check<br/>each way against the<br/>GLD definition: who is<br/>covered, the reference<br/>period and the codes"]
+  A1 --> A2{"How many ways pass<br/>the paper check?"}
+  A2 -->|"none"| MIS(["Keep the step 1 way,<br/>and record the<br/>mismatch"])
+  A2 -->|"one"| WIN
+  A2 -->|"two or more"| B1["On the data:<br/>build each way"]
+  B1 --> B2{"Do the ways give the<br/>same value for 99% of<br/>people, overall and in<br/>each GLD category?"}
+  B2 -->|"yes"| B3["Choose the<br/>simplest way"]
+  B2 -->|"no"| B4["Choose in this order:<br/>1. more people covered<br/>2. closer to the<br/>official figures<br/>3. fewer columns"]
+  B3 --> WIN
+  B4 --> WIN(["The chosen way. The<br/>other ways stay as checks,<br/>with the reason and<br/>the differences"])
+
+  classDef stage fill:#17365D,stroke:#17365D,color:#FFFFFF
+  classDef action fill:#DCE9F5,stroke:#466888,color:#182536
+  classDef decision fill:#EFF1F4,stroke:#59636F,color:#202830
+  class IN,KEEP,MIS,WIN stage
+  class LIST,A1,B1,B3,B4 action
+  class ANY,A2,B2 decision

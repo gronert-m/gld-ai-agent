@@ -1,0 +1,16 @@
+flowchart TD
+  IN(["Multiple candidate columns"]) --> Role["Separate substantive inputs from filters<br/>Keep filters as dependencies"]
+  Role --> One{"Can one source supply<br/>the entire GLD variable?"}
+  One -->|Yes| Back(["Use the single source in chart 2"])
+  One -->|No| Check["Check required components, population,<br/>units and reference period against GLD"]
+  Check --> Data{"Do records follow the documented<br/>eligibility and skip rules?"}
+  Data -->|No or unclear| Gap["Record conflicts, affected counts<br/>and any gaps in coverage"]
+  Data -->|Yes| Out
+  Gap --> Out(["Combine supported inputs<br/>Document any limitations"])
+
+  classDef stage fill:#17365D,stroke:#17365D,color:#FFFFFF
+  classDef action fill:#DCE9F5,stroke:#466888,color:#182536
+  classDef decision fill:#EFF1F4,stroke:#59636F,color:#202830
+  class IN,Back,Out stage
+  class Role,Check,Gap action
+  class One,Data decision

@@ -1,0 +1,23 @@
+flowchart TD
+  Start(["Every round with a reference or new findings"]) --> Compare["Compare source profiles and codebooks<br/>Review methods, coverage and weights"]
+  Compare --> Register["Record each change and its evidence<br/>in the internal change register"]
+  Register --> Flag{"Does the change table<br/>call for a flag?"}
+  Flag -->|No| Log["Keep the entry without an extra note"]
+  Flag -->|Yes| Dest["Use every destination listed for this change"]
+  Dest --> Card["Variable card<br/>Explain category mappings"]
+  Dest --> Caveat["Caveats table<br/>Explain effects on comparisons"]
+  Dest --> Survey["Country Survey Details<br/>Describe survey methods and reporting periods"]
+  Dest --> Code["Do-file note<br/>Explain coding choices such as pay units"]
+  Card --> Check
+  Caveat --> Check
+  Survey --> Check
+  Code --> Check
+  Log --> Check["Check each entry against the final code<br/>and all required notes"]
+  Check --> Review(["Review documentation with survey results"])
+
+  classDef stage fill:#17365D,stroke:#17365D,color:#FFFFFF
+  classDef action fill:#DCE9F5,stroke:#466888,color:#182536
+  classDef decision fill:#EFF1F4,stroke:#59636F,color:#202830
+  class Start,Review stage
+  class Compare,Register,Log,Dest,Check action
+  class Flag,Card,Caveat,Survey,Code decision

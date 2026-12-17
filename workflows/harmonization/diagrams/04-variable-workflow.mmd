@@ -1,0 +1,18 @@
+flowchart TD
+  IN(["One GLD variable<br/>to harmonize"]) --> FX{"Is it the same for<br/>everyone, like the<br/>country code, or made<br/>from other GLD variables?"}
+  FX -->|"no"| S1["Step 1a and 1b<br/>Make a shortlist of<br/>source columns<br/>(chart 1)"]
+  S1 --> ANY{"Is the shortlist<br/>empty?"}
+  ANY -->|"no"| S1C["Step 1c and 1d<br/>Check the detail and<br/>choose the approach<br/>(charts 2 and 3)"]
+  ANY -->|"yes"| NS["No source<br/>Search again<br/>(chart 4)"]
+  NS -->|"the search<br/>finds something"| S1C
+  S1C --> S2["Step 2<br/>Look for a second way<br/>and choose one<br/>(chart 5)"]
+  S2 --> LATER
+  NS -->|"nothing found:<br/>the variable<br/>stays empty"| LATER
+  FX -->|"yes"| LATER["Steps 3 to 5<br/>Build the variable,<br/>check it, write it<br/>(chart 6)"]
+
+  classDef stage fill:#17365D,stroke:#17365D,color:#FFFFFF
+  classDef action fill:#DCE9F5,stroke:#466888,color:#182536
+  classDef decision fill:#EFF1F4,stroke:#59636F,color:#202830
+  class IN,LATER stage
+  class S1,S1C,NS,S2 action
+  class FX,ANY decision

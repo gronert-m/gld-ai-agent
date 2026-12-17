@@ -1,0 +1,18 @@
+flowchart TD
+  IN(["The shortlist"]) --> LVL{"1c. Is the data as detailed<br/>as GLD requires?<br/>For example 4 digits required,<br/>2 digits available"}
+  LVL -->|"yes"| Q
+  LVL -->|"no"| PROXY["Use the less detailed<br/>data, and record the<br/>detail that is lost"]
+  PROXY --> Q{"1d. How many source<br/>columns are available?"}
+  Q -->|"one"| FIT{"Do the answer codes<br/>already match the<br/>GLD codes?"}
+  Q -->|"two or more"| PRE["The check before<br/>multi-column mapping<br/>(chart 3)"]
+  PRE -.->|"one column, or a<br/>ready-made survey<br/>variable, is enough"| FIT
+  FIT -->|"yes"| DC["Direct copy:<br/>take the answers<br/>as they are.<br/>For example age"]
+  FIT -->|"no"| SR["Standardization:<br/>recode the survey codes<br/>to the GLD codes.<br/>For example marital"]
+  PRE -->|"two or more<br/>are needed"| MQ["Multi-column mapping:<br/>combine the columns.<br/>For example lstatus"]
+
+  classDef stage fill:#17365D,stroke:#17365D,color:#FFFFFF
+  classDef action fill:#DCE9F5,stroke:#466888,color:#182536
+  classDef decision fill:#EFF1F4,stroke:#59636F,color:#202830
+  class IN,DC,SR,MQ stage
+  class PROXY,PRE action
+  class LVL,Q,FIT decision

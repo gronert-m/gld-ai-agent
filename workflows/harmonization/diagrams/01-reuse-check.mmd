@@ -1,0 +1,24 @@
+flowchart TD
+  Prior{"Earlier GLD harmonization?"} -->|No| All["Build all variables and prepare documentation"]
+  Prior -->|Yes| Text["Align visits and modules<br/>Compare usable forms and survey methods"]
+  Text --> Full["Trace candidate inputs and select a reference<br/>Check availability and compatibility"]
+  Full --> Scan["Scan complete inventories for new sources<br/>Resolve exceptions and record evidence"]
+  Scan -.-> Doc["Assess documentation independently in 3B"]
+  Scan --> Route{"Combined finding for each GLD variable?"}
+  Route -->|Unchanged| Copy{"Does the copied block reproduce<br/>at least 99.9% of prior results<br/>on the prior data?"}
+  Route -->|Equivalent after substitution| Adapt["Reconcile inputs and test the adaptation"]
+  Route -->|Missing inputs or better mapping| New
+  Copy -->|No or unavailable| Rewrite["Rewrite using prior logic"]
+  Copy -->|Yes| Test
+  Rewrite --> Test{"Current data checks pass<br/>and reviewer approves?"}
+  Test -->|Yes| Use(["Include approved block"])
+  Adapt -->|Validated and approved| Use
+  Adapt -->|Unresolved or rejected| New
+  Test -->|No| New["Re-harmonize only this variable"]
+
+  classDef stage fill:#17365D,stroke:#17365D,color:#FFFFFF
+  classDef action fill:#DCE9F5,stroke:#466888,color:#182536
+  classDef decision fill:#EFF1F4,stroke:#59636F,color:#202830
+  class All,New,Use stage
+  class Text,Full,Scan,Adapt,Rewrite,Doc action
+  class Prior,Route,Copy,Test decision

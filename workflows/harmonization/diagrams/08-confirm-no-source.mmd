@@ -1,0 +1,14 @@
+flowchart TD
+  IN(["Empty shortlist"]) --> L{"Common GLD variable<br/>on the owner’s list?"}
+  L -->|Yes| P["Search all profiles, codebooks<br/>and data files again"]
+  P --> F{"Usable source found?"}
+  F -->|Yes| Back(["Verify the candidate in chart 1"])
+  F -->|No| Miss
+  L -->|No| Miss(["Leave the variable empty<br/>Record reasons and sources searched"])
+
+  classDef stage fill:#17365D,stroke:#17365D,color:#FFFFFF
+  classDef action fill:#DCE9F5,stroke:#466888,color:#182536
+  classDef decision fill:#EFF1F4,stroke:#59636F,color:#202830
+  class IN,Back,Miss stage
+  class P action
+  class L,F decision
